@@ -46,6 +46,15 @@ whether any link-checking gap remains.
 - 各适配器的 `test/` 包含针对其编译输出的 `node:test` 测试。
 - 真实磁盘文件监视单独手动运行 `npm run client:diagnose:files-refresh`，说明见 [诊断入口](packages/core/diagnostics/README.md)。
 
+## 通用模块的回写与同步
+
+Computer Use、内置浏览器和 Chrome 控制的源码以 subtree 形式放在 `third_party/litch-automation`，对应公开代码库 [slovx2/litch-automation](https://github.com/slovx2/litch-automation)：五个包的源码，以及 macOS Swift、Windows Rust 原生助手的源码和构建脚本。独立仓库不签名、公证、打包或发布预编译助手。npm 正式包名为 `@litch/*`，各包独立 semver，首版为 `0.x`，与 Litch 版本无关。
+
+- 首次安装运行 `npm run automation:setup`，只构建源码，不发布版本。
+- 修改通用模块源码后正常重建 Litch 即可验证，无须先发布 npm。原生助手的产品身份、组装、签名和公证仍由 Litch 构建脚本管理。
+- 提交前将改动回写独立仓，并同步 `third_party/litch-automation.lock.json`；`npm run check:shared-modules` 验证提交 SHA 和源码文件哈希。
+- 回写用 `git subtree split --prefix=third_party/litch-automation` 导出提交；上游合入后用 `git subtree pull --prefix=third_party/litch-automation <上游仓库> main --squash` 更新，再执行 `node scripts/sync-shared-modules.mjs <上游完整提交SHA>`。
+
 ## Pull request expectations
 
 - Keep each PR focused on one behavior or documentation topic.

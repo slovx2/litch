@@ -25,7 +25,7 @@
 | `packages/core` | 客户端核心：通道、数据副本、连接层、投影、模拟核心。纯 TypeScript，平台能力由外壳注入 |
 | `packages/ui` | 界面。只用浏览器标准接口，只认核心给的显示数据，能在普通浏览器里对着模拟核心跑 |
 | `apps/desktop` | Electron 外壳。主进程只管窗口和牵线，不在数据路径上；渲染进程开沙箱 |
-| `third_party/litch-automation` | 自动化代码库的 subtree 源码；回写和锁定流程见根 README 的“通用模块” |
+| `third_party/litch-automation` | 自动化代码库的 subtree 源码；回写和锁定流程见 `CONTRIBUTING.md` 的“通用模块的回写与同步” |
 | `apps/mobile` | React Native 移动端，直接用 `packages/core`（`@litch/core`），不另写核心 |
 
 - 客户端和适配器只经协议说话，互不引用代码。
