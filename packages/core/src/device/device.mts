@@ -42,7 +42,10 @@ import {
   THREAD_READ_STATE,
   type ThreadReadState,
 } from '../../../protocol/src/thread-read-state.mjs'
-import { TIMED_APPROVALS_EXTENSION } from '../../../protocol/src/timed-approvals.mjs'
+import {
+  TIMED_APPROVALS_EXTENSION,
+  type TimedApproval,
+} from '../../../protocol/src/timed-approvals.mjs'
 import { assertArchiveChildrenStopped } from '../archive.mjs'
 import type { TitleSearchResult } from '../search/model.mjs'
 import { matchTitles } from '../search/titles.mjs'
@@ -332,6 +335,7 @@ export interface DeviceMachine {
   view(): MachineAccessView
   /** 握手时报给对面的这台桌面端；system 是建会话时写进说明的 */
   desktop: ClientToolsDesktopInfo & { system: string }
+  projectTimedGrant?(grant: TimedApproval): TimedApproval | null
   /** 一次调用。session：放进会话对话里的卡片，找不到会话是 null */
   call(input: MachineCallInput, session: MachineSessionAsk | null): Promise<ClientToolCallResponse>
   turnEnded(threadId: string, turnId: string): void
@@ -2993,6 +2997,9 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     supported: () => timedApprovalsOn,
     now: () => options.clock.now(),
     request: (method, params) => link.request(method, params),
+    ...(options.machine?.projectTimedGrant
+      ? { projectMachine: options.machine.projectTimedGrant }
+      : {}),
     log,
   })
   // 名单变了：挂着的、已在授权内的客户端工具卡片当场放行

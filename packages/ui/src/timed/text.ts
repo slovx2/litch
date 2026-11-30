@@ -15,10 +15,12 @@ const CATEGORY_TEXT: Record<Exclude<TimedApprovalCategory, 'mcp'>, MessageKey> =
 /** 一类授权怎么称呼；MCP 带上服务名。认不出的类别（设备比客户端新）返回 null，界面不画 */
 export function timedWhat(
   t: Translator,
-  target: { category: string; scope: string },
+  target: { category: string; scope: string; machineDesktop?: string },
 ): string | null {
   if (target.category === 'mcp')
     return target.scope ? t('timed.category.mcp', { server: target.scope }) : null
+  if (target.category === 'machine' && typeof target.machineDesktop === 'string')
+    return t('timed.category.machineDesktop', { name: target.machineDesktop })
   const key = CATEGORY_TEXT[target.category as keyof typeof CATEGORY_TEXT]
   return key ? t(key) : null
 }

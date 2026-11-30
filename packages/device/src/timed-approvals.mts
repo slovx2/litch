@@ -59,11 +59,16 @@ export class TimedApprovals {
       id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, category TEXT NOT NULL,
       scope TEXT NOT NULL, granted_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
       UNIQUE(thread_id, category, scope)
+    );
+    CREATE TABLE IF NOT EXISTS timed_machine_approval_desktops(
+      id TEXT PRIMARY KEY REFERENCES timed_approval_grants(id) ON DELETE CASCADE ON UPDATE CASCADE,
+      name TEXT NOT NULL
     )`)
     // 已经到期的不再加载，顺手从库里删掉
     db.prepare('DELETE FROM timed_approval_grants WHERE expires_at<=?').run(this.clock.now())
     this.grants = db
-      .prepare('SELECT * FROM timed_approval_grants ORDER BY expires_at')
+      .prepare(`SELECT g.*, d.name AS desktop FROM timed_approval_grants g
+        LEFT JOIN timed_machine_approval_desktops d ON g.id=d.id ORDER BY g.expires_at`)
       .all()
       .flatMap((row): TimedApproval[] => {
         const category = String(row.category)
@@ -76,6 +81,9 @@ export class TimedApprovals {
             scope: String(row.scope),
             grantedAt: Number(row.granted_at),
             expiresAt: Number(row.expires_at),
+            ...(category === 'machine' && typeof row.desktop === 'string'
+              ? { machineDesktop: row.desktop }
+              : {}),
           },
         ]
       })
@@ -104,6 +112,7 @@ export class TimedApprovals {
     category: TimedApprovalCategory,
     hours: number,
     scope = '',
+    machineDesktop?: string,
   ): TimedApproval {
     const now = this.clock.now()
     const grant: TimedApproval = {
@@ -113,6 +122,7 @@ export class TimedApprovals {
       scope,
       grantedAt: now,
       expiresAt: now + Math.round(hours * HOUR_MS),
+      ...(machineDesktop !== undefined ? { machineDesktop } : {}),
     }
     // 同一会话同一类同一范围只留一条：再授予就是按新的时长重算
     this.db
@@ -121,6 +131,15 @@ export class TimedApprovals {
         ON CONFLICT(thread_id,category,scope) DO UPDATE SET id=excluded.id,
           granted_at=excluded.granted_at, expires_at=excluded.expires_at`)
       .run(grant.id, threadId, category, scope, grant.grantedAt, grant.expiresAt)
+    if (category === 'machine') {
+      if (machineDesktop === undefined)
+        this.db.prepare('DELETE FROM timed_machine_approval_desktops WHERE id=?').run(grant.id)
+      else
+        this.db
+          .prepare(`INSERT INTO timed_machine_approval_desktops(id,name) VALUES(?,?)
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name`)
+          .run(grant.id, machineDesktop)
+    }
     this.grants = this.grants.filter(
       (entry) =>
         !(entry.threadId === threadId && entry.category === category && entry.scope === scope),
@@ -171,13 +190,22 @@ export class TimedApprovals {
       if (!validTimedApprovalHours(params.hours)) throw new ProtocolError(-32602, '时长超出范围')
       // MCP 按服务名分，必须给；其余类别不分范围
       const scope = params.scope
+      const desktop = params.machineDesktop
+      if (
+        desktop !== undefined &&
+        (params.category !== 'machine' ||
+          typeof desktop !== 'string' ||
+          !desktop.trim() ||
+          desktop.length > 256)
+      )
+        throw new ProtocolError(-32602, '无效的执行桌面名称')
       if (params.category === 'mcp') {
         if (typeof scope !== 'string' || !scope || scope.length > TIMED_APPROVAL_SCOPE_MAX)
           throw new ProtocolError(-32602, 'MCP 授权需要服务名 scope')
         return this.grant(params.threadId, params.category, params.hours, scope)
       }
       if (scope !== undefined && scope !== '') throw new ProtocolError(-32602, '这一类授权不分范围')
-      return this.grant(params.threadId, params.category, params.hours)
+      return this.grant(params.threadId, params.category, params.hours, '', desktop)
     }
     if (method === TIMED_APPROVAL.revoke) {
       if (typeof params.id === 'string' && params.id)

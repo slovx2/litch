@@ -2259,6 +2259,7 @@ export const en: Record<MessageKey, Entry> = {
   'timed.category.fileChange': 'file changes',
   'timed.category.permissions': 'permission requests',
   'timed.category.machine': 'actions on this computer',
+  'timed.category.machineDesktop': 'actions on {name}',
   'timed.category.browser': 'built-in browser sites and downloads',
   'timed.category.chrome': 'Chrome sites',
   'timed.category.mcp': 'MCP tool calls from {server}',

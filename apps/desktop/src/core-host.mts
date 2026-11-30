@@ -118,8 +118,8 @@ const toolPort: ClientToolPort = {
   },
 }
 
-const signingDesktopId =
-  process.platform === 'darwin' ? process.env.LITCH_MACHINE_APPROVAL_DESKTOP_ID : undefined
+const desktopId = process.env.LITCH_MACHINE_APPROVAL_DESKTOP_ID
+const signingDesktopId = process.platform === 'darwin' ? desktopId : undefined
 let approvalSequence = 0
 const approvalChecks = new Map<number, (accepted: boolean) => void>()
 
@@ -264,6 +264,7 @@ function createHost(): Core | MockCore {
     forward: authForward(),
     machine: {
       desktop,
+      ...(desktopId ? { desktopId } : {}),
       randomApprovalId: randomUUID,
       hashBytes: (bytes) => createHash('sha256').update(bytes).digest('hex'),
       ...(signingDesktopId

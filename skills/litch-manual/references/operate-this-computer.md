@@ -47,17 +47,20 @@ the phone cannot approve enabling this setting.
 Cards offer Allow once / Allow for this session / Decline (with an optional note to the model). There
 is no "always allow". A card unanswered for 10 minutes counts as declined.
 
-无人值守经理或子会话需要审批时，Mac 上的有限读写、列目录和非交互命令可在会话里显示「不阻塞 · 等你批准」。
+无人值守经理或子会话需要审批时，Mac 上的有限读写、列目录、非交互命令和单个普通文件复制可在会话里显示「不阻塞 · 等你批准」。
 会话可以继续，24 小时内可在执行操作的 Mac 上选择「仅允许本次」「限时允许」或「拒绝」。批准后同一份请求进入
 会话的后台任务，可在那里停止；完成、拒绝和到期结果送回原会话。已与这台 Mac 核对确认码并绑定到该设备的手机，
 可在支持手机审批的连接上直接使用同样三个选项，无需再次验证。撤销手机后，该手机不能再答卡。其他桌面、未配对的手机
 或不支持手机审批的连接只能看卡片，请在执行操作的 Mac 上处理。
-访问范围不变；涉及禁止位置的命令、交互命令或复制不进入异步审批。
+访问范围不变；异步复制限一个不超过 100 MiB 的普通文件，目标父目录须已存在。限时授权有效时，访问规则允许的复制可直接执行。
+交互命令批准后由 Agent 重新发起，涉及禁止位置的命令直接拒绝。
+执行方在 SSH 操作中失去连接时，设备会主动探测断线。原调用返回失败，不会自动重做；重试前请核查目标文件。
 
 **Allow for…** on the card grants this session N hours (0.25–168) of every action, including in
 "Every action" mode; commands that mention a blocked location still ask. The grant is kept on the
 session's device and shown above the composer, where × revokes it. Permission to operate this Mac
-only applies on the desktop that approved it and ends if its connection closes (see
+only applies on the desktop that approved it. Reconnecting the same desktop keeps the grant
+until it expires or is revoked. The phone shows which desktop the grant covers (see
 "Timed approvals" in `sessions-and-projects.md`).
 
 **Access** (UI "Access"):

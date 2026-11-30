@@ -56,6 +56,8 @@ export interface TimedApproval {
   grantedAt: number
   /** 毫秒时间戳；到这一刻起不再放行 */
   expiresAt: number
+  /** 授权适用的执行桌面名称，仅用于展示，不能据此授予本机权限 */
+  machineDesktop?: string
 }
 
 export interface TimedApprovalGrantParams {
@@ -64,6 +66,7 @@ export interface TimedApprovalGrantParams {
   /** mcp 必填（MCP 服务名），其余类别不给 */
   scope?: string
   hours: number
+  machineDesktop?: string
 }
 
 /** 一张审批卡归哪一类、哪个范围 */

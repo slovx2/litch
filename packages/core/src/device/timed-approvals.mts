@@ -31,6 +31,7 @@ interface Host {
     method: M,
     params: TimedApprovalRequests[M]['params'],
   ): Promise<TimedApprovalRequests[M]['result']>
+  projectMachine?(grant: TimedApproval): TimedApproval | null
   log?(line: string): void
 }
 
@@ -56,50 +57,57 @@ export type TimedApprovalsStore = ReturnType<typeof createTimedApprovals>
 export function createTimedApprovals(host: Host) {
   let grants: TimedApproval[] = []
   let epoch = 0
+  let syncing: Promise<void> | null = null
   const sinks = new Set<HostSink>()
-  const listeners = new Set<(grants: readonly TimedApproval[]) => void>()
+  const listeners = new Set<(grants: readonly TimedApproval[], confirmed: boolean) => void>()
 
   const live = () => grants.filter((grant) => grant.expiresAt > host.now())
+  const project = (grant: TimedApproval) =>
+    grant.category === 'machine' && host.projectMachine ? host.projectMachine(grant) : grant
+  const view = (): TimedApprovalsView => ({
+    deviceId: host.deviceId,
+    available: host.supported(),
+    grants: live().flatMap((grant) => project(grant) ?? []),
+  })
   const publish = () => {
-    const view: TimedApprovalsView = {
-      deviceId: host.deviceId,
-      available: host.supported(),
-      grants: live(),
-    }
-    for (const sink of sinks) sink.snapshot(view)
-    for (const listener of listeners) listener(view.grants)
+    const snapshot = view()
+    for (const sink of sinks) sink.snapshot(snapshot)
   }
-  const replace = (next: TimedApproval[]) => {
+  const replace = (next: TimedApproval[], confirmed: boolean) => {
     grants = [...next].sort((a, b) => a.expiresAt - b.expiresAt)
+    for (const listener of listeners) listener(live(), confirmed)
     publish()
   }
   const read = async () => {
     const mine = ++epoch
     if (!host.supported() || !host.online()) {
-      // 断线、旧设备：名单作废，客户端工具照常询问
-      replace([])
+      // 断线时暂时停用，不把投影的空名单当成设备已经撤销。
+      replace([], false)
       return
     }
     try {
       const result = await host.request(TIMED_APPROVAL.list, {})
-      if (mine === epoch) replace(Array.isArray(result?.grants) ? result.grants : [])
+      if (mine === epoch) {
+        const list = result?.grants
+        replace(Array.isArray(list) ? list : [], Array.isArray(list))
+      }
     } catch (error) {
       if (mine !== epoch) return
       host.log?.(`限时授权名单读取失败：${String(error)}`)
-      replace([])
+      replace([], false)
     }
   }
 
   return {
     open(sink: HostSink) {
       sinks.add(sink)
-      sink.snapshot({ deviceId: host.deviceId, available: host.supported(), grants: live() })
+      sink.snapshot(view())
       return () => {
         sinks.delete(sink)
       }
     },
-    /** 名单变了（含读到、断线清空）时调。返回取消 */
-    onChange(listener: (grants: readonly TimedApproval[]) => void) {
+    /** confirmed 只在收到完整设备名单时为 true。 */
+    onChange(listener: (grants: readonly TimedApproval[], confirmed: boolean) => void) {
       listeners.add(listener)
       return () => {
         listeners.delete(listener)
@@ -112,37 +120,64 @@ export function createTimedApprovals(host: Host) {
       scope = '',
     ): TimedApproval | null {
       if (!threadId || !host.supported() || !host.online()) return null
-      return findTimedApproval(grants, threadId, category, host.now(), scope)
+      const grant = findTimedApproval(grants, threadId, category, host.now(), scope)
+      return grant && project(grant)
     },
     resync() {
-      void read()
+      const readout = read()
+      syncing = readout
+      void readout.then(() => {
+        if (syncing === readout) syncing = null
+      })
     },
+    /** 重连后先读最新授权，避免待对账时误出卡或沿用已撤销的授权。 */
+    synced: () => syncing,
+    refreshView: publish,
     notification(method: string, params: unknown): boolean {
       if (method !== TIMED_APPROVAL.changed) return false
       const list = (params as { grants?: unknown } | null)?.grants
       epoch++
-      replace(Array.isArray(list) ? (list as TimedApproval[]) : [])
+      replace(Array.isArray(list) ? (list as TimedApproval[]) : [], Array.isArray(list))
       return true
     },
-    async grant(threadId: string, category: TimedApprovalCategory, hours: number, scope = '') {
+    async grant(
+      threadId: string,
+      category: TimedApprovalCategory,
+      hours: number,
+      scope = '',
+      machineDesktop?: string,
+    ) {
       if (!validTimedApprovalHours(hours))
         throw new ChannelError('invalid', 'Hours out of range', phrase('timedApproval.hoursRange'))
       if (!host.online()) throw failure(new RpcAbortError('closed', 'Device disconnected'))
       if (!host.supported()) throw failure(new RpcError(-32601, 'Timed approvals unavailable'))
       const grant = await host
-        .request(TIMED_APPROVAL.grant, { threadId, category, hours, ...(scope ? { scope } : {}) })
+        .request(TIMED_APPROVAL.grant, {
+          threadId,
+          category,
+          hours,
+          ...(scope ? { scope } : {}),
+          ...(machineDesktop ? { machineDesktop } : {}),
+        })
         .catch((error: unknown) => {
           throw failure(error)
         })
       // 设备随后还会发 changed；先按应答更新，判定不用等通知
       epoch++
-      replace([
-        ...grants.filter(
-          (one) =>
-            !(one.threadId === threadId && one.category === category && one.scope === grant.scope),
-        ),
-        grant,
-      ])
+      replace(
+        [
+          ...grants.filter(
+            (one) =>
+              !(
+                one.threadId === threadId &&
+                one.category === category &&
+                one.scope === grant.scope
+              ),
+          ),
+          grant,
+        ],
+        false,
+      )
       return grant
     },
     async revoke(id: string) {
@@ -151,7 +186,10 @@ export function createTimedApprovals(host: Host) {
         throw failure(error)
       })
       epoch++
-      replace(grants.filter((one) => one.id !== id))
+      replace(
+        grants.filter((one) => one.id !== id),
+        false,
+      )
       return result
     },
   }
