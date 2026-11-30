@@ -6,7 +6,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import http from 'node:http'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 import { Duplex } from 'node:stream'
 import test, { after } from 'node:test'
 import WebSocket from 'ws'
@@ -5720,8 +5720,21 @@ test('interrupt during final git diff cannot overwrite an interrupted turn', asy
   const diffRelease = join(home, 'git-diff-release')
   await mkdir(repo, { recursive: true })
   await mkdir(bin, { recursive: true })
-  execFileSync('git', ['init'], { cwd: repo, stdio: 'ignore', env: isolatedEnv })
-  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  // 在 Litch 会话里跑测试时，PATH 前面有设备注入的 git 包装；它在隔离环境里不可用，
+  // 真 git 和假 git 的 PATH 都要绕开它，否则回合到不了最后的 git diff。
+  const hostPath = (process.env.PATH ?? '')
+    .split(delimiter)
+    .filter((dir) => !dir.endsWith(join('external-agent-gh', 'command')))
+    .join(delimiter)
+  execFileSync('git', ['init'], {
+    cwd: repo,
+    stdio: 'ignore',
+    env: { ...isolatedEnv, PATH: hostPath },
+  })
+  const realGit = execFileSync('which', ['git'], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: hostPath },
+  }).trim()
   const fakeGit = join(bin, 'git')
   await writeFile(
     fakeGit,
@@ -5842,7 +5855,7 @@ test('interrupt during final git diff cannot overwrite an interrupted turn', asy
         timeout: READ_TIMEOUT_MS,
         env: {
           ...isolatedEnv,
-          PATH: `${bin}:${process.env.PATH ?? ''}`,
+          PATH: `${bin}${delimiter}${hostPath}`,
           CHA_CLAUDE_REAL_GIT: realGit,
           CHA_CLAUDE_TEST_GIT_DIFF_STARTED: diffStarted,
           CHA_CLAUDE_TEST_GIT_DIFF_RELEASE: diffRelease,
