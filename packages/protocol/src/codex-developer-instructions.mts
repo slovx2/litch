@@ -11,6 +11,7 @@
 // 补的做法：建会话、恢复、分叉都带上整段（底子在前，规则拼在后面）。每次都带是安全的（实测）：恢复不马上重放，
 // 会话还装载着时 codex 忽略这个参数，压缩后只放一次，不叠加。
 import { FILE_LINK_RULES } from './file-link-instructions.mjs'
+import { withoutSettingsComment } from './prompt-text.mjs'
 
 /** 动态工具里带规则的一个命名空间 */
 export interface RuledNamespace {
@@ -33,7 +34,7 @@ export const isEmptyNamespace = (spec: unknown): boolean =>
 
 /** 命名空间的规则拼成的一节。各处都用这一种写法，带回来的能认出是同一段 */
 export const instructionSection = (name: string, instructions: string): string =>
-  `# Tool instructions: ${name}\n${instructions.trim()}`
+  `# Tool instructions: ${name}\n${withoutSettingsComment(instructions).trim()}`
 
 /** 动态工具里带规则的命名空间，按先后、同名只取头一个。一个工具都没有的不算 */
 export function ruledNamespaces(tools: unknown): RuledNamespace[] {

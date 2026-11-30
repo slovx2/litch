@@ -20,6 +20,7 @@ import { randomBytes } from 'node:crypto'
 import { createServer, type Server, type Socket } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import type { ClientToolCallResponse } from '../../protocol/src/client-tools.mjs'
+import { withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
 import { resolveAutomationTools } from '../../shared/src/automation-tools.mjs'
 import { ProtocolError, requiredString } from '../../shared/src/protocol-contract.mjs'
 
@@ -100,7 +101,8 @@ export function dshToolInstructions(raw: unknown): string | null {
   const seen = new Set<string>()
   for (const spec of raw as any[]) {
     if (spec?.type !== 'namespace' || typeof spec.instructions !== 'string') continue
-    const text = spec.instructions.trim()
+    // 经理设置注释只给设备自己重拼规则用，不交给模型
+    const text = withoutSettingsComment(spec.instructions).trim()
     if (!text || seen.has(text)) continue
     seen.add(text)
     sections.push(`# Tool instructions: ${String(spec.name)}\n${text}`)

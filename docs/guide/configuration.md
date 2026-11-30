@@ -48,7 +48,7 @@ export CHA_CLAUDE_TOOL_LOADING_OVERRIDES='litch_browser=always,litch_tasks.list=
 export ENABLE_TOOL_SEARCH=true
 ```
 
-`auto` 不看 CLI 版本、API 地址和模型名称，官方 API 与自定义网关都默认分层。只有这些情况保持常驻：`ENABLE_TOOL_SEARCH` 为 `false` 或无效值、设置了 `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`、Bedrock/Vertex/Foundry 云路由、Claude 3 系列模型（CLI 自身不支持搜索的型号）。未设置 `ENABLE_TOOL_SEARCH` 时 Litch 起 CLI 时补 `true`，用户自己 MCP 服务的工具也会交给 CLI 的工具搜索；旧版 CLI（2.1.305 之前）经不支持搜索的网关可能直接报 400，升级 CLI 或选择 `off`。`on` 在 `auto` 回退的环境下也启用分层，不能覆盖 CLI 自身的模型/组织限制；明确的 `ENABLE_TOOL_SEARCH=false` 仍由 CLI 全量加载。
+`auto` 不看 CLI 版本、API 地址和模型名称，官方 API 与自定义网关都默认分层。只有这些情况保持常驻：`ENABLE_TOOL_SEARCH` 为 `false` 或无效值、设置了 `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`、Bedrock/Vertex/Foundry 云路由、Claude 3 系列模型（CLI 自身不支持搜索的型号）。未设置 `ENABLE_TOOL_SEARCH` 时 Litch 起 CLI 时补 `true`，用户自己 MCP 服务的工具也会交给 CLI 的工具搜索（不想要时设 `ENABLE_TOOL_SEARCH=false` 或 `auto:N`）；旧版 CLI（2.1.305 之前）经不支持搜索的网关可能直接报 400，升级 CLI 或选择 `off`。`on` 在 `auto` 回退的环境下也启用分层，不能覆盖 CLI 自身的模型/组织限制；明确的 `ENABLE_TOOL_SEARCH=false` 仍由 CLI 全量加载。
 
 [Claude 官方工具搜索说明](https://code.claude.com/docs/en/mcp#configure-tool-search)指出：搜索关闭时工具全量加载；自定义 `ANTHROPIC_BASE_URL` 从 2.1.304 起默认开启搜索，2.1.305 起网关以 400/422 拒绝时自动不带搜索重试。若网关仍出错，设置 `ENABLE_TOOL_SEARCH=false` 或选择 `off`。按需工具的命名空间会在系统提示里列出，浏览器和 Computer Use 的 skill/guide 与审批要求保持生效。
 

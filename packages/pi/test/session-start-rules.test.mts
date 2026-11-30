@@ -29,3 +29,23 @@ test('已授权子会话的授权规则和独立额度进入 pi 工具说明及 
       assert.doesNotMatch(text, /Wider sandbox access still requires confirmation/)
   }
 })
+
+test('经理设置注释（设备重拼规则用的元数据）不交给模型，规则正文照旧', () => {
+  const rules = 'Manager rules. Keep the note --> as written.'
+  const settings = JSON.stringify({ name: 'm', rules: 'a --> b' })
+  const text =
+    clientToolInstructions([
+      {
+        type: 'namespace',
+        name: 'litch_manager',
+        description: 'Manager.',
+        instructions: `${rules}\n<!-- litch-manager-settings: ${settings} -->`,
+        tools: [],
+      },
+    ]) ?? ''
+  assert.match(
+    text,
+    /# Tool instructions: litch_manager\nManager rules\. Keep the note --> as written\.$/,
+  )
+  assert.doesNotMatch(text, /litch-manager-settings/)
+})

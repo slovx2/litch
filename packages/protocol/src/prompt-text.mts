@@ -6,10 +6,18 @@ import { CODEX_WAIT_RULE } from './native-background-wake.mjs'
 /** 经理规则末尾记设置的注释的开头（设备 manager-rules.mts 写、读） */
 export const MANAGER_SETTINGS_MARK = '\n<!-- litch-manager-settings: '
 
-const SETTINGS_COMMENT = /\n?<!-- litch-manager-settings: [\s\S]*? -->/g
+/**
+ * 去掉规则末尾的经理设置注释。设备只从记下的命名空间规则原文里解析它（manager-rules.mts 的 ruleSettings），
+ * 交给模型的文字里不需要。注释总在末尾，里面是 JSON（可能含“-->”），所以从最后一个记号截断，不用正则找结尾
+ */
+export function withoutSettingsComment(text: string): string {
+  const at = text.lastIndexOf(MANAGER_SETTINGS_MARK)
+  return at >= 0 && text.trimEnd().endsWith(' -->') ? text.slice(0, at) : text
+}
 
+/** Claude 交给模型的说明：去掉设置注释；不是 Codex 的再去掉 Codex 的等待规则，并收拾多余空白 */
 export function promptText(text: string, codex: boolean): string {
-  let out = text.replace(SETTINGS_COMMENT, '')
+  let out = withoutSettingsComment(text)
   if (!codex) out = out.split(CODEX_WAIT_RULE).join('')
   return out
     .replace(/[ \t]+\n/g, '\n')

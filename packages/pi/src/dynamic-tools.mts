@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
 import { ProtocolError, requiredString } from '../../shared/src/protocol-contract.mjs'
 
 export interface ClientTool {
@@ -27,7 +28,8 @@ export function clientToolInstructions(raw: unknown[]): string | null {
   for (const value of raw) {
     const spec = value as any
     if (spec?.type !== 'namespace' || typeof spec.instructions !== 'string') continue
-    const text = spec.instructions.trim()
+    // 经理设置注释只给设备自己重拼规则用，不交给模型
+    const text = withoutSettingsComment(spec.instructions).trim()
     if (!text || seen.has(text)) continue
     seen.add(text)
     sections.push(`# Tool instructions: ${String(spec.name)}\n${text}`)

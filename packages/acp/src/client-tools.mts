@@ -22,6 +22,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { type ClientToolCallResponse, clientToolFailure } from '../../protocol/src/client-tools.mjs'
+import { withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
 import { resolveAutomationTools } from '../../shared/src/automation-tools.mjs'
 import {
   BACKGROUND_SHELL_NAMESPACE,
@@ -121,7 +122,8 @@ export function toolInstructions(raw: unknown): string {
   const sections: string[] = []
   for (const value of raw as any[]) {
     if (value?.type !== 'namespace' || typeof value.instructions !== 'string') continue
-    const text = value.instructions.trim()
+    // 经理设置注释只给设备自己重拼规则用，不交给模型
+    const text = withoutSettingsComment(value.instructions).trim()
     const section = text ? `# Tool instructions: ${String(value.name)}\n${text}` : ''
     if (section && !sections.includes(section)) sections.push(section)
   }
