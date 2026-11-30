@@ -304,8 +304,8 @@ export async function organizeMockProbe(): Promise<OrganizeMockProbe> {
   const lastPop = await menuOf(workspaceLine('launchd'), '最后一个项目')
   seen.lastMenu = items(lastPop)
   const menuEnds =
-    seen.firstMenu === '重命名与颜色…|置顶|移到组…|下移|删除' &&
-    seen.lastMenu === '重命名与颜色…|置顶|移到组…|上移|删除'
+    seen.firstMenu === '重命名与颜色…|置顶|移到组…|删除|下移|加入本地分组' &&
+    seen.lastMenu === '重命名与颜色…|置顶|移到组…|删除|上移|加入本地分组'
   one<HTMLButtonElement>('.pick-opt[data-action="edit"]', lastPop)?.click()
   await until('改名与颜色的对话框', dialog)
   const nameField = await until('名字那一栏', () => one<HTMLInputElement>('#ws-name'))
