@@ -96,18 +96,21 @@ for (const search of ['true', 'false', 'default']) {
   })
 }
 
-for (const [mode, search, supportsSearch] of [
-  ['auto', 'true', true],
-  ['auto', '', false],
-  ['on', '', true],
-  ['off', 'true', false],
+for (const [mode, search] of [
+  ['auto', 'true'],
+  ['auto', ''],
+  ['on', ''],
+  ['off', 'true'],
 ] as const) {
   test(`Litch 默认分层端到端：${mode}/${search || '未设置'}，常驻工具直接调用，按需工具检索后调用`, {
     timeout: 100_000,
   }, async () => {
-    // CI 的旧 CLI 必须验证 auto 保守回退；on 不受自动识别门槛限制，仍验证真实检索。
+    // auto 对回环网关也分层（Litch 标按需、写启动提示）；是否真检索由 CLI 定：
+    // 未设 ENABLE_TOOL_SEARCH 时自定义网关从 2.1.304 起默认搜索，门禁的旧 CLI 不搜索、全部加载。
     const version = hostClaudeVersion(requiredClaudeCli(), '0.0.0').split(' ')[0]
-    const expectSearch = supportsSearch && (mode !== 'auto' || isVersionAtLeast(version, '2.1.305'))
+    const litchDefers = mode !== 'off'
+    const expectSearch =
+      litchDefers && (search === 'true' || mode === 'on' || isVersionAtLeast(version, '2.1.304'))
     const home = await mkdtemp(join(tmpdir(), 'litch-defer-'))
     const model = new MockLLM()
     const client = await ProtocolClient.start(
@@ -178,11 +181,11 @@ for (const [mode, search, supportsSearch] of [
           '模型必须收到检索结果后再调用按需工具',
         )
       } else {
-        assert.ok(taskTool && !taskTool.defer_loading, '回退和 off 模式的工具必须全部常驻')
+        assert.ok(taskTool && !taskTool.defer_loading, 'CLI 不搜索或 off 模式时工具必须全部加载')
       }
       assert.equal(
         JSON.stringify(first.system).includes('Additional tools are available in: litch_tasks'),
-        expectSearch,
+        litchDefers,
       )
     } finally {
       await client.close()

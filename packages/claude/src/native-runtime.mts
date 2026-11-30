@@ -968,7 +968,6 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
       const settings = options.settings as { env?: Record<string, string> }
       for (const key of [
         'ENABLE_TOOL_SEARCH',
-        'ANTHROPIC_BASE_URL',
         'CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS',
         'CLAUDE_CODE_USE_BEDROCK',
         'CLAUDE_CODE_USE_VERTEX',
@@ -984,12 +983,7 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
         ;(options.env as NodeJS.ProcessEnv).ENABLE_TOOL_SEARCH = 'true'
         settings.env = { ...settings.env, ENABLE_TOOL_SEARCH: 'true' }
       }
-      let version: string | null = null
-      try {
-        version = hostClaudeVersion(cli, '0.0.0', effectiveEnv).split(' ')[0] ?? null
-      } catch {}
       const loading = toolLoadingPolicy(
-        version,
         effectiveEnv,
         context.model ?? effectiveEnv.ANTHROPIC_MODEL ?? null,
       )
