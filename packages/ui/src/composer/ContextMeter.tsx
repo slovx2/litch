@@ -1,12 +1,10 @@
-import { type ContextUsage, keys, type SessionSummary } from '@litch/core'
+import type { ContextUsage } from '@litch/core'
 import { useT } from '../app/appearance.ts'
 import { whyNot } from '../app/errors.ts'
 import { usePopover } from '../app/popover.ts'
-import { useKey } from '../app/services.tsx'
 import { showToast } from '../app/toasts.tsx'
 import { AccountLimits, MeterRow, useAccountLimits } from './AccountLimits.tsx'
 import { contextMeterText, contextTokensText, shortTokens } from './limits.ts'
-import { toolLoadingText } from './tool-loading-text.ts'
 
 // 写短词元数的在 limits.ts（手机端也用），这里转一手，别处照旧从这里引
 export { shortTokens }
@@ -32,26 +30,6 @@ const QUOTA_HARNESSES = new Set(['claude-code', 'codex', 'agy'])
 /** 弹层里的账号额度：弹层开着才订阅 */
 function OpenLimits({ deviceId, harness }: { deviceId: string; harness: string }) {
   return <AccountLimits rows={useAccountLimits(deviceId, harness)} />
-}
-
-/**
- * 弹层里 Claude 会话的 Litch 工具：怎么加载、常驻多少、为什么全部常驻（toolLoading 扩展）。弹层开着才订阅，
- * 对面没报（其他 harness、还没起过 CLI）不出
- */
-function OpenTools({ deviceId, sessionId }: { deviceId: string; sessionId: string }) {
-  const t = useT()
-  const loading = useKey<SessionSummary>(keys.summary(deviceId, sessionId))?.toolLoading
-  if (!loading) return null
-  const text = toolLoadingText(loading, t)
-  return (
-    <div className="ctx-tools">
-      <div className="ctx-tools-head">{t('context.tools.title')}</div>
-      <div>{text.how}</div>
-      <div>{text.resident}</div>
-      {text.onDemand ? <div>{text.onDemand}</div> : null}
-      {text.searchHint ? <div>{text.searchHint}</div> : null}
-    </div>
-  )
 }
 
 function Ring({ percent, text }: { percent: number | null; text: string | null }) {
@@ -85,13 +63,10 @@ export function ContextMeter({
   usage,
   compact,
   limits,
-  session,
 }: {
   usage: ContextUsage | null
   compact?: Compaction | undefined
   limits?: { deviceId: string; harness: string } | undefined
-  /** 已有的会话：弹层里显示它的 Litch 工具加载情况 */
-  session?: { deviceId: string; sessionId: string } | undefined
 }) {
   const t = useT()
   const { open, setOpen, close, root, trigger, pop, onKeyDown } = usePopover()
@@ -175,7 +150,6 @@ export function ContextMeter({
             detail={usage ? contextTokensText(usage) : null}
           />
           {usage?.estimated ? <div className="ctx-note">{t('context.estimatedNote')}</div> : null}
-          {session ? <OpenTools deviceId={session.deviceId} sessionId={session.sessionId} /> : null}
           {limits ? <OpenLimits deviceId={limits.deviceId} harness={limits.harness} /> : null}
           {/* 压不了的时候不用 disabled：还能聚焦、悬停，下面写着为什么 */}
           {compact ? (

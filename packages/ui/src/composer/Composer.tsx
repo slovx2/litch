@@ -1118,7 +1118,6 @@ export function Composer(props: ComposerProps) {
               usage={props.usage ?? null}
               compact={props.compact}
               limits={props.harness ? { deviceId, harness: props.harness } : undefined}
-              session={sessionId ? { deviceId, sessionId } : undefined}
             />
             {heldCount > 0 && props.pendingSend && filled ? (
               // 紧挨发送键（上下文圆环不挪）。开着：这条连同待发的一起发（默认）；关着：只发这条，待发的留着

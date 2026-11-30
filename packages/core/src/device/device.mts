@@ -1927,7 +1927,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       patchThread(threadId, { litchPendingRequests, litchDelegatedResponses } as Partial<Thread>),
     'litch/thread/queuedNotes/updated': ({ threadId, notes }) =>
       patchThread(threadId, { litchQueuedNotes: notes.length > 0 ? notes : undefined }),
-    // Claude 会话里 Litch 工具的加载情况变了（整份）。只发给声明了 toolLoading 的连接；上下文详情里显示
+    // Claude 会话里 Litch 工具的加载情况变了（整份）。只发给声明了 toolLoading 的连接；界面不显示，留作诊断
     'litch/thread/toolLoading/changed': ({ threadId, toolLoading }) =>
       patchThread(threadId, { litchToolLoading: toolLoading } as Partial<Thread>),
     // 后台任务的集合变了（整份）。只发给声明了 backgroundTasks 的连接；没打开过的会话也发，侧栏要标

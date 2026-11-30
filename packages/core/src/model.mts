@@ -453,7 +453,7 @@ export interface SessionSummary {
   worktree: SessionWorktreeView | null
   /**
    * Claude 会话里 Litch 自己的工具怎么加载、常驻多少（toolLoading 扩展）：交给原生工具搜索还是全部常驻，
-   * 搜索用不上的原因，各组数量与字节。这次引擎进程里起过 CLI 才有，其他 harness 不报
+   * 搜索用不上的原因，各组数量与字节。这次引擎进程里起过 CLI 才有，其他 harness 不报。界面不显示，留作诊断
    */
   toolLoading?: import('../../protocol/src/tool-loading.mjs').LitchToolLoading | null
   /**
