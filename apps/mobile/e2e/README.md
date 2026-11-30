@@ -76,6 +76,8 @@ AVD、SDK 和 KVM 信息在 `android-host.json`，传输层 trace 在 `adb-serve
 
 `mock/37-manager-suggestion-time.yaml` 在 Hermes release 验收包里用模拟核心生成有长简报的近期建议，展开看板抽屉，确认相对时间可见、长背景可展开及重新收起、长任务保持折叠。Full 在 Android 构建完以后用 Metro 源映射检查包内自有模块的 Intl 用法；只在桌面或 WebView 执行的模块不受这项检查约束。
 
+`mock/38-manager-board-references.yaml` 在模拟经理的对话里点击决策、请你做、报告、建议和 issue 的链接，确认打开对应详情；不存在的编号和其他经理的链接会提示无法打开。
+
 | 流程 | 走的路径 | 本机耗时 |
 |---|---|---|
 | `mock/01-home` | 模拟核心：首页四台设备 → 会话列表 | 6 秒 |

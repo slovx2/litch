@@ -7,6 +7,7 @@ import {
   MANAGER_DEFAULT_DISPATCH,
   MANAGER_METHOD,
 } from '../../protocol/src/manager.mjs'
+import { managerBoardHref, parseManagerBoardHref } from '../../protocol/src/manager-board-link.mjs'
 import {
   MANAGER_ISSUE_METHOD as M,
   type ManagerIssue,
@@ -46,6 +47,74 @@ async function setup() {
   await until(() => env.pi.running(threadId), '经理启动')
   return { env, client, managerId: manager.id as string, threadId: threadId as string }
 }
+
+test('经理看板写入回执有可复制的 Markdown 引用和简短回复说明，读操作不附加', async () => {
+  const { env, managerId, threadId } = await setup()
+  let seq = 0
+  const call = async (tool: string, args: unknown) => {
+    const result = await env.device.managers.tool({
+      harness: 'pi',
+      threadId,
+      turnId: 'turn',
+      callId: `receipt-${++seq}`,
+      namespace: 'litch_manager',
+      tool,
+      arguments: args,
+    })
+    const item = result.contentItems[0]
+    assert.ok(item?.type === 'inputText')
+    assert.equal(result.success, true, item.text)
+    return JSON.parse(item.text)
+  }
+  const expectLink = (result: { boardReference: string; replyHint: string }, id: string) => {
+    const href = managerBoardHref(managerId, id)
+    assert.ok(result.boardReference.endsWith(`](${href})`))
+    assert.deepEqual(parseManagerBoardHref(href), { managerId, id })
+    assert.match(result.replyHint, /boardReference.*one or two key points; do not repeat the body/i)
+  }
+  try {
+    const decision = await call('add', {
+      kind: 'decision',
+      decision: { title: '决定', background: '背景' },
+    })
+    expectLink(decision, 'D-1')
+    expectLink(
+      await call('update', {
+        kind: 'decision',
+        id: 'D-1',
+        patch: { background: '新背景' },
+        why: '更新依据',
+      }),
+      'D-1',
+    )
+    expectLink(await call('answer', { id: 'D-1', optionId: null, text: '已确认' }), 'D-1')
+    expectLink(
+      await call('add', {
+        kind: 'request',
+        request: { title: '请检查', description: '检查配置' },
+        revision: 0,
+        why: '需要用户核对',
+      }),
+      'R-1',
+    )
+    const issue = await call('issue_create', { title: '议题', body: '详细正文' })
+    expectLink(issue, 'X-1')
+    expectLink(
+      await call('issue_comment', { id: 'X-1', revision: 1, body: '处理结果', why: '更新进度' }),
+      'X-1',
+    )
+    const report = await call('report', { title: '报告', body: '详细验证', why: '交付' })
+    expectLink(report, 'P-1')
+    expectLink(
+      await call('post_reply', { id: 'P-1', revision: 1, patch: { body: '附录' }, why: '补充' }),
+      'P-1',
+    )
+    expectLink(await call('status', { text: '### 正在做\n**验证**' }), 'overview')
+    assert.equal((await call('issue_get', { id: 'X-1' })).boardReference, undefined)
+  } finally {
+    await env.close()
+  }
+})
 
 test('已读风暴合并为一次写入，重复确认不广播，读取无需等合并窗口', async () => {
   const { env, client, managerId } = await setup()

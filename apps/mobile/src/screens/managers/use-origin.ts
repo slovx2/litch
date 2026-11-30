@@ -54,7 +54,7 @@ export function useManagerOrigin(
   const replica = useReplica()
   const channel = useChannel()
   const mark = summary ? managerMark(summary) : null
-  const managerId = mark?.role === 'line' ? mark.managerId : null
+  const managerId = mark?.managerId ?? null
   const manager = useKey<ManagerView>(keys.manager(deviceId, managerId ?? ''))
   // biome-ignore lint/correctness/useExhaustiveDependencies: 看板变化后重新核对之前不存在的编号
   const resolve = useMemo(
@@ -88,7 +88,8 @@ export function useManagerOrigin(
     const name = manager?.name || t('manager.title')
     const go = (tab: ManagerTab, issue?: string) =>
       goToManager(navigation, deviceId, managerId, tab, issue)
-    const open = (id: string) => go(id.startsWith('I-') ? 'overview' : 'console', id)
+    const open = (id: string) =>
+      go(id === 'overview' || id.startsWith('I-') ? 'overview' : 'console', id)
     return {
       link: {
         label: `↰ ${name}`,
@@ -108,7 +109,7 @@ export function useManagerOrigin(
           onPress: () => open(id),
         })),
       ],
-      issues: { ids, open, resolve },
+      issues: { managerId, ids, open, resolve },
     }
   }, [managerId, manager?.name, navigation, deviceId, related, board, ids, t, resolve])
 }

@@ -84,6 +84,7 @@ export {
   permissionRank,
 } from '../../protocol/src/harness-project-permissions.mjs'
 export { managerRequestStatus } from '../../protocol/src/manager.mjs'
+export { managerBoardHref, parseManagerBoardHref } from '../../protocol/src/manager-board-link.mjs'
 export {
   DEFAULT_MANAGER_IDLE_COMPACT,
   IDLE_COMPACT_MINUTES,

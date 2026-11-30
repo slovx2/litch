@@ -119,6 +119,8 @@ export const enManager = {
   'manager.relation.derived': 'Derived',
   'manager.relation.related': 'Related',
   'manager.issue': 'Issue',
+  'manager.referenceUnavailable':
+    'Cannot open {id}. It may belong to another manager or no longer exist.',
   'manager.reportRead': 'Read',
   'manager.reportUnread': 'Unread',
   'manager.markRead': 'Mark as read',

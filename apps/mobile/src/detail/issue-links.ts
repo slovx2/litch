@@ -6,6 +6,7 @@ export const ISSUE = 'litch-issue:'
 import { managerReferencePattern, mapManagerMarkdown } from '@litch/core'
 
 export interface IssueLinks {
+  managerId: string
   ids: ReadonlySet<string>
   resolve?(ids: string[]): Promise<Set<string>>
   open(id: string): void

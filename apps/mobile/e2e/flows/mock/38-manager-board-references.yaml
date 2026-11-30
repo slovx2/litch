@@ -1,0 +1,56 @@
+appId: dev.litch.app
+name: mock-经理对话打开五种看板引用
+tags: [mock]
+---
+- runFlow:
+    file: ../_shared/fresh.yaml
+    env:
+      MODE: mock
+      CONTROLLED: "1"
+      READY: device:local
+- scrollUntilVisible:
+    element:
+      id: devices:managers
+    direction: UP
+- tapOn:
+    id: devices:managers
+- tapOn:
+    id: manager:m1
+- tapOn:
+    id: manager-tab:chat
+- openLink: 'litch://test-send?device=local&session=m1&text=propose%20a%20sub-session'
+- extendedWaitUntil:
+    visible:
+      text: '.*These fit better in their own sub-sessions.*'
+    timeout: 15000
+- openLink: 'litch://test-send?device=local&session=m1&text=show%20board%20references'
+- repeat:
+    times: 5
+    commands:
+      - evalScript: ${output.ref = ['D-15', 'P-1', 'R-1', 'X-1', 'S-e2e-pr1'][output.refIndex || 0]}
+      - tapOn:
+          text: '^${output.ref}$'
+      - runFlow:
+          when:
+            true: ${output.ref === 'X-1'}
+          commands:
+            - assertVisible:
+                text: '^X-1 · .+'
+            - back
+      - runFlow:
+          when:
+            true: ${output.ref !== 'X-1'}
+          commands:
+            - assertVisible:
+                id: 'issue-sheet:${output.ref}'
+            - tapOn:
+                id: discussion-drawer:close
+      - evalScript: ${output.refIndex = (output.refIndex || 0) + 1}
+- tapOn:
+    text: '^D-99999$'
+- assertVisible:
+    text: '.*(?:无法打开|Cannot open) D-99999.*'
+- tapOn:
+    text: 'Other manager'
+- assertVisible:
+    text: '.*(?:无法打开|Cannot open) D-15.*'

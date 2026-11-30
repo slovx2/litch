@@ -15,10 +15,17 @@ import { browserClock } from '../src/boot/channel.ts'
 
 const mock = createMockCore({ clock: browserClock, lang: 'zh-CN' })
 const { core: host, state } = managerLinkFixture(mock)
-Object.assign(window, { __managerLinks: state })
+const transcript = new URLSearchParams(location.search).has('transcript')
 const [ui, core] = createPortPair()
-serveChannel(core, host as typeof mock, { clock: browserClock })
+serveChannel(core, transcript ? mock : (host as typeof mock), { clock: browserClock })
 const channel = connectChannel(ui)
+Object.assign(window, {
+  __managerLinks: {
+    ...state,
+    send: (text: string) =>
+      channel.command('session.send', { deviceId: 'local', sessionId: 'm1', text }),
+  },
+})
 const replica = createReplica(channel)
 replica.start()
 const root = document.getElementById('root')

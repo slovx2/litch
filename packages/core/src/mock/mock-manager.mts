@@ -482,6 +482,25 @@ export function createMockManagers(host: MockManagerHost) {
     boardView(deviceId, managerId)
     if (name === 'managers.references.resolve') {
       const { ids } = params as Commands['managers.references.resolve']['params']
+      if (has.issues) {
+        return {
+          ids: ids.filter((id) => {
+            if (id.startsWith('I-')) return board.items.some((item) => item.id === id)
+            try {
+              issues.command(
+                key(deviceId, managerId),
+                board,
+                'managers.issue.read',
+                { id },
+                host.clock.now(),
+              )
+              return true
+            } catch {
+              return false
+            }
+          }),
+        }
+      }
       const known = new Set(
         [...board.decisions, ...board.items, ...(board.requests ?? []), ...(board.posts ?? [])].map(
           (object) => object.id as string,

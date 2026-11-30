@@ -10,7 +10,11 @@ import { CiteText, HAS_CITE } from './comments/Cite.tsx'
 import { ITEM_ATTR } from './comments/text-range.ts'
 import { CodeSpan, Link, Prose } from './FileLinks.tsx'
 import { languageOf } from './highlight.tsx'
-import { TranscriptReferences, TranscriptReferencesContext } from './ManagerReferences.tsx'
+import {
+  BoardReferenceLink,
+  TranscriptReferences,
+  TranscriptReferencesContext,
+} from './ManagerReferences.tsx'
 import { MermaidBlock } from './Mermaid.tsx'
 import { lex } from './markdown-lex.ts'
 import { MarkdownPolicyContext } from './markdown-policy.ts'
@@ -111,6 +115,8 @@ function PolicyLink({ href, children }: { href: string; children: ReactNode }) {
   const policy = useContext(MarkdownPolicyContext)
   return policy ? (
     policy.link(href, children)
+  ) : href.startsWith('litch-board:') ? (
+    <BoardReferenceLink href={href}>{children}</BoardReferenceLink>
   ) : (
     <TranscriptReferencesContext.Provider value={null}>
       <Link href={href}>{children}</Link>
