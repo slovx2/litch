@@ -4,7 +4,7 @@ import { whyNot } from '../app/errors.ts'
 import { usePopover } from '../app/popover.ts'
 import { showToast } from '../app/toasts.tsx'
 import { AccountLimits, MeterRow, useAccountLimits } from './AccountLimits.tsx'
-import { contextMeterText, contextTokensText, shortTokens } from './limits.ts'
+import { contextMeterText, shortTokens } from './limits.ts'
 
 // 写短词元数的在 limits.ts（手机端也用），这里转一手，别处照旧从这里引
 export { shortTokens }
@@ -75,18 +75,9 @@ export function ContextMeter({
     : null
   const quota = limits && QUOTA_HARNESSES.has(limits.harness)
   if (usage === null && !compact && !quota) return null
-  // 压缩后的估计只算摘要，不拿它判断快满了
-  const level =
-    percent === null || usage?.estimated
-      ? ''
-      : percent >= 90
-        ? ' full'
-        : percent >= 70
-          ? ' high'
-          : ''
-  const label = usage?.estimated
-    ? t('context.estimated', { used: contextTokensText(usage, false) })
-    : percent === null || !usage?.windowTokens
+  const level = percent === null ? '' : percent >= 90 ? ' full' : percent >= 70 ? ' high' : ''
+  const label =
+    percent === null || !usage?.windowTokens
       ? usage
         ? t('context.windowUnknown', { used: shortTokens(usage.usedTokens) })
         : t('context.unknown')
@@ -147,9 +138,14 @@ export function ContextMeter({
           <MeterRow
             label={t('context.label')}
             percent={percent}
-            detail={usage ? contextTokensText(usage) : null}
+            detail={
+              usage?.windowTokens
+                ? `${shortTokens(usage.usedTokens)} / ${shortTokens(usage.windowTokens)}`
+                : usage
+                  ? `${shortTokens(usage.usedTokens)} / ?`
+                  : null
+            }
           />
-          {usage?.estimated ? <div className="ctx-note">{t('context.estimatedNote')}</div> : null}
           {limits ? <OpenLimits deviceId={limits.deviceId} harness={limits.harness} /> : null}
           {/* 压不了的时候不用 disabled：还能聚焦、悬停，下面写着为什么 */}
           {compact ? (

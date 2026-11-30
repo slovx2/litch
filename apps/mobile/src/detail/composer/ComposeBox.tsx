@@ -420,7 +420,7 @@ export function ComposeBox({
             value:
               config.percent === null
                 ? (usage.detail ?? '')
-                : `${usage.detail} · ${config.percentText}`,
+                : `${usage.detail} · ${config.percent}%`,
             leading: config.percent === null ? undefined : <UsageRing percent={config.percent} />,
             testID: 'settings:usage',
             onPress: settings.onUsage,

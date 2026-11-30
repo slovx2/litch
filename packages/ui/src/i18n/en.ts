@@ -1312,10 +1312,6 @@ export const en: Record<MessageKey, Entry> = {
   'context.unknown': 'Context usage not reported yet',
   'context.windowUnknown': '{used} tokens used; context window unknown',
   'context.label': 'Context',
-  'context.estimated':
-    'About {used} after compaction (estimate; the next request adds tools and the system prompt)',
-  'context.estimatedNote':
-    'Estimate after compaction; the next request adds tools and the system prompt',
   'context.compact': 'Compact context',
   'context.compactBusy': 'Available when the turn ends',
   'context.compactUnsupported': 'Not supported by this harness',

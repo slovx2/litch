@@ -1245,8 +1245,6 @@ export const zhCN = {
   'context.unknown': '尚未报告上下文用量',
   'context.windowUnknown': '已用 {used} token，上下文窗口未知',
   'context.label': '上下文',
-  'context.estimated': '压缩后约 {used}（估计，下一次请求还会加上工具与系统提示）',
-  'context.estimatedNote': '压缩后的估计，下一次请求还会加上工具与系统提示',
   'context.compact': '压缩上下文',
   'context.compactBusy': '回合进行中，结束后可压缩',
   'context.compactUnsupported': '此 harness 不支持压缩',

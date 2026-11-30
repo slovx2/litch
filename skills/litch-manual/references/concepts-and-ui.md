@@ -66,8 +66,6 @@ sidebar location are in [Projects and sessions](sessions-and-projects.md).
 - The subagent page loads the assigned task from its first turn. Expand and scroll to read the full text. If the original is unavailable, a notice identifies the potentially truncated preview. Follow-up messages do not replace the initial task.
 - 桌面上下文用量已上报、窗口大小未知时，输入框旁显示已用 token 数，提示窗口未知；知道窗口后才显示百分比。
 - When context usage is reported without a window size, the desktop composer shows the token count and identifies the unknown window. A percentage appears only when the window is known.
-- Claude Code 压缩后、下一次模型请求之前，占用是压缩边界报的估计（只算摘要），读数前加“~”，说明里写明是估计、下一次请求还会加上工具与系统提示；下一次请求的实际占用到了就换掉。估计值不用于“快满”颜色和换供应商前的确认。桌面与手机一致。
-- After Claude Code compacts, usage until the next model request is the estimate reported at the compaction boundary (summary only). It is shown with “~” and labeled as an estimate that the next request adds tools and the system prompt to; the actual usage replaces it once that request arrives. The estimate does not drive the near-full color or the provider-switch confirmation. Desktop and phone behave the same.
 - **Side panel** (right) with tabs **Files**, **Diff**, **Browser**, **Background tasks** (background commands and subagents), and **Side chat** (a temporary fork for side questions, Claude Code / Pi / Codex sessions only). It follows the
   current session's device and project. Each session remembers whether the panel is open and which tab it shows.
 - **Terminal panel** (below the conversation). Terminals belong to a project and keep running on the
