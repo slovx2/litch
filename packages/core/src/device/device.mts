@@ -1399,8 +1399,15 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     }
     unspoken.delete(thread.id)
     // 目录里不留回合，会话内容打开时再取
-    const kept: Thread = { ...thread, turns: [] }
-    const before = threads.get(kept.id)
+    const before = threads.get(thread.id) as (Thread & { litchToolLoading?: unknown }) | undefined
+    // litchToolLoading 只在读会话的应答和通知里有，列表、thread/started 不带：没带的沿用已知的那份
+    const kept: Thread = {
+      ...(before?.litchToolLoading && !(thread as { litchToolLoading?: unknown }).litchToolLoading
+        ? { litchToolLoading: before.litchToolLoading }
+        : {}),
+      ...thread,
+      turns: [],
+    }
     threads.set(kept.id, kept)
     noteBackgroundDrop(kept.id, before, kept, changeCause)
     hooks.sidebarOps([{ op: 'session.upsert', session: summaryOf(kept) }])
@@ -1920,6 +1927,9 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       patchThread(threadId, { litchPendingRequests, litchDelegatedResponses } as Partial<Thread>),
     'litch/thread/queuedNotes/updated': ({ threadId, notes }) =>
       patchThread(threadId, { litchQueuedNotes: notes.length > 0 ? notes : undefined }),
+    // Claude 会话里 Litch 工具的加载情况变了（整份）。只发给声明了 toolLoading 的连接；上下文详情里显示
+    'litch/thread/toolLoading/changed': ({ threadId, toolLoading }) =>
+      patchThread(threadId, { litchToolLoading: toolLoading } as Partial<Thread>),
     // 后台任务的集合变了（整份）。只发给声明了 backgroundTasks 的连接；没打开过的会话也发，侧栏要标
     'litch/thread/background/changed': ({ threadId, tasks, wakesOnFinish, nativeWake }) =>
       patchThread(threadId, {

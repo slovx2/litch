@@ -8,8 +8,10 @@ import { permissionToolServer } from '../src/permission-tools.mjs'
 import {
   deferredToolHint,
   loadingOverrides,
+  toolLoadingPlan,
   toolLoadingPolicy,
   toolSearchAvailable,
+  toolSearchFallback,
 } from '../src/tool-loading.mjs'
 
 const model = 'claude-sonnet-4-6'
@@ -49,6 +51,52 @@ test('auto 默认分层：不看版本和网关，只在明确不搜索的环境
     assert.equal(toolSearchAvailable(env, selected), false, JSON.stringify([env, selected]))
 })
 
+test('全部常驻的原因按先后只报第一个', () => {
+  assert.equal(
+    toolSearchFallback(
+      { CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '1', CLAUDE_CODE_USE_VERTEX: '1' },
+      model,
+    ),
+    'betasDisabled',
+  )
+  assert.equal(toolSearchFallback({ CLAUDE_CODE_USE_BEDROCK: '1' }, model), 'cloud')
+  assert.equal(
+    toolSearchFallback({ ENABLE_TOOL_SEARCH: 'false' }, 'claude-3-opus'),
+    'searchDisabled',
+  )
+  assert.equal(toolSearchFallback({}, 'claude-3-opus'), 'model')
+  assert.equal(toolSearchFallback({ ANTHROPIC_BASE_URL: 'https://gateway.invalid' }, model), null)
+})
+
+test('按需加载且没设 ENABLE_TOOL_SEARCH 时替 CLI 补 true；设了的照传，off 与常驻不补', () => {
+  const gateway = { ANTHROPIC_BASE_URL: 'https://gateway.invalid' }
+  const auto = toolLoadingPlan(gateway, model)
+  assert.deepEqual(
+    [auto.mode, auto.strategy, auto.fallback, auto.setSearch],
+    ['auto', 'search', null, true],
+  )
+  const explicitFalse = toolLoadingPlan({ ...gateway, ENABLE_TOOL_SEARCH: 'false' }, model)
+  assert.deepEqual(
+    [explicitFalse.strategy, explicitFalse.fallback, explicitFalse.setSearch],
+    ['upfront', 'searchDisabled', false],
+  )
+  assert.equal(explicitFalse.defer('litch_browser', 'navigate'), false)
+  assert.equal(toolLoadingPlan({ ENABLE_TOOL_SEARCH: 'auto:5' }, model).setSearch, false)
+  const on = toolLoadingPlan({ CHA_CLAUDE_TOOL_LOADING: 'on' }, 'claude-3-opus')
+  assert.deepEqual([on.strategy, on.fallback, on.setSearch], ['search', null, true])
+  assert.equal(
+    toolLoadingPlan({ CHA_CLAUDE_TOOL_LOADING: 'on', ENABLE_TOOL_SEARCH: 'false' }, model)
+      .setSearch,
+    false,
+  )
+  const off = toolLoadingPlan({ CHA_CLAUDE_TOOL_LOADING: 'off' }, model)
+  assert.deepEqual([off.strategy, off.fallback, off.setSearch], ['upfront', null, false])
+  assert.equal(off.defer('litch_browser', 'navigate'), false)
+  assert.equal(off.defer('external', 'read', { deferLoading: true }), true)
+  // 云路由等全部常驻时不补
+  assert.equal(toolLoadingPlan({ CLAUDE_CODE_USE_VERTEX: '1' }, model).setSearch, false)
+})
+
 test('默认分层、覆盖优先级和调用方逐工具声明；不改原定义', () => {
   const defaults = toolLoadingPolicy(active, model)
   for (const namespace of [
@@ -57,15 +105,22 @@ test('默认分层、覆盖优先级和调用方逐工具声明；不改原定�
     'litch_tasks',
     'litch_repository',
     'litch_config',
+    'litch_machine',
   ])
     assert.equal(defaults(namespace, 'read'), true)
+  // 经理里不常用的外部来源、议题、帖子工具按需，其余经理工具常驻
+  for (const name of ['external_read', 'issue_create', 'post_get'])
+    assert.equal(defaults('litch_manager', name), true, name)
+  for (const name of ['summary', 'add', 'update', 'report'])
+    assert.equal(defaults('litch_manager', name), false, name)
+  assert.equal(defaults('litch_sessions', 'issue_x'), false)
   for (const namespace of [
     'litch_sessions',
     'litch_manager',
     'goal-tools',
     'permission-tools',
     'litch_automation',
-    'litch_machine',
+    'litch_feishu',
     'litch_background',
     'litch_shell',
     'unknown',

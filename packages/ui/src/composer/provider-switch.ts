@@ -13,10 +13,12 @@ export function needsProviderConfirmation(
   harness: string | undefined,
   before: string | null,
   after: string | null,
-  usage: { usedTokens: number; windowTokens: number | null } | null | undefined,
+  usage: { usedTokens: number; windowTokens: number | null; estimated?: true } | null | undefined,
 ): boolean {
+  // 压缩后的估计（只算摘要）不作数：等下一次请求报了实际占用再判断
   return (
     !!usage &&
+    !usage.estimated &&
     Number.isFinite(usage.usedTokens) &&
     !!usage.windowTokens &&
     Number.isFinite(usage.windowTokens) &&

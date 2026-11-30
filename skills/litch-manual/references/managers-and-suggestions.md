@@ -360,7 +360,8 @@ conversation. Creation, board answers and ending have their own event labels as 
 有输入或经理事件（如外部提醒）待投递时不压缩。能立即投递的子会话回报先送；要等工作线结束
 或等用户操作的回报继续排队，不挡压缩。自动压缩走 harness 原生的压缩；压缩期间到达的回报和
 外部提醒仍排队，压完后重新检查是否能送。同一轮空闲最多尝试一次。看板概览显示最近一次成功
-的时间和压缩前后占用。
+的时间和压缩前后占用。Claude Code 报的压缩后占用是估计（只算摘要，不含工具与系统提示），
+显示为“约 X%（压缩后估计）”，下一次请求的实际占用通常更高。
 
 经理本身只在 Claude Code 和 Pi 上压缩。Codex 等其他 harness 的经理在设置里提示“本经理所用的
 harness 不支持自身压缩，仅对子会话生效”。
@@ -385,7 +386,9 @@ external notice is queued, or status or context usage is unavailable. Reports th
 immediately go first. Reports waiting for a work line or for the user stay queued while the harness
 compacts. Litch checks reports and external notices again after compaction. Each idle period gets
 at most one attempt. The board overview shows the most recent successful compaction and context
-usage before and after it.
+usage before and after it. Claude Code reports post-compaction usage as an estimate (summary only,
+without tools and the system prompt), shown as “about X% (post-compaction estimate)”; the next
+request usually uses more.
 
 A manager compacts itself only on Claude Code and Pi. For managers on Codex and other harnesses, the
 settings note that the setting applies only to sub-sessions.

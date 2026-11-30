@@ -1,7 +1,7 @@
 import { createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { Ajv } from 'ajv'
-import { type ToolLoading, toolLoadingMeta } from './tool-loading.mjs'
+import { type InternalToolDefinition, type ToolLoading, toolLoadingMeta } from './tool-loading.mjs'
 import type { RuntimeHandlers } from './types.mjs'
 
 const schemas: Record<string, Record<string, unknown>> = {
@@ -33,6 +33,16 @@ export function isGoalTool(name: string): boolean {
   return Object.keys(schemas).some((tool) => name === 'mcp__codex_harness_adapter_goal__' + tool)
 }
 
+/** 交给 CLI 的目标工具定义（ListTools 的应答就是它） */
+export function goalToolList(loading?: ToolLoading): InternalToolDefinition[] {
+  return Object.entries(schemas).map(([name, inputSchema]) => ({
+    name,
+    description: `[goal-tools.${name}] ${descriptions[name]}`,
+    inputSchema,
+    ...toolLoadingMeta(loading?.('goal-tools', name) ?? false),
+  }))
+}
+
 export function goalToolServer(
   handlers: RuntimeHandlers,
   identity: (name: string, args: unknown) => string,
@@ -45,12 +55,7 @@ export function goalToolServer(
   )
   config.instance.server.registerCapabilities({ tools: {} })
   config.instance.server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: Object.entries(schemas).map(([name, inputSchema]) => ({
-      name,
-      description: `[goal-tools.${name}] ${descriptions[name]}`,
-      inputSchema,
-      ...toolLoadingMeta(loading?.('goal-tools', name) ?? false),
-    })),
+    tools: goalToolList(loading),
   }))
   config.instance.server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const name = request.params.name

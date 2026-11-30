@@ -3824,7 +3824,12 @@ export function createMockCore(options: MockCoreOptions): MockCore {
               ? [
                   {
                     op: 'session.usage',
-                    usage: { ...view.usage, usedTokens: Math.round(view.usage.usedTokens * 0.3) },
+                    // 和 Claude Code 一样：压缩后先是只算摘要的估计
+                    usage: {
+                      ...view.usage,
+                      usedTokens: Math.round(view.usage.usedTokens * 0.3),
+                      estimated: true,
+                    },
                   } satisfies SessionOp,
                 ]
               : []),

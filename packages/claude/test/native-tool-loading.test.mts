@@ -6,10 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { SESSION_TOOLS } from '../../protocol/src/client-tools-sessions.mjs'
 import { TASKS_TOOLS } from '../../protocol/src/client-tools-tasks.mjs'
-import { isVersionAtLeast } from '../../shared/src/min-version.mjs'
 import { dynamicToolName } from '../src/dynamic-tools.mjs'
-import { hostClaudeVersion } from '../src/host-claude.mjs'
-import { requiredClaudeCli } from './fixtures/claude-cli.mjs'
 import { MockLLM } from './fixtures/mock-llm.mjs'
 import { ProtocolClient } from './fixtures/protocol-client.mjs'
 
@@ -105,12 +102,10 @@ for (const [mode, search] of [
   test(`Litch 默认分层端到端：${mode}/${search || '未设置'}，常驻工具直接调用，按需工具检索后调用`, {
     timeout: 100_000,
   }, async () => {
-    // auto 对回环网关也分层（Litch 标按需、写启动提示）；是否真检索由 CLI 定：
-    // 未设 ENABLE_TOOL_SEARCH 时自定义网关从 2.1.304 起默认搜索，门禁的旧 CLI 不搜索、全部加载。
-    const version = hostClaudeVersion(requiredClaudeCli(), '0.0.0').split(' ')[0]
+    // auto 对回环网关也分层（Litch 标按需、写启动提示）；没设 ENABLE_TOOL_SEARCH 时 Litch 替 CLI 补 true，
+    // 2.1.304 之前的 CLI 对自定义网关默认不搜索，补了才搜索。
     const litchDefers = mode !== 'off'
-    const expectSearch =
-      litchDefers && (search === 'true' || mode === 'on' || isVersionAtLeast(version, '2.1.304'))
+    const expectSearch = litchDefers
     const home = await mkdtemp(join(tmpdir(), 'litch-defer-'))
     const model = new MockLLM()
     const client = await ProtocolClient.start(
@@ -124,10 +119,17 @@ for (const [mode, search] of [
         CHA_CLAUDE_KEEP_ALIVE_IDLE_SECONDS: '0',
       },
       {
-        litchExtensions: ['clientTools'],
+        litchExtensions: ['clientTools', 'toolLoading'],
         litchClientTools: { namespaces: ['litch_tasks', 'litch_sessions'] },
       },
     )
+    // 声明了 toolLoading：扩展通知不按标准 schema 校验，会话对象去掉扩展字段后再校验
+    client.standardView = (method, _kind, payload) => {
+      if (method.startsWith('litch/')) return undefined
+      const copy = structuredClone(payload)
+      if (copy?.thread) delete copy.thread.litchToolLoading
+      return copy
+    }
     try {
       const calls: string[] = []
       client.onServerRequest = async (method, params) => {
@@ -187,6 +189,18 @@ for (const [mode, search] of [
         JSON.stringify(first.system).includes('Additional tools are available in: litch_tasks'),
         litchDefers,
       )
+      // 会话详情要的加载情况：声明了扩展的连接收到通知，读会话时也带着
+      const report = client.trace.find(
+        (message: any) => message.method === 'litch/thread/toolLoading/changed',
+      )?.params.toolLoading
+      assert.equal(report?.strategy, litchDefers ? 'search' : 'upfront')
+      assert.equal(report?.searchEnabledByLitch, search === '')
+      assert.deepEqual(
+        report?.groups.find((group: any) => group.group === 'litch_tasks')?.state,
+        litchDefers ? 'onDemand' : 'upfront',
+      )
+      const read = await client.request('thread/read', { threadId: thread.id })
+      assert.deepEqual(read.thread.litchToolLoading, report)
     } finally {
       await client.close()
       await model.close()

@@ -53,3 +53,49 @@ test('动态工具按各自声明延迟加载，搜索后的调用仍保留命�
   await assert.rejects(client.callTool({ name, arguments: { project: 1 } }))
   assert.deepEqual(calls, [['budget', 'camel', { project: 'p1' }]])
 })
+
+test('命名空间的说明挂在第一个常驻工具上，第一个工具按需时不随它被搜走；用量只记数量和字节', async (t) => {
+  const tool = (name: string) => ({
+    type: 'function',
+    name,
+    description: `虚构 ${name}`,
+    inputSchema: { type: 'object', properties: {} },
+  })
+  const server = dynamicToolServer(
+    [
+      {
+        type: 'namespace',
+        name: 'fixture_board',
+        description: '看板说明',
+        tools: [tool('issue_get'), tool('summary'), tool('add')],
+      },
+    ],
+    {
+      onEvent: async () => {},
+      onPermissionRequest: async () => ({ decision: 'decline' as const }),
+    },
+    () => 'call-1',
+    (_namespace, name) => name.startsWith('issue_'),
+  )
+  const client = new Client({ name: 'carrier-test', version: '1.0.0' })
+  t.after(async () => {
+    await client.close()
+    await server.instance.close()
+  })
+  const [local, remote] = InMemoryTransport.createLinkedPair()
+  await server.instance.connect(remote)
+  await client.connect(local)
+  const { tools } = await client.listTools()
+  const described = tools.filter((one) => String(one.description).includes('看板说明'))
+  assert.deepEqual(
+    described.map((one) => one.name),
+    [dynamicToolName('fixture_board', 'summary')],
+  )
+  assert.deepEqual(
+    server.footprint().map((group) => [group.group, group.state, group.tools]),
+    [
+      ['fixture_board', 'onDemand', 1],
+      ['fixture_board', 'upfront', 2],
+    ],
+  )
+})

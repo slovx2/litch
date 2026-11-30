@@ -285,6 +285,7 @@ import type {
   SessionStartParams,
   SessionStartResponse,
 } from './session-tree.mjs'
+import type { ToolLoadingChangedNotification } from './tool-loading.mjs'
 import type { RecoveryNotice } from './turn-recovery.mjs'
 import type {
   Worktree,
@@ -853,6 +854,11 @@ export interface ServerNotifications {
    * 扩展，只发给握手时声明过 backgroundTasks 的连接（不只是订阅者）：一个会话的后台任务集合变了，整份重发
    */
   'litch/thread/background/changed': BackgroundChangedNotification
+  /**
+   * 扩展，只发给握手时声明过 toolLoading 的连接：Claude 会话起了新的 CLI 进程、分组加载了新组，
+   * Litch 工具的加载情况整份重发
+   */
+  'litch/thread/toolLoading/changed': ToolLoadingChangedNotification
   /** 扩展，只发给握手时声明过 nativeOwner 的连接：一个导进来的会话被别处占上、放开了，或者对方开始、停下跑了 */
   'litch/thread/nativeOwner/changed': NativeOwnerChangedNotification
   /** 扩展，只发给订阅着会话、握手时声明过 apiRetry 的连接：回合里的模型请求开始重试、又一次重试、重试结束了 */

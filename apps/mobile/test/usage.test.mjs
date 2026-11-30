@@ -27,6 +27,14 @@ test('上下文：报了窗口才有百分比，写短词元数；没报说还�
   assert.equal(contextLine(null, t).detail, '尚未报告上下文用量')
 })
 
+test('上下文：压缩后的估计写明是估计，下一次请求的实际占用照常写', () => {
+  assert.equal(
+    contextLine({ usedTokens: 7_850, windowTokens: 200_000, estimated: true }, t).detail,
+    '压缩后约 7.8k / 200k（估计，下一次请求还会加上工具与系统提示）',
+  )
+  assert.equal(contextLine({ usedTokens: 150_468, windowTokens: 200_000 }, t).detail, '150k / 200k')
+})
+
 test('账号额度：窗口的名字、用了多少、多久后重置（和桌面同样的说法）', () => {
   const now = Date.UTC(2026, 9, 24, 8, 0)
   const lines = limitLines(

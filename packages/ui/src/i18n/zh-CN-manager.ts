@@ -362,6 +362,8 @@ export const zhManager = {
   'manager.idleCompact.percent': '上下文占用阈值',
   'manager.idleCompact.range': '请输入 {min} 至 {max} 的整数',
   'manager.idleCompact.last': '{at} 自动压缩：{before}% → {after}%',
+  'manager.idleCompact.lastEstimated':
+    '{at} 自动压缩：{before}% → 约 {after}%（压缩后估计，不含工具与系统提示）',
   'manager.idleCompact.lastUnknown': '{at} 自动压缩：压缩前 {before}%，压缩后用量未知。',
   'manager.save': '保存',
   'manager.saving': '正在保存…',

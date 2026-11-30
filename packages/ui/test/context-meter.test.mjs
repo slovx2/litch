@@ -54,3 +54,19 @@ test('窗口未知也渲染已报告的 token 数，提示原因且不画虚构�
   assert.equal(module.exports.render(null), '')
   assert.match(module.exports.render({ usedTokens: 42_000, windowTokens: 200_000 }), />21%<\/span>/)
 })
+
+test('压缩后的估计：读数前加“~”，说明是估计，不换快满的颜色', () => {
+  const html = module.exports.render({ usedTokens: 7_850, windowTokens: 200_000, estimated: true })
+  assert.match(html, />~4%<\/span>/)
+  assert.match(html, /压缩后约 7\.8k \/ 200k（估计，下一次请求还会加上工具与系统提示）/)
+  const full = module.exports.render({
+    usedTokens: 190_000,
+    windowTokens: 200_000,
+    estimated: true,
+  })
+  assert.ok(!/class="ctx (full|high)/.test(full), full)
+  assert.match(
+    module.exports.render({ usedTokens: 190_000, windowTokens: 200_000 }),
+    /class="ctx full"/,
+  )
+})

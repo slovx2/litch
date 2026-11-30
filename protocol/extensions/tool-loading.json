@@ -1,0 +1,40 @@
+{
+  "extension": "toolLoading",
+  "description": "Claude 会话里 Litch 自己的工具（动态工具、目标、权限申请）这一次 CLI 进程怎么加载：交给原生工具搜索（按需工具不带 alwaysLoad）还是全部常驻；auto 下全部常驻的原因；Litch 是否替用户补了 ENABLE_TOOL_SEARCH=true；各组常驻和按需的数量与字节。只有数量和字节，不含工具说明原文。类型在 packages/protocol/src/tool-loading.mts。",
+  "appliesTo": "claude-code 入口（原生运行方式）。聚合面原样转发会话对象和通知，不加也不删。",
+  "declaration": {
+    "description": "客户端握手时在 capabilities.litchExtensions 里声明 toolLoading，表示它认识会话对象上的 litchToolLoading 和 litch/thread/toolLoading/changed。聚合面把客户端的 capabilities 原样带给每个上游，入口按这条连接的声明决定带不带。",
+    "where": "initialize.params.capabilities.litchExtensions",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "contains": {
+        "const": "toolLoading"
+      }
+    }
+  },
+  "undeclared": "没声明的连接看不到 litchToolLoading，收不到通知；工具本身照常可用。",
+  "rules": [
+    "每次起 CLI 进程时算一份，整份重发给所有声明过的连接，临时会话的不发。",
+    "litchToolLoading 带在 thread/read、thread/resume 应答的会话对象上，只在这个入口进程里这个会话起过 CLI 时有。",
+    "bytes 按发给模型的工具定义（完整工具名、说明、参数结构）序列化后数 UTF-8 字节，是估计值，不等于模型的 token 数。CLI 自带工具和用户配置的其他 MCP 不在里面。strategy 为 search 时 onDemand 的工具是否真的不进请求由 CLI 决定。",
+    "fallback 只在 mode 为 auto 且全部常驻时有：betasDisabled、cloud、searchDisabled、model（Claude 3），按这个先后只报第一个。"
+  ],
+  "parts": [
+    {
+      "kind": "ThreadField",
+      "name": "litchToolLoading",
+      "on": "thread/read、thread/resume 应答的 thread",
+      "description": "见 tool-loading.mts 的 LitchToolLoading。"
+    },
+    {
+      "kind": "ServerNotification",
+      "methods": [
+        "litch/thread/toolLoading/changed"
+      ],
+      "description": "发给所有声明了 toolLoading 的连接。参数见 tool-loading.mts 的 ToolLoadingChangedNotification。"
+    }
+  ]
+}

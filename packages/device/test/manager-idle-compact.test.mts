@@ -105,12 +105,13 @@ async function setup(github = true) {
       await tree.settleIdleCompacts()
     },
     start: () => managers.idleCompact.tick(manager.id),
-    finish(status: 'completed' | 'failed', after: number | null) {
+    finish(status: 'completed' | 'failed', after: number | null, estimated = false) {
       const turn = claude.current(threadId)
       assert.ok(turn)
       if (after !== null) {
         sample.usedTokens = after
         sample.usageTurnId = turn.id
+        if (estimated) sample.usageEstimated = true
       }
       claude.end(threadId, status)
     },
@@ -227,6 +228,31 @@ for (const scheduled of [false, true]) {
     }
   })
 }
+
+// M5：912,891 / 1,000,000 → 压缩边界报 8,697，下一次实际请求是 149,759（工具定义、系统提示等）。
+// 设备只看得到压缩边界上的估计：照记，但标成估计，日志里也带着，不当成实际占用。
+test('压缩后用量是引擎的估计：记录与日志带 afterEstimated', async () => {
+  const f = await setup(false)
+  try {
+    f.sample.usedTokens = 912_891
+    f.sample.windowTokens = 1_000_000
+    f.advance(51 * minute)
+    f.start()
+    await until(() => f.attempts() === 1, '达标后进入原生压缩')
+    f.finish('completed', 8_697, true)
+    await f.tree.settleIdleCompacts()
+    assert.deepEqual(f.managers.manager(f.id).idleCompactLast, {
+      at: f.now(),
+      before: 91.2891,
+      after: 0.8697,
+      afterEstimated: true,
+    })
+    const completed = f.logs.find((line) => line.includes('manager.idleCompact.completed'))
+    assert.match(completed ?? '', /"afterEstimated":true/)
+  } finally {
+    await f.env.close()
+  }
+})
 
 test('改阈值立即生效；关闭不运行；失败留日志并在同一轮不重试', async () => {
   const f = await setup(false)

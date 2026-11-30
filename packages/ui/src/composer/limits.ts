@@ -7,12 +7,22 @@ const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
-/** 有占用但窗口未知时仍显示实报词元数，不把它误说成“尚未报告用量”。 */
+/** 有占用但窗口未知时仍显示实报词元数，不把它误说成“尚未报告用量”。压缩后的估计前面加“~” */
 export function contextMeterText(usage: ContextUsage | null): string | null {
   if (!usage) return null
+  const mark = usage.estimated ? '~' : ''
   return usage.windowTokens && usage.windowTokens > 0
-    ? `${Math.min(100, Math.round((usage.usedTokens / usage.windowTokens) * 100))}%`
-    : shortTokens(usage.usedTokens)
+    ? `${mark}${Math.min(100, Math.round((usage.usedTokens / usage.windowTokens) * 100))}%`
+    : `${mark}${shortTokens(usage.usedTokens)}`
+}
+
+/**
+ * 占用写成“已用 / 窗口”（窗口未知写“?”）。压缩后的估计前面加“~”；
+ * 放进已经写明“约”的句子（context.estimated）时给 mark=false
+ */
+export function contextTokensText(usage: ContextUsage, mark = true): string {
+  const used = `${mark && usage.estimated ? '~' : ''}${shortTokens(usage.usedTokens)}`
+  return `${used} / ${usage.windowTokens ? shortTokens(usage.windowTokens) : '?'}`
 }
 
 /** 窗口叫什么：5 小时、每周；对面没说多长就只写“额度” */

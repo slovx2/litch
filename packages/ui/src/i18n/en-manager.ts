@@ -405,6 +405,8 @@ export const enManager = {
   'manager.idleCompact.percent': 'Context threshold',
   'manager.idleCompact.range': 'Enter a whole number from {min} to {max}',
   'manager.idleCompact.last': '{at} · Auto-compacted: {before}% → {after}%',
+  'manager.idleCompact.lastEstimated':
+    '{at} · Auto-compacted: {before}% → about {after}% (post-compaction estimate, excluding tools and system prompt)',
   'manager.idleCompact.lastUnknown': '{at} · Auto-compacted at {before}%; new usage unavailable.',
   'manager.save': 'Save',
   'manager.saving': 'Saving…',

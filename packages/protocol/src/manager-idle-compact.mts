@@ -37,11 +37,15 @@ export function idleCompactInteger(
   )
 }
 
-/** at 为毫秒；占用是百分比，after=null 表示引擎没报告压缩后用量。 */
+/**
+ * at 为毫秒；占用是百分比，after=null 表示引擎没报告压缩后用量。
+ * afterEstimated：after 是压缩边界上的估计（只算摘要，不含工具定义、系统提示），不是实际请求的占用。
+ */
 export interface ManagerIdleCompactRecord {
   at: number
   before: number
   after: number | null
+  afterEstimated?: true
 }
 
 export interface IdleCompactSnapshot {
@@ -53,6 +57,8 @@ export interface IdleCompactSnapshot {
   usageTurnId: string | null
   usedTokens: number | null
   windowTokens: number | null
+  /** usedTokens 是压缩后的估计、之后还没有实际请求（Claude Code）；不报的引擎没有这种情况。 */
+  usageEstimated?: boolean
 }
 
 export const managerInputMethod = (method: string) =>

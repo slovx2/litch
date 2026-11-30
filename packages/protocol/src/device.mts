@@ -156,6 +156,12 @@ export const EXTENSION = {
   backgroundTasks: 'backgroundTasks',
   nativeBackgroundWake: 'nativeBackgroundWake',
   /**
+   * Claude 会话里 Litch 自己的工具怎么加载（原生工具搜索、Litch 分组加载或全部常驻）、搜索用不上的原因、
+   * 各组常驻和按需的数量与字节：会话对象上带 `litchToolLoading`，变了发 litch/thread/toolLoading/changed
+   *（tool-loading.mts，定义在 protocol/extensions/tool-loading.json）。
+   */
+  toolLoading: 'toolLoading',
+  /**
    * 别处占着的原生会话：导进来的原生会话此刻正被本机另一个进程开着（Claude 桌面端、终端），入口把它当成只读。
    * 会话对象上带 `litchNativeOwner`（占用方），占用变了发 litch/thread/nativeOwner/changed（native-owner.mts，
    * 定义在 protocol/extensions/native-owner.json）。声明了它的连接才看得到这个字段、收得到通知。
@@ -166,6 +172,12 @@ export const EXTENSION = {
    * （peer-messages.mts，定义在 protocol/extensions/peer-messages.json）。声明了它的连接才看得到这个字段。
    */
   peerMessages: 'peerMessages',
+  /**
+   * 压缩后的上下文占用是估计：`thread/tokenUsage/updated` 的 `tokenUsage` 上带 `litchCompactEstimate: true`，
+   * 说 `last` 是压缩边界上 harness 报的压缩后词元数（只算摘要），还没有实际模型请求；下一次实际请求的用量
+   * 到了就不再带（定义在 protocol/extensions/context-estimate.json）。声明了它的连接才看得到这个字段。
+   */
+  contextEstimate: 'litchContextEstimate',
   /**
    * 工作树：设备进程在会话所在的机器上建 git 工作树，新会话在里面起（worktrees.mts，定义在
    * protocol/extensions/worktrees.json）。设备信息的 `extensions` 里列了它（这台机器上有 git），litch/worktree/* 和

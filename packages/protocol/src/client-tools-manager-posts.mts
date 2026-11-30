@@ -2,7 +2,7 @@
 import type { ClientToolNamespaceSpec } from './client-tools.mjs'
 
 const text = { type: 'string' }
-const markdown = { ...text, description: 'Markdown supported; use it for lists and emphasis.' }
+const markdown = { ...text, description: 'Markdown.' }
 const id = {
   ...text,
   description: 'D-n decision, R-n For you, P-n report, or S-<proposal id> suggestion.',
@@ -21,25 +21,19 @@ export const RELATION_TARGET = object(
   },
   ['kind', 'target'],
 )
+/** source/related 的用法：经理命名空间说明里写一次，字段上不重复 */
+export const RELATION_NOTE =
+  'source: what an object derives from; link the originating issue, manager item or workline whenever work is derived from a report or user question. related: other related issues, manager items, worklines or repository evidence.'
 export const RELATION_INPUTS = {
-  source: {
-    type: 'array',
-    items: RELATION_TARGET,
-    description:
-      'Sources this object derives from. Link the originating issue, manager item or workline whenever work is derived from a report or user question.',
-  },
-  related: {
-    type: 'array',
-    items: RELATION_TARGET,
-    description: 'Other related issues, manager items, worklines or repository evidence.',
-  },
+  source: { type: 'array', items: RELATION_TARGET, description: 'Origin links.' },
+  related: { type: 'array', items: RELATION_TARGET, description: 'Other related links.' },
 }
 export const MANAGER_POST_TOOLS: ClientToolNamespaceSpec['tools'] = [
   {
     type: 'function',
     name: 'report',
     description:
-      'Publish a longer update, release summary or limitations as a report in the manager Console, instead of a long chat message. Returns P-n and revision. Markdown supported; use it for lists and emphasis.',
+      'Publish a longer update, release summary or limitations as a report in the manager Console, instead of a long chat message. Returns P-n and revision.',
     inputSchema: object({ title: text, body: markdown, why: markdown, ...RELATION_INPUTS }, [
       'title',
       'body',

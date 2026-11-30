@@ -24,6 +24,13 @@ import {
 import { NATIVE_OWNER_NOTIFICATION, type NativeOwner } from '../../protocol/src/native-owner.mjs'
 import type { LitchPeer } from '../../protocol/src/peer-messages.mjs'
 import { RESUME_TOOLS_CHANGED, RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
+import {
+  type LitchToolLoading,
+  onDemandTools,
+  residentTools,
+  TOOL_LOADING_NOTIFICATION,
+  type ToolLoadingChangedNotification,
+} from '../../protocol/src/tool-loading.mjs'
 import { catalogPagination } from '../../shared/src/catalog-pagination.mjs'
 import {
   clientToolNamespaces,
@@ -444,6 +451,8 @@ export class CodexClaudeAppServer {
   private readonly backgroundTasks = new BackgroundTaskTracker()
   /** 每个会话上一次发出去的集合里在跑几个（诊断 background.drop 用） */
   private readonly publishedRunning = new Map<string, number>()
+  /** 每个会话最近一次起 CLI 时 Litch 工具的加载情况（toolLoading 扩展） */
+  private readonly toolLoading = new Map<string, LitchToolLoading>()
   private spontaneousTurns = new Set<string>()
   // 正在为别的会话发来的消息唤醒的会话（线程 → 唤醒结果），同时有几个发送方时一起等
   private peerWakes = new Map<string, Promise<RuntimePeerWake | null>>()
@@ -1036,11 +1045,14 @@ export class CodexClaudeAppServer {
           this.native.importedAmong([threadId]).size
         )
           this.syncNativeOwner(threadId, this.native.owner(threadId), true)
-        return this.withNativeOwner(
+        return this.withToolLoading(
           peer,
-          this.withBackground(
+          this.withNativeOwner(
             peer,
-            this.withNativeLineage(peer, this.withPeerMessages(peer, resumed)),
+            this.withBackground(
+              peer,
+              this.withNativeLineage(peer, this.withPeerMessages(peer, resumed)),
+            ),
           ),
         )
       }
@@ -1058,13 +1070,16 @@ export class CodexClaudeAppServer {
         )
       case 'thread/read':
         await this.nativeHistory(asRecord(params).threadId)
-        return this.withNativeOwner(
+        return this.withToolLoading(
           peer,
-          this.withBackground(
+          this.withNativeOwner(
             peer,
-            this.withNativeLineage(
+            this.withBackground(
               peer,
-              this.withPeerMessages(peer, this.threadRead(asRecord(params))),
+              this.withNativeLineage(
+                peer,
+                this.withPeerMessages(peer, this.threadRead(asRecord(params))),
+              ),
             ),
           ),
         )
@@ -1884,6 +1899,7 @@ export class CodexClaudeAppServer {
         total: stored?.total ?? emptyTokenBreakdown(),
         last: facts.usage.last,
         modelContextWindow: window,
+        ...(facts.usage.estimate ? { litchCompactEstimate: true as const } : {}),
       }
       const turnId = redraw.after.at(-1)?.id
       if (turnId && !isDeepStrictEqual(stored, tokenUsage)) {
@@ -3840,6 +3856,7 @@ export class CodexClaudeAppServer {
       usageTurnId: usage?.turnId ?? null,
       usedTokens: usage?.tokenUsage.last.totalTokens ?? null,
       windowTokens: usage?.tokenUsage.modelContextWindow ?? null,
+      usageEstimated: usage?.tokenUsage.litchCompactEstimate === true,
     }
   }
 
@@ -5632,6 +5649,9 @@ export class CodexClaudeAppServer {
                   childStored?.modelContextWindow ??
                   this.store.threadUsage(thread.id)?.tokenUsage.modelContextWindow ??
                   null,
+                ...(childStored?.litchCompactEstimate
+                  ? { litchCompactEstimate: true as const }
+                  : {}),
               }
               this.store.saveThreadUsage(ctx.childThreadId, childTurn.id, childUsage)
               this.notify(peer, {
@@ -5771,6 +5791,10 @@ export class CodexClaudeAppServer {
               })
               completePlanItem()
             }
+            return
+          }
+          if (event.type === 'tool_loading') {
+            this.noteToolLoading(thread.id, event.toolLoading)
             return
           }
           if (event.type === 'plan_mode') {
@@ -7425,6 +7449,7 @@ export class CodexClaudeAppServer {
   // 记下一个线程的用量并发 `thread/tokenUsage/updated`。三样各管各的：add 只加进累计（total），
   // last 是现在上下文里有多少（最近一次模型请求的用量），window 是主模型的上下文窗口。
   // 没给的那几样沿用上次存下的，窗口跟着线程存，恢复、分叉时一起带上。
+  // estimate：给的 last 是压缩后的估计（compactedUsage）；没给 last 时沿用存下的标记，给了实际请求的 last 就去掉。
   private recordTokenUsage(
     peer: RpcPeer,
     threadId: string,
@@ -7433,6 +7458,7 @@ export class CodexClaudeAppServer {
       add?: Record<string, unknown>
       last?: TokenUsageBreakdown
       window?: number | null
+      estimate?: boolean
     },
   ): void {
     const added = change.add ? tokenBreakdownFromClaudeUsage(change.add) : null
@@ -7450,15 +7476,22 @@ export class CodexClaudeAppServer {
     const last = change.last ?? stored?.last ?? emptyTokenBreakdown()
     const modelContextWindow =
       change.window === undefined ? (stored?.modelContextWindow ?? null) : change.window
+    const estimate = change.last ? change.estimate === true : stored?.litchCompactEstimate === true
     if (
       stored &&
       total === prior &&
       isDeepStrictEqual(last, stored.last) &&
-      modelContextWindow === stored.modelContextWindow
+      modelContextWindow === stored.modelContextWindow &&
+      estimate === (stored.litchCompactEstimate === true)
     )
       return
     if (!stored && total.totalTokens === 0 && last.totalTokens === 0) return
-    const tokenUsage: ThreadTokenUsage = { total, last, modelContextWindow }
+    const tokenUsage: ThreadTokenUsage = {
+      total,
+      last,
+      modelContextWindow,
+      ...(estimate ? { litchCompactEstimate: true as const } : {}),
+    }
     this.store.saveThreadUsage(threadId, turnId, tokenUsage)
     this.notify(peer, {
       method: 'thread/tokenUsage/updated',
@@ -7467,7 +7500,8 @@ export class CodexClaudeAppServer {
     // token usage 不能推算账户配额；只有原生 rate_limit_event 更新限额快照。
   }
 
-  // 压缩之后上下文里只剩摘要：占用换成 CLI 报的压缩后的词元数，不等下一次请求
+  // 压缩之后上下文里只剩摘要：占用先换成 CLI 报的压缩后的词元数，标成估计（只算摘要，不含工具定义、
+  // 系统提示这些每次请求都带的），下一次实际请求的用量到来时换成实际值
   private compactedUsage(
     peer: RpcPeer,
     threadId: string,
@@ -7477,6 +7511,7 @@ export class CodexClaudeAppServer {
     if (typeof postTokens !== 'number' || postTokens <= 0) return
     this.recordTokenUsage(peer, threadId, turnId, {
       last: { ...emptyTokenBreakdown(), totalTokens: postTokens, inputTokens: postTokens },
+      estimate: true,
     })
   }
 
@@ -8092,8 +8127,23 @@ export class CodexClaudeAppServer {
         ? this.withTurnOrigin(target, notification.params)
         : notification.method === 'item/started' || notification.method === 'item/completed'
           ? this.withPeerItem(target, notification.params)
-          : notification.params
+          : notification.method === 'thread/tokenUsage/updated'
+            ? this.withContextEstimate(target, notification.params)
+            : notification.params
     target.send({ jsonrpc: '2.0', method: notification.method, params })
+  }
+
+  // 用量上的压缩后估计标记（litchContextEstimate 扩展）：没声明的连接另拷一份去掉，形状与上游相同
+  private withContextEstimate(target: RpcPeer, params: unknown): unknown {
+    const record = asRecord(params)
+    const usage = asRecord(record.tokenUsage)
+    if (
+      !('litchCompactEstimate' in usage) ||
+      this.peerFeatures.get(target)?.extensions.has(EXTENSION.contextEstimate)
+    )
+      return params
+    const { litchCompactEstimate: _estimate, ...rest } = usage
+    return { ...record, tokenUsage: rest }
   }
 
   // ── 别的会话发来的消息（peerMessages 扩展）──
@@ -8189,6 +8239,40 @@ export class CodexClaudeAppServer {
 
   private declaresBackground(peer: RpcPeer): boolean {
     return this.peerFeatures.get(peer)?.extensions.has(EXTENSION.backgroundTasks) === true
+  }
+
+  /**
+   * Litch 自己的工具这一次怎么加载（toolLoading 扩展）：诊断日志只记各组的数量和字节，不记工具说明；
+   * 整份发给所有声明过的连接（会话详情里显示），临时会话的不发
+   */
+  private noteToolLoading(threadId: string, toolLoading: LitchToolLoading): void {
+    this.toolLoading.set(threadId, toolLoading)
+    debugLog('native.toolLoading', {
+      threadId,
+      strategy: toolLoading.strategy,
+      fallback: toolLoading.fallback,
+      searchEnabledByLitch: toolLoading.searchEnabledByLitch,
+      resident: residentTools(toolLoading),
+      onDemand: onDemandTools(toolLoading),
+      groups: toolLoading.groups,
+    })
+    if (this.stopped || this.store.getThread(threadId)?.ephemeral) return
+    const params: ToolLoadingChangedNotification = { threadId, toolLoading }
+    for (const target of this.accountPeers)
+      if (
+        this.isConnected(target) &&
+        this.peerFeatures.get(target)?.extensions.has(EXTENSION.toolLoading)
+      )
+        this.deliver(target, { method: TOOL_LOADING_NOTIFICATION.changed, params }, target)
+  }
+
+  /** 声明了 toolLoading 的连接：应答里的会话对象带上这个会话最近一次的 litchToolLoading（这次入口进程里起过 CLI 才有） */
+  private withToolLoading<T>(peer: RpcPeer, result: T): T {
+    if (!this.peerFeatures.get(peer)?.extensions.has(EXTENSION.toolLoading)) return result
+    const thread = asRecord(asRecord(result).thread)
+    const loading = typeof thread.id === 'string' ? this.toolLoading.get(thread.id) : undefined
+    if (loading) thread.litchToolLoading = loading
+    return result
   }
 
   private hasPowerBackground(threadId: string): boolean {

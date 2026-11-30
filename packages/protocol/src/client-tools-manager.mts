@@ -1,7 +1,11 @@
 // 经理工具与规则。只声明契约和拼接文字，不执行看板、会话或文件操作。
 import { CLIENT_TOOL_NAMESPACE, type ClientToolNamespaceSpec } from './client-tools.mjs'
 import { MANAGER_ISSUE_TOOLS } from './client-tools-manager-issues.mjs'
-import { MANAGER_POST_TOOLS, RELATION_INPUTS } from './client-tools-manager-posts.mjs'
+import {
+  MANAGER_POST_TOOLS,
+  RELATION_INPUTS,
+  RELATION_NOTE,
+} from './client-tools-manager-posts.mjs'
 import {
   FRESH_BRIEF,
   outsideLitch,
@@ -53,7 +57,11 @@ export const MANAGER_TOOL = {
   dismiss: 'dismiss',
 } as const
 
-/** 事项的定位提示：工具说明、经理规则和创建回执共用，避免把用户待办藏进内部记录。 */
+/** 渲染成 Markdown 的字段（说明是 Markdown.）怎么写：命名空间说明里写一次 */
+export const MANAGER_MARKDOWN_NOTE =
+  'Fields described as Markdown are rendered as Markdown; use it for lists and emphasis. Titles and button labels are plain text.'
+
+/** 事项的定位提示：add 的说明、经理规则和创建回执共用，避免把用户待办藏进内部记录。 */
 export const MANAGER_ITEM_NOTE =
   '事项（item）是经理自己的记录本，用户不会看；需要用户注意或处理的事，请提决策（decision）或发“请你做”（request）。 Items are the manager’s own notebook; the user will not read them. Use a decision or a For you request for anything requiring the user’s attention or action.'
 
@@ -95,7 +103,7 @@ export function managerSessionRules(maxRunningLines: number, taskCards = true): 
       'Items record progress; questions belong in decisions; actions only the user can perform belong in For you requests (kind=request). When the user asks to move the current task to another session, retain litch_sessions.hand_off.',
     FRESH_BRIEF,
     ...(taskCards ? [PROPOSAL_SUMMARY_RULE] : []),
-    'When a line’s asynchronous or wrap_up question has already been answered elsewhere, you can answer within your delegated authority, or it is obsolete, read pending_questions and use litch_sessions.settle_question with its stable id to answer or withdraw it. This immediately clears the user’s pending list and leaves a manager record. Do not answer decisions reserved for the user, secrets or approvals. Ordinary send does not settle questions. The user may override your answer in the child conversation.',
+    'When a line’s asynchronous or wrap_up question has already been answered elsewhere, is within your delegated authority, or is obsolete, settle it with litch_sessions.settle_question (its description has the limits); ordinary send does not settle questions.',
     WORKTREE_RULE,
     TITLE_LINE,
     'Once your lines are finished and their changes are landed (for example, merged) or discarded, archive them directly with litch_sessions.archive without asking the user, including on event turns. Other sessions still require explicit user agreement on the board or in chat.',
@@ -309,11 +317,12 @@ export interface ManagerToolResults {
 
 // 顶层保持普通对象，避免 Claude 丢弃工具；kind 对应关系、跨字段引用与状态流转由设备校验。
 const STRING = { type: 'string' }
-const MARKDOWN = { ...STRING, description: 'Markdown supported; use it for lists and emphasis.' }
+// 渲染成 Markdown 的字段只标一个词；怎么用写在命名空间说明里一次（MANAGER_MARKDOWN_NOTE），不在每个字段重复
+const MARKDOWN = { ...STRING, description: 'Markdown.' }
+// 事项与决策、请你做的区分写在 add 的说明和经理规则里，种类字段不再重复
 const KIND = {
   type: 'string',
   enum: ['decision', 'item', 'request'],
-  description: MANAGER_ITEM_NOTE,
 }
 const NULLABLE_STRING = { type: ['string', 'null'] }
 const STRINGS = { type: 'array', items: STRING }
@@ -328,7 +337,7 @@ const LINKS = {
   type: 'array',
   items: object(
     {
-      kind: { type: 'string', enum: ['file', 'branch', 'commit', 'thread', 'url'] },
+      kind: { enum: ['file', 'branch', 'commit', 'thread', 'url'] },
       target: STRING,
       label: NULLABLE_STRING,
     },
@@ -391,8 +400,7 @@ const REQUEST_FIELDS = {
 export const MANAGER_TOOLS: ClientToolNamespaceSpec = {
   type: 'namespace',
   name: CLIENT_TOOL_NAMESPACE.manager,
-  description:
-    'The current Litch manager’s device-local board. Read a summary or object; record decisions, items, checks, user answers and the situation. The repository is authoritative. Lines and activity are derived by Litch; use litch_sessions for delegation. This namespace belongs only to the manager, not its lines. Long-lived role and session rules are supplied separately in instructions.',
+  description: `The current Litch manager’s device-local board. Read a summary or object; record decisions, items, checks, user answers and the situation. The repository is authoritative. Lines and activity are derived by Litch; use litch_sessions for delegation. This namespace belongs only to the manager, not its lines. Long-lived role and session rules are supplied separately in instructions. ${MANAGER_MARKDOWN_NOTE} ${RELATION_NOTE}`,
   tools: [
     ...MANAGER_ISSUE_TOOLS,
     ...MANAGER_POST_TOOLS,
@@ -418,10 +426,11 @@ export const MANAGER_TOOLS: ClientToolNamespaceSpec = {
           ...RELATION_INPUTS,
           kind: {
             ...KIND,
-            description: `${MANAGER_ITEM_NOTE} Supply only the matching decision, item or request field. For request, also provide revision=0 and why.`,
+            description:
+              'Supply only the matching decision, item or request field. For request, also provide revision=0 and why.',
           },
           decision: object(DECISION_FIELDS, ['title', 'background']),
-          item: { ...object(ITEM_FIELDS, ['title']), description: MANAGER_ITEM_NOTE },
+          item: object(ITEM_FIELDS, ['title']),
           request: object(REQUEST_FIELDS, ['title', 'description']),
           revision: { type: 'integer', minimum: 0 },
           why: MARKDOWN,
@@ -439,10 +448,10 @@ export const MANAGER_TOOLS: ClientToolNamespaceSpec = {
           kind: KIND,
           id: ID,
           revision: { type: 'integer', minimum: 1 },
+          // 三种对象的字段合成一份（同名字段形状相同）；哪种对象能改哪些字段由设备按 kind 校验
           patch: {
-            description:
-              'Nonempty fields for the selected kind: decision uses the first shape, item the second. Do not mix them.',
-            anyOf: [object(DECISION_FIELDS), object(ITEM_FIELDS), object(REQUEST_FIELDS)],
+            ...object({ ...DECISION_FIELDS, ...ITEM_FIELDS, ...REQUEST_FIELDS }),
+            description: 'Nonempty fields of the selected kind only, shaped as in add.',
           },
           why: MARKDOWN,
         },

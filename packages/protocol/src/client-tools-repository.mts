@@ -5,14 +5,13 @@ export const REPOSITORY_METHODS = ['log', 'show', 'diff', 'blame', 'status', 'ru
 export type RepositoryMethod = (typeof REPOSITORY_METHODS)[number]
 
 const text = (description: string) => ({ type: 'string', description })
+// directory、cursor 的规矩写在命名空间说明里一次（REPOSITORY_FIELDS_NOTE），每个工具的字段上不重复
 const common = {
-  directory: text(
-    'Absolute repository/worktree directory, inside this manager or an owned workline directory. For a non-Git outer folder, select its repository subdirectory.',
-  ),
-  cursor: text(
-    'Continue the previous bounded output snapshot. Supply only cursor; expires after two minutes and cannot be shared with other sessions.',
-  ),
+  directory: text('Absolute repository or worktree directory.'),
+  cursor: text('Continuation cursor from a previous result.'),
 }
+const REPOSITORY_FIELDS_NOTE =
+  'directory must be inside this manager or an owned workline directory; for a non-Git outer folder, select its repository subdirectory. To continue a bounded output snapshot, supply only cursor; it expires after two minutes and cannot be shared with other sessions.'
 const path = text('Path relative to the repository root.')
 const ref = text('Git commit or revision expression.')
 const fields: Record<RepositoryMethod, Record<string, unknown>> = {
@@ -53,10 +52,9 @@ const descriptions: Record<RepositoryMethod, string> = {
 export const REPOSITORY_TOOLS: ClientToolNamespaceSpec = {
   type: 'namespace',
   name: REPOSITORY_NAMESPACE,
-  description:
-    'Device-executed Git commands in manager/workline repositories, with timeout and bounded output. Uses git from PATH via execFile, without a shell or OS sandbox.',
+  description: `Device-executed Git commands in manager/workline repositories, with timeout and bounded output. Uses git from PATH via execFile with the device environment and repository configuration, without a shell or OS sandbox; only the starting directory is checked, Git arguments and helpers are not isolated. ${REPOSITORY_FIELDS_NOTE}`,
   instructions:
-    'Prefer run with directory and argv. The five named methods remain convenience shortcuts. Git uses the device environment and repository configuration, and can write or access the network. directory is checked as the starting repository; Git arguments and helpers are not isolated. Use only cursor to continue the saved output without rerunning the command.',
+    'Prefer run with directory and argv (the five named methods are shortcuts); continue saved output with cursor alone instead of rerunning.',
   tools: REPOSITORY_METHODS.map((name) => ({
     type: 'function',
     name,
