@@ -87,17 +87,23 @@ export interface Listener {
   close(): Promise<void>
 }
 
+interface ProxyHeartbeat {
+  everyMs: number
+  timeoutMs: number
+}
+
 /** 代理与本机入口都经过系统权限检查。Windows 默认管道 ACL 不允许其他普通用户发起双向 RPC。 */
 export async function listenDeviceEndpoints(
   local: string,
   proxy: string | undefined,
   attach: (wire: Wire, deviceAdmin: true) => WireHandlers,
+  proxyHeartbeat: ProxyHeartbeat = { everyMs: 20_000, timeoutMs: 30_000 },
 ): Promise<Listener[]> {
   const listeners: Listener[] = []
   const accept = (wire: Wire) => attach(wire, true)
   try {
-    for (const path of proxy && proxy !== local ? [local, proxy] : [local])
-      listeners.push(await listenUnix(path, accept))
+    listeners.push(await listenUnix(local, accept))
+    if (proxy && proxy !== local) listeners.push(await listenUnix(proxy, accept, proxyHeartbeat))
     return listeners
   } catch (error) {
     await Promise.allSettled(listeners.map((listener) => listener.close()))
@@ -114,6 +120,7 @@ export async function listenDeviceEndpoints(
 export async function listenUnix(
   path: string,
   attach: (wire: Wire) => WireHandlers,
+  heartbeat?: ProxyHeartbeat,
 ): Promise<Listener> {
   const pipe = isPipePath(path)
   if (pipe) {
@@ -138,9 +145,29 @@ export async function listenUnix(
     const handlers = attach(wireOf(ws))
     ws.on('message', (data) => handlers.message(textOf(data)))
     let failure: string | null = null
-    ws.once('close', (code, reason) =>
-      handlers.close(failure ?? (reason.toString() || `客户端断开（${code}）`)),
-    )
+    // SSH 代理只转发字节。桌面已断线时，代理的本地套接字可能迟迟不关；
+    // 设备须主动探测，才能收回挂在旧连接上的工具调用。
+    let deadline: NodeJS.Timeout | undefined
+    const clearDeadline = () => {
+      clearTimeout(deadline)
+      deadline = undefined
+    }
+    const beat = heartbeat
+      ? setInterval(() => {
+          if (ws.readyState !== WebSocket.OPEN || deadline) return
+          deadline = setTimeout(() => {
+            failure = '代理客户端未回应 WebSocket 心跳'
+            ws.terminate()
+          }, heartbeat.timeoutMs).unref()
+          ws.ping()
+        }, heartbeat.everyMs).unref()
+      : undefined
+    if (heartbeat) ws.on('pong', clearDeadline)
+    ws.once('close', (code, reason) => {
+      clearInterval(beat)
+      clearDeadline()
+      handlers.close(failure ?? (reason.toString() || `客户端断开（${code}）`))
+    })
     ws.on('error', (error) => {
       failure =
         (error as NodeJS.ErrnoException).code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH'

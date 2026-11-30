@@ -1,11 +1,12 @@
 // 测试用的客户端和搭设备的小工具。客户端不经套接字，直接接在设备进程的 attach 上。
 import './isolate-process.mjs'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Ajv } from 'ajv'
-import { WebSocket } from 'ws'
+import { type ClientOptions, WebSocket } from 'ws'
 import { type DeviceOptions, DeviceServer } from '../src/device.mjs'
 import type { SessionTiming } from '../src/session.mjs'
 import type { Frame, Wire, WireHandlers } from '../src/wire.mjs'
@@ -50,8 +51,11 @@ export class TestClient {
   }
 
   /** 经 unix 套接字上的 WebSocket 连到聚合面，和真的客户端走同一条路 */
-  static async overSocket(path: string): Promise<TestClient> {
-    const ws = new WebSocket(`ws+unix://${path}:/`)
+  static async overSocket(path: string, options?: ClientOptions): Promise<TestClient> {
+    const ws = new WebSocket('ws://localhost/', {
+      ...options,
+      createConnection: () => createConnection(path),
+    })
     await new Promise<void>((resolve, reject) => {
       ws.once('open', () => resolve())
       ws.once('error', reject)

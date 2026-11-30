@@ -1,13 +1,16 @@
 // biome-ignore-all lint/complexity/useLiteralKeys: 方括号仅用于单测检查私有状态，不扩大生产接口。
 // 后台子会话只由内部 EngineLink 订阅，桌面从未恢复过它。
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import test from 'node:test'
 import { clientToolSpecs } from '../../protocol/src/client-tools-specs.mjs'
+import { listenDeviceEndpoints } from '../src/sockets.mjs'
 import { FakeCodex } from './fake-codex.mjs'
 import { FakeControl, managed } from './fake-control.mjs'
 import { FakeEngine, resultOf } from './fake-engine.mjs'
 import type { FakeUpstream } from './fake-upstream.mjs'
-import { rig, settle } from './helpers.mjs'
+import { type Rig, rig, settle, TestClient } from './helpers.mjs'
 import { brief, TREE, text } from './tree-kit.mjs'
 
 const OK = { success: true, contentItems: [{ type: 'inputText', text: '后台浏览器已执行' }] }
@@ -16,6 +19,7 @@ async function background(
   parentHarness = 'claude-code',
   childHarness = 'codex',
   computerActions = true,
+  connectDesktop?: (env: Rig) => Promise<TestClient>,
 ) {
   const claude = new FakeEngine('claude-code')
   const pi = new FakeEngine('pi')
@@ -26,7 +30,7 @@ async function background(
     managed('pi'),
     { ...managed('codex'), native: true },
   ])
-  control.patch({ values: { 'tools.computer': true } as never })
+  control.patch({ values: { 'tools.computer': true, 'tools.machine': true } as never })
   const env = rig(
     {},
     {},
@@ -36,14 +40,15 @@ async function background(
       wrapUpReminder: false,
     },
   )
-  const client = env.connect()
+  const client = connectDesktop ? await connectDesktop(env) : env.connect()
+  const namespaces = ['litch_browser', 'litch_computer', 'litch_machine']
   await client.initialize(TREE, {
-    litchClientTools: { namespaces: ['litch_browser', 'litch_computer'], computerActions },
+    litchClientTools: { namespaces, computerActions },
   })
   const { thread } = await client.call('thread/start', {
     harness: parentHarness,
     cwd: env.stateDir,
-    dynamicTools: clientToolSpecs(['litch_browser', 'litch_computer']),
+    dynamicTools: clientToolSpecs(namespaces),
   })
   await client.call('turn/start', { threadId: thread.id, input: text('派出后台会话') })
   const parent = parentHarness === 'pi' ? pi : claude
@@ -169,6 +174,51 @@ test('M16：执行中断线回 failed，不重复投给其他桌面；随后恢�
   } finally {
     await env.close()
   }
+})
+
+test('SSH 代理还开着但执行方不答心跳：Claude 的 copy 返回断线，重连不重放', async (t) => {
+  let proxy = ''
+  const env = await background('pi', 'claude-code', true, async (setup) => {
+    const local =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\litch-device-test-${randomUUID()}`
+        : join(setup.stateDir, 'device.sock')
+    proxy = `${local}.r`
+    let listeners: Awaited<ReturnType<typeof listenDeviceEndpoints>> = []
+    t.after(async () => {
+      await Promise.all(listeners.map((listener) => listener.close()))
+      await setup.close()
+    })
+    listeners = await listenDeviceEndpoints(
+      local,
+      proxy,
+      (wire, admin) => setup.device.attach(wire, admin),
+      { everyMs: 100, timeoutMs: 1_000 },
+    )
+    // 模拟 SSH 不再转发客户端数据，但远端代理和它的 Unix 套接字还没收到 EOF。
+    return TestClient.overSocket(proxy, { autoPong: false })
+  })
+  const copy = () =>
+    (env.engine as FakeEngine).callTool(env.childId, 'litch_machine', 'copy', {
+      from: { machine: 'desktop', path: '/fixture/source.txt' },
+      to: { machine: 'session', path: '/fixture/target.txt' },
+    })
+  const pending = copy()
+  await env.client.waitFor((frame) => frame.method === 'item/tool/call')
+  const replacement = await TestClient.overSocket(proxy)
+  await replacement.initialize(TREE, { litchClientTools: { namespaces: ['litch_machine'] } })
+  await replacement.call('thread/resume', { threadId: env.childId })
+  assert.equal(env.client.closed, false, '新连接建立时设备还认为旧执行方在线')
+
+  const result = (await pending)?.answer.result
+  assert.equal(result?.success, false)
+  assert.match(result?.contentItems[0].text ?? '', /\[litch:failed\].*桌面端断开/)
+  assert.equal(replacement.requests.length, 0, '不把结果未知的旧复制转交给新连接')
+
+  const fresh = copy()
+  const request = await replacement.waitFor((frame) => frame.method === 'item/tool/call')
+  replacement.answer(request.id, OK)
+  assert.deepEqual((await fresh)?.answer.result, OK)
 })
 
 for (const cancelled of ['resolved', 'interrupted'] as const)
