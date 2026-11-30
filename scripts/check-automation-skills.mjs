@@ -9,11 +9,11 @@ import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { registerAutomationGuide } from '../packages/device/dist/packages/device/src/automation-guide.mjs'
-import { browserToolsSpec } from '../packages/device/dist/protocol/src/client-tools-browser.mjs'
+import { browserToolsSpec } from '../packages/device/dist/packages/protocol/src/client-tools-browser.mjs'
 import {
   resolveAutomationTools,
   withAutomationGuide,
-} from '../packages/device/dist/shared/src/automation-tools.mjs'
+} from '../packages/device/dist/packages/shared/src/automation-tools.mjs'
 import { withChromiumTestArgs } from '../third_party/litch-automation/scripts/chromium-test-args.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))

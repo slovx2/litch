@@ -47,7 +47,10 @@ if (process.platform === 'win32') {
   console.log('跳过：夹具还不支持 Windows。')
   process.exit(0)
 }
-const sessionsModule = join(repo, 'packages/device/dist/protocol/src/client-tools-sessions.mjs')
+const sessionsModule = join(
+  repo,
+  'packages/device/dist/packages/protocol/src/client-tools-sessions.mjs',
+)
 if (!existsSync(sessionsModule)) {
   console.error('没有找到 packages/device 的构建产物，请先运行 npm run build')
   process.exit(1)
