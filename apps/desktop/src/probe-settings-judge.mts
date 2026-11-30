@@ -78,12 +78,25 @@ const sectionsOn = (platform: string) =>
         'chrome',
         'computer',
         'notify',
+        'github',
         'assist',
         'keys',
         'about',
         'switches',
       ]
-    : ['look', 'lang', 'chat', 'browser', 'chrome', 'notify', 'assist', 'keys', 'about', 'switches']
+    : [
+        'look',
+        'lang',
+        'chat',
+        'browser',
+        'chrome',
+        'notify',
+        'github',
+        'assist',
+        'keys',
+        'about',
+        'switches',
+      ]
 const titlesOn = (platform: string, lang: 'zh-CN' | 'en' = 'zh-CN') => {
   const all =
     lang === 'en'
@@ -95,6 +108,7 @@ const titlesOn = (platform: string, lang: 'zh-CN' | 'en' = 'zh-CN') => {
           'Chrome',
           'Computer Use',
           'Notifications',
+          'GitHub',
           'Config assistant',
           'Shortcuts',
           'About',
@@ -108,6 +122,7 @@ const titlesOn = (platform: string, lang: 'zh-CN' | 'en' = 'zh-CN') => {
           'Chrome',
           'Computer Use',
           '通知',
+          'GitHub',
           '配置助手',
           '快捷键',
           '关于',

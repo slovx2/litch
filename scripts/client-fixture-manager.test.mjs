@@ -2,12 +2,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { managerTools } from '../packages/device/dist/packages/device/src/manager-rules.mjs'
-import { MANAGER_TOOLS } from '../packages/device/dist/protocol/src/client-tools-manager.mjs'
+import { MANAGER_TOOLS } from '../packages/device/dist/packages/protocol/src/client-tools-manager.mjs'
 import {
   MANAGER_DEFAULT_CONTACT,
   MANAGER_DEFAULT_DISPATCH,
-} from '../packages/device/dist/protocol/src/manager.mjs'
-import { formatSessionEvent } from '../packages/device/dist/protocol/src/session-tree.mjs'
+} from '../packages/device/dist/packages/protocol/src/manager.mjs'
+import { formatSessionEvent } from '../packages/device/dist/packages/protocol/src/session-tree.mjs'
 import { anthropicReply } from './client-fixture-anthropic.mjs'
 import {
   MANAGER_ANSWERS_HEARD,

@@ -2,7 +2,7 @@
 // 提供 CHA_CLAUDE_CLI、CHA_CODEX_CLI 后运行 npm run check:background-client-tools。不会打开子会话。
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { clientToolSpecs } from '../packages/device/dist/protocol/src/client-tools-specs.mjs'
+import { clientToolSpecs } from '../packages/device/dist/packages/protocol/src/client-tools-specs.mjs'
 import {
   managerClient,
   managerReply,

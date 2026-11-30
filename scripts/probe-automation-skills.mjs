@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { query } from '../packages/claude/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs'
-import { installSharedAutomationSkills } from '../packages/device/dist/shared/src/automation-skills.mjs'
+import { installSharedAutomationSkills } from '../packages/device/dist/packages/shared/src/automation-skills.mjs'
 
 const args = Object.fromEntries(
   process.argv

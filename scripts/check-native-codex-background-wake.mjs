@@ -10,14 +10,14 @@ import { dirname, join } from 'node:path'
 import { WebSocket } from 'ws'
 import { DeviceServer } from '../packages/device/dist/packages/device/src/device.mjs'
 import { TestClient } from '../packages/device/dist/packages/device/test/helpers.mjs'
-import { SESSION_TOOLS } from '../packages/device/dist/protocol/src/client-tools-sessions.mjs'
-import { withDeveloperInstructions } from '../packages/device/dist/protocol/src/codex-developer-instructions.mjs'
+import { SESSION_TOOLS } from '../packages/device/dist/packages/protocol/src/client-tools-sessions.mjs'
+import { withDeveloperInstructions } from '../packages/device/dist/packages/protocol/src/codex-developer-instructions.mjs'
 import {
   MANAGER_DEFAULT_CONTACT,
   MANAGER_DEFAULT_DISPATCH,
   MANAGER_METHOD,
-} from '../packages/device/dist/protocol/src/manager.mjs'
-import { resolveAutomationTools } from '../packages/device/dist/shared/src/automation-tools.mjs'
+} from '../packages/device/dist/packages/protocol/src/manager.mjs'
+import { resolveAutomationTools } from '../packages/device/dist/packages/shared/src/automation-tools.mjs'
 import { codexConfig, startResponsesModel } from './client-fixture-responses.mjs'
 
 // --child-entry=start|accept|manager-line 同时验收派子会话的真实工具调用链。

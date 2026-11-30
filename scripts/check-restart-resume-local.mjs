@@ -23,7 +23,7 @@ import { protocolEnv } from '../packages/claude/dist/claude/test/fixtures/protoc
 import {
   MANAGER_DEFAULT_CONTACT,
   MANAGER_DEFAULT_DISPATCH,
-} from '../packages/device/dist/protocol/src/manager.mjs'
+} from '../packages/device/dist/packages/protocol/src/manager.mjs'
 import { withChromiumTestArgs } from '../third_party/litch-automation/scripts/chromium-test-args.mjs'
 import { writeDeviceSettings } from './client-fixture-engines.mjs'
 import { codexConfig, startResponsesModel, userText } from './client-fixture-responses.mjs'

@@ -201,7 +201,9 @@
   font: 11px / 1 var(--mono);
   color: var(--ink-3);
 }
-.arch-count.hit {
+/* 选中的设备页签垫着 --sel，三号墨色在复古浅色上对比不到 3，提到二号 */
+.arch-count.hit,
+.arch-dev-tab[aria-selected="true"] .arch-count {
   color: var(--ink-2);
 }
 .arch-col {

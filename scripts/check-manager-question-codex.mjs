@@ -14,7 +14,7 @@ import {
   MANAGER_DEFAULT_CONTACT,
   MANAGER_DEFAULT_DISPATCH,
   MANAGER_METHOD,
-} from '../packages/device/dist/protocol/src/manager.mjs'
+} from '../packages/device/dist/packages/protocol/src/manager.mjs'
 import {
   codexConfig,
   codexSocketCleanup,

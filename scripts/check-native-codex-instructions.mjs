@@ -49,10 +49,10 @@ if (!existsSync(join(repo, 'packages/device/dist/packages/device/src/main.mjs'))
 }
 // 规则用设备进程构建产物里的那一份（和设备进程拼进去的是同一段）
 const { SESSION_TOOLS, outsideLitch } = await import(
-  join(repo, 'packages/device/dist/protocol/src/client-tools-sessions.mjs')
+  join(repo, 'packages/device/dist/packages/protocol/src/client-tools-sessions.mjs')
 )
 const { FILE_LINK_RULES } = await import(
-  join(repo, 'packages/device/dist/protocol/src/file-link-instructions.mjs')
+  join(repo, 'packages/device/dist/packages/protocol/src/file-link-instructions.mjs')
 )
 
 // 套接字路径有长度上限，临时目录的名字要短
