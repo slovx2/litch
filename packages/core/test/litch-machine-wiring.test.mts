@@ -14,6 +14,7 @@ import {
   type MachineApprovalCard,
   type MachinePhoneAnswer,
 } from '../../protocol/src/machine-approvals.mjs'
+import { TIMED_APPROVAL, type TimedApproval } from '../../protocol/src/timed-approvals.mjs'
 import { codexRejects } from '../../shared/test/codex-params.mjs'
 import { approved } from '../src/device/machine/common.mjs'
 import { SENSITIVE_PRESETS, sensitivePresets } from '../src/device/machine/presets.mjs'
@@ -31,6 +32,7 @@ import {
   checkSaved,
   createCore,
   type DeviceView,
+  type TimedApprovalsView,
   type ToolToCore,
   type ToolToMain,
 } from '../src/index.mjs'
@@ -111,11 +113,18 @@ function fakeExecutor() {
       const mutate = tool !== 'read_file'
       const ask: MachineAskView = {
         kind: 'machine',
-        action: tool === 'exec' ? 'exec' : tool === 'write_file' ? 'write' : 'read',
+        action:
+          tool === 'exec'
+            ? 'exec'
+            : tool === 'write_file'
+              ? 'write'
+              : tool === 'copy'
+                ? 'copy'
+                : 'read',
         command: typeof args.command === 'string' ? args.command : null,
         cwd: null,
         path: typeof args.path === 'string' ? args.path : null,
-        copy: null,
+        copy: tool === 'copy' ? (args as unknown as NonNullable<MachineAskView['copy']>) : null,
         flagged: Array.isArray(args.flagged) ? (args.flagged as string[]) : [],
       }
       const result = await context.approve({
@@ -189,7 +198,10 @@ function setup(
     threads?: Thread[]
     machine?: boolean
     desktop?: MachineFacts
+    desktopId?: string
     timed?: boolean
+    timedState?: { grants: TimedApproval[]; beforeList?: () => Promise<void> }
+    grantFiles?: Map<string, unknown>
     deferred?: boolean
     extended?: boolean
     signing?: MachineApprovalSigner
@@ -281,51 +293,51 @@ function setup(
       }
   }
   // 限时授权记在会话所在的远程设备上（timedApprovals）
-  let grants: {
-    id: string
-    threadId: string
-    category: string
-    scope: string
-    grantedAt: number
-    expiresAt: number
-  }[] = []
+  const timed = options.timedState ?? { grants: [] }
   if (options.timed) {
     aggregate.device.extensions.push('timedApprovals')
     Object.assign(remoteHandlers, {
-      'litch/timedApproval/list': () => ({ grants }),
-      'litch/timedApproval/grant': (params: unknown) => {
+      [TIMED_APPROVAL.list]: async () => {
+        await timed.beforeList?.()
+        return { grants: timed.grants }
+      },
+      [TIMED_APPROVAL.grant]: (params: unknown) => {
         const {
           threadId,
           category,
           hours,
           scope = '',
+          machineDesktop,
         } = params as {
           threadId: string
-          category: string
+          category: TimedApproval['category']
           hours: number
           scope?: string
+          machineDesktop?: string
         }
         const now = time.clock.now()
         const grant = {
-          id: `g${grants.length + 1}`,
+          id: randomUUID(),
           threadId,
           category,
           scope,
           grantedAt: now,
           expiresAt: now + hours * 3_600_000,
+          ...(machineDesktop ? { machineDesktop } : {}),
         }
-        grants = [
-          ...grants.filter(
+        timed.grants = [
+          ...timed.grants.filter(
             (g) => !(g.threadId === threadId && g.category === category && g.scope === scope),
           ),
           grant,
         ]
         return grant
       },
-      'litch/timedApproval/revoke': (params: unknown) => {
-        const before = grants.length
-        grants = grants.filter((g) => g.id !== (params as { id: string }).id)
-        return { revoked: before - grants.length }
+      [TIMED_APPROVAL.revoke]: (params: unknown) => {
+        const before = timed.grants.length
+        timed.grants = timed.grants.filter((g) => g.id !== (params as { id: string }).id)
+        remote.last().notify(TIMED_APPROVAL.changed, { grants: timed.grants })
+        return { revoked: before - timed.grants.length }
       },
     } satisfies Record<string, Handler>)
   }
@@ -347,6 +359,7 @@ function setup(
       : {
           machine: {
             desktop: options.desktop ?? DESKTOP,
+            ...(options.desktopId ? { desktopId: options.desktopId } : {}),
             executor: () => fake.executor,
             randomApprovalId: randomUUID,
             ...(options.signing ? { signing: options.signing } : {}),
@@ -361,6 +374,14 @@ function setup(
         load: () => logs.get(deviceId) ?? null,
         save: (entries) => logs.set(deviceId, structuredClone(entries)),
       }),
+      ...(options.grantFiles
+        ? {
+            machineGrants: (deviceId: string) => ({
+              load: () => options.grantFiles?.get(deviceId),
+              save: (record: unknown) => options.grantFiles?.set(deviceId, structuredClone(record)),
+            }),
+          }
+        : {}),
     },
     devices: [
       {
@@ -478,6 +499,21 @@ async function started(options: Parameters<typeof setup>[0] = {}) {
   await settle()
   await settle()
   return world
+}
+
+function watchTimed(world: ReturnType<typeof setup>) {
+  let view: TimedApprovalsView | undefined
+  const close = world.core.subscribe(
+    { kind: 'timedApprovals', deviceId: 'box' },
+    {
+      snapshot: (data) => {
+        view = data as TimedApprovalsView
+      },
+      delta() {},
+      error() {},
+    },
+  )
+  return { close, grants: () => view?.grants ?? [] }
 }
 
 test('Windows 桌面端：宣告工具、敏感名单、自定义范围、命令行审批原样展示路径', async () => {
@@ -1337,6 +1373,121 @@ test('限时授权·操作本机：远程会话授权内（含逐条确认）执
   assert.equal(cardsOf(session).length, 1, '到期后恢复询问')
   await respond(world, cardsOf(session)[0], 'once')
   await expired
+})
+
+test('无人值守：同一桌面断线重连，对账后 copy 和 exec 均不出卡；离线期间撤销会恢复询问', async () => {
+  const timedState: NonNullable<Parameters<typeof setup>[0]>['timedState'] = { grants: [] }
+  const world = await started({ deferred: true, extended: true, timed: true, timedState })
+  const bar = watchTimed(world)
+  const litchUnattended = { notice: 'unattended' }
+  const copy = () =>
+    world.call(
+      {
+        from: { machine: 'desktop', path: '/fixture/from.txt' },
+        to: { machine: 'session', path: '/fixture/to.txt' },
+      },
+      { tool: 'copy', litchUnattended },
+    )
+  const exec = () => world.call({ command: 'pwd' }, { litchUnattended })
+  const opened = () => world.deferredCalls.filter(({ method }) => method === MACHINE.open).length
+  const drop = async () => {
+    world.remote.last().drop()
+    await settle()
+    assert.deepEqual(bar.grants(), [], '离线暂不显示可用的授权')
+  }
+  const reconnect = async () => {
+    world.time.advance(60_000)
+    await settle()
+    await settle()
+  }
+  try {
+    await world.enable()
+    assert.equal(textOf(await copy()), 'submitted')
+    const card = world.activity.view?.deferred?.[0]
+    assert.ok(card)
+    await world.command('machine.deferredAnswer', {
+      deviceId: 'box',
+      id: card.id,
+      decision: 'timed',
+      hours: 1,
+    })
+    await settle()
+    const grant = timedState.grants[0]
+    assert.ok(grant)
+    assert.deepEqual(bar.grants(), [grant])
+
+    await drop()
+    // 模拟连接恢复后工具先到，名单回复后一拍才到。
+    let releaseList: () => void = () => {}
+    const list = new Promise<void>((resolve) => {
+      releaseList = resolve
+    })
+    timedState.beforeList = () => list
+    await reconnect()
+    assert.ok(world.remote.last().seen.some(({ method }) => method === TIMED_APPROVAL.list))
+    const executions = world.fake.seen.length
+    const pendingCopy = copy()
+    const pendingExec = exec()
+    await settle()
+    assert.equal(opened(), 1, '名单没回来不误出新卡')
+    assert.equal(world.fake.seen.length, executions, '名单没回来也不能放行')
+    delete timedState.beforeList
+    releaseList()
+    assert.deepEqual((await Promise.all([pendingCopy, pendingExec])).map(textOf), ['ok', 'ok'])
+    assert.deepEqual(bar.grants(), [grant])
+    assert.equal(opened(), 1, '两次操作均直接执行')
+
+    await drop()
+    timedState.grants = []
+    await reconnect()
+    assert.equal(textOf(await exec()), 'submitted')
+    assert.deepEqual(bar.grants(), [])
+    assert.equal(opened(), 2)
+  } finally {
+    bar.close()
+    world.core.stop()
+  }
+})
+
+test('重开同一桌面身份可恢复本机操作授权；改用另一身份不放行，手机只显示获准桌面', async () => {
+  const timedState = { grants: [] as TimedApproval[] }
+  const grantFiles = new Map<string, unknown>()
+  const desktopId = randomUUID()
+  const common = { deferred: true, timed: true, grantFiles, timedState }
+  const first = await started({ ...common, desktopId })
+  const give = { deviceId: 'box', threadId: 'a', category: 'machine', hours: 1 }
+  const grant = (await first.command('timedApproval.grant', give)) as TimedApproval
+  first.core.stop()
+
+  const verify = async (world: Awaited<ReturnType<typeof started>>, permitted: boolean) => {
+    const bar = watchTimed(world)
+    try {
+      await world.enable()
+      assert.deepEqual(bar.grants(), permitted ? [grant] : [])
+      const answer = await world.call(
+        { command: 'pwd' },
+        { litchUnattended: { notice: 'unattended' } },
+      )
+      assert.equal(textOf(answer), permitted ? 'ok' : 'submitted')
+    } finally {
+      bar.close()
+      world.core.stop()
+    }
+  }
+  await verify(await started({ ...common, desktopId }), true)
+  await verify(await started({ ...common, desktopId: randomUUID() }), false)
+
+  const phone = await started({ ...common, machine: false })
+  const bar = watchTimed(phone)
+  try {
+    assert.equal(bar.grants()[0]?.machineDesktop, DESKTOP.name)
+    await phone.command('timedApproval.revoke', { deviceId: 'box', id: grant.id })
+    assert.deepEqual(bar.grants(), [])
+  } finally {
+    bar.close()
+    phone.core.stop()
+  }
+  await verify(await started({ ...common, desktopId }), false)
 })
 
 test('远程答卡必须经过 Mac 核对；设备名单不能自己授予本机执行权限', async () => {

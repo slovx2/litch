@@ -16,6 +16,7 @@ import { createMachineExecutor, type MachineExecutorOptions } from './device/mac
 import { expandPath } from './device/machine/paths.mjs'
 import { sensitivePresets } from './device/machine/presets.mjs'
 import type { MachineExecutor, MachineFacts } from './device/machine/types.mjs'
+import { createMachineGrants } from './device/machine-grants.mjs'
 import type { PairingPlatform } from './device/pairing.mjs'
 import {
   checkPairingAddress,
@@ -98,6 +99,8 @@ export interface CoreConfigOptions {
 export interface CoreMachineOptions {
   /** 这台桌面端自己的情况，外壳现查的（核心就住在这台电脑上） */
   desktop: MachineFacts
+  /** 配对身份。保存的本机授权只在这个身份下恢复。 */
+  desktopId?: string
   randomApprovalId?(): string
   hashBytes?(bytes: Uint8Array): string
   signing?: MachineApprovalSigner
@@ -166,7 +169,7 @@ export function createCore(options: CoreOptions): Core {
   const { remote, store } = options
   const setup = createRemoteSetup({
     version: options.version,
-    now: options.clock.now,
+    now: () => options.clock.now(),
     platform: remote?.setup,
     check: (target, signal) => {
       if (!remote) throw new ChannelError('unsupported', '此客户端不支持远程连接')
@@ -248,19 +251,34 @@ export function createCore(options: CoreOptions): Core {
       presets: [...sensitivePresets(options.machine?.desktop)],
     }
   }
-  // 远程名单可用于同步显示和撤销，但不能凭自己增加在这台 Mac 上的执行权限。
-  const localMachineGrants = new Map<string, Map<string, { threadId: string; expiresAt: number }>>()
+  const machineOptions = options.machine
+  const desktopId = machineOptions?.desktopId ?? machineOptions?.signing?.desktopId
+  const machineGrants = createMachineGrants({
+    ...(desktopId ? { desktopId } : {}),
+    now: options.clock.now,
+    store: (deviceId) => store?.machineGrants?.(deviceId),
+    ...(options.log ? { log: options.log } : {}),
+  })
   const machineGrant = async (
     deviceId: string,
     threadId: string,
     hours: number,
     valid: () => boolean = () => true,
   ) => {
-    if (!wiring || !validTimedApprovalHours(hours))
+    if (!wiring || !machineOptions || !validTimedApprovalHours(hours))
       throw new ChannelError('invalid', 'Machine approval must be granted on the executing desktop')
-    const limit = options.clock.now() + hours * 3_600_000
+    const limit = Math.floor(options.clock.now() + hours * 3_600_000)
     const device = deviceOf(deviceId)
-    const grant = await device.timedApprovals.grant(threadId, 'machine', hours)
+    if (device.view.kind !== 'ssh')
+      throw new ChannelError('invalid', 'Machine approval requires a remote session device')
+    const desktopName = machineOptions.desktop.name || machineOptions.desktop.hostname
+    const grant = await device.timedApprovals.grant(
+      threadId,
+      'machine',
+      hours,
+      '',
+      desktopName.trim().slice(0, 256),
+    )
     if (
       grant.threadId !== threadId ||
       grant.category !== 'machine' ||
@@ -273,16 +291,11 @@ export function createCore(options: CoreOptions): Core {
       void device.timedApprovals.revoke(grant.id).catch(() => {})
       throw new ChannelError('rejected', 'Machine approval is no longer valid')
     }
-    const now = options.clock.now()
-    const grants = localMachineGrants.get(deviceId) ?? new Map()
-    for (const [id, saved] of grants)
-      if (saved.threadId === threadId || saved.expiresAt <= now) grants.delete(id)
-    grants.set(grant.id, { threadId, expiresAt: Math.min(limit, grant.expiresAt) })
-    localMachineGrants.set(deviceId, grants)
+    machineGrants.add(deviceId, grant, limit)
+    device.timedApprovals.refreshView()
     wiring.timedApprovalsChanged(deviceId)
     return grant
   }
-  const machineOptions = options.machine
   const wiring: MachineWiring | null = machineOptions
     ? createMachineWiring({
         clock: options.clock,
@@ -322,11 +335,8 @@ export function createCore(options: CoreOptions): Core {
         ...(store?.machineLog
           ? { logStore: (deviceId: string) => store.machineLog?.(deviceId) ?? null }
           : {}),
-        timedApproval: (deviceId, threadId) => {
-          const active = devices.get(deviceId)?.timedApprovals.active(threadId, 'machine')
-          const local = active && localMachineGrants.get(deviceId)?.get(active.id)
-          return !!local && local.threadId === threadId && local.expiresAt > options.clock.now()
-        },
+        timedApproval: (deviceId, threadId) =>
+          !!devices.get(deviceId)?.timedApprovals.active(threadId, 'machine'),
         ...(machineOptions.signing ? { signing: machineOptions.signing } : {}),
         ...(machineOptions.hashBytes ? { hashBytes: machineOptions.hashBytes } : {}),
         signingAvailable: (deviceId) =>
@@ -409,7 +419,17 @@ export function createCore(options: CoreOptions): Core {
               view: () => machineView(config.id),
               disabled: () => wiring.disabled(config.id),
               desktop: desktopInfo,
-              call: (input, session) => wiring.call(config.id, input, session),
+              projectTimedGrant: (grant) => machineGrants.effective(config.id, grant),
+              async call(input, session) {
+                const pending = device.timedApprovals.synced()
+                if (
+                  pending &&
+                  input.threadId &&
+                  machineGrants.mayAuthorize(config.id, input.threadId)
+                )
+                  await pending
+                return wiring.call(config.id, input, session)
+              },
               turnEnded: (threadId, turnId) => wiring.turnEnded(config.id, threadId, turnId),
               verifyDeferred: (answer) => wiring.answerDeferredSigned(config.id, answer),
               stopDeferred: ({ id, threadId }) => wiring.stopDeferred(config.id, id, threadId),
@@ -436,24 +456,12 @@ export function createCore(options: CoreOptions): Core {
     })
     if (connectionsPaused && config.kind === 'ssh') device.setConnectionPaused(true)
     // 会话所在设备的限时授权名单变了：litch_machine 挂着的、已在授权内的卡片当场放行
-    device.timedApprovals.onChange((grants) => {
-      if (!current()) return
-      const local = localMachineGrants.get(config.id)
-      if (local) {
-        for (const [id, entry] of local)
-          if (
-            !grants.some(
-              (grant) =>
-                grant.id === id &&
-                grant.threadId === entry.threadId &&
-                grant.category === 'machine' &&
-                grant.scope === '',
-            )
-          )
-            local.delete(id)
-      }
-      wiring?.timedApprovalsChanged(config.id)
-    })
+    if (wiring && config.kind === 'ssh')
+      device.timedApprovals.onChange((grants, confirmed) => {
+        if (!current()) return
+        if (confirmed) machineGrants.reconcile(config.id, grants)
+        wiring.timedApprovalsChanged(config.id)
+      })
     return device
   }
 
@@ -1178,7 +1186,7 @@ export function createCore(options: CoreOptions): Core {
           // 换了一台机器：原来那条连接和它的侧栏都不要了，按新的配置重新来；
           // 原来那台在这台电脑上起的进程、挂着的卡片、操作记录也不要了
           device.stopMachine(clientToolFailure('disabled', MACHINE_DISABLED))
-          localMachineGrants.delete(deviceId)
+          machineGrants.forget(deviceId)
           wiring?.forget(deviceId)
           device.stop()
           device.terminals.dispose()
@@ -1316,7 +1324,7 @@ export function createCore(options: CoreOptions): Core {
           persist()
           devices.delete(deviceId)
           device.stopMachine(clientToolFailure('disabled', MACHINE_DISABLED))
-          localMachineGrants.delete(deviceId)
+          machineGrants.forget(deviceId)
           wiring?.forget(deviceId)
           device.stop()
           device.terminals.dispose()
@@ -1593,8 +1601,9 @@ export function createCore(options: CoreOptions): Core {
         }
         case 'timedApproval.revoke': {
           const { deviceId, id } = params as Commands['timedApproval.revoke']['params']
-          localMachineGrants.get(deviceId)?.delete(id)
-          return deviceOf(deviceId).timedApprovals.revoke(id)
+          const { timedApprovals } = deviceOf(deviceId)
+          if (wiring && machineGrants.revoke(deviceId, id)) timedApprovals.refreshView()
+          return timedApprovals.revoke(id)
         }
         case 'managers.create': {
           const { deviceId, manager } = params as Commands['managers.create']['params']

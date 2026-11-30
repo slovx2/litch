@@ -14,6 +14,7 @@ import type {
 } from '../model-service.mjs'
 import type { CodexThreadNotesStore } from './codex-instructions.mjs'
 import type { SnapshotStore } from './device.mjs'
+import type { MachineGrantStore } from './machine-grants.mjs'
 import type { TerminalNotesStore } from './terminal-launch.mjs'
 import type { ViewStore } from './view-store.mjs'
 
@@ -212,6 +213,8 @@ export interface DeviceStore {
   terminals?(deviceId: string): TerminalNotesStore
   /** 一台设备的 litch_machine 操作记录。不实现就只记在内存里 */
   machineLog?(deviceId: string): MachineLogStore
+  /** 仅由批准授权的桌面保存；不从远端设备恢复本机权限。 */
+  machineGrants?(deviceId: string): MachineGrantStore
   /** 直连原生 codex 时哪些会话带了哪几个命名空间的规则（codex-instructions.mts）。不实现就只记在内存里 */
   codexThreads?(deviceId: string): CodexThreadNotesStore
   /** 一台设备上打开过的会话的视图（view-store.mts）：再打开时先摆出来。不实现就不存 */

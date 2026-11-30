@@ -2136,6 +2136,7 @@ export const zhCN = {
   'timed.category.fileChange': '文件修改',
   'timed.category.permissions': '权限申请',
   'timed.category.machine': '本机操作',
+  'timed.category.machineDesktop': '操作「{name}」',
   'timed.category.browser': '内置浏览器网站与下载',
   'timed.category.chrome': 'Chrome 网站',
   'timed.category.mcp': 'MCP 工具（{server}）',

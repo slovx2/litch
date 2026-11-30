@@ -59,7 +59,8 @@ is no "always allow". A card unanswered for 10 minutes counts as declined.
 **Allow for…** on the card grants this session N hours (0.25–168) of every action, including in
 "Every action" mode; commands that mention a blocked location still ask. The grant is kept on the
 session's device and shown above the composer, where × revokes it. Permission to operate this Mac
-only applies on the desktop that approved it and ends if its connection closes (see
+only applies on the desktop that approved it. Reconnecting the same desktop keeps the grant
+until it expires or is revoked. The phone shows which desktop the grant covers (see
 "Timed approvals" in `sessions-and-projects.md`).
 
 **Access** (UI "Access"):

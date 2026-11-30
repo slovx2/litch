@@ -49,6 +49,8 @@ export function fileDeviceStore(dir: string, version = '0.0.0'): DeviceStore {
   // 远程设备在这台电脑上的操作记录（litch_machine，08 号 3.4）：只存在本机，条数由核心限着
   const machineDir = join(dir, 'machine-log')
   const machineFile = (deviceId: string) => join(machineDir, `${safe(deviceId)}.json`)
+  const grantsDir = join(dir, 'machine-grants')
+  const grantsFile = (deviceId: string) => join(grantsDir, `${safe(deviceId)}.json`)
   // 直连原生 codex 时哪些会话带了哪几个命名空间的规则（只有命名空间的名字），恢复、分叉时核心照它补开发者指令
   const codexDir = join(dir, 'codex-threads')
   const codexFile = (deviceId: string) => join(codexDir, `${safe(deviceId)}.json`)
@@ -97,6 +99,15 @@ export function fileDeviceStore(dir: string, version = '0.0.0'): DeviceStore {
         },
       }
     },
+    machineGrants(deviceId) {
+      return {
+        load: () => readJson(grantsFile(deviceId)),
+        save(value) {
+          mkdirSync(grantsDir, { recursive: true, mode: 0o700 })
+          writeJson(grantsFile(deviceId), value)
+        },
+      }
+    },
 
     codexThreads(deviceId): CodexThreadNotesStore {
       return {
@@ -124,6 +135,7 @@ export function fileDeviceStore(dir: string, version = '0.0.0'): DeviceStore {
       rmSync(snapshotFile(deviceId), { force: true })
       rmSync(terminalFile(deviceId), { force: true })
       rmSync(machineFile(deviceId), { force: true })
+      rmSync(grantsFile(deviceId), { force: true })
       rmSync(codexFile(deviceId), { force: true })
     },
   }

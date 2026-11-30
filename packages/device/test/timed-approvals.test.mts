@@ -105,6 +105,45 @@ test('时长、类别、会话参数校验', () => {
   store.close()
 })
 
+test('本机操作的桌面名称随授权同步和保存；重新授时替换名称，撤销同步清理', () => {
+  const db = new DatabaseSync(':memory:')
+  const clock = fakeClock()
+  const given = { threadId: 't', category: 'machine' as const, hours: 1 }
+  const reports: unknown[] = []
+  const first = new TimedApprovals(db, (_method, payload) => reports.push(payload), clock)
+  const before = first.call(TIMED_APPROVAL.grant, { ...given, machineDesktop: 'Mac A' })
+  assert.deepEqual(reports.at(-1), { grants: [before] })
+  first.close()
+  const reopened = new TimedApprovals(db, (_method, payload) => reports.push(payload), clock)
+  try {
+    assert.deepEqual(reopened.call(TIMED_APPROVAL.list, {}), { grants: [before] })
+    assert.equal(reopened.active('t', 'machine')?.machineDesktop, 'Mac A')
+    const next = reopened.call(TIMED_APPROVAL.grant, { ...given, machineDesktop: 'Mac B' })
+    assert.deepEqual(reports.at(-1), { grants: [next] })
+    const latest = reopened.active('t', 'machine')
+    assert.equal(latest?.machineDesktop, 'Mac B')
+    assert.throws(
+      () =>
+        reopened.call(TIMED_APPROVAL.grant, {
+          ...given,
+          category: 'command',
+          machineDesktop: 'Mac B',
+        }),
+      /桌面名称/,
+    )
+    assert.ok(latest)
+    reopened.revoke({ id: latest.id })
+    assert.deepEqual(reports.at(-1), { grants: [] })
+    assert.equal(
+      db.prepare('SELECT count(*) AS n FROM timed_machine_approval_desktops').get()?.n,
+      0,
+    )
+  } finally {
+    reopened.close()
+    db.close()
+  }
+})
+
 test('代答的形状：命令与改文件答 accept，没列 accept 的不代答；追加权限按请求的范围答这一回合', () => {
   const store = new TimedApprovals(new DatabaseSync(':memory:'), () => {}, fakeClock())
   for (const category of ['command', 'fileChange', 'permissions'] as const)
