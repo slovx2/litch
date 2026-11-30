@@ -147,11 +147,7 @@ export const AgentDetail = memo(function AgentDetail({
           ) : null}
           {usage?.usedTokens ? (
             <span>
-              {t('agents.meta.usage')}{' '}
-              <b title={usage.estimated ? t('context.estimatedNote') : undefined}>
-                {usage.estimated ? '~' : ''}
-                {shortTokens(usage.usedTokens)}
-              </b>
+              {t('agents.meta.usage')} <b>{shortTokens(usage.usedTokens)}</b>
             </span>
           ) : null}
         </div>

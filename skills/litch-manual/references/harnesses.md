@@ -166,7 +166,6 @@ still store it in that harness's environment on that device:
 - `off`：关闭自动分层，未声明工具全部常驻。
 - 覆盖格式：逗号分隔 `namespace=always` 或 `namespace.tool=defer`。具体工具优先；重复键取最后一项。`auto` 回退常驻或 `off` 时不应用覆盖。
 - 默认按需：`litch_browser`、`litch_computer`、`litch_tasks`、`litch_repository`、`litch_config`、`litch_machine`，以及经理工具里的外部来源、议题和帖子工具（`litch_manager` 中 `external_`、`issue_`、`post_` 开头的）。其余常驻，包括 `litch_sessions`、`litch_manager` 的其他工具、`litch_feishu`、`litch_automation`、后台命令工具、目标工具和权限工具。
-- 会话的上下文弹层（桌面输入框旁的上下文圆环、手机“用量与额度”）显示本次 CLI 进程里 Litch 工具的加载方式、常驻的数量和大小、按需的工具组，全部常驻时写明原因，Litch 补了 `ENABLE_TOOL_SEARCH` 时也会注明。大小按工具定义的字节估算，不含 CLI 自带工具和用户自己的 MCP。
 - 目标/权限也可覆盖：`goal-tools.get_goal=defer`、`permission-tools.request_permissions=defer`。调用方逐工具的布尔 `deferLoading` / `defer_loading` 优先于模式和覆盖，`false` 常驻；两者都写时以 `deferLoading` 为准。
 
 设置方法：
@@ -178,7 +177,7 @@ scripts/litch settings set local 'harness.claude-code.toolLoadingOverrides=litch
 
 独立 CHA 或 harness 环境变量表可用 `CHA_CLAUDE_TOOL_LOADING=auto|on|off` 和 `CHA_CLAUDE_TOOL_LOADING_OVERRIDES=namespace=always,namespace.tool=defer`。明确的设备设置优先于环境变量。原生 `ENABLE_TOOL_SEARCH` 可在同一环境变量表透传，默认不设置；`false` 会让 CLI 全量加载，`true` 启用搜索，`auto`/`auto:N` 使用 CLI 的阈值模式。需要彻底禁用搜索（包括调用方显式按需工具）时设 `ENABLE_TOOL_SEARCH=false`。自动分层不修改第三方 MCP 的元信息。
 
-Deferred tools are listed by namespace in the system prompt and can be discovered with ToolSearch. Browser/computer skill and guide instructions still apply. Search disabled means tools load upfront, not that tools disappear. Automatic also defers tools behind a custom gateway and with any model name, and sets `ENABLE_TOOL_SEARCH=true` when it is unset, so tools from your own MCP servers also load on demand; to avoid that, set `ENABLE_TOOL_SEARCH=false` (everything upfront) or `auto:N` (on demand only above N% of the context) in the Claude harness environment. Claude Code 2.1.305+ retries without tool search when a gateway rejects it with 400/422; an older CLI may fail with 400 instead: update the CLI, or set on-demand loading to Off. The context popover shows how Litch tools were loaded, how many are always loaded and their size, and why everything is loaded up front when it is.
+Deferred tools are listed by namespace in the system prompt and can be discovered with ToolSearch. Browser/computer skill and guide instructions still apply. Search disabled means tools load upfront, not that tools disappear. Automatic also defers tools behind a custom gateway and with any model name, and sets `ENABLE_TOOL_SEARCH=true` when it is unset, so tools from your own MCP servers also load on demand; to avoid that, set `ENABLE_TOOL_SEARCH=false` (everything upfront) or `auto:N` (on demand only above N% of the context) in the Claude harness environment. Claude Code 2.1.305+ retries without tool search when a gateway rejects it with 400/422; an older CLI may fail with 400 instead: update the CLI, or set on-demand loading to Off.
 
 ## Enabling, disabling, restarting
 
