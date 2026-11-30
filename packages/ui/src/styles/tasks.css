@@ -109,7 +109,7 @@
 }
 .tk-st[data-tone="run"] .tk-dot {
   background: var(--accent);
-  animation: beat 1.1s ease-in-out infinite alternate;
+  animation: beat 1.1s steps(4, jump-none) infinite alternate;
 }
 .tk-st[data-tone="wait"] .tk-dot {
   background: var(--wait);
