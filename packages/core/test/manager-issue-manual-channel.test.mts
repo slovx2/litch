@@ -73,10 +73,18 @@ test('真实核心通道：手动标记不发给设备；重试和整板刷新�
     await channel.command('managers.issue.read', { ...ref, manual: true })
     failed = true
     await assert.rejects(channel.command('managers.issues.list', query), /timeout/)
+    // 界面正看着这一页和这条详情（都已有数据，不触发读取）
+    await channel.command('managers.issues.watch', {
+      deviceId: 'local',
+      managerId: manager.id,
+      watcher: 'ui',
+      queries: [{ managerId: manager.id, order: 'newest' }],
+      ids: ['X-1'],
+    })
     const before = calls.length
     failed = false
     await channel.command('managers.board.refresh', { deviceId: 'local', managerId: manager.id })
-    assert.deepEqual(calls.slice(before), [M.list, M.read], '整板按钮立即重读所有已订阅查询和详情')
+    assert.deepEqual(calls.slice(before), [M.list, M.read], '整板按钮立即重读在看的查询和详情')
   } finally {
     channel.close()
     stop()

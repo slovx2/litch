@@ -58,6 +58,7 @@ import {
   type ManagerIssuesState,
   useIssueCommands,
   useIssueCounts,
+  useIssueWatch,
 } from './data'
 import { IssueFilterDrawer, IssueStatusRow } from './IssueFilters'
 import {
@@ -203,6 +204,8 @@ export function useIssueConsole({
     [commands, onFull],
   )
   const attention = useIssueCounts(manager, issues, MANAGER_ISSUE_ATTENTION_FILTERS)
+  // 在看的：当前列表页、半屏抽屉里的那条、定位到的那条
+  useIssueWatch(manager, [{ filter }], [linked, sheet])
   const list = useCallback(
     (cursor?: string, manual = false) =>
       void commands

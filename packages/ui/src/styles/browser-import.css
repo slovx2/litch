@@ -131,7 +131,7 @@
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
-  animation: beat 0.8s ease-in-out infinite alternate;
+  animation: beat 0.8s steps(3, jump-none) infinite alternate;
 }
 .bimp-line[data-stage="waiting"] .bimp-mark::before {
   content: "";

@@ -1,7 +1,7 @@
 // 经理 issue 的数据入口：界面只经这里读 issue 视图、发 issue 命令。
 // 视图是经理看板订阅里的 issues（核心缓存，时间是毫秒），页按 managerIssueQueryKey(query) 分，加载更多并进同一页；
-// 命令走 managers.issues.list 与 managers.issue.*，改动后核心自己重读已订阅的页和详情。
-import { useEffect, useMemo } from 'react'
+// 命令走 managers.issues.list 与 managers.issue.*；显示的地方用 useIssueWatch 报告在看什么，改动后核心只重读在看的页和详情。
+import { useEffect, useMemo, useState } from 'react'
 import type { ManagerBoardTopicView, ManagerView } from '../../../../core/src/model-manager.mts'
 import {
   type ManagerIssuesView,
@@ -121,9 +121,46 @@ export function useIssueCommands(
   }, [channel, deviceId, managerId, discussions])
 }
 
+/** 同一界面里各观察者的名字前缀，免得和别的窗口、别的客户端撞名 */
+const WATCH_PREFIX = Math.random().toString(36).slice(2)
+let watchSeq = 0
+
+/**
+ * 告诉核心这个组件正看着哪些 issue 页（条件加可选的条数）和详情。核心收到变动只重读在看的，
+ * 别的记成过期，下次有人看时再读；组件卸载时退订。显示 issue 数据的地方都要用它，否则数据不会跟着变。
+ */
+export function useIssueWatch(
+  manager: Pick<ManagerView, 'deviceId' | 'id'>,
+  pages: { filter: ManagerIssueFilter; limit?: number }[],
+  ids: (string | null | undefined)[],
+): void {
+  const { channel } = useServices()
+  const { deviceId, id: managerId } = manager
+  const [watcher] = useState(() => `${WATCH_PREFIX}:${++watchSeq}`)
+  const wanted = JSON.stringify({
+    queries: pages.map(({ filter, limit }) => managerIssueQuery(managerId, filter, limit)),
+    ids: [...new Set(ids.filter((id): id is string => Boolean(id)))].sort(),
+  })
+  useEffect(() => {
+    const { queries, ids } = JSON.parse(wanted)
+    void channel
+      .command('managers.issues.watch', { deviceId, managerId, watcher, queries, ids })
+      .catch(() => {})
+  }, [channel, deviceId, managerId, watcher, wanted])
+  // 只在卸载（或换了经理）时退订；看的东西变了由上面整组替换，中间不留空档
+  useEffect(
+    () => () => {
+      void channel
+        .command('managers.issues.watch', { deviceId, managerId, watcher, queries: [], ids: [] })
+        .catch(() => {})
+    },
+    [channel, deviceId, managerId, watcher],
+  )
+}
+
 /**
  * 几组条件各自的总数（概览三个数、类别胶囊上的数字）：每组发一条只取一行的查询，读那一页的 total。
- * 核心记着这些查询，issue 有变化时一起重读，数字跟着变。还没回来时是 null。
+ * 挂着时这些查询算在看（useIssueWatch），issue 有变化时核心重读，数字跟着变。还没回来时是 null。
  */
 export function useIssueCounts<K extends string>(
   manager: Pick<ManagerView, 'deviceId' | 'id'>,
@@ -132,6 +169,16 @@ export function useIssueCounts<K extends string>(
 ): Record<K, number | null> | null {
   const commands = useIssueCommands(manager)
   const { supported } = issues
+  useIssueWatch(
+    manager,
+    supported
+      ? [...new Set(Object.values<ManagerIssueFilter>(filters))].map((filter) => ({
+          filter,
+          limit: 1,
+        }))
+      : [],
+    [],
+  )
   useEffect(() => {
     if (!supported) return
     for (const filter of new Set(Object.values<ManagerIssueFilter>(filters)))

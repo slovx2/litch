@@ -311,6 +311,13 @@ Local organization files use version 2. Existing version 1 session groups are re
 会话可以在后台任务运行期间切换；离开大对话或关闭其后台任务面板，不需要等待任务结束。
 切换只释放当前界面的会话订阅，不会停止设备上的 Agent 或后台任务。
 
+桌面窗口不在前台（切到其他应用、最小化或被挡住）时，运行中的闪烁记号、后台任务的呼吸记号和提示条、输出光标停止动画，
+保持静止的记号，形状和颜色仍区分运行、等待、未读；回到前台后恢复。动画按步跳变而不是平滑过渡，以减少耗电。
+When the desktop window is not in front (another app is active, or the window is minimized or covered), the
+running mark, the breathing background-task mark and pill, and the output cursor stop animating and stay as
+static marks whose shape and color still tell running, waiting and unread apart; they resume when the window
+comes back. These animations step rather than glide, which keeps redraws and battery use low.
+
 ### 侧栏中的子会话
 
 桌面侧栏将子会话缩进显示在父会话下方，以实线连接。收起父会话后，仍显示当前选中、

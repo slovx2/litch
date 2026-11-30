@@ -19,7 +19,7 @@ import { useTheme } from '../../../ui/theme'
 import { BoardActionScrollView, CardActionArea, CardActions } from '../CardActions'
 import { Issue } from '../Issue'
 import { IssueContext } from '../IssueRelations'
-import { useIssueCommands, useManagerIssues } from './data'
+import { useIssueCommands, useIssueWatch, useManagerIssues } from './data'
 import {
   IssueComposer,
   IssueMetaLine,
@@ -46,6 +46,7 @@ export function ManagerIssueScreen({ route, navigation }: Props) {
   const issues = useManagerIssues(view)
   const commands = useIssueCommands({ deviceId, id: managerId }, issues.discussions === true)
   const issue = issues.details[id as keyof typeof issues.details]
+  useIssueWatch({ deviceId, id: managerId }, [], [id])
   const [readError, setReadError] = useState('')
   useEffect(() => {
     let current = true

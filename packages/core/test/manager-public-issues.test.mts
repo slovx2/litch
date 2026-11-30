@@ -124,6 +124,7 @@ test('核心 issue 缓存经 managerBoard 发布；通知/重连对账，旧设�
   const query = { managerId: manager.id, order: 'newest' as const }
   await service.issue(M.list, query)
   await service.issue(M.read, { managerId: manager.id, id: 'X-1' })
+  service.watchIssues(manager.id, 'ui', [query], ['X-1'])
   await settle()
   assert.equal(view!.issues!.pages[managerIssueQueryKey(query)]?.entries[0]?.id, 'X-1')
   assert.equal(view!.issues!.details['X-1']?.createdAt, raw.createdAt * 1000)
@@ -315,7 +316,8 @@ test('讨论子能力门禁：旧 I-255 白名单接受默认列表、混合记�
   await service.issue(M.update, marker)
   await settle()
   assert.equal(calls.findLast((c) => c.method === M.update)?.params.patch.discussionOpened, true)
-  // 原查询已经被缓存；降级后写入触发刷新，仍不能漏发新字段。
+  // 原查询已经被缓存、界面正看着；降级后写入触发刷新，仍不能漏发新字段。
+  service.watchIssues('manager', 'ui', [query], [])
   supported = false
   const start = calls.length
   await service.issue(M.follow, {

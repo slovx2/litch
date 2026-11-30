@@ -53,7 +53,7 @@ import { ManagerFeaturesContext, useManagerBoard } from './data.ts'
 import { DiscussionPaneContext } from './discussion-pane.ts'
 import { idleCompactLabel } from './idle-compact-label.ts'
 import { IssueOrderSelect } from './issue-order.tsx'
-import { useIssueCounts, useManagerIssues } from './issues/data.ts'
+import { useIssueCounts, useIssueWatch, useManagerIssues } from './issues/data.ts'
 import { IssueConsole, type IssuePreset } from './issues/IssueConsole.tsx'
 import { ManagerForm } from './ManagerForm.tsx'
 import { ManagerRules } from './ManagerRules.tsx'
@@ -333,6 +333,8 @@ export function ManagerPage({
   )
   // 控制台帖子的讨论在看板底部分屏里看：一次只开一个，换帖子就换内容
   const [talk, setTalk] = useState<string | null>(null)
+  // 底部抽屉开着某条 issue 的讨论（标题和内容取自 issue 详情）：控制台切走时也要跟着变
+  useIssueWatch(manager, [], [talk?.startsWith('issue:') ? talk.slice('issue:'.length) : null])
   const [talkHost, setTalkHost] = useState<HTMLElement | null>(null)
   const openTalk = useCallback((id: string) => setTalk(id), [])
   const closeTalk = useCallback(

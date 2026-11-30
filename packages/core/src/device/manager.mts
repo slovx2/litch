@@ -465,6 +465,27 @@ export function createManagers(host: ManagersHost) {
       })
       return guarded(() => entry.issues!.call(method, params, options))
     },
+    /** 界面报告正看着哪些 issue 页和详情，见 ManagerIssueCache.watch；设备不支持 issue 时什么也不做 */
+    watchIssues(
+      managerId: string,
+      watcher: string,
+      queries: import('../../../protocol/src/manager-issues.mjs').ManagerIssueQuery[],
+      ids: import('../../../protocol/src/manager-issues.mjs').ManagerIssueRef[],
+    ): null {
+      if (!host.features().issues) return null
+      // 不看了：看板已经退订、缓存已经没了就不用再建一个
+      if (!queries.length && !ids.length) {
+        boards.get(managerId)?.issues?.watch(watcher, [], [])
+        return null
+      }
+      const entry = boardEntry(managerId)
+      entry.issues ??= new ManagerIssueCache(host, managerId, (issues) => {
+        entry.view = { ...entry.view, issues }
+        publishBoard(entry)
+      })
+      entry.issues.watch(watcher, queries, ids)
+      return null
+    },
     async resolveReferences(managerId: string, ids: string[]) {
       if (
         !Array.isArray(ids) ||

@@ -81,6 +81,7 @@ test('超时后发布失败不立即重试；冷却结束或重连后可恢复',
     throw new Error('timeout')
   })
   await assert.rejects(f.cache.call(M.read, { managerId: 'm', id: f.issue.id }))
+  f.cache.watch('ui', [], [f.issue.id])
   f.cache.stop()
   f.block(null)
   await f.cache.refresh()
@@ -120,6 +121,8 @@ test('手动整板刷新立即重读失败页，自动通知刷新保持冷却',
     throw new Error('timeout')
   })
   await assert.rejects(f.cache.call(M.list, f.query), /timeout/)
+  f.cache.watch('ui', [f.query], [])
+  await settle()
   await assert.rejects(f.cache.refresh(), /timeout/)
   assert.equal(f.calls.length, 1)
   f.block(null)
@@ -130,6 +133,7 @@ test('手动整板刷新立即重读失败页，自动通知刷新保持冷却',
 test('通知风暴：跨帧通知在50ms窗口合并；慢读取期间的新通知只补读一轮', async (t) => {
   const f = fixture()
   await f.cache.call(M.list, f.query)
+  f.cache.watch('ui', [f.query], [])
   t.mock.timers.enable({ apis: ['setTimeout'] })
   f.calls.length = 0
   let release!: () => void
@@ -161,6 +165,7 @@ test('通知合并使用注入的时钟，停止时取消窗口且不发送迟�
   const clock = fakeClock()
   const f = fixture(clock.clock)
   await f.cache.call(M.list, f.query)
+  f.cache.watch('ui', [f.query], [])
   f.calls.length = 0
   const refreshing = f.cache.refresh()
   await settle()

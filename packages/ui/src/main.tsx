@@ -44,7 +44,11 @@ watchForeground(
     },
     ...(window.litchShell ? { native: window.litchShell.onForeground } : {}),
   },
-  activity.setForeground,
+  (foreground) => {
+    // 窗口不在前台（失焦、最小化、被挡住）时循环的状态动画停下，见 base.css 的 :root[data-away]
+    document.documentElement.toggleAttribute('data-away', !foreground)
+    activity.setForeground(foreground)
+  },
 )
 window.addEventListener('pagehide', () => activity.flush())
 document.addEventListener('visibilitychange', () => {

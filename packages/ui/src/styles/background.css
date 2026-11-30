@@ -18,7 +18,7 @@
   border: 1.5px solid var(--accent);
   border-radius: inherit;
   opacity: 0;
-  animation: bg-ring 2.4s ease-out infinite;
+  animation: bg-ring 2.4s steps(8) infinite;
 }
 @keyframes bg-ring {
   0% {
@@ -32,8 +32,11 @@
   }
 }
 
-/* 输入框上方的一行：只有个数，整条一起呼吸（底色、边框跟着圆点一明一暗），悬停停住 */
+/* 输入框上方的一行：只有个数，整条一起呼吸（底色、边框跟着圆点一明一暗），悬停停住。
+   亮的那一面单独画在 ::before 上、只动透明度：合成器自己换帧，主线程不用每帧重算样式和重画 */
 .bgbar {
+  position: relative;
+  isolation: isolate;
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
@@ -46,28 +49,35 @@
   font-size: calc(12px * var(--fs));
   color: var(--ink);
   cursor: pointer;
-  animation:
-    bg-in 0.25s ease-out,
-    bg-glow 2.4s ease-in-out 0.25s infinite;
+  animation: bg-in 0.25s ease-out;
+}
+.bgbar::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border: 1px solid color-mix(in srgb, var(--accent) 75%, var(--line-2));
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--accent) 20%, var(--panel));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  animation: bg-glow 2.4s steps(8) 0.25s infinite;
 }
 .bgbar:hover {
-  animation-play-state: running, paused;
   background: color-mix(in srgb, var(--accent) 18%, var(--panel));
 }
+.bgbar:hover::before,
 .bgbar:hover .pulse::after {
   animation-play-state: paused;
 }
 @keyframes bg-glow {
   0%,
   100% {
-    background: color-mix(in srgb, var(--accent) 5%, var(--panel));
-    border-color: color-mix(in srgb, var(--accent) 30%, var(--line-2));
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent);
+    opacity: 0;
   }
   50% {
-    background: color-mix(in srgb, var(--accent) 20%, var(--panel));
-    border-color: color-mix(in srgb, var(--accent) 75%, var(--line-2));
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+    opacity: 1;
   }
 }
 @keyframes bg-in {
@@ -301,7 +311,7 @@
   height: calc(7px * var(--fs));
   box-sizing: border-box;
   border: 1.5px solid var(--accent);
-  animation: bg-breath 2.4s ease-in-out infinite;
+  animation: bg-breath 2.4s steps(6) infinite;
 }
 @keyframes bg-breath {
   0%,
@@ -316,7 +326,8 @@
 @media (prefers-reduced-motion: reduce) {
   .pulse::after,
   .st.bg::before,
-  .bgbar {
+  .bgbar,
+  .bgbar::before {
     animation: none !important;
   }
 }

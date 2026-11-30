@@ -282,7 +282,7 @@
   background: var(--accent);
   vertical-align: -2px;
   margin-left: 2px;
-  animation: beat 0.7s ease-in-out infinite alternate;
+  animation: beat 0.7s steps(3, jump-none) infinite alternate;
 }
 
 /* 计划 */

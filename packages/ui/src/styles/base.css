@@ -185,7 +185,7 @@ svg.ic.s14 {
   width: calc(6px * var(--fs));
   height: calc(6px * var(--fs));
   background: var(--accent);
-  animation: beat 1.1s ease-in-out infinite alternate;
+  animation: beat 1.1s steps(4, jump-none) infinite alternate;
 }
 .st.wait::before {
   width: calc(7px * var(--fs));
@@ -219,6 +219,9 @@ svg.ic.s14 {
   border: 1px solid var(--ink-3);
   border-radius: var(--r1);
 }
+/* 一直在屏幕上转的动画（运行中的记号、输出光标、后台任务的呼吸）一律用 steps()：
+   平滑曲线让整页每秒合成 60 帧，哪怕只有一个 6px 的点在动，GPU 和窗口服务器跟着一直忙，电池掉得快；
+   分几步走只在换步的时候出一帧，每秒两三帧。窗口不在前台时它们整个停下，见 :root[data-away] */
 @keyframes beat {
   from {
     opacity: 1;
@@ -226,6 +229,18 @@ svg.ic.s14 {
   to {
     opacity: 0.3;
   }
+}
+/* 窗口不在前台：循环动画停在静止的样子（记号实心常亮、后台任务的环不画），
+   形状和颜色照样分得出在跑、在等、未读。回到前台接着动。只停一直转的，一次性的进场动画不管。
+   要压过皮肤和代码块里光标那几条更具体的选择器，所以带 !important */
+:root[data-away] :is(.st.run, .st.bg)::before,
+:root[data-away] .tk-st[data-tone="run"] .tk-dot,
+:root[data-away] .md.live ::after,
+:root[data-away] .md.live::after,
+:root[data-away] .pulse::after,
+:root[data-away] .bgbar::before,
+:root[data-away] .bimp-line .bimp-mark::before {
+  animation: none !important;
 }
 .pill {
   font-size: calc(11px * var(--fs));

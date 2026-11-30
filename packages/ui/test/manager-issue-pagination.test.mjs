@@ -122,6 +122,7 @@ function fixture(platform) {
   const requests = []
   const listOptions = []
   const filters = []
+  let watched = { pages: [], ids: [] }
   const commands = {
     read: () => Promise.resolve(),
     list: (filter, options = {}) => {
@@ -158,7 +159,13 @@ function fixture(platform) {
     if (name.endsWith('/discussion-pane.ts')) return { useDiscussionPane: () => null }
     if (name === './issue-seen.ts' || name === './issue-seen') return { useIssueSeen() {} }
     if (name === './data.ts' || name === './data')
-      return { useIssueCommands: () => commands, useIssueCounts: () => null }
+      return {
+        useIssueCommands: () => commands,
+        useIssueCounts: () => null,
+        useIssueWatch: (_manager, pages, ids) => {
+          watched = { pages, ids: ids.filter(Boolean) }
+        },
+      }
     // 子组件只保留 JSX 节点，不运行无关绘制。
     return {}
   }
@@ -292,6 +299,7 @@ function fixture(platform) {
       ? node.props?.['data-issue-filter-status']
       : tid(node).match(/^issue-filter-status:(.+)$/)?.[1]
   return {
+    watched: () => watched,
     requests,
     listOptions,
     filters,
@@ -571,6 +579,9 @@ for (const platform of Object.keys(sources)) {
     f.pickOrdinary()
     f.tapCard('ordinary-1')
     assert.equal(f.reading(), 'ordinary-1')
+    // 当前列表页和打开的那条报给核心，变动时只重读它们
+    if (platform === 'desktop') assert.ok(f.watched().ids.includes('ordinary-1'))
+    assert.equal(f.watched().pages.length, 1)
   })
   test(`${platform}：详情延迟到达时不中途取消链接定位`, () => {
     const f = fixture(platform)
