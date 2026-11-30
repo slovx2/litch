@@ -3,7 +3,7 @@
 // 内容变高、键盘升起都不用 JS 追底。“保持可见位置”一直开着：原型在贴底时把它关掉，可开关一次列表就插拔一次
 // 它的锚点视图，刚打开长会话就快速甩动时安卓 Fabric 挂载会崩（Unable to add a view into a view that is not a ViewGroup，
 // 2026-10-17 复现：开关时 15 次崩 5–7 次，一直开 15 次 0 次）。一直开着贴底也没受影响（T1 的偏差仍是 0.00x dp）。
-import { type DeviceView, keys } from '@litch/core'
+import { type DeviceView, keys, parseManagerBoardHref } from '@litch/core'
 import { useNavigation } from '@react-navigation/native'
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import { FlashList, type FlashListRef, type ListRenderItem } from '@shopify/flash-list'
@@ -29,7 +29,7 @@ import { experiment } from '../experiment'
 import { usePane } from '../nav/pane'
 import type { RootStackParamList } from '../nav/routes'
 import { noteFirstContent, noteWork } from '../probe'
-import { useKey, useServices } from '../shell/services'
+import { useChannel, useKey, useServices } from '../shell/services'
 import { useT } from '../ui/i18n'
 import { Icon } from '../ui/kit/Icon'
 import { useTheme } from '../ui/theme'
@@ -180,6 +180,7 @@ function useActions(store: SessionStore) {
   const harness = nameOf(useKey<DeviceView>(keys.device(deviceId)), harnessId, t)
   const { scope, root } = useFileScope(deviceId, sessionId, cwd)
   const issues = useContext(IssueLinksContext)
+  const channel = useChannel()
   const [menu, setMenu] = useState<string | null>(null)
   const [image, setImage] = useState<string | null>(null)
   const [diagram, setDiagram] = useState<MermaidShown | null>(null)
@@ -200,8 +201,24 @@ function useActions(store: SessionStore) {
       resolveIssues: issues?.resolve,
       toggle: (key, turnId) => store.toggle(key, turnId),
       openLink: (url) => {
-        const issue = parseIssueHref(url)
-        if (issue !== null) return issues?.open(issue)
+        const target = parseManagerBoardHref(url)
+        const issue = target?.id ?? parseIssueHref(url)
+        if (issue !== null) {
+          const unavailable = () => setFlash(t('manager.referenceUnavailable', { id: issue }))
+          if (!issues || (target && target.managerId !== issues.managerId)) return unavailable()
+          if (issue === 'overview') return issues.open(issue)
+          void channel
+            .command('managers.references.resolve', {
+              deviceId,
+              managerId: issues.managerId,
+              ids: [issue],
+            })
+            .then(
+              ({ ids }) => (ids.includes(issue) ? issues.open(issue) : unavailable()),
+              unavailable,
+            )
+          return
+        }
         const file = fileRefFromHref(url, scope)
         if (file) {
           if (!root) return setFlash(t('detail.link.noFiles'))
@@ -246,7 +263,20 @@ function useActions(store: SessionStore) {
       viewImage: setImage,
       viewMermaid: (source, svg) => setDiagram({ source, svg }),
     }),
-    [store, deviceId, sessionId, harness, scope, root, issues, cwd, navigation, openSession, t],
+    [
+      store,
+      deviceId,
+      sessionId,
+      harness,
+      scope,
+      root,
+      issues,
+      cwd,
+      navigation,
+      openSession,
+      t,
+      channel,
+    ],
   )
   const overlays = (
     <>

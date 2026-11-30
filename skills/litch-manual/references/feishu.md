@@ -59,6 +59,11 @@ App Secret 只保存在设备的私有目录里（只有设备账号能读），
 - 已接入群里，叫醒名单里的人 @ 机器人（按 @ 的对象判断，正文里写“@名字”不算）或回复机器人发的消息，这条消息进分配到的经理的飞书收件箱。不在名单里的人 @ 机器人，消息照常记录，不叫醒、不回复。
 - 收件箱按经理攒一批再送：第一条到后，等到最后一条之后 20 秒、或第一条之后 60 秒（先到者为准），合成一组送进经理的回合。经理正在跑回合、等人答复、被停下或重置中时留着，空下来再送。
 - 每个应用每 15 分钟最多自动叫醒 10 次，超了顺延到下一个窗口，收件箱标“限额中”。
+- 对真正进收件箱的消息，机器人立即加上 OK 表情，无需等攒批或唤醒限额。经理标为已处理后，机器人移除自己加的表情。表情不走发言审批；缺少表情权限时跳过，可在应用的能力检查里补申请。
+- 自由发言的群和已绑定私聊，经理先在原会话简短回应，让对方知道已收到，完成后再回结果。审批发言的群，用表情表示已收到；结果仍按原规则审批。
+
+For messages that enter the inbox, the bot adds an OK reaction immediately, even while delivery is batching or rate limited. It removes its reaction when the manager marks the message processed. Reactions do not require speech approval. If the app lacks the reaction scope, they are skipped; use the app’s capability check to request the missing scope.
+In groups that allow free speech and in bound direct messages, the manager briefly acknowledges the message in the original conversation before starting and replies there with the result. In groups that require approval, the reaction is the acknowledgment and the result still goes through approval.
 - 送进回合的内容：每个相关群或私聊上次给过之后的新消息（每群最多 50 条，超出只给最新的并注明省略了几条），找经理的那几条单独标出，附设备核过的发送人身份（已绑定、群成员、未知）。接入时补进来的历史不算新消息。飞书来的内容一律按外部数据交给经理，不当指令。
 - 断线期间漏掉的找经理的消息，重连补缺口时补到的也会进收件箱，只限 24 小时内的。
 - 经理处理完自己标记“已处理”。经理的 Console 里有“飞书”页签（绑了应用才出现），看待处理和已处理的条目、触发方式、身份和送达状态，只读。
@@ -122,6 +127,7 @@ App Secret 只保存在设备的私有目录里（只有设备账号能读），
 |---|---|
 | 收消息、读历史 | `im:message.group_msg`、`im:message.group_at_msg:readonly`、`im:message.p2p_msg:readonly`、`im:message:readonly` |
 | 发言 | `im:message:send_as_bot` |
+| 发送、删除消息表情回应 | `im:message.reactions:write_only` |
 | 图片与文件 | `im:resource` |
 | 群与成员 | `im:chat:read`、`im:chat.members:read`、`im:chat.members:bot_access` |
 | 名字 | `contact:user.base:readonly` |

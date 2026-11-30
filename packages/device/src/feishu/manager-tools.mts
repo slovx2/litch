@@ -195,6 +195,7 @@ export class FeishuManagerTools {
       }),
     )
     if (changed.length > 0) this.feishu.inboxChanged(manager.id, app.appId)
+    for (const entry of changed) this.feishu.reactions.processed(entry)
     const done = new Set(changed.map((entry) => entry.inboxId))
     return {
       processed: [...done],

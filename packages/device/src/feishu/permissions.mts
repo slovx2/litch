@@ -3,6 +3,8 @@
 import { gzipSync } from 'node:zlib'
 import { FEISHU_USER_SCOPES } from './user-oauth.mjs'
 
+export const REACTION_SCOPE = 'im:message.reactions:write_only'
+
 export const FEISHU_SCOPES = [
   // 收消息、读历史、撤回事件
   'im:message.group_msg',
@@ -11,6 +13,7 @@ export const FEISHU_SCOPES = [
   'im:message:readonly',
   // 发言、回复、更新审批卡片
   'im:message:send_as_bot',
+  REACTION_SCOPE,
   // 上传图片文件、下载附件
   'im:resource',
   // 列群、群信息、成员、机器人进退群事件

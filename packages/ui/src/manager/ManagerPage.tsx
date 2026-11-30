@@ -216,8 +216,13 @@ export function ManagerPage({
     setBoardLayout({ open: true })
     onLocation({ ...location, tab: 'inbox', narrow: 'board' })
   }
-  const openReference = (ref: BoardReference) => {
+  const openReference = (ref: BoardReference | 'overview') => {
     setOutside(null)
+    if (ref === 'overview') {
+      setBoardLayout({ open: true })
+      onLocation({ ...location, tab: 'overview', narrow: 'board', settings: false })
+      return
+    }
     if (issueMode && !ref.startsWith('I-')) {
       setBoardLayout({ open: true })
       setIssueTarget(ref)
@@ -260,7 +265,8 @@ export function ManagerPage({
   }
   useEffect(() => {
     const listener = (event: Event) => {
-      const detail = (event as CustomEvent<{ managerId: string; id: BoardReference }>).detail
+      const detail = (event as CustomEvent<{ managerId: string; id: BoardReference | 'overview' }>)
+        .detail
       if (detail.managerId === manager.id) openReference(detail.id)
     }
     window.addEventListener('litch-manager-issue', listener)

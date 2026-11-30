@@ -33,7 +33,7 @@ import {
 import { EXTERNAL_STORE_MIGRATION } from './external-store-schema.mjs'
 import { FEISHU_BINDINGS_MIGRATION } from './feishu/bindings.mjs'
 import { FEISHU_CHATS_MIGRATION } from './feishu/chats.mjs'
-import { FEISHU_INBOX_MIGRATION } from './feishu/inbox.mjs'
+import { FEISHU_INBOX_MIGRATION, FEISHU_REACTION_MIGRATION } from './feishu/inbox.mjs'
 import { FEISHU_OUTBOX_MIGRATION } from './feishu/outbox.mjs'
 import { SPEECH_POLICIES_MIGRATION } from './feishu/speech-policy.mjs'
 import { FEISHU_APPS_MIGRATION } from './feishu/store.mjs'
@@ -81,6 +81,7 @@ const MIGRATIONS = [
   REVIEWS_MIGRATION + FEISHU_OUTBOX_MIGRATION,
   FEISHU_BINDINGS_MIGRATION,
   FEISHU_GRANTS_MIGRATION,
+  FEISHU_REACTION_MIGRATION,
 ] as const
 export const MANAGER_SCHEMA_VERSION = MIGRATIONS.length
 export const managerNow = () => Math.floor(Date.now() / 1000)

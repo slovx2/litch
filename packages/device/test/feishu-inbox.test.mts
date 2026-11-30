@@ -12,6 +12,8 @@ import {
   MANAGER_METHOD,
 } from '../../protocol/src/manager.mjs'
 import { parseSessionEvent } from '../../protocol/src/session-tree.mjs'
+import { FEISHU_SPEECH_PROVIDER } from '../src/feishu/chats.mjs'
+import { FEISHU_SCOPES, REACTION_SCOPE } from '../src/feishu/permissions.mjs'
 import { FakeEngine, resultOf } from './fake-engine.mjs'
 import type { FakeMessage } from './feishu-fake.mjs'
 import { FeishuFakeHarness } from './feishu-harness.mjs'
@@ -31,6 +33,7 @@ async function setup(t: TestContext) {
     wakeTickMs: 10,
   })
   const app = h.fake.addApp({ appId: APP })
+  for (const scope of FEISHU_SCOPES) app.scopes.add(scope)
   h.fake.addChat({
     chatId: TEAM,
     name: '示例项目群',
@@ -87,12 +90,18 @@ async function setup(t: TestContext) {
   })
   const feishu = h.env.device.feishu
   assert.ok(feishu)
+  const wakeHost = feishu.wake.host
+  assert.ok(wakeHost)
+  // 测试经理走 Pi；夹具直接声明工具已安装，以便核对实际投递给模型的说明。
+  feishu.wake.host = { ...wakeHost, toolsInstalled: () => true }
   await feishu.records.idle()
   const say = async (input: Parameters<typeof h.fake.postMessage>[0]) => {
     const message = h.fake.postMessage(input)
     await h.fake.push(APP, 'im.message.receive_v1', h.fake.receiveEvent(message))
     return message
   }
+  const reacted = (messageId: string) =>
+    [...h.fake.reactions.values()].some((reaction) => reaction.messageId === messageId)
   const mention = { openId: app.botOpenId, name: '测试机器人' }
   const turnStarts = () => pi.sent('turn/start').filter((params) => params.threadId === threadId)
   return {
@@ -103,6 +112,7 @@ async function setup(t: TestContext) {
     manager,
     threadId,
     say,
+    reacted,
     mention,
     turnStarts,
     advance: (seconds: number) => {
@@ -111,8 +121,8 @@ async function setup(t: TestContext) {
   }
 }
 
-test('找机器人才进收件箱：@ 或回复机器人、发送人在叫醒名单里；回复对象本地没有时回源再判', async (t) => {
-  const { h, app, feishu, manager, say, mention } = await setup(t)
+test('找机器人才进收件箱并得到表情回应：@ 或回复机器人、发送人在叫醒名单里', async (t) => {
+  const { h, app, feishu, manager, say, mention, reacted } = await setup(t)
   const inbox = () => feishu.inbox.list(manager.id, ['queued', 'notified', 'processed'])
 
   const asked = await say({
@@ -142,11 +152,13 @@ test('找机器人才进收件箱：@ 或回复机器人、发送人在叫醒名
   h.fake.messages.splice(h.fake.messages.length - 1, 1, bot)
   const reply = await say({ chatId: TEAM, sender: ALICE, text: '好的', parentId: bot.message_id })
   await h.until(() => inbox().some((entry) => entry.messageId === reply.message_id))
+  await h.until(() => reacted(asked.message_id) && reacted(reply.message_id))
   assert.equal(inbox().find((entry) => entry.messageId === reply.message_id)?.trigger, 'reply')
   // 回复的是普通人的消息：不算
   const plain = await say({ chatId: TEAM, sender: ALICE, text: '回你', parentId: asked.message_id })
   await feishu.records.idle()
   assert.ok(!inbox().some((entry) => entry.messageId === plain.message_id))
+  assert.equal(h.fake.calls.filter((one) => one.path.endsWith('/reactions')).length, 2)
   // 进了收件箱的消息过保留期只清正文
   assert.equal(feishu.messages.get(APP, asked.message_id)?.pinned, true)
 
@@ -162,8 +174,9 @@ test('找机器人才进收件箱：@ 或回复机器人、发送人在叫醒名
   void app
 })
 
-test('攒批与投递：经理在跑回合时留队；静默 20 秒后送一组；只带接入后、上次之后的新消息；游标推进', async (t) => {
-  const { h, pi, feishu, manager, threadId, say, mention, turnStarts, advance } = await setup(t)
+test('攒批与投递：入箱先给表情回应；经理空闲后只带新增上下文；提示遵守发言模式', async (t) => {
+  const { h, pi, feishu, manager, threadId, say, mention, reacted, turnStarts, advance } =
+    await setup(t)
   const notes = () =>
     h.admin.notifications.filter((frame) => frame.method === FEISHU_NOTIFICATION.inboxChanged)
   const before = turnStarts().length
@@ -175,6 +188,7 @@ test('攒批与投递：经理在跑回合时留队；静默 20 秒后送一组�
     text: '@_user_1 帮忙看 <b>这个</b>',
     mentions: [mention],
   })
+  await h.until(() => reacted(asked.message_id))
   advance(5)
   await new Promise((resolve) => setTimeout(resolve, 100))
   assert.equal(turnStarts().length, before, '还没静默够 20 秒')
@@ -193,6 +207,11 @@ test('攒批与投递：经理在跑回合时留队；静默 20 秒后送一组�
   assert.match(text, /先说一句背景/)
   assert.match(text, /@测试机器人 帮忙看 &lt;b&gt;这个&lt;\/b&gt;/)
   assert.match(text, /\[FI-1 · mentioned the bot · sender member\]/)
+  assert.match(
+    text,
+    /Free speech or direct messages \(FI-1\).*brief acknowledgment in the original conversation.*result/i,
+  )
+  assert.doesNotMatch(text, /Do not send an initial text acknowledgment/)
   assert.doesNotMatch(text, /接入前的旧话/)
   // 会话事件的 JSON 注释里不重复正文
   assert.equal(text.split('先说一句背景').length, 2)
@@ -204,6 +223,10 @@ test('攒批与投递：经理在跑回合时留队；静默 20 秒后送一组�
 
   // 第二批只带游标之后的
   pi.end(threadId, 'completed', '处理了')
+  feishu.policies.set(FEISHU_SPEECH_PROVIDER, `${APP}/${TEAM}`, {
+    mode: 'approval',
+    updatedAt: feishu.now(),
+  })
   await say({ chatId: TEAM, sender: ALICE, text: '@_user_1 还有一件', mentions: [mention] })
   advance(25)
   await until(() => turnStarts().length === before + 2, '第二批')
@@ -211,10 +234,16 @@ test('攒批与投递：经理在跑回合时留队；静默 20 秒后送一组�
   assert.match(second, /还有一件/)
   assert.doesNotMatch(second, /先说一句背景/)
   assert.match(second, /FI-2/)
+  assert.match(
+    second,
+    /Approval required \(FI-2\).*Do not send an initial text acknowledgment.*normal approval process/,
+  )
+  assert.doesNotMatch(second, /Before starting work, send a brief acknowledgment/)
 })
 
 test('限额：15 分钟内叫满 10 次后顺延，收件箱标限额中', async (t) => {
-  const { feishu, manager, threadId, pi, say, mention, turnStarts, advance } = await setup(t)
+  const { h, feishu, manager, threadId, pi, say, mention, reacted, turnStarts, advance } =
+    await setup(t)
   pi.end(threadId, 'completed', '好')
   await until(() => !pi.running(threadId), '经理空闲')
   const db = feishu.store.managers.db
@@ -228,19 +257,48 @@ test('限额：15 分钟内叫满 10 次后顺延，收件箱标限额中', asyn
       JSON.stringify({ state: 'confirmed', inboxIds: [] }),
     )
   const before = turnStarts().length
-  await say({ chatId: TEAM, sender: ALICE, text: '@_user_1 在吗', mentions: [mention] })
+  const message = await say({
+    chatId: TEAM,
+    sender: ALICE,
+    text: '@_user_1 在吗',
+    mentions: [mention],
+  })
   advance(25)
   await until(
     () => feishu.inbox.list(manager.id, ['queued'])[0]?.note === 'rate_limited',
     '标限额中',
   )
   assert.equal(turnStarts().length, before)
+  await h.until(() => reacted(message.message_id))
   advance(900)
   await until(() => turnStarts().length === before + 1, '下一个窗口送出')
 })
 
+test('表情权限缺失可检查补申请；跳过请求且未接入的群不回应', async (t) => {
+  const { h, app, feishu, manager, say, mention, reacted } = await setup(t)
+  app.scopes.delete(REACTION_SCOPE)
+  const checked = await h.admin.call(M.appCheck, { appId: APP })
+  assert.ok(checked.app.capability?.missingScopes.includes(REACTION_SCOPE))
+  const before = h.fake.calls.filter((one) => one.path.endsWith('/reactions')).length
+  const message = await say({ chatId: TEAM, sender: ALICE, text: '没权限', mentions: [mention] })
+  assert.equal(feishu.inbox.list(manager.id, ['queued'])[0]?.messageId, message.message_id)
+  assert.equal(h.fake.calls.filter((one) => one.path.endsWith('/reactions')).length, before)
+
+  app.scopes.add(REACTION_SCOPE)
+  await h.admin.call(M.appCheck, { appId: APP })
+  const unused = 'oc_unconnected'
+  h.fake.addChat({ chatId: unused, name: '未接入群', bots: new Set([APP]), members: [] })
+  const outside = await say({ chatId: unused, sender: ALICE, text: '你好', mentions: [mention] })
+  const inside = await say({ chatId: TEAM, sender: ALICE, text: '已接入', mentions: [mention] })
+  await h.until(() => reacted(inside.message_id))
+  assert.equal(feishu.inbox.list(manager.id, ['queued']).length, 2)
+  assert.ok(!reacted(outside.message_id))
+  assert.equal(h.fake.calls.filter((one) => one.path.endsWith('/reactions')).length, before + 1)
+})
+
 test('经理工具：列收件箱、标处理完、查群和成员、查历史、下载附件、记引用；无人值守算上飞书', async (t) => {
-  const { h, pi, feishu, manager, threadId, say, mention, turnStarts, advance } = await setup(t)
+  const { h, pi, feishu, manager, threadId, say, mention, reacted, turnStarts, advance } =
+    await setup(t)
   assert.ok(h.env.device.managers.unattended(threadId), '应用启用且接入了群')
   const bundle = h.env.device.managers.bundle(
     h.env.device.managers.store.manager(manager.id) as never,
@@ -256,7 +314,13 @@ test('经理工具：列收件箱、标处理完、查群和成员、查历史�
     msgType: 'file',
     content: JSON.stringify({ file_key: 'file_report', file_name: '../报告.txt' }),
   })
-  await say({ chatId: TEAM, sender: ALICE, text: '@_user_1 看看附件', mentions: [mention] })
+  const asked = await say({
+    chatId: TEAM,
+    sender: ALICE,
+    text: '@_user_1 看看附件',
+    mentions: [mention],
+  })
+  await h.until(() => reacted(asked.message_id))
   advance(25)
   await until(() => turnStarts().length === before + 1, '送进回合')
   const call = async (tool: string, args: unknown = {}) => {
@@ -310,6 +374,13 @@ test('经理工具：列收件箱、标处理完、查群和成员、查历史�
   await say({ chatId: TEAM, sender: ALICE, text: '@_user_1 后来的', mentions: [mention] })
   const done = resultOf(await call('feishu_inbox_done'))
   assert.deepEqual(done.processed, [listed.entries[0].inboxId])
+  await h.until(() => !reacted(asked.message_id))
+  assert.equal(
+    h.fake.calls.filter(
+      (one) => one.method === 'DELETE' && one.path.includes(asked.message_id + '/reactions/'),
+    ).length,
+    1,
+  )
   assert.equal(feishu.inbox.list(manager.id, ['queued']).length, 1)
 
   const missing = await call('feishu_members', { chat: '不存在的群' })

@@ -211,6 +211,47 @@ try {
     await read("window.__managerLinks.change('D-15','ignored')")
     assert.equal(await read(selectedFilter), 'open', '手动切筛选后不再被旧链接拉走')
     console.log('经理聊天编号、五种决策状态、事项/请求/报告、延迟详情与后续状态变化通过')
+
+    await call('Page.navigate', {
+      url: 'http://127.0.0.1:5298/test/manager-link-fixture.html?onboarding=off&lang=zh-CN&transcript=1',
+    })
+    await click('[data-sidebar-mode="manager"]')
+    await click('[data-manager-id="m1"] .mg-pick')
+    await read("window.__managerLinks.send('propose a sub-session')")
+    await wait('.mg-chat [data-proposal]')
+    await read("window.__managerLinks.send('show board references')")
+    const scoped = (id) =>
+      `.mg-chat [data-board-reference="${id}"][data-board-reference-owner="m1"]`
+    await wait('.mg-chat [data-board-reference^="S-"][data-board-reference-owner="m1"]')
+    const suggestion = await read(
+      'document.querySelector(\'.mg-chat [data-board-reference^="S-"]\')?.dataset.boardReference',
+    )
+    assert.match(suggestion, /^S-/)
+    for (const id of ['D-15', 'P-1', 'R-1', 'X-1', suggestion]) {
+      await click(scoped(id))
+      await wait(
+        id === 'X-1'
+          ? `[data-issue-thread="page"][data-issue="${id}"]`
+          : `[data-issue-detail="${id}"]`,
+      )
+    }
+    await click(scoped('D-99999'))
+    await until(
+      () =>
+        read(
+          'document.querySelector(\'[data-toast="board-reference-unavailable"]\')?.textContent.includes("D-99999")',
+        ),
+      '不存在的引用有提示',
+    )
+    await click('.mg-chat [data-board-reference-owner="other-manager"]')
+    await until(
+      () =>
+        read(
+          'document.querySelector(\'[data-toast="board-reference-unavailable"]\')?.textContent.includes("D-15")',
+        ),
+      '跨经理引用有提示',
+    )
+    console.log('点击对话中的五种看板链接直接展开详情，失效和跨经理链接显示提示')
   }
 } catch (error) {
   console.error(await inspect?.())

@@ -288,6 +288,12 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
     (id: string, talk = false) => {
       setSheet(null)
       setTargetVersion((value) => value + 1)
+      if (id === 'overview') {
+        setFocusItem(null)
+        setSelected(null)
+        setTab('overview')
+        return
+      }
       if (issueOpen.current && !id.startsWith('I-')) {
         setFocusItem(null)
         setTab('console')
@@ -348,20 +354,19 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
     const ids = Object.assign(new Set(idsKey ? idsKey.split(',') : []), {
       deferred: pagingOn,
     })
-    return ids.size || ids.deferred
-      ? {
-          ids,
-          resolve: resolveReferences,
-          open: (id: string) => {
-            // 输入框还拿着焦点时，面板关上后安卓会把焦点还给它、键盘又弹出来：先放掉
-            Keyboard.dismiss()
-            if (id.startsWith('I-')) openIssue(id)
-            else if (issueOpen.current) issueOpen.current(id)
-            else setSheet(id)
-          },
-        }
-      : null
-  }, [idsKey, openIssue, pagingOn, resolveReferences])
+    return {
+      managerId,
+      ids,
+      resolve: resolveReferences,
+      open: (id: string) => {
+        // 输入框还拿着焦点时，面板关上后安卓会把焦点还给它、键盘又弹出来：先放掉
+        Keyboard.dismiss()
+        if (id === 'overview' || id.startsWith('I-')) openIssue(id)
+        else if (issueOpen.current) issueOpen.current(id)
+        else setSheet(id)
+      },
+    }
+  }, [managerId, idsKey, openIssue, pagingOn, resolveReferences])
   const page = useSessionPage({
     deviceId,
     sessionId: manager.threadId,

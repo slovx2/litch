@@ -6,6 +6,7 @@
 import {
   type DeviceView,
   keys,
+  managerMark,
   pathTwin,
   type SessionSummary,
   sessionFileScope,
@@ -192,11 +193,12 @@ export function useSessionPage({
     : cwd
   // 工作线：副标题前半段是回经理的链接，后半段只留 harness（目录在菜单、工作树里都有）
   const origin = useManagerOrigin(deviceId, sessionId, manager ? undefined : summary)
+  const lineOrigin = summary && managerMark(summary)?.role === 'line' ? origin : null
   const subtitle =
-    [meta?.harness ? t.harness(meta.harness, harness?.name) : undefined, origin ? null : place]
+    [meta?.harness ? t.harness(meta.harness, harness?.name) : undefined, lineOrigin ? null : place]
       .filter(Boolean)
       .join(' · ') || undefined
-  const extra = [...(origin?.menu ?? []), ...own]
+  const extra = [...(lineOrigin?.menu ?? []), ...own]
   const links = issues ?? origin?.issues ?? null
   // 文件页开在会话所在工作区的根上（会话的工作目录可能是它下面的一层）；不属于工作区的开在工作目录上
   const workspace = workspaces?.find((entry) => entry.id === summary?.workspaceId)
@@ -335,7 +337,7 @@ export function useSessionPage({
   return {
     title: shownTitle,
     subtitle,
-    subtitleLink: origin?.link,
+    subtitleLink: lineOrigin?.link,
     wire: device ? c.wire[device.wire] : undefined,
     actions: [
       // 定时任务跑出来的会话：顶栏上一个时钟，不另占一行

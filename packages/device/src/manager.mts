@@ -43,6 +43,7 @@ import type { DeviceToolCall } from './device-tools.mjs'
 import { DEVICE_EXTERNAL_MANAGER_TOOLS } from './external/device-manager-tools.mjs'
 import type { DeviceExternalService } from './external/device-service.mjs'
 import { isDecision, ManagerBoardWriter } from './manager-board.mjs'
+import { boardWriteReceipt } from './manager-board-receipt.mjs'
 import {
   boardSuggestions,
   exportManagerBoard,
@@ -1089,7 +1090,15 @@ export class DeviceManagers {
           this.questions.noteChange(call.threadId, result)
         if (call.tool !== 'get') this.changed(manager.id)
       }
-      return { success: true, contentItems: [{ type: 'inputText', text: JSON.stringify(result) }] }
+      return {
+        success: true,
+        contentItems: [
+          {
+            type: 'inputText',
+            text: JSON.stringify(boardWriteReceipt(manager.id, call.tool, call.arguments, result)),
+          },
+        ],
+      }
     } catch (error) {
       return clientToolFailure(
         error instanceof ManagerError ? 'invalid' : 'failed',

@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { WebSocket, WebSocketServer } from 'ws'
+import { REACTION_SCOPE } from '../src/feishu/permissions.mjs'
 import { decodeFrame, encodeFrame, type Frame, header } from './feishu-fake-frame.mjs'
 
 export interface FakeMember {
@@ -87,6 +88,7 @@ export class FakeFeishu {
   readonly apps = new Map<string, FakeApp>()
   readonly chats = new Map<string, FakeChat>()
   readonly messages: FakeMessage[] = []
+  readonly reactions = new Map<string, { messageId: string; appId: string; emoji: string }>()
   readonly sent: SentRequest[] = []
   readonly calls: { appId: string; method: string; path: string; userOpenId?: string }[] = []
   /** 用户身份授权：设备码 → 申请 */
@@ -687,6 +689,26 @@ export class FakeFeishu {
       return ok(
         page(items, Math.min(this.pageSize, Number(url.searchParams.get('page_size') || '20'))),
       )
+    }
+    const reaction = /^\/open-apis\/im\/v1\/messages\/([^/]+)\/reactions(?:\/([^/]+))?$/.exec(path)
+    if (reaction?.[1] && ['POST', 'DELETE'].includes(method)) {
+      if (!app.scopes.has(REACTION_SCOPE)) return reply({ code: 99991672 }, 403)
+      const messageId = reaction[1]
+      if (method === 'POST') {
+        if (!this.messages.some((message) => message.message_id === messageId))
+          return reply({ code: 230011 }, 404)
+        const emoji = (json().reaction_type as { emoji_type?: string } | undefined)?.emoji_type
+        if (emoji !== 'OK') return reply({ code: 230001 }, 400)
+        const reactionId = `reaction-${messageId}-${app.appId}`
+        this.reactions.set(reactionId, { messageId, appId: app.appId, emoji })
+        return ok({ reaction_id: reactionId, reaction_type: { emoji_type: emoji } })
+      }
+      const reactionId = reaction[2]
+      const stored = reactionId && this.reactions.get(reactionId)
+      if (!stored || stored.appId !== app.appId || stored.messageId !== messageId)
+        return reply({ code: 230011 }, 404)
+      if (reactionId) this.reactions.delete(reactionId)
+      return ok({})
     }
     const messageMatch =
       /^\/open-apis\/im\/v1\/messages\/([^/]+)(\/reply|\/resources\/([^/]+))?$/.exec(path)

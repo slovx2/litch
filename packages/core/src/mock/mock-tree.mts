@@ -24,6 +24,7 @@
 // - 界面上手动派（session.spawn）、脱离（session.detach）、提案的开始和不要、列子代理（session.agents）。
 // 子会话的回报：父会话在跑就当场插进那个回合；没被插走、唤醒带走的，攒到父会话下一条用户消息前面（kind="notes"）。
 import { CLIENT_TOOL_NAMESPACE, SESSION_TREE_LIMITS } from '../../../protocol/src/index.mjs'
+import { managerBoardHref } from '../../../protocol/src/manager-board-link.mjs'
 import type { ModelRankingSnapshot } from '../../../protocol/src/model-ranking.mjs'
 import { permissionRank } from '../../../protocol/src/project-permissions.mjs'
 import { ChannelError, type Commands, type SessionOp } from '../channel/protocol.mjs'
@@ -1347,6 +1348,30 @@ export function createMockTree(host: MockTreeHost): MockTree {
       }
       if (host.modelRanking && /模型越级建议|model limit proposal/i.test(message.text)) {
         modelLimitDemo(view, turnId)
+        return true
+      }
+      if (message.text === 'show board references') {
+        const mark = host.summary(view.deviceId, view.sessionId)
+        const manager = mark && managerMark(mark)
+        if (!manager) return false
+        const link = (id: string, owner = manager.managerId) =>
+          `[${id}](${managerBoardHref(owner, id)})`
+        const suggestion = view.proposals[0]
+        host.reply(
+          view,
+          turnId,
+          [
+            ...[
+              'D-15',
+              'P-1',
+              'R-1',
+              'X-1',
+              ...(suggestion ? [`S-${suggestion.id}`] : []),
+              'D-99999',
+            ].map((id) => link(id)),
+            `[Other manager](${managerBoardHref('other-manager', 'D-15')})`,
+          ].join('\n\n'),
+        )
         return true
       }
       if (PROPOSES.test(message.text)) {

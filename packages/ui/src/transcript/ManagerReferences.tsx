@@ -5,6 +5,7 @@ import {
   managerMark,
   managerReferenceIds,
   managerReferencesResolver,
+  parseManagerBoardHref,
   type SessionSummary,
 } from '@litch/core'
 import {
@@ -17,13 +18,39 @@ import {
   useState,
 } from 'react'
 import { useKey, useServices } from '../app/services.tsx'
+import { showToast } from '../app/toasts.tsx'
 import { boardReferences } from '../manager/references.ts'
 
 interface References {
   resolve(ids: string[]): Promise<Set<string>>
-  open(id: string): void
+  open(id: string, owner?: string): void
 }
 export const TranscriptReferencesContext = createContext<References | null>(null)
+
+const unavailable = (id: string) =>
+  showToast({
+    id: 'board-reference-unavailable',
+    text: (t) => t('manager.referenceUnavailable', { id }),
+    tone: 'err',
+    lifeMs: 6000,
+  })
+
+export function BoardReferenceLink({ href, children }: { href: string; children: ReactNode }) {
+  const context = useContext(TranscriptReferencesContext)
+  const target = parseManagerBoardHref(href)
+  if (!target) return children
+  return (
+    <button
+      type="button"
+      className="mg-decision-link"
+      data-board-reference={target.id}
+      data-board-reference-owner={target.managerId}
+      onClick={() => (context ? context.open(target.id, target.managerId) : unavailable(target.id))}
+    >
+      {children}
+    </button>
+  )
+}
 
 export function ManagerReferencesScope({
   deviceId,
@@ -52,7 +79,20 @@ export function ManagerReferencesScope({
                 (await channel.command('managers.references.resolve', { deviceId, managerId, ids }))
                   .ids,
             ),
-            open: (id) => {
+            open: async (id, owner) => {
+              if (owner !== undefined && owner !== managerId) return unavailable(id)
+              if (id !== 'overview') {
+                try {
+                  const checked = await channel.command('managers.references.resolve', {
+                    deviceId,
+                    managerId,
+                    ids: [id],
+                  })
+                  if (!checked.ids.includes(id)) return unavailable(id)
+                } catch {
+                  return unavailable(id)
+                }
+              }
               onOpen({ deviceId, sessionId: threadId })
               setTimeout(
                 () =>

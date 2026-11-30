@@ -113,6 +113,7 @@ export const zhManager = {
   'manager.relation.derived': '派生',
   'manager.relation.related': '相关',
   'manager.issue': '议题',
+  'manager.referenceUnavailable': '无法打开 {id}。该条目可能属于其他经理，或已不存在。',
   'manager.reportRead': '已阅',
   'manager.reportUnread': '未阅',
   'manager.markRead': '标记已阅',

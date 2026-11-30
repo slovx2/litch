@@ -37,6 +37,8 @@ import { escapeExternal } from './format.mjs'
 import { FeishuInbox } from './inbox.mjs'
 import { ImMessages, openImMessages } from './messages.mjs'
 import { FeishuOutbox } from './outbox.mjs'
+import { REACTION_SCOPE } from './permissions.mjs'
+import { FeishuInboxReactions } from './reactions.mjs'
 import { FeishuRecords } from './records.mjs'
 import { FeishuRegistrations } from './registration.mjs'
 import { FeishuReviewCards } from './review-cards.mjs'
@@ -99,6 +101,7 @@ export class DeviceFeishuService {
   readonly messages: ImMessages
   readonly records: FeishuRecords
   readonly inbox: FeishuInbox
+  readonly reactions: FeishuInboxReactions
   readonly wake: FeishuWake
   readonly outbox: FeishuOutbox
   readonly bindings: FeishuBindings
@@ -192,11 +195,30 @@ export class DeviceFeishuService {
       log: options.log,
       changed: inboxChanged,
     })
+    this.reactions = new FeishuInboxReactions(
+      this.inbox,
+      (entry) => {
+        const app = this.store.app(entry.appId)
+        if (
+          !app?.enabled ||
+          app.managerId !== entry.managerId ||
+          app.capability?.missingScopes.includes(REACTION_SCOPE)
+        )
+          return null
+        const allowed =
+          entry.chatKind === 'p2p'
+            ? this.inbox.bound(entry.appId, entry.senderOpenId) !== null
+            : this.chats.active(entry.appId, entry.chatId)
+        return allowed ? this.api(entry.appId) : null
+      },
+      options.log,
+    )
     this.wake = new FeishuWake({
       store: this.store,
       inbox: this.inbox,
       messages: this.messages,
       chats: this.chats,
+      policies: this.policies,
       now: this.now,
       log: options.log,
       changed: inboxChanged,
@@ -284,7 +306,10 @@ export class DeviceFeishuService {
       log: options.log,
     })
     this.records.onStored((message, source) => this.inbox.stored(message, source))
-    this.inbox.onQueued(() => this.wake.tick())
+    this.inbox.onQueued((entry) => {
+      this.reactions.queued(entry)
+      this.wake.tick()
+    })
     this.on('im.message.receive_v1', (appId, data) => this.records.received(appId, data))
     this.on('im.message.recalled_v1', (appId, data) => this.records.recalled(appId, data))
     this.on('im.chat.member.user.added_v1', (appId, data) => this.records.membersAdded(appId, data))
@@ -500,6 +525,7 @@ export class DeviceFeishuService {
 
   close(): void {
     this.started = false
+    this.reactions.close()
     this.registrations.close()
     this.wake.close()
     this.outbox.close()

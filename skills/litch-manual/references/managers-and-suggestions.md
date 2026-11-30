@@ -54,6 +54,8 @@ issue 页签默认只勾类型“issue”（X-n）；类型是多选，带勾的
 经理自己的评论不会唤醒自己。
 桌面讨论抽屉只显示标题、讨论消息、问题和回复框，不重复上方已显示的正文与选项。标题行的“查看正文”会在上方列表定位并展开议题；当前列表没有该议题时，正文与对应操作在抽屉内按需展开，默认收起。完整讨论页保留原帖和处理入口。手机切到讨论后正文默认收起，可用“查看正文”展开；完整讨论页也先折叠正文。
 决策提交答复（可只选选项）、请你做交付或回复、建议开始或编辑后开始、报告标为已阅仍在正文区域，评论不会代替这些操作。
+经理把详细内容写进看板，对话里给出看板链接和简短要点。桌面和手机都可点击链接直接打开对应的决策、请你做、报告、建议或 issue。链接属于其他经理，或条目已不存在时，会显示提示。
+Managers keep the full write-up on the board and share a link and a short summary in chat. On desktop and mobile, the link opens the decision, For you request, report, suggestion, or issue. You’ll see a message if the link belongs to another manager or the entry no longer exists.
 依据与关联默认只显示标题和数量，点击展开；重新进入页面时恢复收起。活动只显示经理对正文、选项、推荐等内容和状态的实质更新，不重复显示用户答复、关联或依据变更、讨论开关；没有有效时间的活动不显示，历史数据仍保留。
 概览的 issue 摘要仍统计 X-n 的未完成、等我看、跟进已暂停；点击数字会回到 issue 页签，恢复只选 issue 类型并套用相应过滤。
 手机的类别胶囊和底部筛选抽屉采用相同规则：胶囊行右侧的筛选按钮显示生效数，抽屉里依次是类型、状态（含细分）、只看和排序，底部有“清除筛选”。设备不支持 issue 时仍显示原来的四类控制台，并提示升级设备服务。

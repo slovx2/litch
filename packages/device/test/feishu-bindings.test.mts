@@ -12,6 +12,7 @@ import {
   MANAGER_METHOD,
 } from '../../protocol/src/manager.mjs'
 import { REVIEWS_METHOD as R } from '../../protocol/src/reviews.mjs'
+import { REACTION_SCOPE } from '../src/feishu/permissions.mjs'
 import { FakeEngine, failureOf, resultOf } from './fake-engine.mjs'
 import { FeishuFakeHarness } from './feishu-harness.mjs'
 import { until } from './tree-kit.mjs'
@@ -33,7 +34,7 @@ async function setup(t: TestContext) {
     outboxTickMs: 10,
     extensions: ['litchReviews'],
   })
-  h.fake.addApp({ appId: APP })
+  h.fake.addApp({ appId: APP }).scopes.add(REACTION_SCOPE)
   h.fake.users.set(CAROL, { name: '示例用户丙', unionId: 'on_carol' })
   h.fake.users.set(DAVE, { name: '示例用户丁' })
   h.fake.addChat({
@@ -210,6 +211,9 @@ test('私聊：已绑定的人每条都进收件箱叫醒经理，经理回私�
   const starts = () => pi.sent('turn/start').filter((params) => params.threadId === threadId)
   const before = starts().length
   const message = await dm(CAROL, '帮我看一下进度')
+  await h.until(() =>
+    [...h.fake.reactions.values()].some((one) => one.messageId === message.message_id),
+  )
   assert.equal(feishu.messages.get(APP, message.message_id)?.chatKind, 'p2p')
   const [entry] = feishu.inbox.list(manager.id, ['queued', 'notified'])
   assert.equal(entry?.trigger, 'p2p')
@@ -253,6 +257,7 @@ test('私聊：已绑定的人每条都进收件箱叫醒经理，经理回私�
   assert.equal(revoked.state, 'revoked')
   const after = await dm(CAROL, '还在吗')
   assert.equal(feishu.messages.get(APP, after.message_id), null)
+  assert.ok(!h.fake.calls.some((one) => one.path.includes(`${after.message_id}/reactions`)))
   assert.ok(codeIn(JSON.parse(botSaid(CAROL).at(-1)?.content ?? '{}').text))
   const conflict = await h.admin.fails(M.bindingUpdate, {
     appId: APP,
