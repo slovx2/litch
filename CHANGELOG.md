@@ -5,6 +5,12 @@ The project is still private in `package.json`; this file tracks release notes
 for maintainers preparing the next public release and does not change package
 versioning or publishing metadata.
 
+## 0.53.0（2026-11-30）
+
+- 修复远程设备上的会话与本机之间复制文件时，SSH 连接悄悄失联后一直卡住的问题：没有回应的连接会被及时回收。同一台桌面重新连上后，之前批准的本机操作限时授权继续有效，不必重新批准。
+- 经理在看板上提决策、记事项、提请求或写报告后，对话里给出可点击的编号（如 D-3），在桌面和手机上点开即可看到看板上的详情；对话里只写简短结论，不再复述正文。编号属于其他经理或已不存在时会给出提示。
+- 飞书消息进入经理收件箱后，机器人立即在这条消息上加“OK”表情，经理处理完后移除；在可自由发言的群和私聊里，经理会先简短回应再开始处理。此功能需要飞书应用的新权限 `im:message.reactions:write_only`，可在飞书设置里点“补申请”添加。
+
 ## 0.52.0（2026-11-29）
 
 - 无人值守的会话控制本机时不再卡住：文件复制（双向，最大 100 MiB）、Computer Use、执行桌面的内置浏览器和 Chrome 操作，会在对话里出现不阻塞的审批卡，批准后在后台执行或唤醒会话重试；已选过“总是允许”的直接放行。Litch 自身、敏感位置和登录照旧直接拒绝。
