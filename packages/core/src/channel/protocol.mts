@@ -497,6 +497,17 @@ export interface Commands extends ExternalCommands, FeishuCommands, ReviewsComma
     }
     result: { page: import('../../../protocol/src/manager-issues.mjs').ManagerIssuePage }
   }
+  /** 界面报告某个观察者正看着的 issue 页和详情（整组替换，都给空就是不看了）。核心收到变动只重读在看的 */
+  'managers.issues.watch': {
+    params: {
+      deviceId: string
+      managerId: string
+      watcher: string
+      queries: import('../../../protocol/src/manager-issues.mjs').ManagerIssueQuery[]
+      ids: import('../../../protocol/src/manager-issues.mjs').ManagerIssueRef[]
+    }
+    result: null
+  }
   'managers.issue.read': {
     params: {
       deviceId: string

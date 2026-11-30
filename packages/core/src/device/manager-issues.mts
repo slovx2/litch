@@ -16,20 +16,33 @@ export interface ManagerIssueCallOptions {
   manual?: boolean
 }
 
-// 在途请求按代际丢弃；通知时重读所有已订阅页面和详情，断线保留最后快照。
+/** 没人在看、留着备用的页和详情各留多少条，多了按最久没用的先扔 */
+export const IDLE_ISSUE_PAGES = 16
+export const IDLE_ISSUE_DETAILS = 64
+
+// 在途请求按代际丢弃；断线保留最后快照。
+// 界面用 watch 报告自己正看着哪些页（连同加载更多的后页）和详情。收到变动只重读在看的，
+// 别的记成过期、不发请求，下次有人看时先从视图里拿掉旧数据再读，免得打开时先闪一下旧的。
+// 过期的条目先留着给看板认编号用，闲置的按最久没用的先扔，各有上限。
 export class ManagerIssueCache {
   readonly host: ManagersHost
   readonly managerId: string
   readonly publish: (view: ManagerIssuesView) => void
   private epoch = 0
   private queries = new Map<string, ManagerIssueQuery>()
-  private refs = new Set<ManagerIssueRef>()
   private pending = new Map<string, Promise<unknown>>()
   private failed = new Map<string, { at: number; error: unknown }>()
   private refreshing: Promise<void> | null = null
   private cancelRefresh: (() => void) | null = null
   private dirty = false
   private view: ManagerIssuesView = { pages: {}, details: {}, loading: [], error: null }
+  private watchers = new Map<
+    string,
+    { queries: Map<string, ManagerIssueQuery>; ids: Set<ManagerIssueRef> }
+  >()
+  private stale = { pages: new Set<string>(), ids: new Set<string>() }
+  private touched = new Map<string, number>()
+  private touches = 0
   constructor(host: ManagersHost, managerId: string, publish: (view: ManagerIssuesView) => void) {
     this.host = host
     this.managerId = managerId
@@ -44,6 +57,102 @@ export class ManagerIssueCache {
     this.refreshing = null
     this.dirty = false
     this.view = { ...this.view, loading: [] }
+  }
+  /**
+   * 一个观察者（界面里的一个组件）报告它正看着的页和详情，整组替换；都给空就是不看了。
+   * 新看上的页或详情已过期或已被扔掉的，先从视图里拿掉旧数据再读；断线时保留旧快照、不读。
+   */
+  watch(watcher: string, queries: ManagerIssueQuery[], ids: ManagerIssueRef[]) {
+    const pagesBefore = this.watchedQueries()
+    const idsBefore = this.watchedIds()
+    if (!queries.length && !ids.length) this.watchers.delete(watcher)
+    else
+      this.watchers.set(watcher, {
+        queries: new Map(queries.map((query) => [managerIssueQueryKey(query), query])),
+        ids: new Set(ids),
+      })
+    const online = this.host.online()
+    let dropped = false
+    const reads: Promise<unknown>[] = []
+    for (const [key, query] of this.watchedQueries()) {
+      this.touch(`p:${key}`)
+      if (pagesBefore.has(key) || !online) continue
+      const old = this.stale.pages.has(key)
+      if (old) dropped = this.dropPage(key) || dropped
+      if (old || !this.view.pages[key]) reads.push(this.call(METHOD.list, query))
+    }
+    for (const id of this.watchedIds()) {
+      this.touch(`d:${id}`)
+      if (idsBefore.has(id) || !online) continue
+      const old = this.stale.ids.has(id)
+      if (old) dropped = this.dropDetail(id) || dropped
+      if (old || !this.view.details[id])
+        reads.push(this.call(METHOD.read, { managerId: this.managerId, id: id as ManagerIssueRef }))
+    }
+    if (this.trim() || dropped) this.publish(this.view)
+    for (const read of reads) void read.catch((error) => this.host.log(String(error)))
+  }
+  private watchedQueries(): Map<string, ManagerIssueQuery> {
+    const all = new Map<string, ManagerIssueQuery>()
+    for (const one of this.watchers.values())
+      for (const [key, query] of one.queries) all.set(key, query)
+    return all
+  }
+  private watchedIds(): Set<string> {
+    const all = new Set<string>()
+    for (const one of this.watchers.values()) for (const id of one.ids) all.add(id)
+    return all
+  }
+  private touch(key: string) {
+    this.touched.set(key, ++this.touches)
+  }
+  /** 从视图里拿掉一页（连同它加载更多的后页）；视图里本来就有才算改动 */
+  private dropPage(key: string): boolean {
+    for (const [entry, query] of this.queries)
+      if (managerIssueQueryKey(query) === key) this.queries.delete(entry)
+    this.stale.pages.delete(key)
+    this.touched.delete(`p:${key}`)
+    if (!(key in this.view.pages)) return false
+    const { [key]: _gone, ...pages } = this.view.pages
+    this.view = { ...this.view, pages }
+    return true
+  }
+  private dropDetail(id: string): boolean {
+    this.stale.ids.delete(id)
+    this.touched.delete(`d:${id}`)
+    if (!(id in this.view.details)) return false
+    const { [id]: _gone, ...details } = this.view.details
+    this.view = { ...this.view, details }
+    return true
+  }
+  /** 没人在看的页和详情各自超过上限时，按最久没用的先扔 */
+  private trim(): boolean {
+    const pages = this.watchedQueries()
+    const ids = this.watchedIds()
+    const age = (key: string) => this.touched.get(key) ?? 0
+    let changed = false
+    const idlePages = Object.keys(this.view.pages)
+      .filter((key) => !pages.has(key))
+      .sort((a, b) => age(`p:${a}`) - age(`p:${b}`))
+    for (const key of idlePages.slice(0, Math.max(0, idlePages.length - IDLE_ISSUE_PAGES)))
+      changed = this.dropPage(key) || changed
+    const idleDetails = Object.keys(this.view.details)
+      .filter((id) => !ids.has(id))
+      .sort((a, b) => age(`d:${a}`) - age(`d:${b}`))
+    for (const id of idleDetails.slice(0, Math.max(0, idleDetails.length - IDLE_ISSUE_DETAILS)))
+      changed = this.dropDetail(id) || changed
+    return changed
+  }
+  /** 刚读到的列表行比手里没人在看的详情新：那份详情过时了（评论数等会对不上），扔掉，下次打开再读 */
+  private reconcile(page: ManagerIssuesView['pages'][string]): boolean {
+    const ids = this.watchedIds()
+    let changed = false
+    for (const head of page.entries) {
+      const detail = this.view.details[head.id]
+      if (detail && !ids.has(head.id) && detail.revision !== head.revision)
+        changed = this.dropDetail(head.id) || changed
+    }
+    return changed
   }
   refresh(options: ManagerIssueCallOptions = {}): Promise<void> {
     if (options.manual) return this.refreshOnce(this.epoch, options)
@@ -75,17 +184,28 @@ export class ManagerIssueCache {
     return run
   }
   private async refreshOnce(mine: number, options: ManagerIssueCallOptions = {}) {
+    const watched = this.watchedQueries()
+    const ids = this.watchedIds()
+    // 没人在看的页和详情：这次变动可能改了它们，记成过期，不发请求
+    for (const [entry, query] of this.queries)
+      if (!watched.has(managerIssueQueryKey(query))) this.queries.delete(entry)
+    for (const key of Object.keys(this.view.pages)) if (!watched.has(key)) this.stale.pages.add(key)
+    for (const id of Object.keys(this.view.details)) if (!ids.has(id)) this.stale.ids.add(id)
+    // 在看的页：已读过的各页（含加载更多）照原样重读；还没读过的用观察者给的首页查询
+    const loaded = new Set([...this.queries.values()].map((query) => managerIssueQueryKey(query)))
+    const queries = [
+      ...this.queries.values(),
+      ...[...watched].filter(([key]) => !loaded.has(key)).map(([, query]) => query),
+    ]
     // 首页替换、后页追加必须有确定顺序；不能让迟到的首页清掉已加载的后页。
-    for (const query of [...this.queries.values()].sort(
-      (a, b) => Number(a.cursor ?? 0) - Number(b.cursor ?? 0),
-    )) {
+    for (const query of queries.sort((a, b) => Number(a.cursor ?? 0) - Number(b.cursor ?? 0))) {
       if (mine !== this.epoch || !this.host.online()) return
       await this.call(METHOD.list, query, options)
     }
     if (mine !== this.epoch || !this.host.online()) return
     await Promise.all(
-      [...this.refs].map((id) =>
-        this.call(METHOD.read, { managerId: this.managerId, id }, options),
+      [...ids].map((id) =>
+        this.call(METHOD.read, { managerId: this.managerId, id: id as ManagerIssueRef }, options),
       ),
     )
   }
@@ -134,7 +254,7 @@ export class ManagerIssueCache {
     if (method === METHOD.list) {
       const query = params as ManagerIssueQuery
       this.queries.set(`${managerIssueQueryKey(query)}:${query.cursor ?? ''}`, query)
-    } else if (method === METHOD.read && 'id' in params) this.refs.add(params.id)
+    }
     const token = `${method}:${'id' in params ? params.id : ''}`
     this.view = { ...this.view, loading: [...new Set([...this.view.loading, token])], error: null }
     this.publish(this.view)
@@ -197,19 +317,24 @@ export class ManagerIssueCache {
             }
           : page
       this.view = { ...this.view, pages: { ...this.view.pages, [key]: loaded } }
+      this.stale.pages.delete(key)
+      this.touch(`p:${key}`)
+      this.reconcile(loaded)
+      this.trim()
       this.publish(this.view)
       return { page } as ManagerIssueRequests[M]['result']
     }
     const issue = projectManagerIssue(result.issue)
     if (mine !== this.epoch) {
       if (method !== METHOD.read && method !== METHOD.seen) {
-        this.refs.add(issue.id)
         void this.refresh().catch((error) => this.host.log(String(error)))
       }
       return { issue } as ManagerIssueRequests[M]['result']
     }
-    this.refs.add(issue.id)
     this.view = { ...this.view, details: { ...this.view.details, [issue.id]: issue } }
+    this.stale.ids.delete(issue.id)
+    this.touch(`d:${issue.id}`)
+    this.trim()
     this.publish(this.view)
     if (method !== METHOD.read && method !== METHOD.seen)
       void this.refresh().catch((error) => this.host.log(String(error)))

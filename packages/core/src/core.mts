@@ -1640,6 +1640,13 @@ export function createCore(options: CoreOptions): Core {
             manual: manual === true,
           })
         }
+        case 'managers.issues.watch': {
+          const { deviceId, managerId, watcher, queries, ids } =
+            params as Commands['managers.issues.watch']['params']
+          if (!Array.isArray(queries) || !Array.isArray(ids) || typeof watcher !== 'string')
+            throw new ChannelError('invalid', 'watcher, queries and ids required')
+          return deviceOf(deviceId).managers.watchIssues(managerId, watcher, queries, ids)
+        }
         case 'managers.issue.read': {
           const { deviceId, manual, ...given } = params as Commands['managers.issue.read']['params']
           return await deviceOf(deviceId).managers.issue('litch/manager/issue/read', given, {

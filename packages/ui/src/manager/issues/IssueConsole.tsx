@@ -24,7 +24,12 @@ import { Icon } from '../../app/icons.tsx'
 import { Decisions } from '../Decisions.tsx'
 import { useDiscussionPane } from '../discussion-pane.ts'
 import { useBoardFormKeys } from '../form-submit-keys.ts'
-import { type IssueCommands, type ManagerIssuesState, useIssueCommands } from './data.ts'
+import {
+  type IssueCommands,
+  type ManagerIssuesState,
+  useIssueCommands,
+  useIssueWatch,
+} from './data.ts'
 import { clearIssueFilter, issueActiveFilterCount, normalizeIssueFilter } from './filter-groups.ts'
 import { IssueCard } from './IssueCard.tsx'
 import { IssueFilterBar } from './IssueFilterBar.tsx'
@@ -202,6 +207,8 @@ export function IssueConsole({
     [t],
   )
   useEffect(() => invoke(commands.list(filter)), [invoke, commands, filter])
+  // 在看的：当前列表页、展开的卡、阅读页、底部抽屉里的讨论、定位到的那条
+  useIssueWatch(manager, [{ filter }], [open, full, linked, talkId])
   // 概览摘要带来的条件：在默认条件上套用，免得叠上之前选的
   // 控制台切走时不挂载：记在经理的记忆里，回来时只套用还没套用过的那次
   useEffect(() => {

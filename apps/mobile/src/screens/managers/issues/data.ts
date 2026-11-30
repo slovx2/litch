@@ -1,5 +1,6 @@
 // 手机上经理 issue 的数据入口：组件只经这里读 issue 视图、发 issue 命令，与桌面 packages/ui/src/manager/issues/data.ts 对应。
-// 视图是经理看板订阅里的 issues（核心缓存，时间是毫秒）；命令走 managers.issues.list 与 managers.issue.*。
+// 视图是经理看板订阅里的 issues（核心缓存，时间是毫秒）；命令走 managers.issues.list 与 managers.issue.*；
+// 显示的地方用 useIssueWatch 报告在看什么，改动后核心只重读在看的页和详情。
 import {
   type ManagerBoardTopicView,
   type ManagerIssueFollowUp,
@@ -9,7 +10,7 @@ import {
   type ManagerView,
   managerIssueQueryKey,
 } from '@litch/core'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   type ManagerIssueFilter,
   managerIssueQuery,
@@ -124,6 +125,43 @@ export function useIssueCommands(
   }, [channel, deviceId, managerId, discussions])
 }
 
+/** 同一客户端里各观察者的名字前缀，免得和别的客户端撞名 */
+const WATCH_PREFIX = Math.random().toString(36).slice(2)
+let watchSeq = 0
+
+/**
+ * 告诉核心这个组件正看着哪些 issue 页（条件加可选的条数）和详情。核心收到变动只重读在看的，
+ * 别的记成过期，下次有人看时再读；组件卸载时退订。显示 issue 数据的地方都要用它，否则数据不会跟着变。
+ */
+export function useIssueWatch(
+  manager: Pick<ManagerView, 'deviceId' | 'id'>,
+  pages: { filter: ManagerIssueFilter; limit?: number }[],
+  ids: (string | null | undefined)[],
+): void {
+  const channel = useChannel()
+  const { deviceId, id: managerId } = manager
+  const [watcher] = useState(() => `${WATCH_PREFIX}:${++watchSeq}`)
+  const wanted = JSON.stringify({
+    queries: pages.map(({ filter, limit }) => managerIssueQuery(managerId, filter, limit)),
+    ids: [...new Set(ids.filter((id): id is string => Boolean(id)))].sort(),
+  })
+  useEffect(() => {
+    const { queries, ids } = JSON.parse(wanted)
+    void channel
+      .command('managers.issues.watch', { deviceId, managerId, watcher, queries, ids })
+      .catch(() => {})
+  }, [channel, deviceId, managerId, watcher, wanted])
+  // 只在卸载（或换了经理）时退订；看的东西变了由上面整组替换，中间不留空档
+  useEffect(
+    () => () => {
+      void channel
+        .command('managers.issues.watch', { deviceId, managerId, watcher, queries: [], ids: [] })
+        .catch(() => {})
+    },
+    [channel, deviceId, managerId, watcher],
+  )
+}
+
 /** 几组条件各自的总数：每组一条只取一行的查询，读那一页的 total；还没回来是 null。 */
 export function useIssueCounts<K extends string>(
   manager: Pick<ManagerView, 'deviceId' | 'id'>,
@@ -132,6 +170,16 @@ export function useIssueCounts<K extends string>(
 ): Record<K, number | null> | null {
   const commands = useIssueCommands(manager)
   const { supported } = issues
+  useIssueWatch(
+    manager,
+    supported
+      ? [...new Set(Object.values<ManagerIssueFilter>(filters))].map((filter) => ({
+          filter,
+          limit: 1,
+        }))
+      : [],
+    [],
+  )
   useEffect(() => {
     if (!supported) return
     for (const filter of new Set(Object.values<ManagerIssueFilter>(filters)))

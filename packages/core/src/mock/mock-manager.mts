@@ -1127,6 +1127,8 @@ export function createMockManagers(host: MockManagerHost) {
       }
     },
     command(name: string, params: unknown): Promise<unknown> | undefined {
+      // 模拟核心的 issue 缓存每次都整份重算，不需要知道界面在看什么
+      if (name === 'managers.issues.watch') return Promise.resolve(null)
       return [
         'managers.reference.read',
         'managers.references.resolve',
