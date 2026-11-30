@@ -6,7 +6,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import http from 'node:http'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 import { Duplex } from 'node:stream'
 import test, { after } from 'node:test'
 import WebSocket from 'ws'
@@ -5586,49 +5586,37 @@ test('workflow watchdog disarms when the original Workflow tool result arrives',
         async interrupt() {},
         async stop() {},
       })
-      const messages = []
-      const peer = { id: 'peer', send: (message) => messages.push(message), close() {} }
-      const response = (id) => messages.find((message) => 'id' in message && message.id === id)
-      const waitFor = async (condition) => {
-        for (let attempt = 0; attempt < 100; attempt += 1) {
-          if (condition()) return
-          await new Promise((resolve) => setTimeout(resolve, 10))
-        }
-        throw new Error('timed out waiting for original Workflow result')
+      const responses = new Map()
+      const completed = Promise.withResolvers()
+      const peer = {
+        id: 'peer',
+        send(message) {
+          if ('id' in message) responses.set(message.id, message)
+          if (message.method === 'turn/completed') completed.resolve(message.params.turn)
+        },
+        close() {},
       }
 
       await server.handle(peer, {
         id: 1,
         method: 'thread/start',
-        params: { cwd: process.cwd(), persistExtendedHistory: false },
+        // 这里只测看门狗，用临时目录避开源码仓库的 Git 快照。
+        params: { cwd: ${JSON.stringify(home)}, persistExtendedHistory: false },
       })
-      const threadId = response(1).result.thread.id
+      const threadId = responses.get(1).result.thread.id
       await server.handle(peer, {
         id: 2,
         method: 'turn/start',
         params: { threadId, input: [{ type: 'text', text: '/workflows slow', text_elements: [] }] },
       })
-      const turnId = response(2).result.turn.id
-      await waitFor(() =>
-        messages.some(
-          (message) =>
-            'method' in message &&
-            message.method === 'turn/completed' &&
-            message.params.turn.id === turnId,
-        ),
-      )
-      const completed = messages.find(
-        (message) =>
-          'method' in message &&
-          message.method === 'turn/completed' &&
-          message.params.turn.id === turnId,
-      )
-      assert.equal(completed.params.turn.status, 'completed')
-      assert.equal(completed.params.turn.error, null)
+      const turn = await completed.promise
+      assert.equal(turn.id, responses.get(2).result.turn.id)
+      assert.equal(turn.status, 'completed')
+      assert.equal(turn.error, null)
       await server.stop()
     `,
       ],
-      { cwd: resolve('.'), stdio: 'pipe' },
+      { cwd: resolve('.'), stdio: 'pipe', env: isolatedEnv, timeout: READ_TIMEOUT_MS },
     )
   } finally {
     await rm(home, { recursive: true, force: true })
@@ -5732,8 +5720,21 @@ test('interrupt during final git diff cannot overwrite an interrupted turn', asy
   const diffRelease = join(home, 'git-diff-release')
   await mkdir(repo, { recursive: true })
   await mkdir(bin, { recursive: true })
-  execFileSync('git', ['init'], { cwd: repo, stdio: 'ignore' })
-  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  // 在 Litch 会话里跑测试时，PATH 前面有设备注入的 git 包装；它在隔离环境里不可用，
+  // 真 git 和假 git 的 PATH 都要绕开它，否则回合到不了最后的 git diff。
+  const hostPath = (process.env.PATH ?? '')
+    .split(delimiter)
+    .filter((dir) => !dir.endsWith(join('external-agent-gh', 'command')))
+    .join(delimiter)
+  execFileSync('git', ['init'], {
+    cwd: repo,
+    stdio: 'ignore',
+    env: { ...isolatedEnv, PATH: hostPath },
+  })
+  const realGit = execFileSync('which', ['git'], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: hostPath },
+  }).trim()
   const fakeGit = join(bin, 'git')
   await writeFile(
     fakeGit,
@@ -5777,16 +5778,13 @@ test('interrupt during final git diff cannot overwrite an interrupted turn', asy
         async interrupt() {},
         async stop() {},
       })
+      // 放行 git 后等回合真正走完收尾分支，再检查迟到的 diff 是否改写了终态。
+      let turnFinished
+      const runRuntimeTurn = server.runRuntimeTurn.bind(server)
+      server.runRuntimeTurn = (...args) => (turnFinished = runRuntimeTurn(...args))
       const messages = []
       const peer = { id: 'peer', send: (message) => messages.push(message), close() {} }
       const response = (id) => messages.find((message) => 'id' in message && message.id === id)
-      const waitFor = async (condition) => {
-        for (let attempt = 0; attempt < 200; attempt += 1) {
-          if (condition()) return
-          await new Promise((resolve) => setTimeout(resolve, 5))
-        }
-        throw new Error('timed out waiting for final git diff')
-      }
 
       await server.handle(peer, {
         id: 1,
@@ -5803,15 +5801,23 @@ test('interrupt during final git diff cannot overwrite an interrupted turn', asy
         },
       })
       const turnId = response(2).result.turn.id
-      await waitFor(() => existsSync(process.env.CHA_CLAUDE_TEST_GIT_DIFF_STARTED))
-
-      await server.handle(peer, {
-        id: 3,
-        method: 'turn/interrupt',
-        params: { threadId, turnId },
-      })
-      writeFileSync(process.env.CHA_CLAUDE_TEST_GIT_DIFF_RELEASE, 'continue')
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      try {
+        const deadline = performance.now() + 30_000
+        while (!existsSync(process.env.CHA_CLAUDE_TEST_GIT_DIFF_STARTED)) {
+          assert.ok(performance.now() < deadline, 'timed out waiting for final git diff')
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+        await server.handle(peer, {
+          id: 3,
+          method: 'turn/interrupt',
+          params: { threadId, turnId },
+        })
+        assert.ok(response(3).result, 'turn/interrupt must succeed')
+      } finally {
+        writeFileSync(process.env.CHA_CLAUDE_TEST_GIT_DIFF_RELEASE, 'continue')
+      }
+      assert.ok(turnFinished)
+      await turnFinished
 
       assert.equal(store.getTurn(turnId)?.status, 'interrupted')
       const completions = messages.filter(
@@ -5846,9 +5852,10 @@ test('interrupt during final git diff cannot overwrite an interrupted turn', asy
       {
         cwd: resolve('.'),
         stdio: 'pipe',
+        timeout: READ_TIMEOUT_MS,
         env: {
           ...isolatedEnv,
-          PATH: `${bin}:${process.env.PATH ?? ''}`,
+          PATH: `${bin}${delimiter}${hostPath}`,
           CHA_CLAUDE_REAL_GIT: realGit,
           CHA_CLAUDE_TEST_GIT_DIFF_STARTED: diffStarted,
           CHA_CLAUDE_TEST_GIT_DIFF_RELEASE: diffRelease,
