@@ -28,6 +28,8 @@ CREATE TABLE feishu_deliveries(
 CREATE INDEX feishu_deliveries_app ON feishu_deliveries(app_id, at);
 `
 
+export const FEISHU_REACTION_MIGRATION = 'ALTER TABLE feishu_inbox ADD COLUMN ack_reaction_id TEXT;'
+
 /** 补缺口补到的找机器人的消息，只有 24 小时内的进收件箱 */
 const GAP_INBOX_WINDOW = 86_400
 
@@ -51,7 +53,7 @@ type InboxBody = Omit<FeishuInboxEntry, 'inboxId' | 'status'>
 export class FeishuInbox {
   private readonly options: FeishuInboxOptions
   /** 每条进收件箱后通知投递（排定叫醒时间） */
-  private readonly queuedHooks: ((managerId: string) => void)[] = []
+  private readonly queuedHooks: ((entry: FeishuInboxEntry) => void)[] = []
   bound: FeishuBoundLookup = () => null
 
   constructor(options: FeishuInboxOptions) {
@@ -62,7 +64,7 @@ export class FeishuInbox {
     return this.options.store.managers.db
   }
 
-  onQueued(hook: (managerId: string) => void): void {
+  onQueued(hook: (entry: FeishuInboxEntry) => void): void {
     this.queuedHooks.push(hook)
   }
 
@@ -81,6 +83,19 @@ export class FeishuInbox {
     if (!seq) return null
     const row = this.db.prepare('SELECT * FROM feishu_inbox WHERE seq=?').get(Number(seq))
     return row ? this.entryOf(row) : null
+  }
+
+  reactionId(entry: FeishuInboxEntry): string | undefined {
+    const row = this.db
+      .prepare('SELECT ack_reaction_id FROM feishu_inbox WHERE app_id=? AND message_id=?')
+      .get(entry.appId, entry.messageId)
+    return typeof row?.ack_reaction_id === 'string' ? row.ack_reaction_id : undefined
+  }
+
+  saveReactionId(entry: FeishuInboxEntry, reactionId: string | null): void {
+    this.db
+      .prepare('UPDATE feishu_inbox SET ack_reaction_id=? WHERE app_id=? AND message_id=?')
+      .run(reactionId, entry.appId, entry.messageId)
   }
 
   list(
@@ -227,7 +242,8 @@ export class FeishuInbox {
     if (Number(result.changes) === 0) return
     messages.pin(message.appId, message.messageId)
     this.options.changed(managerId, message.appId)
-    for (const hook of this.queuedHooks) hook(managerId)
+    for (const hook of this.queuedHooks)
+      hook({ ...body, inboxId: `FI-${result.lastInsertRowid}`, status: 'queued' })
   }
 
   // —— 上下文游标 ——

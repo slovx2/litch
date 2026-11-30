@@ -8,10 +8,11 @@ import { randomUUID } from 'node:crypto'
 import type { FeishuInboxEntry } from '../../../protocol/src/feishu.mjs'
 import type { Manager } from '../../../protocol/src/manager.mjs'
 import { formatSessionEvent } from '../../../protocol/src/session-tree.mjs'
-import type { FeishuChats } from './chats.mjs'
+import { FEISHU_SPEECH_PROVIDER, type FeishuChats } from './chats.mjs'
 import { escapeExternal, FEISHU_DATA_NOTE, messageLine } from './format.mjs'
 import type { FeishuInbox } from './inbox.mjs'
 import type { ImMessages } from './messages.mjs'
+import type { SpeechPolicies } from './speech-policy.mjs'
 import type { FeishuStore } from './store.mjs'
 
 const QUIET = 20
@@ -58,6 +59,7 @@ export interface FeishuWakeOptions {
   inbox: FeishuInbox
   messages: ImMessages
   chats: FeishuChats
+  policies: SpeechPolicies
   /** 秒 */
   now: () => number
   log: (message: string) => void
@@ -275,9 +277,17 @@ export class FeishuWake {
     const sections: string[] = []
     const summary: string[] = []
     const cursors = new Map<string, number>()
+    const freeReplies: string[] = []
+    const approvalReplies: string[] = []
     for (const [chatId, found] of byChat) {
       const chat = chats.record(appId, chatId)
       const direct = chat ? null : this.direct(appId, chatId)
+      const replyMode = direct
+        ? 'free'
+        : this.options.policies.decide(FEISHU_SPEECH_PROVIDER, `${appId}/${chatId}`)
+      if (replyMode === 'free') freeReplies.push(...found.map((entry) => entry.inboxId))
+      else if (replyMode === 'approval')
+        approvalReplies.push(...found.map((entry) => entry.inboxId))
       const name = direct
         ? `Direct message with ${direct.name || 'a bound user'}`
         : chat?.name || chatId
@@ -327,7 +337,17 @@ export class FeishuWake {
             ...outcomes.map((outcome) => `- ${outcome.line}`),
           ]
         : []),
-      `Inbox entries: ${ids}. Handle what is needed; do not reply only to acknowledge. Open a board item when follow-up work is needed. When done, mark them with litch_feishu.feishu_inbox_done.`,
+      `Inbox entries: ${ids}. Open a board item when follow-up work is needed. When done, mark them with litch_feishu.feishu_inbox_done.`,
+      ...(tools && freeReplies.length
+        ? [
+            `Free speech or direct messages (${freeReplies.join(', ')}): Before starting work, send a brief acknowledgment in the original conversation so the sender knows it was received and need not wait without an update. Choose your own wording. Reply with the result in the same conversation when finished.`,
+          ]
+        : []),
+      ...(tools && approvalReplies.length
+        ? [
+            `Approval required (${approvalReplies.join(', ')}): The automatic reaction serves as the acknowledgment when available. Do not send an initial text acknowledgment. Reply with the result in the original conversation through the normal approval process.`,
+          ]
+        : []),
       ...(tools
         ? []
         : [
