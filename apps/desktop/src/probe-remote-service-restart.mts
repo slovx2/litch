@@ -144,9 +144,13 @@ export async function serviceRestart(svc: string, opening: string): Promise<Serv
   await until('连回来', online, 60_000)
   // 自动恢复可能先于重启 toast 被采样；开始新回合就会撤下手动继续提示，不能再等它常驻。
   // 看持久的回合来历和完整回答，不把 toast、回合开始或提示消失当作恢复成功。
+  // 自动继续的系统回合会收进跨回合收起块，来历卡片要展开后才在页面上。
   await until(
     '原会话自动继续且回答完成',
     () => {
+      for (const head of all('.proc-head[data-run][aria-expanded="false"]')) {
+        ;(head as HTMLButtonElement).click()
+      }
       const resumed = all('.turn').filter((turn) => one('[data-sys="restart"]', turn))
       if (resumed.length > 1) throw new Error('重启后自动继续了不止一次')
       return resumed.length === 1 && text(resumed[0]).includes('一点一点出来的。') && !running()
