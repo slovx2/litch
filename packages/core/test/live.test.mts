@@ -1687,6 +1687,22 @@ test('上下文占用：对面报了才有，取最近一次请求用掉的；�
   peer.last().notify('thread/tokenUsage/updated', usage(91_000, null))
   await settle()
   assert.deepEqual(session.seen.view?.usage, { usedTokens: 91_000, windowTokens: null })
+  // 压缩后（M3）：先是只算摘要的估计，下一次实际请求到了换成实际占用
+  peer.last().notify('thread/tokenUsage/updated', {
+    ...usage(7_850, 200_000),
+    tokenUsage: { ...usage(7_850, 200_000).tokenUsage, litchCompactEstimate: true },
+  })
+  await settle()
+  assert.deepEqual(session.seen.view?.usage, {
+    usedTokens: 7_850,
+    windowTokens: 200_000,
+    estimated: true,
+  })
+  peer.last().notify('thread/tokenUsage/updated', usage(150_468, 200_000))
+  await settle()
+  assert.deepEqual(session.seen.view?.usage, { usedTokens: 150_468, windowTokens: 200_000 })
+  peer.last().notify('thread/tokenUsage/updated', usage(91_000, null))
+  await settle()
 
   peer.last().drop()
   await settle()

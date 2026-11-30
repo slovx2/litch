@@ -132,7 +132,8 @@ harness's own config files on that device (shared with its CLI there):
   Compacting uses the current provider and may reduce the cost of sending history to the new one. Switching waits for successful
   compaction; failure, interruption or disconnection keeps the original selection. Stop an active
   turn before confirming either switch. Changing models within the same provider does not prompt.
-  At 50% or less, or when usage is unknown, the selection changes directly.
+  At 50% or less, when usage is unknown, or when it is only the post-compaction estimate, the
+  selection changes directly.
   Manual compaction does not accept messages until it finishes. A failed or interrupted compaction
   is shown as unfinished, including when reopening the conversation.
 - **Models** (Codex only): a custom model list that replaces Codex's built-in catalog in its model
@@ -160,11 +161,12 @@ still store it in that harness's environment on that device:
 
 设置 → 设备 → Claude Code → 运行设置提供 **工具按需加载**（`harness.claude-code.toolLoading`，默认 `auto`）和 **工具加载覆盖**（`harness.claude-code.toolLoadingOverrides`，默认空）。两项修改后需重启 Claude Code；不修改真实 Claude 用户配置。
 
-- `auto`：仅已确认的 CLI（至少 2.1.305）、Claude 模型及搜索环境启用分层。官方 API 或明确设置有效 `ENABLE_TOOL_SEARCH` 才启用；未知网关、云路由、模型和版本，以及关闭实验能力时，未声明的工具全部常驻。
+- `auto`：默认启用分层，不限 CLI 版本，官方 API 和自定义网关（`ANTHROPIC_BASE_URL`）都适用，模型不限名称。未设置 `ENABLE_TOOL_SEARCH` 时 Litch 起 CLI 时补 `true`（与 `on` 相同），这样用户自己 MCP 服务的工具也由 CLI 的工具搜索按需加载；不想要时在 Claude harness 的环境变量表里设 `ENABLE_TOOL_SEARCH=false`（全部常驻）或 `auto:N`（工具定义超过上下文的 N% 才按需）。以下情况未声明的工具全部常驻：`ENABLE_TOOL_SEARCH` 为 `false` 或无效值、关闭实验能力（`CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`）、Bedrock/Vertex/Foundry 云路由、Claude 3 系列模型。旧版 CLI（2.1.305 之前）经不支持工具搜索的网关可能直接报 400：升级 CLI，或把工具按需加载设为关。
 - `on`：用户明确启用分层。未设置 `ENABLE_TOOL_SEARCH` 时补 `true`；已设置的值不变。CLI 自身限制仍优先。
 - `off`：关闭自动分层，未声明工具全部常驻。
-- 覆盖格式：逗号分隔 `namespace=always` 或 `namespace.tool=defer`。具体工具优先；重复键取最后一项。`auto` 无法确认或 `off` 时不应用覆盖。
-- 默认按需：`litch_browser`、`litch_computer`、`litch_tasks`、`litch_repository`、`litch_config`。其余常驻，包括 `litch_sessions`、`litch_manager`、`litch_machine`、`litch_automation`、后台命令工具、目标工具和权限工具。
+- 覆盖格式：逗号分隔 `namespace=always` 或 `namespace.tool=defer`。具体工具优先；重复键取最后一项。`auto` 回退常驻或 `off` 时不应用覆盖。
+- 默认按需：`litch_browser`、`litch_computer`、`litch_tasks`、`litch_repository`、`litch_config`、`litch_machine`，以及经理工具里的外部来源、议题和帖子工具（`litch_manager` 中 `external_`、`issue_`、`post_` 开头的）。其余常驻，包括 `litch_sessions`、`litch_manager` 的其他工具、`litch_feishu`、`litch_automation`、后台命令工具、目标工具和权限工具。
+- 会话的上下文弹层（桌面输入框旁的上下文圆环、手机“用量与额度”）显示本次 CLI 进程里 Litch 工具的加载方式、常驻的数量和大小、按需的工具组，全部常驻时写明原因，Litch 补了 `ENABLE_TOOL_SEARCH` 时也会注明。大小按工具定义的字节估算，不含 CLI 自带工具和用户自己的 MCP。
 - 目标/权限也可覆盖：`goal-tools.get_goal=defer`、`permission-tools.request_permissions=defer`。调用方逐工具的布尔 `deferLoading` / `defer_loading` 优先于模式和覆盖，`false` 常驻；两者都写时以 `deferLoading` 为准。
 
 设置方法：
@@ -176,7 +178,7 @@ scripts/litch settings set local 'harness.claude-code.toolLoadingOverrides=litch
 
 独立 CHA 或 harness 环境变量表可用 `CHA_CLAUDE_TOOL_LOADING=auto|on|off` 和 `CHA_CLAUDE_TOOL_LOADING_OVERRIDES=namespace=always,namespace.tool=defer`。明确的设备设置优先于环境变量。原生 `ENABLE_TOOL_SEARCH` 可在同一环境变量表透传，默认不设置；`false` 会让 CLI 全量加载，`true` 启用搜索，`auto`/`auto:N` 使用 CLI 的阈值模式。需要彻底禁用搜索（包括调用方显式按需工具）时设 `ENABLE_TOOL_SEARCH=false`。自动分层不修改第三方 MCP 的元信息。
 
-Deferred tools are listed by namespace in the system prompt and can be discovered with ToolSearch. Browser/computer skill and guide instructions still apply. Search disabled means tools load upfront, not that tools disappear. A custom gateway may need `ENABLE_TOOL_SEARCH=true` after its tool-search support is verified; Automatic deliberately keeps unverified gateways upfront.
+Deferred tools are listed by namespace in the system prompt and can be discovered with ToolSearch. Browser/computer skill and guide instructions still apply. Search disabled means tools load upfront, not that tools disappear. Automatic also defers tools behind a custom gateway and with any model name, and sets `ENABLE_TOOL_SEARCH=true` when it is unset, so tools from your own MCP servers also load on demand; to avoid that, set `ENABLE_TOOL_SEARCH=false` (everything upfront) or `auto:N` (on demand only above N% of the context) in the Claude harness environment. Claude Code 2.1.305+ retries without tool search when a gateway rejects it with 400/422; an older CLI may fail with 400 instead: update the CLI, or set on-demand loading to Off. The context popover shows how Litch tools were loaded, how many are always loaded and their size, and why everything is loaded up front when it is.
 
 ## Enabling, disabling, restarting
 

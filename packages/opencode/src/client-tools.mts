@@ -6,6 +6,7 @@ import {
   isManagerQuestionTools,
   managerQuestionToolAllowed,
 } from '../../protocol/src/manager-question.mjs'
+import { withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
 import { resolveAutomationTools } from '../../shared/src/automation-tools.mjs'
 import {
   BACKGROUND_SHELL_NAMESPACE,
@@ -133,7 +134,8 @@ export function toolInstructions(raw: unknown): string | null {
   const seen = new Set<string>()
   for (const spec of raw as any[]) {
     if (spec?.type !== 'namespace' || typeof spec.instructions !== 'string') continue
-    const text = spec.instructions.trim()
+    // 经理设置注释只给设备自己重拼规则用，不交给模型
+    const text = withoutSettingsComment(spec.instructions).trim()
     if (!text || seen.has(text)) continue
     seen.add(text)
     sections.push(`# Tool instructions: ${String(spec.name)}\n${text}`)

@@ -77,13 +77,9 @@ test('经理事项提示显式区分内部记录与用户决策/请求，中英�
   const add = MANAGER_TOOLS.tools.find((tool) => tool.name === 'add')
   assert.ok(add)
   assert.ok(add.description.startsWith(MANAGER_ITEM_NOTE))
-  const properties = add.inputSchema.properties as Record<string, { description?: string }>
-  assert.ok(properties.kind?.description?.startsWith(MANAGER_ITEM_NOTE))
-  assert.equal(properties.item?.description, MANAGER_ITEM_NOTE)
-  for (const tool of MANAGER_TOOLS.tools) {
-    const kind = (tool.inputSchema.properties as Record<string, { description?: string }>).kind
-    if (kind) assert.ok(kind.description?.includes(MANAGER_ITEM_NOTE), tool.name)
-  }
+  // 只在 add 的说明和经理规则里各写一次，字段和其他工具不重复
+  const all = JSON.stringify(MANAGER_TOOLS.tools)
+  assert.equal(all.split('the user will not read them').length - 1, 1)
   assert.match(managerRoleRules(''), /notebook; users will not read them/)
   assert.match(managerRoleRules(''), /decisions or For you requests for user attention or action/)
 })

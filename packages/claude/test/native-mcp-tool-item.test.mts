@@ -31,7 +31,10 @@ test('MCP-021：MCP 工具调用的条目报的是服务名和不带前缀的工
     JSON.stringify({ mcpServers: { x_: { type: 'stdio', ...countServer(logs.cli, ['e']) } } }),
   )
   const model = new MockLLM()
-  const client = await ProtocolClient.start(home, await model.start())
+  // 假模型直接调用户的 MCP 工具：工具搜索开着时 CLI 把它们也挪成按需，没搜就调会失败。这里测的不是加载，关掉按需
+  const client = await ProtocolClient.start(home, await model.start(), false, 'api-key', {
+    CHA_CLAUDE_TOOL_LOADING: 'off',
+  })
   try {
     const { thread } = await client.request('thread/start', {
       cwd,

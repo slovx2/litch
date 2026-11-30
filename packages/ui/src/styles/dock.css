@@ -500,6 +500,23 @@
   text-overflow: ellipsis;
   color: var(--ink-3);
 }
+/* 压缩后的占用是估计：弹层里在占用那行下面说一句，可以折行 */
+.ctx-note {
+  padding: 2px 6px 4px;
+  font-size: calc(11px * var(--fs));
+  line-height: round(calc(16px * var(--fs)), 1px);
+  color: var(--ink-3);
+}
+/* 弹层里 Litch 工具的加载情况：小字，可以折行 */
+.ctx-tools {
+  padding: 4px 6px;
+  font-size: calc(11px * var(--fs));
+  line-height: round(calc(16px * var(--fs)), 1px);
+  color: var(--ink-3);
+}
+.ctx-tools-head {
+  color: var(--ink-2);
+}
 /* 底栏上的选择器：模型、强度、权限。按钮平时很淡，不跟输入的文字抢 */
 .pick {
   position: relative;

@@ -360,6 +360,11 @@ export type RuntimeEvent =
       info: import('./rate-limits.mjs').NativeRateLimitInfo
     }
   | { type: 'plan_mode'; enabled: boolean }
+  // 起 CLI 进程时：Litch 自己的工具这一次怎么加载、各组多少（toolLoading 扩展）
+  | {
+      type: 'tool_loading'
+      toolLoading: import('../../protocol/src/tool-loading.mjs').LitchToolLoading
+    }
   | { type: 'plan_text'; text: string }
   // 模型交了计划（ExitPlanMode）：计划条目到此为止。入口不问时（见 planConfirmation）回合随后停下，
   // 在回合里问时这一条先于提问。plan 是 CLI 交来的计划全文（计划文件的内容），没有时是 null。
@@ -522,6 +527,11 @@ export interface ThreadTokenUsage {
   total: TokenUsageBreakdown
   last: TokenUsageBreakdown
   modelContextWindow: number | null
+  /**
+   * last 是压缩边界上 CLI 报的压缩后词元数（只算摘要），还没有实际请求（扩展 litchContextEstimate）。
+   * 只发给声明了扩展的连接；下一次实际请求的用量到来时去掉
+   */
+  litchCompactEstimate?: true
 }
 
 export interface PermissionDecision {

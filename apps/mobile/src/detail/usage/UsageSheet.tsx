@@ -2,12 +2,19 @@
 // 各用了多少、多久后重置，下面一个“压缩上下文”。点输入区下面的“上下文 N%”或会话菜单里的“用量与额度”打开。
 // 照桌面端用量环的弹层（packages/ui/src/composer/ContextMeter.tsx）：开着才订阅额度（accountLimits 主题），
 // 核心那时才去读（Claude Code 每读一次要起一个 CLI，两次之间至少隔 30 秒），之后跟着更新通知走。
-import type { AccountLimitRow, AccountLimitsOp, ContextUsage } from '@litch/core'
+import {
+  type AccountLimitRow,
+  type AccountLimitsOp,
+  type ContextUsage,
+  keys,
+  type SessionSummary,
+} from '@litch/core'
 import { useEffect, useState } from 'react'
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { toolLoadingText } from '../../../../../packages/ui/src/composer/tool-loading-text.ts'
 import { useNow } from '../../screens/sessions/clock'
-import { useChannel } from '../../shell/services'
+import { useChannel, useKey } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { Button, Loading } from '../../ui/kit/controls'
 import { useTheme } from '../../ui/theme'
@@ -60,9 +67,31 @@ export interface CompactEntry {
   run(): void
 }
 
+/** Claude 会话里 Litch 工具的加载情况（toolLoading 扩展），照桌面上下文弹层；对面没报不出 */
+function ToolLines({ deviceId, sessionId }: { deviceId: string; sessionId: string }) {
+  const { c } = useTheme()
+  const t = useT()
+  const loading = useKey<SessionSummary>(keys.summary(deviceId, sessionId))?.toolLoading
+  if (!loading) return null
+  const text = toolLoadingText(loading, t)
+  return (
+    <View testID="usage:tools">
+      <Text style={[styles.group, { color: c.ink3 }]}>{t('context.tools.title')}</Text>
+      {[text.how, text.resident, text.onDemand, text.searchHint].map((line) =>
+        line ? (
+          <Text key={line} style={[styles.empty, { color: c.ink3 }]}>
+            {line}
+          </Text>
+        ) : null,
+      )}
+    </View>
+  )
+}
+
 export function UsageSheet({
   visible,
   deviceId,
+  sessionId,
   harness,
   usage,
   compact,
@@ -70,6 +99,8 @@ export function UsageSheet({
 }: {
   visible: boolean
   deviceId: string
+  /** 已有的会话：显示它的 Litch 工具加载情况 */
+  sessionId?: string
   harness: string | undefined
   usage: ContextUsage | null | undefined
   /** harness 不会压缩时不给，按钮不出 */
@@ -104,6 +135,7 @@ export function UsageSheet({
         </Text>
         <ScrollView style={styles.list}>
           <Line line={contextLine(usage, t)} testID="usage:context" />
+          {visible && sessionId ? <ToolLines deviceId={deviceId} sessionId={sessionId} /> : null}
           <Text style={[styles.group, { color: c.ink3 }]}>{t('usage.limits')}</Text>
           {limits.length > 0 ? (
             limits.map((line) => <Line key={line.id} line={line} quota testID="usage:limit" />)

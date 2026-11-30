@@ -518,16 +518,16 @@ const SESSION_PURPOSE =
   'What a separate session is for: a task of its own. It outlives this turn, a short brief is enough to start it, the user may want to open, steer or review it apart from this work, and it ends in something of its own (a branch, a pull request, a change in another repository). A piece of the task at hand is never one, however large or parallel: searching or reading widely, independent parts of one change, and testing, checking or reviewing what you built run here or in your own subagents, whose results come back to you in this turn. Quick things (a question, a read, one edit, a handful of tool calls) stay here.'
 
 function userAskedRule(taskCards: boolean): string {
-  return `- Use litch_sessions.start with initiation "user_asked" when the user has requested sub-sessions in this conversation, or approved a plan that explicitly includes splitting work into sub-sessions. You may carry out that authorization in any later turn, including wake, reminder and scheduled turns, unless the user has changed or withdrawn it. You must check the conversation for that authorization; if unsure, ${taskCards ? 'use initiation "propose"' : 'ask the user before starting'}. Approving a goal alone does not authorize splitting it into sub-sessions. Direct starts have a separate allowance of ${SESSION_TOOL_LIMITS.directStartsPerTurn} per parent per turn, with ${SESSION_TREE_LIMITS.liveChildren} direct children running or starting at once. Across the whole tree, at most ${SESSION_TREE_LIMITS.liveTree} sessions may run or start at once, including the root; maximum depth is ${SESSION_TREE_LIMITS.maxDepth}, with the root at depth 0. Sub-sessions inherit the parent permission; they may use a lower supported level, never a higher one. Manager subtrees use dispatch.maxRunningLines instead of the default 8/24 concurrency limits. Starts and new turns (including send) count active turns, waiting approvals, background work and pending continuations once per session. Do not bypass limits using cards or intermediary sessions. Pieces whose results you need for your answer in this turn go to your own subagents instead, unless the user asked for sessions.`
+  return `- Use litch_sessions.start with initiation "user_asked" when the user has requested sub-sessions in this conversation, or approved a plan that explicitly includes splitting work into sub-sessions. You may carry out that authorization in any later turn, including wake, reminder and scheduled turns, unless the user has changed or withdrawn it. You must check the conversation for that authorization; if unsure, ${taskCards ? 'use initiation "propose"' : 'ask the user before starting'}. Approving a goal alone does not authorize splitting it into sub-sessions. The start tool lists the limits and the permission ceiling; do not bypass them using cards or intermediary sessions. Pieces whose results you need for your answer in this turn go to your own subagents instead, unless the user asked for sessions.`
 }
 
 const HAND_OFF =
-  'If a new user message about something unrelated arrives while you are in the middle of a task, hand that task off with litch_sessions.hand_off (a title and the remaining plan: steps, files, what done looks like), then answer the new message. A small correction is not that: just adjust. If the user said to keep working here, keep it here.'
+  'If a new user message about something unrelated arrives while you are in the middle of a task, hand that task off with litch_sessions.hand_off, then answer the new message. A small correction is not that: just adjust. If the user said to keep working here, keep it here.'
 
 export const PROPOSAL_SUMMARY_RULE =
   'For task cards, make the first sentence of background state the problem and why it is worth doing; it becomes the card summary. Keep generic working rules out of the brief.'
 
-export const FRESH_BRIEF = `A fresh session sees nothing of this conversation: it gets only the two parts of its brief, written in your own words for someone who has not read any of this. background: the overall goal, what has been decided or ruled out so far, the constraints to respect, and how this piece fits in (at least ${SESSION_TOOL_LIMITS.freshBackgroundMinWidth} wide; a CJK character counts as 2). prompt: the task itself, the files or area, and what done looks like. A fork already has this conversation, so it needs only the prompt. Follow-ups for a session you started go to it with litch_sessions.send, not to a new session.`
+export const FRESH_BRIEF = `A fresh session sees nothing of this conversation: it gets only the two parts of its brief, written in your own words for someone who has not read any of this. background: the overall goal, what has been decided or ruled out so far, the constraints to respect, and how this piece fits in. prompt: the task itself, the files or area, and what done looks like. A fork already has this conversation, so it needs only the prompt. Follow-ups for a session you started go to it with litch_sessions.send, not to a new session.`
 
 export const WORKTREE_RULE =
   "Where a new session works: work that ends in a branch or pull request of its own gets its own git worktree (worktree true; the folder must be in a git repository), so it does not mix with this session's changes; work that must land in one change with this one, or only reads, shares this folder (worktree false). Manager/workline cards inherit the manager’s worktree setting even if you pass a value; the user can change it on the card. Other sessions default to a new worktree when already in a Litch worktree, otherwise this folder. A new worktree starts from the last commit of this session's branch, so commit first what it needs. If this session is already in a worktree Litch created, do not create another one with your own worktree tool (for example EnterWorktree)."
@@ -537,7 +537,7 @@ export const WORKTREE_RULE =
  * 子会话都跑完、结果到手之后可以提议归档它们，用户说好再归档。有收尾时用收尾的 ask 问
  */
 export function archiveRule(wrapUp: boolean): string {
-  return `Archiving: list excludes archived sessions by default; use archived="only" to find sessions to restore, or "include" for both. Each record has archived. litch_sessions.archive moves a session to Archived, and litch_sessions.unarchive brings it back. Archive a session only after the user has explicitly agreed to archiving that specific session, never on your own or speculatively. When all of your sub-sessions have finished and you have their results, you may ask the user whether to archive them (${wrapUp ? "with wrap_up's ask and a reply button" : 'in one short question'}) and archive them when they say yes.`
+  return `Archiving: list excludes archived sessions by default. Archive a session only after the user has explicitly agreed to archiving that specific session, never on your own or speculatively. When all of your sub-sessions have finished and you have their results, you may ask the user whether to archive them (${wrapUp ? "with wrap_up's ask and a reply button" : 'in one short question'}) and archive them when they say yes.`
 }
 
 export const TITLE_LINE =
@@ -566,63 +566,47 @@ export const SESSION_PROPOSAL_RULES = sessionProposalRules(true)
 const WORKTREE_PARAM = {
   type: 'boolean',
   description:
-    'true: its own git worktree and branch from the latest commit; false: share this folder. Manager/workline cards start with the manager’s worktree setting, overriding this argument; the user can change it on the card. Other sessions default to a new worktree when already in a Litch worktree. Omit for offers.',
+    'true: its own git worktree and branch from the latest commit; false: share this folder. Defaults follow the worktree rule in the session rules. Omit for offers.',
 }
+// 同一命名空间里 start 写全的参数，其他工具（wrap_up、accept、hand_off）只指回去，不重复整段说明
+const SAME_AS_START = 'Same as litch_sessions.start.'
+const WORKTREE_SAME = { type: 'boolean', description: SAME_AS_START }
 const THREAD_ID = { type: 'string', description: 'Session id (thread id) from list or start.' }
 const PROPOSAL_ID = { type: 'string', description: 'proposal_id returned by start.' }
+const OFFER_ONLY = 'Only for an answered offer; as in litch_sessions.start.'
 
 /** 收尾：每回合干完活先调它、再写最终回答（设置里“每回合收尾”关掉时不给） */
 const WRAP_UP_TOOL: ClientToolFunctionSpec = {
   type: 'function',
   name: SESSION_TOOL.wrapUp,
-  description: `Call this exactly once in every turn, when the work is done and before your final answer, even when there is nothing to pass (an empty suggestions list, no ask); then write the final answer as the last message of the turn, complete on its own (not a summary of or a pointer to text above). First decide, unasked, whether the request left a real follow-up and where it runs; most turns leave none. suggestions: tasks of their own, each a card the user can start (nothing runs until they do): work that lands apart from this change, something the user set aside earlier, or a self-contained next task better started fresh; never unrelated work, and never a piece of this task (a piece you left or could not verify is this task: finish it, or say so in your answer). ask and actions: the one decision or step this turn leaves to the user, such as going ahead here with the one piece of work that acts on what you just found (that piece is never a card), also after a turn that only investigated or answered a question. At most ${SESSION_TOOL_LIMITS.proposalsPerTurn} cards per turn, counting start proposals. Final workline reports support Markdown in Litch; use it for lists and emphasis. ${CODEX_WAIT_RULE}`,
+  description: `Call this exactly once in every turn, after the work and before your final answer, even when there is nothing to pass (an empty suggestions list, no ask); then write the final answer as the last message of the turn. What belongs in suggestions and ask follows the session rules; most turns leave none. At most ${SESSION_TOOL_LIMITS.proposalsPerTurn} cards per turn, counting start proposals. Final workline reports support Markdown in Litch; use it for lists and emphasis.`,
   inputSchema: {
     type: 'object',
     properties: {
       suggestions: {
         type: 'array',
-        description: `Suggested tasks of this turn; empty when there are none. At most ${SESSION_TOOL_LIMITS.proposalsPerTurn}.`,
+        description: 'Suggested tasks of this turn; empty when there are none.',
         items: {
           type: 'object',
           properties: {
-            title: { type: 'string', description: 'Short title, under 60 characters.' },
-            prompt: {
-              type: 'string',
-              description: 'The task: what to do, the files or area, what done looks like.',
-            },
-            background: {
-              type: 'string',
-              description: `Required for fresh (ignored for fork): context for someone who has not seen this conversation: the overall goal, decisions and constraints so far, how this piece fits in (at least ${SESSION_TOOL_LIMITS.freshBackgroundMinWidth} wide; a CJK character counts as 2).`,
-            },
-            harness: { type: 'string', description: 'Default: this session’s harness.' },
+            title: { type: 'string', description: SAME_AS_START },
+            prompt: { type: 'string', description: SAME_AS_START },
+            background: { type: 'string', description: SAME_AS_START },
+            harness: { type: 'string', description: SAME_AS_START },
             model: {
               type: 'string',
               description:
-                'Default: this session’s current model (the target harness’s default when the harness differs). ' +
-                (MODEL_RANKING_ENABLED
-                  ? 'Children cannot exceed the parent model rank; custom device ranking also applies across harnesses. Unknown models may only inherit the same identity. An over-limit start fails with allowed models; choose one and retry. '
-                  : '') +
-                'Pass a model id listed by options.',
+                'Default: this session’s current model (the target harness’s default when the harness differs); a model id listed by options.',
             },
             permission: {
               type: 'string',
               enum: [':read-only', ':workspace', ':danger-full-access'],
-              description:
-                'Default: the parent session’s current permission. May be lowered, never raised. The target harness must support this level.',
+              description: SAME_AS_START,
             },
-            effort: {
-              type: 'string',
-              description:
-                'Reasoning effort. Default: this session’s current effort (the target harness’s default when the harness differs).',
-            },
-            cwd: { type: 'string', description: 'Default: this session’s folder.' },
-            worktree: WORKTREE_PARAM,
-            kind: {
-              type: 'string',
-              enum: ['fresh', 'fork'],
-              description:
-                'fork copies this whole conversation (same harness only). Default fresh.',
-            },
+            effort: { type: 'string', description: SAME_AS_START },
+            cwd: { type: 'string', description: SAME_AS_START },
+            worktree: WORKTREE_SAME,
+            kind: { type: 'string', enum: ['fresh', 'fork'], description: SAME_AS_START },
           },
           required: ['title', 'prompt'],
           additionalProperties: false,
@@ -630,7 +614,7 @@ const WRAP_UP_TOOL: ClientToolFunctionSpec = {
       },
       ask: {
         type: 'string',
-        description: `Only when this turn leaves the user a decision to make or a step to take (for example whether to go ahead here with the fix for what you just found): that one decision as one short question, under ${SESSION_TOOL_LIMITS.askChars} characters, never two joined by "and", with no reason or recommendation and without listing the options the buttons give. Omit when nothing waits on the user.`,
+        description: `Only when this turn leaves the user a decision to make or a step to take: that one decision as one short question, under ${SESSION_TOOL_LIMITS.askChars} characters, never two joined by "and", with no reason or recommendation and without listing the options the buttons give. Omit when nothing waits on the user.`,
       },
       actions: {
         type: 'array',
@@ -663,19 +647,13 @@ const WRAP_UP_TOOL: ClientToolFunctionSpec = {
   },
 }
 
-/** 命名空间说明里讲建议的那一句，跟着两个开关 */
-function suggestionLine(wrapUp: boolean, taskCards: boolean): string {
+/** start 的说明：额度和权限上限只写在这里；什么时候用哪种 initiation 写在规则里。任务卡关着时只有 user_asked */
+function startDescription(taskCards: boolean): string {
+  const limits = `At most ${SESSION_TOOL_LIMITS.directStartsPerTurn} direct starts per parent per turn, ${SESSION_TREE_LIMITS.liveChildren} direct children running or starting at once, ${SESSION_TREE_LIMITS.liveTree} running or starting sessions in the whole tree including the root, and depth ${SESSION_TREE_LIMITS.maxDepth} (root is 0); manager subtrees use dispatch.maxRunningLines for concurrency instead. Starts and new turns (including send) count waiting approvals, background work and pending continuations too.`
+  const common = `Sub-sessions inherit the parent permission; they may use a lower supported level, never a higher one. Harness, model, effort and folder default to this session's current ones (the target harness's defaults when the harness differs); to use another harness or model, call options first and pass the ids it lists.`
   if (!taskCards)
-    return 'Start already requested or approved sub-sessions in any turn (start, initiation "user_asked").'
-  return `${wrapUp ? 'Every turn ends with wrap_up and then your final answer; most turns have nothing to pass, and a task of its own goes into its suggestions as a card.' : 'A task of its own becomes a card with start (initiation "propose").'} A new task unrelated to this session starts with an offer (start, initiation "offer").`
-}
-
-/** start 的说明：任务卡关着时只有 user_asked */
-function startDescription(wrapUp: boolean, taskCards: boolean): string {
-  const direct = `initiation "user_asked": start work the user requested in this conversation, or in an approved plan explicitly including sub-sessions, in any turn, including wake, reminder and scheduled turns. Check that authorization still applies; if unsure, ${taskCards ? 'use "propose"' : 'ask the user before starting'}. At most ${SESSION_TOOL_LIMITS.directStartsPerTurn} direct starts per parent per turn, ${SESSION_TREE_LIMITS.liveChildren} direct children running or starting at once, ${SESSION_TREE_LIMITS.liveTree} running or starting sessions in the whole tree including the root, and depth ${SESSION_TREE_LIMITS.maxDepth} (root is 0). Manager subtrees instead use dispatch.maxRunningLines for concurrency. Starts and new turns (including send) count waiting approvals, background work and pending continuations too. Direct starts do not consume card slots. Sub-sessions inherit the parent permission; they may use a lower supported level, never a higher one.`
-  const fresh = `A fresh sub-session knows only background and prompt: background gives the context it cannot see (at least ${SESSION_TOOL_LIMITS.freshBackgroundMinWidth} wide; a CJK character counts as 2), prompt the task. Harness, model, effort and folder default to this session's current ones (model and effort: the target harness's defaults when the harness differs). To use another harness or model, call options first and pass the ids it lists.`
-  if (!taskCards) return `Start a sub-session. ${direct} ${fresh}`
-  return `Start a sub-session, propose one, or offer a new session. ${direct} "propose" (default): a card the user may start; nothing runs until they do (at most ${SESSION_TOOL_LIMITS.proposalsPerTurn} cards per turn). "offer": after a task has been finished in this session, the user's latest message is a new task unrelated to it; send the title only, as the only call in that message; the card asks the user "New session" or "Do it here" and the call waits for the answer, which tells you what to do next. ${fresh}${wrapUp ? ' To suggest work at the end of a turn, use wrap_up instead.' : ''}`
+    return `Start a sub-session (initiation "user_asked") for work the user requested or approved, in any turn. ${limits} ${common}`
+  return `Start a sub-session, propose one, or offer a new session. The session rules say which applies. "user_asked": start authorized work now, in any turn. ${limits} Direct starts do not use card slots. "propose" (default): a card the user may start; nothing runs until they do (at most ${SESSION_TOOL_LIMITS.proposalsPerTurn} cards per turn). "offer": title only, as the only call in that message; the card asks the user "New session" or "Do it here" and the call waits for the answer. ${common}`
 }
 
 /**
@@ -687,14 +665,14 @@ export function sessionTools(wrapUp: boolean, taskCards = true): ClientToolNames
   return {
     type: 'namespace',
     name: CLIENT_TOOL_NAMESPACE.sessions,
-    description: `Litch sessions on this device. list excludes archived sessions by default; archived="only" or "include" finds them. A sub-session is a separate conversation for a task of its own or work needing another harness, model or folder. Parts of the task at hand, however large, run here or in your own subagents. ${suggestionLine(wrapUp, taskCards)} Results of your sub-sessions arrive later as a <litch-session-event> message; do not poll. Send to/interrupt sub-sessions or any session on a user-started turn; also send to any with past messages either way; archive only when the user agreed. Use respond for delegated answers; secret inputs require the user. Send never answers. If these tools report an unsupported namespace or a missing tool, you are not in Litch: stop calling litch_* tools in this conversation.`,
+    description: `Litch sessions on this device. When to use them is in the litch_sessions instructions. list excludes archived sessions by default. Results of your sub-sessions arrive later as a <litch-session-event> message; do not poll. If these tools report an unsupported namespace or a missing tool, you are not in Litch: stop calling litch_* tools in this conversation.`,
     instructions: sessionProposalRules(wrapUp, taskCards),
     tools: [
       {
         type: 'function',
         name: SESSION_TOOL.list,
         description:
-          'List sessions on this device, newest first. Default excludes archived sessions; archived="only" lists archived sessions, "include" lists both. Each record includes archived and wake_parent (null for sessions without a Litch parent). report_parent=false means the user stopped automatic reports from this child; read it yourself when needed.',
+          'List sessions on this device, newest first. Records include archived, wake_parent (null without a Litch parent) and report_parent (false: the user stopped automatic reports from this child; read it yourself when needed).',
         inputSchema: {
           type: 'object',
           properties: {
@@ -786,7 +764,7 @@ export function sessionTools(wrapUp: boolean, taskCards = true): ClientToolNames
       {
         type: 'function',
         name: SESSION_TOOL.start,
-        description: startDescription(wrapUp, taskCards),
+        description: startDescription(taskCards),
         inputSchema: {
           type: 'object',
           properties: {
@@ -798,32 +776,33 @@ export function sessionTools(wrapUp: boolean, taskCards = true): ClientToolNames
             },
             background: {
               type: 'string',
-              description:
-                'Required for fresh (ignored for fork; not for "offer"): context for someone who has not seen this conversation: the overall goal, decisions and constraints so far, how this piece fits in.',
+              description: `Required for fresh (ignored for fork; not for "offer"): the context part of the brief, at least ${SESSION_TOOL_LIMITS.freshBackgroundMinWidth} wide (a CJK character counts as 2).`,
             },
-            harness: { type: 'string', description: 'Default: this session’s harness.' },
+            harness: { type: 'string' },
             model: {
               type: 'string',
               description:
-                'Default: this session’s current model (the target harness’s default when the harness differs). To change it, pass a model id listed by options.',
+                'A model id listed by options. ' +
+                (MODEL_RANKING_ENABLED
+                  ? 'Children cannot exceed the parent model rank; custom device ranking also applies across harnesses. Unknown models may only inherit the same identity. An over-limit start fails with allowed models; choose one and retry.'
+                  : ''),
             },
             permission: {
               type: 'string',
               enum: [':read-only', ':workspace', ':danger-full-access'],
               description:
-                'Default: the parent session’s current permission. May be lowered, never raised. The target harness must support this level.',
+                'Default: the parent session’s permission; may be lowered, never raised. The target harness must support it.',
             },
             effort: {
               type: 'string',
-              description:
-                'Reasoning effort. Default: this session’s current effort (the target harness’s default when the harness differs).',
+              description: 'Reasoning effort. Default: this session’s current effort.',
             },
-            cwd: { type: 'string', description: 'Default: this session’s folder.' },
+            cwd: { type: 'string' },
             worktree: WORKTREE_PARAM,
             wake_parent: {
               type: 'boolean',
               description:
-                'Default true. Allow eligible reports to wake this session. False still queues and delivers reports. Change later with set_wake; existing stop, failure and scheduled-turn rules still apply.',
+                'Default true: eligible reports may wake this session. False still delivers reports. See set_wake.',
             },
             kind: {
               type: 'string',
@@ -844,7 +823,7 @@ export function sessionTools(wrapUp: boolean, taskCards = true): ClientToolNames
         type: 'function',
         name: SESSION_TOOL.setWake,
         description:
-          'Enable or disable automatic waking by one of your direct sub-sessions. This replaces the current setting, including a setting the user chose in the UI. Use wake:false for long-running work whose reports do not need your immediate attention; use wake:true when you need to follow its results. Reports are still queued, displayed and delivered, including to a running parent. Enabling rechecks eligible queued reports immediately under normal wake rules: it never overrides user stops, failed or interrupted turns, scheduled/user-started child turns, parent activity or wake limits. Other targets return forbidden, even on user-started turns.',
+          'Turn automatic waking by one of your direct sub-sessions on or off, replacing the current setting (also one the user chose). false suits long work whose reports need no immediate attention. Reports are still queued and delivered either way. Enabling rechecks queued reports under the normal wake rules (user stops, failed or interrupted turns, scheduled or user-started child turns, parent activity and wake limits still apply). Other targets return forbidden.',
         inputSchema: {
           type: 'object',
           properties: { thread_id: THREAD_ID, wake: { type: 'boolean' } },
@@ -895,39 +874,25 @@ export function sessionTools(wrapUp: boolean, taskCards = true): ClientToolNames
         type: 'function',
         name: SESSION_TOOL.accept,
         description: taskCards
-          ? 'Start one of your cards: a proposal the user told you to start in their latest message (for example "start the second one"; refused on turns the user did not start; it starts as proposed, with this session\'s current model and effort where the card has none), or an offer the user answered with "New session" (then pass the full brief: background and prompt, and harness, model, effort, cwd, kind when they differ from this session).'
+          ? 'Start one of your cards: a proposal the user told you to start in their latest message (refused on turns the user did not start; it starts as proposed, with this session\'s current model and effort where the card has none), or an offer the user answered with "New session" (pass background and prompt, and other fields only when they differ from this session).'
           : 'Start one of the cards already in this conversation that the user told you to start in their latest message (for example "start the second one"; refused on turns the user did not start). It starts as proposed, with this session\'s current model and effort where the card has none.',
         inputSchema: {
           type: 'object',
           properties: {
             proposal_id: PROPOSAL_ID,
-            prompt: {
-              type: 'string',
-              description:
-                'Only for an answered offer: the task (what to do, files or area, what done looks like).',
-            },
-            background: {
-              type: 'string',
-              description:
-                'Only for an answered offer, required for fresh: context for someone who has not seen this conversation (overall goal, decisions and constraints so far, how this piece fits in).',
-            },
-            title: { type: 'string', description: 'Only for an answered offer: a better title.' },
+            prompt: { type: 'string', description: OFFER_ONLY },
+            background: { type: 'string', description: OFFER_ONLY },
+            title: { type: 'string', description: OFFER_ONLY },
             harness: { type: 'string' },
-            model: {
-              type: 'string',
-              description:
-                'Default: this session’s current model (the target harness’s default when the harness differs). To change it, pass a model id listed by options.',
-            },
+            model: { type: 'string', description: SAME_AS_START },
             permission: {
               type: 'string',
               enum: [':read-only', ':workspace', ':danger-full-access'],
-              description:
-                'Default: the parent session’s current permission. May be lowered, never raised. The target harness must support this level.',
+              description: SAME_AS_START,
             },
             effort: {
               type: 'string',
-              description:
-                'Reasoning effort. Default: this session’s current effort (the target harness’s default when the harness differs).',
+              description: SAME_AS_START,
             },
             cwd: { type: 'string' },
             kind: { type: 'string', enum: ['fresh', 'fork'] },
@@ -940,7 +905,7 @@ export function sessionTools(wrapUp: boolean, taskCards = true): ClientToolNames
         type: 'function',
         name: SESSION_TOOL.handOff,
         description:
-          'Move the task you are in the middle of into its own session so you can answer a new, unrelated user message now. The new session is a fork of this conversation up to the previous turn, plus the remaining plan; it starts right away and wakes this session when it stops. After the call, stop that task here and answer the new message.',
+          'Move the task you are in the middle of into its own session: a fork of this conversation up to the previous turn plus the remaining plan. It starts right away and wakes this session when it stops. After the call, stop that task here and answer the new message.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -952,7 +917,7 @@ export function sessionTools(wrapUp: boolean, taskCards = true): ClientToolNames
               type: 'string',
               description: 'What is left: steps, files, what done looks like.',
             },
-            worktree: WORKTREE_PARAM,
+            worktree: WORKTREE_SAME,
           },
           required: ['title', 'remaining_plan'],
           additionalProperties: false,
@@ -985,7 +950,7 @@ export function sessionTools(wrapUp: boolean, taskCards = true): ClientToolNames
       {
         type: 'function',
         name: SESSION_TOOL.archive,
-        description: `Archive a session on this device: it leaves the session list and stays in Archived with its conversation intact, where the user (or unarchive) can bring it back. A clean git worktree Litch created for it is removed (the branch stays); one with uncommitted changes is kept. Any still-working descendant (at any depth: a running turn, waiting for the user, or background tasks) blocks the whole archive; stop them first. The refusal lists their names and IDs. Once all have stopped, sub-sessions are archived with it; pinned subtrees remain. Pass "${SESSION_SELF}" to archive this session itself when this turn ends. Only call it after the user has explicitly agreed to archive that specific session, in a message they typed (refused on turns the user did not start); never speculatively. When your sub-sessions have all finished, you may ask the user whether to archive them and wait for their yes. A session that is still working (a turn running, waiting for the user, or background tasks running) or pinned is not archived, and the result says so.`,
+        description: `Archive a session: it moves to Archived with its conversation intact; unarchive brings it back. A clean git worktree Litch created for it is removed (the branch stays); one with uncommitted changes is kept. A session or descendant still working (a running turn, waiting for the user, or background tasks) blocks the archive and the refusal lists them; once all have stopped, sub-sessions are archived with it. Pinned sessions and subtrees are not archived; the result says so. Pass "${SESSION_SELF}" to archive this session when this turn ends. Needs the user's explicit agreement to archive that session in a message they typed (refused on turns the user did not start).`,
         inputSchema: {
           type: 'object',
           properties: {

@@ -1,0 +1,28 @@
+{
+  "extension": "litchContextEstimate",
+  "description": "压缩后的上下文占用是估计：压缩边界上 harness 报的压缩后词元数只算摘要，不含工具定义、系统提示等每次请求都带的部分，下一次实际请求的占用通常大得多。用量通知上标出这一点，客户端不把它当成实际占用。",
+  "appliesTo": "claude-code 入口（手动压缩、CLI 自动压缩、读原生记录时最后一次是压缩边界）。聚合面原样转发，不加也不删。",
+  "declaration": {
+    "description": "客户端握手时在 capabilities.litchExtensions 里声明 litchContextEstimate。聚合面把客户端的 capabilities 原样带给每个上游，入口按投递到的那条连接的声明决定带不带。",
+    "where": "initialize.params.capabilities.litchExtensions",
+    "schema": {
+      "type": "array",
+      "items": { "type": "string" },
+      "contains": { "const": "litchContextEstimate" }
+    }
+  },
+  "undeclared": "没声明的连接收到的 thread/tokenUsage/updated 与上游形状相同，tokenUsage 上没有 litchCompactEstimate；last 仍是压缩后的估计值。",
+  "rules": [
+    "压缩后入口立即用估计值更新 last 并带 litchCompactEstimate: true；之后只加累计或只改窗口的更新沿用这个标记。",
+    "下一次实际模型请求的用量到来时 last 换成实际值，不再带 litchCompactEstimate。",
+    "恢复会话时回放的用量、分叉带过去的用量照存下的带或不带。"
+  ],
+  "parts": [
+    {
+      "kind": "NotificationField",
+      "name": "litchCompactEstimate",
+      "on": "thread/tokenUsage/updated 的 params.tokenUsage",
+      "description": "只发给声明了 litchContextEstimate 的连接；只在 last 是压缩后估计时有，值固定为 true。"
+    }
+  ]
+}

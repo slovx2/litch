@@ -4,6 +4,7 @@ import {
   IDLE_COMPACT_READ,
   type IdleCompactSnapshot,
   idleCompactSupports,
+  type ManagerIdleCompactRecord,
 } from '../../protocol/src/manager-idle-compact.mjs'
 import { type EngineLink, watchTurn } from './engine-link.mjs'
 import type { DeviceManagers } from './manager.mjs'
@@ -297,9 +298,16 @@ export class ManagerIdleCompact {
         if (result.status !== 'completed') throw new Error(result.error ?? result.status)
         const afterUsage = await read().catch(() => null)
         if (this.closed) return
-        const after =
-          afterUsage && afterUsage.usageTurnId === response.turnId ? usage(afterUsage) : null
-        const last = { at: this.now(), before: plan.before, after }
+        const fresh = afterUsage && afterUsage.usageTurnId === response.turnId ? afterUsage : null
+        const after = fresh ? usage(fresh) : null
+        // 引擎说这份用量是压缩后的估计（只算摘要，下一次请求还要加上工具定义、系统提示）：照记并标出，
+        // 日志和界面不把它当成实际占用
+        const last: ManagerIdleCompactRecord = {
+          at: this.now(),
+          before: plan.before,
+          after,
+          ...(after !== null && fresh?.usageEstimated === true ? { afterEstimated: true } : {}),
+        }
         store.saveIdleCompact(threadId, { ...store.idleCompact(threadId), last })
         tree.host.log(
           `manager.idleCompact.completed ${JSON.stringify({ managerId: id, threadId, ...last })}`,

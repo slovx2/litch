@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-const { contextMeterText, resetsIn, windowLabel } = await import('../src/composer/limits.ts')
+const { contextMeterText, contextTokensText, resetsIn, windowLabel } = await import(
+  '../src/composer/limits.ts'
+)
 const { translator } = await import('../src/i18n/index.ts')
 
 const zh = translator('zh-CN')
@@ -23,6 +25,24 @@ test('上下文窗口未知时保留实报用量；有窗口才计算百分比�
     en('context.windowUnknown', { used: '42k' }),
     '42k tokens used; context window unknown',
   )
+})
+
+test('压缩后的估计（M3：7,850 → 下一次请求 150,468）前面加“~”，实际请求的照常写', () => {
+  const estimate = { usedTokens: 7_850, windowTokens: 200_000, estimated: true }
+  assert.equal(contextMeterText(estimate), '~4%')
+  assert.equal(
+    contextMeterText({ usedTokens: 7_850, windowTokens: null, estimated: true }),
+    '~7.8k',
+  )
+  assert.equal(contextTokensText(estimate), '~7.8k / 200k')
+  assert.equal(contextTokensText(estimate, false), '7.8k / 200k')
+  assert.equal(contextMeterText({ usedTokens: 150_468, windowTokens: 200_000 }), '75%')
+  assert.equal(contextTokensText({ usedTokens: 150_468, windowTokens: null }), '150k / ?')
+  assert.equal(
+    zh('context.estimated', { used: '7.8k / 200k' }),
+    '压缩后约 7.8k / 200k（估计，下一次请求还会加上工具与系统提示）',
+  )
+  assert.match(en('context.estimated', { used: '7.8k / 200k' }), /^About 7\.8k \/ 200k after/)
 })
 
 test('LIMITS-UI-001 窗口按长短起名：5 小时额度、每周额度、整天的写天数，说不出的只写“额度”', () => {

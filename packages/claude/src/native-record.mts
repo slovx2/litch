@@ -2,7 +2,8 @@
 // （native-sessions.mts）：上下文占用、有没有压缩过、别处最后用的设置。纯读，读不到、格式不对的行跳过。
 //
 // - 占用：最后一次顶层请求（不是子代理的）的用量。同一次请求按内容块拆成几行写，按 message.id 合在一起、各项取最大。
-//   那之后压缩过的，取压缩边界里记的压缩后的词元数（compactMetadata.postTokens），等下一次请求再换回请求的用量。
+//   那之后压缩过的，取压缩边界里记的压缩后的词元数（compactMetadata.postTokens），标成估计（只算摘要，
+//   不含工具定义、系统提示），等下一次请求再换回请求的用量。
 // - 设置：只看不是程序化入口（sdk-ts、sdk-cli 这些，入口自己跑的 CLI 也是）写的行，各取最后一次：
 //   模型（助手行的 requestedModel，其次 message.model）、推理强度（助手行的 effort）、
 //   权限模式（用户行的 permissionMode，计划模式是 plan）。
@@ -19,8 +20,11 @@ export interface NativeSettings {
 }
 
 export interface NativeRecordFacts {
-  /** 现在上下文里有多少，和那时的主模型。一次请求都没有、也没压缩过的是 null */
-  usage: { last: TokenUsageBreakdown; model: string | null } | null
+  /**
+   * 现在上下文里有多少，和那时的主模型。一次请求都没有、也没压缩过的是 null。
+   * estimate：last 是压缩边界上的压缩后词元数，之后还没有请求
+   */
+  usage: { last: TokenUsageBreakdown; model: string | null; estimate: boolean } | null
   /** 记录里有压缩边界 */
   compacted: boolean
   settings: NativeSettings
@@ -98,7 +102,7 @@ export function nativeRecordFacts(content: string): NativeRecordFacts {
     compactedTo = null
   }
   const usage = request
-    ? { last: tokenBreakdownFromClaudeUsage(request.usage), model }
+    ? { last: tokenBreakdownFromClaudeUsage(request.usage), model, estimate: false }
     : compactedTo !== null
       ? {
           last: {
@@ -109,6 +113,7 @@ export function nativeRecordFacts(content: string): NativeRecordFacts {
             reasoningOutputTokens: 0,
           },
           model,
+          estimate: true,
         }
       : null
   return { usage, compacted, settings }

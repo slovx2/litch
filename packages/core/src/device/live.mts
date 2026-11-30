@@ -1055,7 +1055,8 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
       })
       emit(live, ops)
     },
-    // 上下文里现在有多少，看最近一次模型请求用掉的（累计的那个数会把每一步的上下文重复算进去）
+    // 上下文里现在有多少，看最近一次模型请求用掉的（累计的那个数会把每一步的上下文重复算进去）。
+    // 压缩后、下一次请求之前是 harness 的估计（litchContextEstimate 扩展的 litchCompactEstimate）
     'thread/tokenUsage/updated': (live, { tokenUsage }) =>
       emit(live, [
         {
@@ -1063,6 +1064,9 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
           usage: {
             usedTokens: tokenUsage.last.totalTokens,
             windowTokens: tokenUsage.modelContextWindow,
+            ...((tokenUsage as { litchCompactEstimate?: unknown }).litchCompactEstimate === true
+              ? { estimated: true as const }
+              : {}),
           },
         },
       ]),

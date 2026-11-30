@@ -532,6 +532,9 @@ test('RELAY-006：导入会话取最后一次顶层请求的用量，不借其�
     const updates = app.notifications('thread/tokenUsage/updated').map((message) => message.params)
     assert.deepEqual(updates.at(-1)?.tokenUsage.last.totalTokens, 12_000)
     assert.deepEqual(updates.at(-1)?.tokenUsage.modelContextWindow, null)
+    // 压缩后的词元数是估计，但这条连接没声明 litchContextEstimate：形状与上游相同
+    assert.equal('litchCompactEstimate' in (updates.at(-1)?.tokenUsage ?? {}), false)
+    assert.equal(stage.store.threadUsage(S)?.tokenUsage.litchCompactEstimate, true)
   })
 })
 
@@ -738,6 +741,7 @@ test('RELAY-010：原生记录里的事实：子代理、程序化入口、合�
   })
   assert.equal(facts.usage?.last.totalTokens, 31, '最后一次顶层请求是程序化入口那一次，用量照算')
   assert.equal(facts.usage?.model, 'claude-b')
+  assert.equal(facts.usage?.estimate, false, '实际请求的用量不是估计')
   assert.equal(facts.compacted, false)
 
   const compacted = nativeRecordFacts(
@@ -745,8 +749,13 @@ test('RELAY-010：原生记录里的事实：子代理、程序化入口、合�
       line({ type: 'system', subtype: 'compact_boundary', compactMetadata: { postTokens: 42 } }),
   )
   assert.deepEqual(
-    [compacted.compacted, compacted.usage?.last.totalTokens, compacted.usage?.model],
-    [true, 42, 'claude-a'],
+    [
+      compacted.compacted,
+      compacted.usage?.last.totalTokens,
+      compacted.usage?.model,
+      compacted.usage?.estimate,
+    ],
+    [true, 42, 'claude-a', true],
   )
 })
 

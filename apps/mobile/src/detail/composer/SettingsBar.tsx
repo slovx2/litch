@@ -151,6 +151,8 @@ export interface ComposeSettings {
   plan: { on: boolean; toggle(): void } | null
   /** 上下文用了百分之几；不知道是 null */
   percent: number | null
+  /** 写出来的占比（“42%”）；压缩后的估计前面加“~”。percent 是 null 时是 null */
+  percentText: string | null
   /** 各项的选择单、权限确认框和出错的那句，挂在页面里 */
   pickers: ReactNode
 }
@@ -199,7 +201,8 @@ export function useComposeSettings(props: SettingsProps | null): ComposeSettings
   const [open, setOpen] = useState<Open>(null)
   const [asking, setAsking] = useState<{ preset: PermissionPreset; title: string } | null>(null)
   const percent = usagePercent(usage)
-  if (!options) return { entries: [], plan: null, percent, pickers: null }
+  const percentText = percent === null ? null : `${usage?.estimated ? '~' : ''}${percent}%`
+  if (!options) return { entries: [], plan: null, percent, percentText, pickers: null }
   const model = options.models.find((entry) => entry.id === settings.model)
   const effort = model ? shownEffort(settings.effort, model) : null
   // 没选过的时候用的是模型自己的默认档（有的模型默认就是快速）
@@ -371,6 +374,7 @@ export function useComposeSettings(props: SettingsProps | null): ComposeSettings
       ? { on: plan, toggle: () => onChange({ mode: plan ? 'default' : 'plan' }) }
       : null,
     percent,
+    percentText,
     pickers,
   }
 }
@@ -379,7 +383,7 @@ export function useComposeSettings(props: SettingsProps | null): ComposeSettings
 export function SettingsBar(props: SettingsProps) {
   const t = useT()
   const theme = useTheme()
-  const { entries, plan, percent, pickers } = useComposeSettings(props)
+  const { entries, plan, percent, percentText, pickers } = useComposeSettings(props)
   const { onUsage } = props
   if (entries.length === 0 && !plan && percent === null) return null
   return (
@@ -405,7 +409,7 @@ export function SettingsBar(props: SettingsProps) {
             {...(onUsage ? { onPress: onUsage } : {})}
           >
             <Text style={[styles.usage, { color: theme.c.ink3, fontFamily: theme.font.mono }]}>
-              {t('compose.context')} {percent}%
+              {t('compose.context')} {percentText}
             </Text>
             {onUsage ? <Icon name="forward" size={12} color={theme.c.ink3} /> : null}
           </Pressable>

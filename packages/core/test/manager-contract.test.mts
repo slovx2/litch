@@ -407,9 +407,14 @@ test('Markdown 字段说明与看板渲染对应，标题及按钮文案仍是�
     fields('status').text,
     fields('reply').text,
   ])
-    assert.match(schema.description, /Markdown supported/)
-  assert.doesNotMatch(add.request.properties.title.description ?? '', /Markdown supported/)
-  assert.doesNotMatch(add.request.properties.buttonLabel.description ?? '', /Markdown supported/)
+    assert.equal(schema.description, 'Markdown.')
+  assert.doesNotMatch(add.request.properties.title.description ?? '', /Markdown/)
+  assert.doesNotMatch(add.request.properties.buttonLabel.description ?? '', /Markdown/)
+  // 怎么写只在命名空间说明里写一次
+  assert.match(
+    MANAGER_TOOLS.description ?? '',
+    /Fields described as Markdown are rendered as Markdown/,
+  )
 })
 
 test('经理、工作线和普通会话共用建议摘要规则；关闭卡片时不注入', () => {

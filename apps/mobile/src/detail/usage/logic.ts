@@ -3,8 +3,8 @@
 // （packages/ui/src/composer/Composer.tsx 的 SessionComposer、ContextMeter.tsx）。
 import type { AccountLimitRow, ContextUsage, SessionView } from '@litch/core'
 import {
+  contextTokensText,
   resetsIn,
-  shortTokens,
   windowLabel,
 } from '../../../../../packages/ui/src/composer/limits.ts'
 import type { Translator } from '../../ui/i18n'
@@ -29,9 +29,12 @@ export function contextLine(usage: ContextUsage | null | undefined, t: Translato
     id: 'context',
     label: t('context.label'),
     percent,
+    // 压缩后的估计写明是估计（下一次请求还会加上工具与系统提示）
     detail:
       usage?.windowTokens && percent !== null
-        ? `${shortTokens(usage.usedTokens)} / ${shortTokens(usage.windowTokens)}`
+        ? usage.estimated
+          ? t('context.estimated', { used: contextTokensText(usage, false) })
+          : contextTokensText(usage)
         : t('context.unknown'),
   }
 }

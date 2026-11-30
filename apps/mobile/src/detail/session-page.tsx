@@ -435,6 +435,7 @@ export function useSessionPage({
         <UsageSheet
           visible={usageOpen}
           deviceId={deviceId}
+          sessionId={sessionId}
           harness={meta?.harness}
           usage={meta?.usage}
           compact={

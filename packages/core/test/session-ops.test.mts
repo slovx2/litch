@@ -900,6 +900,7 @@ test('分叉、回退、压缩：模拟核心都支持；没有声明的不会�
   assert.equal(last?.itemIds.length, 1)
   assert.deepEqual(compaction(), ['completed', 'manual'])
   assert.ok((session.view?.usage?.usedTokens ?? 0) < used)
+  assert.equal(session.view?.usage?.estimated, true, '压缩后的占用是估计')
 
   // 没有声明的那台（直接连的原生 codex）不会分叉：试过一次才知道
   const bare = open('n1', 'nas')

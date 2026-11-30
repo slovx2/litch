@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import type { ValidateFunction } from 'ajv'
+import { promptText } from '../../protocol/src/prompt-text.mjs'
+import type { ToolGroupFootprint } from '../../protocol/src/tool-loading.mjs'
 import { resolveAutomationTools } from '../../shared/src/automation-tools.mjs'
 import { dynamicToolResult } from './dynamic-tool-result.mjs'
 import { jsonSchemaValidator } from './json-schema.mjs'
@@ -25,7 +27,7 @@ export interface DynamicTool {
  * 控制端是哪台”）接在它第一个工具的说明前面，不然模型看不到
  */
 export const toolDescription = (tool: DynamicTool): string =>
-  `[${tool.namespace ?? 'functions'}.${tool.name}] ${tool.namespaceDescription ? `${tool.namespaceDescription}\n\n` : ''}${tool.description}`
+  `[${tool.namespace ?? 'functions'}.${tool.name}] ${tool.namespaceDescription ? `${tool.namespaceDescription}\n\n` : ''}${promptText(tool.description, false)}`
 
 /**
  * 命名空间带的 instructions（clientTools 扩展，protocol/extensions/client-tools.json）：挂上这个命名空间时
@@ -39,7 +41,8 @@ export function dynamicToolInstructions(raw: unknown[] | undefined): string | nu
   for (const spec of raw ?? []) {
     const fields = spec && typeof spec === 'object' ? (spec as Record<string, unknown>) : {}
     if (fields.type !== 'namespace' || typeof fields.instructions !== 'string') continue
-    const text = fields.instructions.trim()
+    // 经理设置注释、只对 Codex 有用的等待规则不进 Claude 的系统提示
+    const text = promptText(fields.instructions, false)
     if (!text || seen.has(text)) continue
     seen.add(text)
     sections.push(`# Tool instructions: ${String(fields.name)}\n${text}`)
@@ -112,6 +115,34 @@ export function dynamicToolSpecs(raw: unknown[]): DynamicTool[] {
   }) as DynamicTool[]
 }
 
+/** 模型请求里一个工具定义的大小：按 CLI 发给模型的字段（完整工具名、说明、参数结构）数 UTF-8 字节 */
+export function toolDefinitionBytes(
+  server: string,
+  tool: { name: string; description?: string; inputSchema: unknown },
+): number {
+  return Buffer.byteLength(
+    JSON.stringify({
+      name: `mcp__${server}__${tool.name}`,
+      description: tool.description ?? '',
+      input_schema: tool.inputSchema,
+    }),
+  )
+}
+
+/** 按组（命名空间）合计数量和字节；只有数字，不含说明原文 */
+export function addFootprint(
+  groups: ToolGroupFootprint[],
+  group: string,
+  bytes: number,
+  state: ToolGroupFootprint['state'],
+): void {
+  const entry = groups.find((one) => one.group === group && one.state === state)
+  if (entry) {
+    entry.tools++
+    entry.bytes += bytes
+  } else groups.push({ group, tools: 1, bytes, state })
+}
+
 export function dynamicToolServer(
   raw: unknown[],
   handlers: RuntimeHandlers,
@@ -135,16 +166,52 @@ export function dynamicToolServer(
       jsonSchemaValidator(tool.inputSchema, { allErrors: true }).compile(tool.inputSchema),
     )
   }
+  const deferred = (tool: DynamicTool) =>
+    loading ? loading(tool.namespace, tool.name, tool) : (declaredToolLoading(tool) ?? false)
+  // 命名空间的说明挂在它第一个常驻的工具上：第一个工具按需时，说明随它一起被搜走，模型平时看不到
+  const entries = [...tools].map(([name, tool]) => ({ name, tool, deferred: deferred(tool) }))
+  const groupOf = (tool: DynamicTool) => tool.namespace ?? 'functions'
+  const carriers = new Map<string, string>()
+  for (const pass of [false, true])
+    for (const entry of entries)
+      if ((pass || !entry.deferred) && !carriers.has(groupOf(entry.tool)))
+        carriers.set(groupOf(entry.tool), entry.name)
+  const about = new Map<string, string>()
+  for (const tool of flattened)
+    if (tool.namespaceDescription) about.set(groupOf(tool), tool.namespaceDescription)
+  const listed = entries.map((entry) => {
+    const { namespaceDescription: _, ...rest } = entry.tool
+    const text =
+      carriers.get(groupOf(entry.tool)) === entry.name ? about.get(groupOf(entry.tool)) : undefined
+    return {
+      ...entry,
+      description: toolDescription(text ? { ...rest, namespaceDescription: text } : rest),
+    }
+  })
+  /** 这一次各组常驻和按需的数量与字节 */
+  const footprint = (): ToolGroupFootprint[] => {
+    const groups: ToolGroupFootprint[] = []
+    for (const entry of listed)
+      addFootprint(
+        groups,
+        entry.tool.namespace ?? 'functions',
+        toolDefinitionBytes(DYNAMIC_TOOL_SERVER, {
+          name: entry.name,
+          description: entry.description,
+          inputSchema: entry.tool.inputSchema,
+        }),
+        entry.deferred ? 'onDemand' : 'upfront',
+      )
+    return groups
+  }
   const config = createSdkMcpServer({ name: DYNAMIC_TOOL_SERVER, version: '1.0.0' })
   config.instance.server.registerCapabilities({ tools: {} })
   config.instance.server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: [...tools].map(([name, tool]) => ({
-      name,
-      description: toolDescription(tool),
-      inputSchema: tool.inputSchema,
-      ...toolLoadingMeta(
-        loading ? loading(tool.namespace, tool.name, tool) : (declaredToolLoading(tool) ?? false),
-      ),
+    tools: listed.map((entry) => ({
+      name: entry.name,
+      description: entry.description,
+      inputSchema: entry.tool.inputSchema,
+      ...toolLoadingMeta(entry.deferred),
     })),
   }))
   config.instance.server.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -171,5 +238,5 @@ export function dynamicToolServer(
       }),
     }
   })
-  return config
+  return Object.assign(config, { footprint })
 }

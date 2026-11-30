@@ -52,8 +52,9 @@ async function withStage(
     await model.start(),
     false,
     'api-key',
-    // 回合结束 CLI 就退：第二个回合起新 CLI，才看得出它会不会自己再连一份
-    { CHA_CLAUDE_KEEP_ALIVE_IDLE_SECONDS: '0' },
+    // 回合结束 CLI 就退：第二个回合起新 CLI，才看得出它会不会自己再连一份。
+    // 假模型直接调用户的 MCP 工具，工具搜索开着时 CLI 会把它们挪成按需，这里关掉按需
+    { CHA_CLAUDE_KEEP_ALIVE_IDLE_SECONDS: '0', CHA_CLAUDE_TOOL_LOADING: 'off' },
     optOut.length ? { optOutNotificationMethods: optOut } : null,
   )
   try {

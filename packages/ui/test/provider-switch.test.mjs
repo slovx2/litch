@@ -54,6 +54,8 @@ test('仅超过 50% 才提醒，边界和未知窗口直接切换', () => {
     { usedTokens: 49, windowTokens: 100 },
     { usedTokens: 100, windowTokens: null },
     { usedTokens: 100, windowTokens: 0 },
+    // 压缩后的估计不作数
+    { usedTokens: 60_000, windowTokens: 100_000, estimated: true },
   ])
     assert.equal(ask(usage), false)
   assert.equal(ask({ usedTokens: 50001, windowTokens: 100000 }), true)

@@ -312,6 +312,8 @@ export function createLink(options: LinkOptions): Link {
                 // peerMessages：声明了，别的会话发来的消息（Claude 的本机收件箱）在用户消息条目上带 litchPeer，
                 // 对话里画成“来自 X 的消息”
                 EXTENSION.peerMessages,
+                // litchContextEstimate：声明了，压缩后、下一次请求之前的上下文占用带估计标记，界面不当成实际占用
+                EXTENSION.contextEstimate,
                 EXTENSION.inputDelivery,
                 // harnessConfig：声明了才收得到 harness 详情设置的变化和登录进展的通知
                 // （litch/harness/config/changed、litch/harness/auth/updated）
@@ -320,6 +322,9 @@ export function createLink(options: LinkOptions): Link {
                 // 才收得到集合变了的通知（litch/thread/background/changed）
                 EXTENSION.backgroundTasks,
                 EXTENSION.nativeBackgroundWake,
+                // toolLoading：声明了，Claude 会话对象上才有 litchToolLoading（Litch 工具怎么加载、常驻多少），
+                // 才收得到变了的通知（litch/thread/toolLoading/changed）
+                EXTENSION.toolLoading,
                 // apiRetry：声明了才收得到模型请求重试的通知（litch/turn/apiRetry/updated），回合状态行写“重试中”
                 EXTENSION.apiRetry,
                 EXTENSION.turnRecovery,

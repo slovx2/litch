@@ -74,7 +74,10 @@ async function withStage(route: Route, run: (stage: Stage) => Promise<void>): Pr
       JSON.stringify({ mcpServers: { forms: { type: 'stdio', ...server } } }),
     )
   const model = new MockLLM()
-  const client = await ProtocolClient.start(home, await model.start())
+  // 假模型直接调用户的 MCP 工具：工具搜索开着时 CLI 把它们也挪成按需，没搜就调会失败。这里测的不是加载，关掉按需
+  const client = await ProtocolClient.start(home, await model.start(), false, 'api-key', {
+    CHA_CLAUDE_TOOL_LOADING: 'off',
+  })
   try {
     const { thread } = await client.request('thread/start', {
       cwd,

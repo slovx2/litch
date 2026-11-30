@@ -143,12 +143,8 @@ import {
   runtimePermissionOptions,
   sandboxedBashInput,
 } from './runtime-permissions.mjs'
-import {
-  deferredToolHint,
-  type ToolLoading,
-  toolLoadingMode,
-  toolLoadingPolicy,
-} from './tool-loading.mjs'
+import { toolFootprint } from './tool-footprint.mjs'
+import { deferredToolHint, type ToolLoading, toolLoadingPlan } from './tool-loading.mjs'
 import { claudeBackendMode } from './tui-config.mjs'
 import { TuiQuery } from './tui-query.mjs'
 import type { RuntimeTurnSettings } from './turn-settings.mjs'
@@ -968,7 +964,6 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
       const settings = options.settings as { env?: Record<string, string> }
       for (const key of [
         'ENABLE_TOOL_SEARCH',
-        'ANTHROPIC_BASE_URL',
         'CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS',
         'CLAUDE_CODE_USE_BEDROCK',
         'CLAUDE_CODE_USE_VERTEX',
@@ -978,21 +973,18 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
         if (fileValue !== undefined) effectiveEnv[key] = fileValue
         if (settings.env?.[key] !== undefined) effectiveEnv[key] = settings.env[key]
       }
-      // on 是显式选择；有 ENABLE_TOOL_SEARCH 时照传，不篡改用户的 false/auto 阈值。
-      if (toolLoadingMode(effectiveEnv) === 'on' && !effectiveEnv.ENABLE_TOOL_SEARCH?.trim()) {
+      const plan = toolLoadingPlan(
+        effectiveEnv,
+        context.model ?? effectiveEnv.ANTHROPIC_MODEL ?? null,
+      )
+      // 按需加载时用户没设 ENABLE_TOOL_SEARCH 就替它补 true（on 与 auto 一样）：2.1.304 之前的 CLI 对自定义网关
+      // 默认不开搜索，显式 true 才开。用户设了的值（含 false、auto 阈值）照传，不篡改。
+      if (plan.setSearch) {
         effectiveEnv.ENABLE_TOOL_SEARCH = 'true'
         ;(options.env as NodeJS.ProcessEnv).ENABLE_TOOL_SEARCH = 'true'
         settings.env = { ...settings.env, ENABLE_TOOL_SEARCH: 'true' }
       }
-      let version: string | null = null
-      try {
-        version = hostClaudeVersion(cli, '0.0.0', effectiveEnv).split(' ')[0] ?? null
-      } catch {}
-      const loading = toolLoadingPolicy(
-        version,
-        effectiveEnv,
-        context.model ?? effectiveEnv.ANTHROPIC_MODEL ?? null,
-      )
+      const loading = plan.defer
       const deferred = dynamicToolSpecs(automation).filter((tool) =>
         loading(tool.namespace, tool.name, tool),
       )
@@ -1008,7 +1000,27 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
           inputSchema: {},
         })
       prompt.append = (prompt.append ?? '') + deferredToolHint(deferred)
-      this.addInternalServers(options, live, liveHandlers, abort, automation, loading)
+      const dynamic = this.addInternalServers(
+        options,
+        live,
+        liveHandlers,
+        abort,
+        automation,
+        loading,
+      )
+      // 没有 Litch 自己的工具（不是 Litch 建的会话、没开目标与权限工具）就没什么可报
+      const groups = toolFootprint(dynamic?.footprint() ?? [], live, loading)
+      if (groups.length)
+        void handlers.onEvent({
+          type: 'tool_loading',
+          toolLoading: {
+            mode: plan.mode,
+            strategy: plan.strategy,
+            fallback: plan.fallback,
+            searchEnabledByLitch: plan.setSearch,
+            groups,
+          },
+        })
       const query =
         context.claudeBackend === 'tui'
           ? new TuiQuery(input, options)
@@ -1679,8 +1691,8 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
     abort: AbortController,
     dynamicTools: unknown[] = context.dynamicTools ?? [],
     loading?: ToolLoading,
-  ): void {
-    if (!context.dynamicTools?.length && !context.goalTools && !context.permissionTools) return
+  ): ReturnType<typeof dynamicToolServer> | null {
+    if (!context.dynamicTools?.length && !context.goalTools && !context.permissionTools) return null
     const nativeIds = new Map<string, string[]>()
     const hooks = options.hooks as { PreToolUse: Array<{ hooks: unknown[] }> }
     hooks.PreToolUse.push({
@@ -1695,19 +1707,21 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
       ],
     })
     const servers = (options.mcpServers as Record<string, unknown>) ?? {}
-    if (context.dynamicTools?.length)
-      servers.codex_harness_adapter = dynamicToolServer(
-        dynamicTools,
-        handlers,
-        (name, args) => {
-          const id = nativeIds
-            .get(`mcp__codex_harness_adapter__${name}:${submissionHash(args)}`)
-            ?.shift()
-          if (!id) throw new Error('缺少原生工具调用 ID，禁止执行副作用')
-          return id
-        },
-        loading,
-      )
+    const dynamic = context.dynamicTools?.length
+      ? dynamicToolServer(
+          dynamicTools,
+          handlers,
+          (name, args) => {
+            const id = nativeIds
+              .get(`mcp__codex_harness_adapter__${name}:${submissionHash(args)}`)
+              ?.shift()
+            if (!id) throw new Error('缺少原生工具调用 ID，禁止执行副作用')
+            return id
+          },
+          loading,
+        )
+      : null
+    if (dynamic) servers.codex_harness_adapter = dynamic
     if (context.goalTools) {
       if (servers.codex_harness_adapter_goal)
         throw new Error('codex_harness_adapter_goal 是内部目标服务保留名称')
@@ -1753,6 +1767,7 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
       )
     }
     options.mcpServers = servers
+    return dynamic
   }
 
   private async modelSettingsLaunch(

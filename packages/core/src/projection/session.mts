@@ -8,6 +8,7 @@ import {
 } from '../../../protocol/src/index.mjs'
 import { questionSource } from '../../../protocol/src/pending-asks.mjs'
 import type { SessionPendingFields } from '../../../protocol/src/session-pending.mjs'
+import type { LitchToolLoading } from '../../../protocol/src/tool-loading.mjs'
 import type {
   HarnessId,
   ItemView,
@@ -329,6 +330,44 @@ export function projectSummary(
       (thread as Thread & { litchBackground?: unknown }).litchBackground,
     ),
     worktree: projectWorktree((thread as Thread & { litchWorktree?: unknown }).litchWorktree),
+    toolLoading: projectToolLoading(
+      (thread as Thread & { litchToolLoading?: unknown }).litchToolLoading,
+    ),
+  }
+}
+
+const TOOL_LOADING_STRATEGIES = ['search', 'upfront']
+const TOOL_GROUP_STATES = ['upfront', 'onDemand']
+
+/** 会话对象上 Claude 入口加的 litchToolLoading（只发给声明了 toolLoading 的连接）。没有、形状不对的是 null */
+export function projectToolLoading(raw: unknown): LitchToolLoading | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const value = raw as Record<string, unknown>
+  if (!TOOL_LOADING_STRATEGIES.includes(value.strategy as string) || !Array.isArray(value.groups))
+    return null
+  const groups = value.groups.flatMap((group) => {
+    const one = (group ?? {}) as Record<string, unknown>
+    return typeof one.group === 'string' &&
+      typeof one.tools === 'number' &&
+      typeof one.bytes === 'number' &&
+      TOOL_GROUP_STATES.includes(one.state as string)
+      ? [
+          {
+            group: one.group,
+            tools: one.tools,
+            bytes: one.bytes,
+            state: one.state as LitchToolLoading['groups'][number]['state'],
+          },
+        ]
+      : []
+  })
+  return {
+    mode: value.mode === 'on' || value.mode === 'off' ? value.mode : 'auto',
+    strategy: value.strategy as LitchToolLoading['strategy'],
+    fallback:
+      typeof value.fallback === 'string' ? (value.fallback as LitchToolLoading['fallback']) : null,
+    searchEnabledByLitch: value.searchEnabledByLitch === true,
+    groups,
   }
 }
 
