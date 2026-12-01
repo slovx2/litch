@@ -17,7 +17,13 @@ import { ChannelError } from '../channel/protocol.mjs'
 import type { RpcRequestOptions } from '../connection/rpc.mjs'
 import type { SectionView, WireColor } from '../model.mjs'
 import { phrase } from '../phrase.mjs'
-import { isAbsolutePath, metadataPatch, type WorkspaceMarks } from './workspaces.mjs'
+import {
+  isAbsolutePath,
+  metadataPatch,
+  type WorkspaceMarks,
+  workspaceAtRoot,
+  workspaceRoot,
+} from './workspaces.mjs'
 
 export interface OrganizeHost {
   online(): boolean
@@ -32,6 +38,8 @@ export interface OrganizeHost {
   fail(error: unknown): ChannelError
   /** 现在的项目，协议里的原样 */
   projects(): readonly Project[]
+  /** 设备的主目录（设备服务才报）。展开项目目录里的 ~ 用；不知道是 null */
+  home(): string | null
   /** 现在的组 */
   sections(): readonly SectionView[]
   /** 重新取一遍工作区和组，侧栏整份换掉 */
@@ -44,8 +52,10 @@ export interface OrganizeHost {
 }
 
 export interface Organizer {
-  /** 加一个工作区：起个名字，指一个目录。返回它的标识 */
+  /** 加一个工作区：起个名字，指一个目录。返回它的标识。目录已经是某个项目的了就拒绝，不建第二个 */
   createWorkspace(input: { name: string; root: string; color?: WireColor | null }): Promise<string>
+  /** 这个目录已经是哪个项目的了（理过路径再比）。没有是 null */
+  existingWorkspace(root: string): { workspaceId: string; name: string } | null
   /** 改名字、换颜色、置顶、放进组或拿出来。没给的不动；颜色、组给 null 是去掉 */
   updateWorkspace(workspaceId: string, patch: { name?: string } & WorkspaceMarks): Promise<void>
   /** 调顺序：挪到 before 这个工作区前面；null 是挪到最后 */
@@ -91,6 +101,27 @@ export function createOrganizer(host: OrganizeHost): Organizer {
     }
   }
 
+  /** 已经用着这个目录的项目 */
+  const existing = (root: string): Project | undefined =>
+    workspaceAtRoot(
+      host.projects().map((project) => ({
+        project,
+        roots: (project.roots ?? []).map((one) => one.path),
+      })),
+      root,
+      host.home(),
+    )?.project
+
+  const duplicate = (root: string): void => {
+    const found = existing(root)
+    if (!found) return
+    throw new ChannelError(
+      'rejected',
+      `这个目录已经在项目“${found.name}”中`,
+      phrase('fault.workspaceExists', { name: found.name }),
+    )
+  }
+
   const named = (value: string): string => {
     const name = value.trim()
     if (!name || name.length > NAME_MAX) {
@@ -122,9 +153,14 @@ export function createOrganizer(host: OrganizeHost): Organizer {
   }
 
   return {
+    existingWorkspace(root) {
+      const found = existing(root)
+      return found ? { workspaceId: found.id, name: found.name } : null
+    },
+
     async createWorkspace({ name, root, color }) {
       ready()
-      const path = root.trim()
+      const path = workspaceRoot(root, host.home())
       if (!isAbsolutePath(path)) {
         throw new ChannelError(
           'rejected',
@@ -132,6 +168,8 @@ export function createOrganizer(host: OrganizeHost): Organizer {
           phrase('fault.workspaceRoot'),
         )
       }
+      // 同一个目录不建第二个项目：先看手上的，设备那头也会再查一遍（别的客户端刚加的这边可能还没收到）
+      duplicate(path)
       const metadata = color ? metadataPatch({ metadata: {} }, { color }) : undefined
       const { project } = await guarded(() =>
         host.request('project/create', {

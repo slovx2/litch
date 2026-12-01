@@ -72,6 +72,7 @@ export type PhraseKey =
   | 'fault.organizeUnsupported'
   | 'fault.workspaceName'
   | 'fault.workspaceRoot'
+  | 'fault.workspaceExists'
   | 'fault.workspaceGone'
   | 'fault.sectionName'
   // 本机整理：文件坏了或版本更高时停用、存盘失败、别的窗口先改过、组名不合格

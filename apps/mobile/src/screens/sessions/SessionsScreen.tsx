@@ -17,8 +17,8 @@ import {
   type WorkspaceView,
 } from '@litch/core'
 import type { NativeStackScreenProps } from '@react-navigation/native-stack'
-import { FlashList, type ListRenderItem } from '@shopify/flash-list'
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { FlashList, type FlashListRef, type ListRenderItem } from '@shopify/flash-list'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { reasonOf } from '../../../../../packages/ui/src/app/errors.ts'
 import {
@@ -170,6 +170,22 @@ export function SessionsScreen({ navigation, route }: Props) {
       ),
     [deviceId, workspaces],
   )
+  /** 把一个项目在列表里亮出来：收着就展开，再滚到它那一行 */
+  const listRef = useRef<FlashListRef<ListItem>>(null)
+  const revealWorkspace = useCallback(
+    (workspaceId: string) => {
+      if (collapsed.has(workspaceId)) toggleGroup(workspaceId)
+      setReveal(workspaceId)
+    },
+    [collapsed, toggleGroup],
+  )
+  const [reveal, setReveal] = useState<string | null>(null)
+  useEffect(() => {
+    if (!reveal) return
+    const index = items.findIndex((item) => item.key === `g:${reveal}`)
+    setReveal(null)
+    if (index >= 0) listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0 })
+  }, [reveal, items])
   const newIn = useCallback(
     (head: GroupHead) =>
       // “项目”那一行的“＋”是添加项目
@@ -315,6 +331,7 @@ export function SessionsScreen({ navigation, route }: Props) {
         <ErrorBanner text={failure} testID="sessions:failure" onClose={() => setFailure(null)} />
       ) : null}
       <FlashList
+        ref={listRef}
         data={items}
         keyExtractor={(item) => item.key}
         // 子会话的行是另一种样子，分开回收
@@ -361,6 +378,7 @@ export function SessionsScreen({ navigation, route }: Props) {
         deviceId={deviceId}
         edit={workspaceEdit}
         onClose={() => setWorkspaceEdit(null)}
+        onOpen={revealWorkspace}
       />
     </Screen>
   )

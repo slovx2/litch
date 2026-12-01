@@ -835,6 +835,11 @@ export function createCore(options: CoreOptions): Core {
           await deviceOf(deviceId).organize.deleteSection(sectionId)
           return {}
         }
+        case 'workspace.existing': {
+          const { deviceId, root } = params as Commands['workspace.existing']['params']
+          const found = deviceOf(deviceId).organize.existingWorkspace(String(root ?? ''))
+          return { workspace: found ? { id: found.workspaceId, name: found.name } : null }
+        }
         case 'workspace.candidates': {
           const { deviceId } = params as Commands['workspace.candidates']['params']
           return { roots: deviceOf(deviceId).rootCandidates() }

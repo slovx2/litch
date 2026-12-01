@@ -26,11 +26,14 @@ export function WorkspaceDialog({
   deviceId,
   edit,
   onClose,
+  onOpen,
 }: {
   deviceId: string
   /** null：不显示 */
   edit: WorkspaceEdit | null
   onClose(): void
+  /** 目录已经在某个项目里时“转到项目”：把那个项目在列表里亮出来 */
+  onOpen?(workspaceId: string): void
 }) {
   const theme = useTheme()
   const { c } = theme
@@ -42,7 +45,25 @@ export function WorkspaceDialog({
   const [color, setColor] = useState<WireColor | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [candidates, setCandidates] = useState<string[]>([])
+  /** 填的目录已经是哪个项目的了（理过路径再比） */
+  const [taken, setTaken] = useState<{ id: string; name: string } | null>(null)
   const adding = edit?.kind === 'add'
+  const path = root.trim()
+
+  useEffect(() => {
+    if (!adding || !path) {
+      setTaken(null)
+      return
+    }
+    let live = true
+    channel.command('workspace.existing', { deviceId, root: path }).then(
+      ({ workspace }) => live && setTaken(workspace),
+      () => live && setTaken(null),
+    )
+    return () => {
+      live = false
+    }
+  }, [adding, path, channel, deviceId])
 
   useEffect(() => {
     setFailure(null)
@@ -143,6 +164,24 @@ export function WorkspaceDialog({
                   style={{ fontFamily: theme.font.mono }}
                 />
                 <PathPicker deviceId={deviceId} value={root} kind="directory" onPick={setRoot} />
+                {taken ? (
+                  <View style={styles.taken} testID="workspace:taken">
+                    <Text style={[styles.takenText, { color: c.wait }]}>
+                      {t('workspace.root.taken', { name: taken.name })}
+                    </Text>
+                    {onOpen ? (
+                      <Button
+                        kind="plain"
+                        label={t('workspace.root.open')}
+                        testID="workspace:taken:open"
+                        onPress={() => {
+                          onOpen(taken.id)
+                          onClose()
+                        }}
+                      />
+                    ) : null}
+                  </View>
+                ) : null}
                 {candidates.length > 0 ? (
                   <View style={styles.candidates}>
                     <Text style={[styles.label, { color: c.ink2 }]}>
@@ -193,7 +232,7 @@ export function WorkspaceDialog({
                 label={t(adding ? 'workspace.create' : 'workspace.save')}
                 testID="workspace:ok"
                 busy={busy}
-                disabled={adding && !root.trim()}
+                disabled={adding && (!path || taken !== null)}
                 onPress={submit}
               />
             </View>
@@ -224,4 +263,6 @@ const styles = StyleSheet.create({
   swatches: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   swatch: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   buttons: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10 },
+  taken: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10 },
+  takenText: { fontSize: 13, flexShrink: 1 },
 })

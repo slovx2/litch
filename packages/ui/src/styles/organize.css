@@ -77,6 +77,13 @@
   height: auto;
   flex: none;
 }
+/* 目录已经是别的项目的了：等待色一句，后面跟“转到项目” */
+.ws-taken {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--wait);
+}
 /* 可以直接挑的目录：一行一个，点一下填进上面那一栏 */
 .ws-roots {
   list-style: none;
