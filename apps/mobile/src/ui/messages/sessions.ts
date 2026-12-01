@@ -29,6 +29,8 @@ export const zhCN = {
   'sessions.settings.cards.allOff': '全部关闭',
   'sessions.settings.cards.note':
     '“全部开启”“全部关闭”统一设置这台设备的所有 harness，之后新安装的 harness 也沿用。',
+  'sessions.settings.cards.help':
+    '会话里的建议任务卡片和回合收尾。设置保存在设备上，对手机发起的会话和定时任务同样生效。',
 } satisfies Record<`sessions.${string}`, Entry>
 
 export const en: Record<keyof typeof zhCN, Entry> = {
@@ -59,4 +61,6 @@ export const en: Record<keyof typeof zhCN, Entry> = {
   'sessions.settings.cards.allOff': 'Turn all off',
   'sessions.settings.cards.note':
     'Turn all on and Turn all off set every harness on this device, including ones installed later.',
+  'sessions.settings.cards.help':
+    'Suggested-task cards and end-of-turn wrap-ups. Saved on the device, so they also apply to sessions started from this phone and to scheduled tasks.',
 }

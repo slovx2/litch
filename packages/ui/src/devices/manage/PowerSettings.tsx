@@ -9,6 +9,7 @@ import {
 import { useState } from 'react'
 import { useT } from '../../app/appearance.ts'
 import { whyNot } from '../../app/errors.ts'
+import { InfoTip } from '../../app/InfoTip.tsx'
 import { useKey, useServices } from '../../app/services.tsx'
 import { PLUGGED_POWER_SETTING, powerStatusLine, showPowerSetting } from '../power-shortcut.ts'
 import { Control } from './controls.tsx'
@@ -57,10 +58,14 @@ export function PowerSettings({
           .map((spec) => (
             <div className="mng-row" data-setting={spec.key} data-type={spec.type} key={spec.key}>
               <div className="mng-row-text">
-                <label className="mng-row-title" htmlFor={`power-${deviceId}-${spec.key}`}>
-                  {t.said(spec.title)}
-                </label>
-                <span className="form-note">{t.said(spec.description)}</span>
+                <div className="mng-row-head">
+                  <label className="mng-row-title" htmlFor={`power-${deviceId}-${spec.key}`}>
+                    {t.said(spec.title)}
+                  </label>
+                  {t.said(spec.description).trim() ? (
+                    <InfoTip text={t.said(spec.description)} />
+                  ) : null}
+                </div>
               </div>
               <div className="mng-row-ctl">
                 <Control

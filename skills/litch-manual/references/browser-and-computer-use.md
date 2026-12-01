@@ -222,9 +222,9 @@ Windows 上，停止、Esc 和回合结束会取消进行中及排队中的动�
 
 - **macOS permissions**: the separate helper app "Litch Computer Use" needs **Accessibility** and
   **Screen Recording**. Agents cannot grant these (exception E1). Tell the user: Litch → Settings →
-  Computer Use → "Open System Settings", or System Settings → Privacy & Security → Accessibility, and
-  → Screen Recording, turn on "Litch Computer Use"; after granting Screen Recording click "Restart
-  helper" in Litch's Computer Use settings. If macOS offers "Quit & Reopen", "Later" is fine.
+  Computer Use → **Grant access…** → "Open System Settings", or System Settings → Privacy & Security →
+  Accessibility, and → Screen Recording, turn on "Litch Computer Use"; after granting Screen Recording click
+  "Restart helper" in the same dialog. Once both are granted the page shows only "Granted". If macOS offers "Quit & Reopen", "Later" is fine.
 - **Windows**: no system permission is needed; the helper starts when needed. Litch warns when it runs
   as administrator or UAC is off (the helper could then control elevated windows).
 - `scripts/litch computer status` reports the permission or helper state.
@@ -351,9 +351,9 @@ device. Enabling either requires a confirmation card in Litch. These switches do
 website or sign-in approval. Extension preparation/loading stays in Settings → Chrome;
 `scripts/litch open settings/chrome` opens it.
 
-Chrome uses the `litch_browser` tools with an explicit Chrome target. In **Settings → Chrome**, choose **Install from Chrome Web Store**: Litch prepares the local connection and opens the store in Chrome. Add Litch Browser there and keep Chrome open. The status updates automatically when the extension connects; returning to Litch also checks immediately. Installing does not enable agent control or grant website access.
+Chrome uses the `litch_browser` tools with an explicit Chrome target. In **Settings → Chrome**, click **Connect…** on the Litch Browser row, then **Install from Chrome Web Store** in the dialog: Litch prepares the local connection and opens the store in Chrome. Add Litch Browser there and keep Chrome open. The status badge updates automatically when the extension connects, and the dialog closes; returning to Litch also checks immediately. While connected the row shows only the status and **Stop all Chrome actions**; an incompatible or outdated extension shows **Update…** instead. Installing does not enable agent control or grant website access.
 
-“等待扩展连接”表示尚未收到连接握手，不能据此断言扩展已经安装。若已安装，请打开扩展页确认 Litch Browser 已启用。无法使用商店时，展开默认收起的“备选：手动安装”，先准备扩展，再在 Chrome 扩展页开启开发者模式，加载所示目录；保留该目录，更新 Litch 后可再次准备并重新加载扩展。
+“等待扩展连接”表示尚未收到连接握手，不能据此断言扩展已经安装。若已安装，请打开扩展页确认 Litch Browser 已启用。无法使用商店时，在“连接…”对话框中展开默认收起的“备选：手动安装”，先准备扩展，再在 Chrome 扩展页开启开发者模式，加载所示目录；保留该目录，更新 Litch 后可再次准备并重新加载扩展。
 
 商店版扩展 ID 为 `ddnllmibgnhhiiaaidfamlknbnfjpnpo`。先升级 Litch，再在 Chrome 设置页准备扩展，
 宿主清单才会同时允许商店版和开发版连接；商店安装按钮也会自动完成准备。设置页默认提供商店入口；商店条目尚未发布或不可访问时，

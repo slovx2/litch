@@ -7,13 +7,11 @@ export const enRupgrade: Record<keyof typeof zhRupgrade, Entry> = {
   'service.installed': 'Installed',
   'service.remote.flag': 'The device service is older than the app',
   'service.remote.sum.stale': 'Older than the app',
-  'service.remote.sum.waiting': 'Waiting to switch',
+  'service.remote.sum.waiting': 'Waiting to switch to {to}',
   'service.remote.sum.installed': 'Installed, pending restart',
   'service.remote.older': 'The running device service is {from}, older than the app’s {to}.',
   'service.remote.older.unknown':
     'The running device service doesn’t report its version and is treated as older than the app’s {to}.',
-  'service.remote.swapOnly':
-    '{installed} is installed on this device; the old version keeps running until the service restarts.',
   'service.remote.unknownMethod':
     'Litch can’t tell how the adapter was installed on this device. Upgrade it manually:',
   'service.remote.managedSwap':
@@ -28,16 +26,8 @@ export const enRupgrade: Record<keyof typeof zhRupgrade, Entry> = {
     'New version installed. Asking the device service to restart when idle…',
   'service.remote.forcing.autostart': 'Restarting the device service…',
   'service.remote.reconnecting.autostart': 'Autostart restarted the device service. Reconnecting…',
-  'service.remote.autostart.pending':
-    'This service runs under system autostart; the new version takes effect after the device service restarts.',
-  'service.remote.waiting.autostart':
-    '{to} is installed and takes effect after a restart. The device service is busy and restarts once it’s idle:',
   'service.launch.autostart': 'By system autostart',
   'service.remote.restartNow': 'Restart Now',
-  'service.busy.autostart':
-    'The new version came with the app and takes effect after a restart. The device service runs under system autostart and is busy; it restarts once it’s idle:',
-  'service.remote.waiting':
-    '{to} is installed. The device service is busy and switches over once it’s idle:',
   'service.remote.waiting.next':
     'Litch tries again on every connection and every 5 minutes, and stops waiting when you quit the app.',
   'service.remote.retry': 'Try Now',
@@ -45,6 +35,8 @@ export const enRupgrade: Record<keyof typeof zhRupgrade, Entry> = {
   'service.remote.force': 'Force restart',
   'service.remote.restart':
     '{to} is installed. This service runs in the foreground or under a service manager; restart it the way you started it:',
+  'service.remote.restart.short':
+    '{to} is installed. Restart the device service the way it was started.',
   'service.remote.done': 'Switched to the new version: {from} → {to}.',
   'service.remote.done.plain': 'Switched to the new version {to}.',
   'service.remote.failed.connect': 'Couldn’t reach this device, so the upgrade didn’t finish:',

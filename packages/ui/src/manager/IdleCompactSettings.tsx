@@ -1,6 +1,7 @@
 // 经理设置“运行环境”页签里的空闲自动压缩，随表单原有的“保存”一起提交。
 import { IDLE_COMPACT_MINUTES, IDLE_COMPACT_PERCENT } from '@litch/core'
 import { useT } from '../app/appearance.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import type { IdleCompactCheck, IdleCompactDraft } from './idle-compact-draft.ts'
 
 export function IdleCompactFields({
@@ -55,27 +56,29 @@ export function IdleCompactFields({
   }
   return (
     <section className="mng-sec mg-idle" data-manager-idle-compact>
-      <h2>{t('manager.idleCompact.title')}</h2>
+      <h2>
+        {t('manager.idleCompact.title')}
+        <InfoTip text={t('manager.idleCompact.hint')} />
+      </h2>
       <label className="form-check">
         <input
           type="checkbox"
           data-manager-field="idleCompact"
           checked={draft.enabled}
-          aria-describedby="manager-idle-note"
+          aria-describedby={linesOnly ? 'manager-idle-note' : undefined}
           onChange={(event) => onChange({ ...draft, enabled: event.target.checked })}
         />
         <span>
           {t('manager.idleCompact.enabled')}
-          <br />
-          <small id="manager-idle-note" className="form-note">
-            {t('manager.idleCompact.hint')}
-            {linesOnly ? (
-              <>
-                <br />
-                <span data-manager-idle-lines-only>{t('manager.idleCompact.linesOnly')}</span>
-              </>
-            ) : null}
-          </small>
+          {/* 只对子会话生效是这位经理的特殊情况：常驻写出来 */}
+          {linesOnly ? (
+            <>
+              <br />
+              <small id="manager-idle-note" className="form-note" data-manager-idle-lines-only>
+                {t('manager.idleCompact.linesOnly')}
+              </small>
+            </>
+          ) : null}
         </span>
       </label>
       <div className="mg-idle-values" data-off={valuesOff || undefined}>

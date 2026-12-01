@@ -1,11 +1,13 @@
 import * as Clipboard from 'expo-clipboard'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Linking, ScrollView, StyleSheet, TextInput, View } from 'react-native'
 import { whyNot } from '../../../../../../packages/ui/src/app/errors.ts'
 import { useAcpAuth } from '../../../../../../packages/ui/src/devices/hconfig/useAcpAuth.ts'
 import { useChannel } from '../../../shell/services'
 import { useT } from '../../../ui/i18n'
 import { Button } from '../../../ui/kit/controls'
+import { InfoText, SetupSheet } from '../../../ui/kit/InfoTip'
+import { useTheme } from '../../../ui/theme'
 import { Note } from './parts'
 
 export function AcpAccounts({ deviceId, harness }: { deviceId: string; harness: string }) {
@@ -13,6 +15,13 @@ export function AcpAccounts({ deviceId, harness }: { deviceId: string; harness: 
   const channel = useChannel()
   const { data, busy, error, methods, login, run } = useAcpAuth(channel, deviceId, harness)
   const [code, setCode] = useState('')
+  /** 开着登录步骤的框：新的一次登录自己打开 */
+  const [open, setOpen] = useState(false)
+  const attemptId = login?.attemptId ?? null
+  useEffect(() => {
+    if (attemptId) setOpen(true)
+  }, [attemptId])
+  const { c } = useTheme()
   return (
     <ScrollView testID="hc:acp:accounts">
       <Note text={t('hc.acp.title')} />
@@ -20,11 +29,11 @@ export function AcpAccounts({ deviceId, harness }: { deviceId: string; harness: 
         testID="hc:acp:status"
         text={t(busy ? `hc.acp.${busy}` : `hc.acp.${data?.status ?? 'unknown'}`)}
       />
-      <Note text={t('hc.acp.instruction')} tone="dim" />
       {error ? <Note text={t('hc.acp.failed', { reason: whyNot(error, t) })} /> : null}
+      {/* 登录的几步在弹出的框里；关了框登录照旧进行，按钮行里留一个入口 */}
       {login ? (
-        <View style={styles.login}>
-          <Note text={t('hc.acp.linkInstruction')} tone="dim" />
+        <SetupSheet visible={open} title={t('hc.acp.personal')} onClose={() => setOpen(false)}>
+          <InfoText>{t('hc.acp.linkInstruction')}</InfoText>
           <Note text={login.url} />
           <Button
             label={t('hc.acp.copy')}
@@ -32,7 +41,8 @@ export function AcpAccounts({ deviceId, harness }: { deviceId: string; harness: 
           />
           <Button label={t('hc.acp.open')} onPress={() => void Linking.openURL(login.url)} />
           <TextInput
-            style={styles.input}
+            style={[styles.input, { borderColor: c.line2, color: c.ink }]}
+            placeholderTextColor={c.ink3}
             value={code}
             placeholder={t('hc.acp.code')}
             onChangeText={setCode}
@@ -51,10 +61,17 @@ export function AcpAccounts({ deviceId, harness }: { deviceId: string; harness: 
             label={t('hc.acp.cancel')}
             onPress={() => void run('cancel', login.attemptId)}
           />
-        </View>
+        </SetupSheet>
       ) : null}
       {data && methods.length === 0 ? <Note text={t('hc.acp.terminal')} /> : null}
       <View style={styles.actions}>
+        {login && !open ? (
+          <Button
+            testID="hc:acp:progress"
+            label={t('hcm.auth.progress')}
+            onPress={() => setOpen(true)}
+          />
+        ) : null}
         {methods.map((method) => (
           <Button
             key={method.id}
@@ -86,6 +103,5 @@ export function AcpAccounts({ deviceId, harness }: { deviceId: string; harness: 
 }
 const styles = StyleSheet.create({
   actions: { padding: 16, gap: 10 },
-  login: { padding: 16, gap: 10 },
-  input: { borderWidth: 1, borderColor: '#888', padding: 10 },
+  input: { borderWidth: 1, padding: 10 },
 })

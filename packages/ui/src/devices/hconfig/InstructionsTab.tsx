@@ -13,6 +13,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useT } from '../../app/appearance.ts'
 import { Confirm } from '../../app/Confirm.tsx'
 import { whyNot } from '../../app/errors.ts'
+import { InfoTip } from '../../app/InfoTip.tsx'
 import { useLeaveGuard } from '../../app/leave-guard.tsx'
 import { useServices } from '../../app/services.tsx'
 import { showToast } from '../../app/toasts.tsx'
@@ -230,8 +231,8 @@ function UnifySection({
     <section className="mng-sec hc-unify" data-hc-unify={unified ? 'on' : 'off'}>
       <div className="mng-sec-head">
         <h2>{t('hc.unify.title')}</h2>
+        <InfoTip text={t('hc.unify.note')} />
       </div>
-      <p className="mng-sec-note">{t('hc.unify.note')}</p>
       {error && !overview ? (
         <div className="mng-state err" role="alert">
           <span className="grow">{t('hc.unreadable', { reason: whyNot(error, t) })}</span>

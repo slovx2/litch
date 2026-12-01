@@ -1,5 +1,6 @@
 import { Fragment } from 'react'
 import { useT } from '../app/appearance.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { currentPlatform } from '../app/platform.ts'
 import type { MessageKey } from '../i18n/index.ts'
 import {
@@ -11,7 +12,7 @@ import {
   type ShortcutGroup,
 } from './shortcuts.ts'
 
-/** 组名之外还要交代生效范围的组：只有范围不明显的才写 */
+/** 组名之外还要交代生效范围的组（收在问号里）：只有范围不明显的才写 */
 const GROUP_NOTES: Partial<Record<ShortcutGroup, MessageKey>> = {
   request: 'keys.group.request.note',
 }
@@ -35,7 +36,7 @@ export function ShortcutsSection() {
           <section key={group} className="set-block" data-keys-group={group}>
             <h3>
               {t(`keys.group.${group}`)}
-              {note ? <span>{t(note)}</span> : null}
+              {note ? <InfoTip text={t(note)} /> : null}
             </h3>
             <div className="set-rows">
               {rows.map((shortcut) => {

@@ -100,9 +100,8 @@ export function AccountsTab({ device, harnessId, view }: AccountsTabProps) {
     : others
   return (
     <div className="hc-tab" data-hc-tab="accounts" data-version={data.version}>
-      <p className="mng-sec-note">
-        {t(data.switchable ? 'hc.accounts.note.switch' : 'hc.accounts.note')}
-      </p>
+      {/* 能切换的只列各 provider 的状态，卡片自己说得清；不能切换的要说一句模型和 provider 的关系 */}
+      {data.switchable ? null : <p className="mng-sec-note">{t('hc.accounts.note')}</p>}
       <div className="hc-cards">
         {primary.map(card)}
         {folded ? null : others.map(card)}

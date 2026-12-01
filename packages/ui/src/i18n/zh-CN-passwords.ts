@@ -5,7 +5,7 @@ import type { Entry } from './types.ts'
 export const zhPasswords = {
   'settings.browser.passwords': '已保存的密码',
   'settings.browser.passwords.note':
-    '点击登录框即可选择填充。模型可使用任务中已授权的凭据登录，需要你操作时会交还标签；密码框的值和保存提示仍对模型隐藏。此处无法查看或复制密码',
+    '模型可使用任务中已授权的凭据登录，但看不到密码框的值和保存提示。此处无法查看或复制密码。',
   'settings.browser.passwords.empty': '暂无已保存的密码，可从其他浏览器导入。',
   'settings.browser.passwords.search': '搜索网站或用户名',
   'settings.browser.passwords.none': '无匹配结果。',

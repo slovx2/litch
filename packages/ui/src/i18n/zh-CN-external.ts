@@ -12,8 +12,8 @@ export const zhExternal = {
   // 设置 → GitHub 账号
   'ext.owner.title': '我的 GitHub 账号',
   'ext.owner.none': '未登记',
-  'ext.owner.add': '登记',
-  'ext.owner.change': '更改',
+  'ext.owner.add': '登记…',
+  'ext.owner.change': '更改…',
   'ext.owner.sync': '同步到设备',
   'ext.owner.method': '登记方式',
   'ext.owner.method.profileUrl': '个人主页',

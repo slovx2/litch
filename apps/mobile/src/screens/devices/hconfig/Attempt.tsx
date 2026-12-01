@@ -18,12 +18,15 @@ export function AttemptView({
   harness,
   attempt,
   title,
+  bare = false,
 }: {
   deviceId: string
   harness: string
   attempt: HcAttempt
   /** 登的是谁（provider 或 MCP 服务的名字） */
   title: string
+  /** 放在弹出的框里：不画外框，标题由框给 */
+  bare?: boolean
 }) {
   const theme = useTheme()
   const t = useT()
@@ -158,15 +161,19 @@ export function AttemptView({
   }
   return (
     <View
-      style={[
-        styles.attempt,
-        { borderColor: c.line2, backgroundColor: c.panel, borderRadius: theme.radius.l },
-      ]}
+      style={
+        bare
+          ? styles.bare
+          : [
+              styles.attempt,
+              { borderColor: c.line2, backgroundColor: c.panel, borderRadius: theme.radius.l },
+            ]
+      }
       testID={tid}
     >
       <View style={styles.head}>
         <Text style={[styles.title, { color: c.ink }]} numberOfLines={1}>
-          {t('hc.auth.title', { name: title })}
+          {bare ? '' : t('hc.auth.title', { name: title })}
         </Text>
         <Button
           kind="plain"
@@ -190,6 +197,8 @@ export function AttemptView({
 
 const styles = StyleSheet.create({
   attempt: { borderWidth: 1, marginHorizontal: 12, marginTop: 10, paddingVertical: 8, gap: 4 },
+  // 框里自带左右留白：各步沿用 16 的内边距，这里往回收
+  bare: { marginHorizontal: -16, gap: 4 },
   head: {
     flexDirection: 'row',
     alignItems: 'center',

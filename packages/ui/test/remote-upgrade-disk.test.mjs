@@ -21,10 +21,13 @@ export const render = (view) => renderToStaticMarkup(React.createElement(RemoteU
     {
       name: 'upgrade-view-fixture',
       setup(api) {
-        api.onResolve({ filter: /app\/(appearance\.ts|services\.tsx|toasts\.tsx)$/ }, (args) => ({
-          path: args.path,
-          namespace: 'fixture',
-        }))
+        api.onResolve(
+          { filter: /(app\/|^\.\/)(appearance\.ts|services\.tsx|toasts\.tsx)$/ },
+          (args) => ({
+            path: args.path,
+            namespace: 'fixture',
+          }),
+        )
         api.onLoad({ filter: /.*/, namespace: 'fixture' }, (args) => ({
           contents: args.path.endsWith('appearance.ts')
             ? `import {translate} from ${JSON.stringify(new URL('../src/i18n/index.ts', import.meta.url).pathname)};

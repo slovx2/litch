@@ -231,24 +231,9 @@
   color: var(--err);
 }
 
-/* 应用详情 · 发件：第一行目标、格式、状态，第二行摘要与原因 */
-.fs-outbox-item {
-  padding-bottom: 6px;
-}
-.fs-outbox-item .ext-row > .pill,
 .fs-nowrap {
   flex: none;
   white-space: nowrap;
-}
-.fs-outbox-line {
-  margin-left: 0;
-}
-.fs-outbox-reason {
-  color: var(--ink-3);
-}
-.fs-outbox-item[data-state="unknown"] .fs-outbox-reason,
-.fs-outbox-item[data-state="failed"] .fs-outbox-reason {
-  color: var(--err);
 }
 
 /* 应用详情 · 私聊绑定：配对码一行（输入框加查找），查到的人一小块；每个绑定一行，窄了换行 */
@@ -336,8 +321,7 @@
   letter-spacing: 0.04em;
 }
 
-/* 审批与发件：以用户身份发的标记可被挤短；经 lark-cli 的一行小字 */
-.fs-outbox-item .ext-row > .fs-acting,
+/* 审批：以用户身份发的标记可被挤短；经 lark-cli 的一行小字 */
 .fs-acting {
   flex: 0 1 auto;
   min-width: 0;

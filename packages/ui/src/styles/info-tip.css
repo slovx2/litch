@@ -1,0 +1,48 @@
+/* 标题旁的问号按钮（app/InfoTip.tsx）。浮出的说明沿用 .help-tip（sidebar-create.css），这里只放宽一点 */
+.info-q {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin: 0 0 0 4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r1);
+  background: none;
+  color: var(--ink-3);
+  vertical-align: middle;
+  cursor: help;
+}
+.info-q:hover,
+.info-q[aria-expanded="true"] {
+  color: var(--ink);
+}
+.info-q:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.info-q > svg.ic {
+  width: 14px;
+  height: 14px;
+}
+.help-tip.info-tip {
+  max-width: min(320px, calc(100vw - 16px));
+  white-space: pre-line;
+}
+/* 设置项的配置对话框（app/SetupDialog.tsx）：步骤、命令和实时状态 */
+.modal.setup-dialog {
+  width: min(480px, calc(100vw - 48px));
+}
+/* 标题和内容竖着排（.modal[open] 是横排的 flex，别的对话框靠里面的 form 竖排） */
+.modal.setup-dialog[open] {
+  flex-direction: column;
+}
+.modal.setup-dialog.wide {
+  width: min(600px, calc(100vw - 48px));
+}
+.setup-body {
+  font-size: calc(13px * var(--fs));
+  color: var(--ink-2);
+}

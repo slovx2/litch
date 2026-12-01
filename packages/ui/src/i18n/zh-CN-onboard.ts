@@ -9,6 +9,7 @@ export const zhOnboard = {
   'install.checkAgain': '重新检测',
   'install.agy.installed': '已安装 agy CLI {version}',
   'install.agy.missing': '未检测到 agy CLI',
+  'install.agy.short': '订阅模式需要官方 agy CLI。',
   'install.agy.note':
     '订阅模式需要单独安装官方 agy CLI；Antigravity App 或 IDE 不能代替 CLI。点击“安装最新版”在此设备安装，官方脚本会校验下载内容。完成后在账号页登录，或运行 agy acp --login。API key 模式无需此 CLI。',
   'install.agy.disabled': 'Antigravity 已停用；要使用此引擎，请在设备设置中开启“启用”。',
@@ -105,15 +106,11 @@ export const zhOnboard = {
     '桌面暂不支持输入令牌。请在目标设备上运行该命令，并加上 --stdin。',
   'assist.confirm.allow': '允许',
   'assist.confirm.decline': '拒绝',
-  'assist.section.open': '配置助手',
-  'assist.section.openNote': '在本机新建对话，并预填“使用 Litch 产品手册帮我配置：”。',
   'assist.section.openButton': '打开配置助手',
-  'assist.section.onboardNote': '首次启动时的引导。',
   'assist.section.onboardButton': '重新打开引导',
   'assist.manual.title': '产品手册',
   'assist.manual.switch': '为本机 harness 安装产品手册',
-  'assist.manual.note':
-    '以 litch-manual 技能安装，供本机 harness 了解 Litch 的用法和设置方式。关闭后会删除 Litch 安装的副本。',
+  'assist.manual.note': '以 litch-manual 技能装进本机 harness。关闭后删除 Litch 安装的副本。',
   'assist.manual.loading': '正在检查手册安装位置…',
   'assist.manual.unknown': '无法获取手册状态。',
   'assist.manual.dir': '手册位置',
@@ -125,5 +122,4 @@ export const zhOnboard = {
   'assist.manual.state.removed': '已删除',
   'assist.manual.state.foreign': '存在同名文件，未改动',
   'settings.group.assist': '配置助手',
-  'settings.assist.intro': '由本机 harness 按 Litch 产品手册进行配置。',
 } satisfies Record<string, Entry>

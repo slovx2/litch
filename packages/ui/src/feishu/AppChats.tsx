@@ -5,6 +5,7 @@ import { useCallback, useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { Confirm } from '../app/Confirm.tsx'
 import { stamp } from '../app/format.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { Forward, Icon } from '../app/icons.tsx'
 import { useServices } from '../app/services.tsx'
 import { ChatDialog, ChatMarks } from './ChatDialog.tsx'
@@ -89,6 +90,7 @@ export function AppChats({
     <section className="ext-block" data-feishu-chats>
       <div className="ext-block-head">
         <h3>{t('feishu.chats.title')}</h3>
+        <InfoTip text={t('feishu.chats.note')} />
         <span className="grow" />
         <span className="ext-row-meta" data-feishu-synced>
           {syncedAt
@@ -107,7 +109,6 @@ export function AppChats({
           <Icon name="reload" small />
         </button>
       </div>
-      <p className="fs-hint">{t('feishu.chats.note')}</p>
       {error ? (
         <div className="devp-note err" role="alert">
           {error.text ? t.text(error.text) : error.message}

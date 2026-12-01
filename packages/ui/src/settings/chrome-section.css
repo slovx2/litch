@@ -21,3 +21,12 @@
   cursor: pointer;
   color: var(--ink-2);
 }
+/* “连接…”对话框里的步骤：状态、说明、按钮一段段往下排 */
+.chrome-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.chrome-steps .chrome-actions {
+  margin: 0;
+}

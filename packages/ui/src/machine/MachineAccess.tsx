@@ -70,7 +70,6 @@ export function MachineAccess({ device, busy }: { device: DeviceView; busy: bool
           </label>
           {never ? <span className="pill err mach-never">{t('machine.never.badge')}</span> : null}
         </div>
-        <span className="form-note">{t('machine.note')}</span>
       </div>
       <div className="mng-row-ctl">
         <button

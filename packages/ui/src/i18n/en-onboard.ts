@@ -9,6 +9,7 @@ export const enOnboard: Record<keyof typeof zhOnboard, Entry> = {
   'install.checkAgain': 'Check again',
   'install.agy.installed': 'agy CLI {version} installed',
   'install.agy.missing': 'agy CLI not detected',
+  'install.agy.short': 'Subscription mode needs the official agy CLI.',
   'install.agy.note':
     'Subscription mode requires the separate official agy CLI; Antigravity App or IDE does not replace it. Install latest runs the official installer on this device and verifies the download. Then sign in on the Accounts tab or run agy acp --login. API key mode does not require this CLI.',
   'install.agy.disabled': 'Antigravity is disabled. Turn on Enabled in device settings to use it.',
@@ -115,16 +116,12 @@ export const enOnboard: Record<keyof typeof zhOnboard, Entry> = {
     'Desktop token entry is unavailable. On the target device, run the command with --stdin.',
   'assist.confirm.allow': 'Allow',
   'assist.confirm.decline': 'Decline',
-  'assist.section.open': 'Config assistant',
-  'assist.section.openNote':
-    'Opens a new conversation on this computer with “Use the Litch manual to help me configure:” prefilled.',
   'assist.section.openButton': 'Open config assistant',
-  'assist.section.onboardNote': 'The first-launch guide.',
   'assist.section.onboardButton': 'Reopen guide',
   'assist.manual.title': 'Product manual',
   'assist.manual.switch': 'Install the product manual for harnesses on this computer',
   'assist.manual.note':
-    'Installed as the litch-manual skill so local harnesses know how Litch works and how to configure it. Turning this off removes the copies Litch installed.',
+    'Installed as the litch-manual skill for local harnesses. Turning this off removes the copies Litch installed.',
   'assist.manual.loading': 'Checking where the manual is installed…',
   'assist.manual.unknown': 'Couldn’t get the manual status.',
   'assist.manual.dir': 'Manual location',
@@ -136,5 +133,4 @@ export const enOnboard: Record<keyof typeof zhOnboard, Entry> = {
   'assist.manual.state.removed': 'Removed',
   'assist.manual.state.foreign': 'Name in use, left unchanged',
   'settings.group.assist': 'Config assistant',
-  'settings.assist.intro': 'Let harnesses on this computer configure Litch using the Litch manual.',
 }

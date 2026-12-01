@@ -99,6 +99,10 @@ export function pillOf(
   if (notice === 'busy' && upgrade.autostart) {
     return { tone: 'wait', key: 'service.remote.sum.installed', args: {} }
   }
+  // 忙着没换：写等着换上哪一版；别的没换成（要手动处理）写“比应用自带的版本旧”
+  if (notice === 'busy') {
+    return { tone: 'wait', key: 'service.sum.waiting', args: { to: upgrade.bundled.version } }
+  }
   if (notice !== 'replaced') return { tone: 'wait', key: 'service.sum.stale', args: {} }
   return upgrade.previous !== null && upgrade.order !== 'rebuilt'
     ? { tone: 'ok', key: 'service.sum.replaced', args: { from: upgrade.previous } }
@@ -263,7 +267,9 @@ export function remotePillOf(
   ) {
     return { tone: 'wait', key: 'service.remote.sum.installed', args: {} }
   }
-  if (notice === 'waiting') return { tone: 'wait', key: 'service.remote.sum.waiting', args: {} }
+  if (notice === 'waiting') {
+    return { tone: 'wait', key: 'service.remote.sum.waiting', args: { to: view.target } }
+  }
   return { tone: 'wait', key: 'service.remote.sum.stale', args: {} }
 }
 
@@ -372,3 +378,35 @@ export function restarting(device: DeviceView): boolean {
 export function restartFailureKey(reason: ServiceRestartFailure): MessageKey {
   return `restart.failed.${reason}`
 }
+
+/**
+ * 设备服务一节里唯一的那个“重启”按钮是哪一种（每种状态只摆一个）：
+ * remoteForce 远程设备新版已装好、等空闲换上（或系统自启管着只差重启）时的“立即换上/现在重启”；
+ * force 本机因为忙没换成时的“强制重启”；restart 平时的“强制重启”（restartItemOf）；null 不摆。
+ */
+export type RestartAction = 'remoteForce' | 'force' | 'restart' | null
+
+export function restartActionOf(device: DeviceView): RestartAction {
+  const remote = device.remoteUpgrade
+  if (remote?.capable && remote.action === 'swap') {
+    if (remote.phase.step === 'waiting' && !remote.managed) return 'remoteForce'
+    if (remote.phase.step === 'idle' && remote.autostart) return 'remoteForce'
+  }
+  if (device.connection === 'online' && noticeOf(device.upgrade) === 'busy') return 'force'
+  return restartItemOf(device) ? 'restart' : null
+}
+
+/** 忙的原因压成状态行上的一小段：后台任务只说个数，命令放到“详细信息”里 */
+export function busyShort(
+  entry: ServiceBusyView,
+  nameOf: (harness: string) => string,
+  comma: string,
+): Line {
+  if (entry.reason === 'backgroundTasks') {
+    return { key: 'service.busy.backgroundShort', args: { count: entry.count } }
+  }
+  return busyLine(entry, nameOf, comma)
+}
+
+/** 后台任务的一条命令在列表里只显示第一行，完整的放在悬停提示里 */
+export const firstLine = (text: string): string => text.split(/\r?\n/, 1)[0]?.trim() ?? ''

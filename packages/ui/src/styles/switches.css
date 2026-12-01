@@ -111,14 +111,3 @@
   color: var(--ink-3);
   cursor: help;
 }
-.hsw-notes {
-  margin-top: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.hsw-notes .set-note {
-  /* 通用的 .set-note 是给横排用的（flex-basis 180px），竖排时会被撑高 */
-  flex: none;
-  margin: 0;
-}

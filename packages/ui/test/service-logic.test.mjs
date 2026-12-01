@@ -128,7 +128,15 @@ test('没换成：开头一句说清两边各是哪版；小标只说旧，没�
     olderLine(upgrade({ reason: 'busy', previous: '0.7.0', order: 'rebuilt' })).key,
     'service.older.rebuilt',
   )
-  for (const reason of ['busy', 'foreground', 'unsupported', 'failed']) {
+  // 忙着没换：小标写等着换上哪一版
+  const busy = upgrade({ reason: 'busy' })
+  assert.deepEqual(pillOf(busy), {
+    tone: 'wait',
+    key: 'service.sum.waiting',
+    args: { to: busy.bundled.version },
+  })
+  said(pillOf(busy))
+  for (const reason of ['foreground', 'unsupported', 'failed']) {
     assert.deepEqual(pillOf(upgrade({ reason })), {
       tone: 'wait',
       key: 'service.sum.stale',
@@ -136,6 +144,9 @@ test('没换成：开头一句说清两边各是哪版；小标只说旧，没�
     })
     said({ key: `service.${reason}`, args: {} })
   }
+  // 要手动处理的两种在节里只说一句，步骤在对话框里
+  for (const reason of ['foreground', 'unsupported'])
+    said({ key: `service.${reason}.short`, args: {} })
   assert.equal(pillOf(upgrade({})), null)
   assert.equal(pillOf(null), null)
 })
@@ -212,7 +223,6 @@ test('系统自启管着、因为忙没换：小标写“已安装，等待重�
     key: 'service.remote.sum.installed',
     args: {},
   })
-  assert.equal(pillOf(upgrade({ reason: 'busy' }))?.key, 'service.sum.stale')
-  said({ key: 'service.busy.autostart', args: {} })
+  assert.equal(pillOf(upgrade({ reason: 'busy' }))?.key, 'service.sum.waiting')
   said({ key: 'service.remote.restartNow', args: {} })
 })

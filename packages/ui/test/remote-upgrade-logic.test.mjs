@@ -92,7 +92,11 @@ test('进行中的各步：stopping 里不等闲的那种是 forcing；等空闲
   assert.equal(remoteNoticeOf(view({ phase: { step: 'stopping', force: true } })), 'forcing')
   const waiting = view({ phase: { step: 'waiting', busy: [], checking: false } })
   assert.equal(remoteNoticeOf(waiting), 'waiting')
-  assert.equal(remotePillOf(waiting)?.key, 'service.remote.sum.waiting')
+  assert.deepEqual(remotePillOf(waiting), {
+    tone: 'wait',
+    key: 'service.remote.sum.waiting',
+    args: { to: waiting.target },
+  })
 })
 
 test('换上了：说从哪版到哪版，小标是“已更新”，设备行上不再留记号', () => {

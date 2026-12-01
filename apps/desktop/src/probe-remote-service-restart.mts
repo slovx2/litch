@@ -64,6 +64,9 @@ export async function serviceRestart(svc: string, opening: string): Promise<Serv
     const section = await until('“设备服务”一节', () => one('[data-sec="service"]', page), 30_000)
     const fold = one<HTMLButtonElement>('.fold[aria-expanded="false"]', section)
     fold?.click()
+    // 进程号收在“详细信息”里
+    if (!one('[data-service-details]', section))
+      one<HTMLButtonElement>('.svc-more .fold', section)?.click()
     const pid = text(await until('进程号', () => one('[data-fact="pid"]', section), 10_000))
     one<HTMLButtonElement>('[data-act="back"]', page)?.click()
     await until('回到设备列表', () => !one('[data-detail]') && one('.devp-list'))

@@ -3,6 +3,7 @@
 // 两样都只在用户点了才做（补申请会给企业管理员发审核通知）；补申请提交后显示待审核。
 import { useT } from '../app/appearance.ts'
 import { stamp } from '../app/format.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { Icon } from '../app/icons.tsx'
 import { useServices } from '../app/services.tsx'
 import { operationId } from '../external/model.ts'
@@ -121,7 +122,8 @@ export function AppCapability({
       ) : null}
       {canUpgrade(capability) ? (
         <div className="ext-actions">
-          <span className="ext-row-meta grow">{t('feishu.cap.upgradeNote')}</span>
+          <span className="grow" />
+          <InfoTip text={t('feishu.cap.upgradeNote')} />
           <button
             type="button"
             className="btn"

@@ -8,9 +8,10 @@ import { type DeviceView, keys, type SettingsSnapshotView, taskCardsSettingKey }
 import { useEffect, useRef, useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { reasonOf } from '../app/errors.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { useKeys, useServices } from '../app/services.tsx'
 import { useDevices } from '../composer/useNewPlace.ts'
-import type { MessageKey, Translator } from '../i18n/index.ts'
+import type { MessageKey } from '../i18n/index.ts'
 import {
   type CellState,
   columnShown,
@@ -119,7 +120,6 @@ export function HarnessSwitches() {
 
   return (
     <section className="set-block hsw" data-slot="harness-switches-table">
-      <p className="set-para">{t('switches.note')}</p>
       <div className="hsw-scroll">
         <table className="hsw-table">
           <thead>
@@ -128,6 +128,12 @@ export function HarnessSwitches() {
               {columns.map((column) => (
                 <th key={column} scope="col" data-col={column}>
                   {t(TITLES[column])}
+                  <InfoTip
+                    label={t(TITLES[column])}
+                    text={t(
+                      column === 'taskCards' ? 'switches.note.taskCards' : 'switches.note.tools',
+                    )}
+                  />
                 </th>
               ))}
             </tr>
@@ -212,7 +218,6 @@ export function HarnessSwitches() {
           {failure}
         </p>
       ) : null}
-      <ColumnNotes t={t} columns={columns} />
     </section>
   )
 }
@@ -260,16 +265,5 @@ function Cell({
       disabled={locked}
       onChange={onFlip}
     />
-  )
-}
-
-function ColumnNotes({ t, columns }: { t: Translator; columns: readonly SwitchColumn[] }) {
-  return (
-    <div className="hsw-notes">
-      <p className="set-note">{t('switches.note.taskCards')}</p>
-      {columns.some((column) => column !== 'taskCards') ? (
-        <p className="set-note">{t('switches.note.tools')}</p>
-      ) : null}
-    </div>
   )
 }

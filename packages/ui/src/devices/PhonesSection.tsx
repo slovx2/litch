@@ -1,15 +1,16 @@
 // 设备详情里的“手机”一节：这台设备上绑定了哪些手机（名字、绑定日期、撤销），和“在手机上使用…”的入口。
 // 设备服务支持扫码绑定（DeviceView.pairing）才有；连着但服务太旧的说一句先升级；只有 codex 的设备不出这一节。
 // 平时收着，标题后面写几部；开着这一节（或者对话框）时才订阅，核心那时才去设备上取。
-// 设备开着 Tailscale SSH 时列表上方、撤销的确认里都写明：撤销只删钥匙，拦不住 tailnet 里被 ACL 允许的设备。
+// 设备开着 Tailscale SSH 时撤销的确认里写明：撤销只删钥匙，拦不住 tailnet 里被 ACL 允许的设备。
 // 桌面外壳记下了某部手机的批准钥匙（手机上批准登录用，approvals-bridge.ts）时，那一行下面写指纹、怎么记下的，能删；
 // 经这台设备记下、却不在这台设备的手机列表里的（以前手动加的设备上第一次批准的），列在后面。
-// 列表上方是“手机远程批准”开关（实验功能，默认关，对所有设备生效；也只有桌面外壳里有）。
+// 列表上方是“手机远程批准”开关（实验功能，默认关，对所有设备生效，写在标题旁的问号里；也只有桌面外壳里有）。
 import { type DeviceView, keys, type PairingTopicView, type PairPhone } from '@litch/core'
 import { useEffect, useId, useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { reasonOf } from '../app/errors.ts'
 import { Fold } from '../app/Fold.tsx'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { useKey, useServices } from '../app/services.tsx'
 import { showToast } from '../app/toasts.tsx'
 import {
@@ -66,6 +67,7 @@ export function PhonesSection({ device }: { device: DeviceView }) {
         </div>
         <div className="devp-note">
           {t(windowsAdmin ? 'phones.windowsAdmin' : 'phones.upgrade')}
+          {windowsAdmin ? <InfoTip text={t('phones.windowsAdmin.why')} /> : null}
         </div>
       </section>
     )
@@ -95,7 +97,7 @@ export function PhonesSection({ device }: { device: DeviceView }) {
         <span className="grow" />
         <button
           type="button"
-          className="btn ghost"
+          className="btn"
           data-act="pair"
           disabled={!online}
           onClick={() => setPairing(true)}
@@ -106,11 +108,6 @@ export function PhonesSection({ device }: { device: DeviceView }) {
       {open ? (
         <div id={id} className="mng-sec-body">
           <ApprovalsSwitch />
-          {online && tailscale ? (
-            <div className="devp-note" data-phones-tailscale="true">
-              {t('phones.tailscale')}
-            </div>
-          ) : null}
           {!online ? (
             <div className="devp-note">{t('phones.offline')}</div>
           ) : phones === null ? (
@@ -163,8 +160,10 @@ function ApprovalsSwitch() {
   return (
     <div className="phone-approvals" data-phone-approvals={on ? 'on' : 'off'}>
       <div className="phone-approvals-text">
-        <label htmlFor={switchId}>{t('phones.approvals.title')}</label>
-        <span>{t('phones.approvals.note')}</span>
+        <span>
+          <label htmlFor={switchId}>{t('phones.approvals.title')}</label>
+          <InfoTip text={t('phones.approvals.note')} />
+        </span>
       </div>
       <button
         id={switchId}

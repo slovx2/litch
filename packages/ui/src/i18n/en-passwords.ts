@@ -5,7 +5,7 @@ import type { zhPasswords } from './zh-CN-passwords.ts'
 export const enPasswords: Record<keyof typeof zhPasswords, Entry> = {
   'settings.browser.passwords': 'Saved passwords',
   'settings.browser.passwords.note':
-    'Click a sign-in field to fill one. Agents can sign in with authorized credentials provided for the task and hand you the tab when your action is needed. Password field values and save prompts remain hidden from agents. Passwords can’t be shown or copied here',
+    'Agents can sign in with credentials authorized for the task, but never see password field values or save prompts. Passwords can’t be shown or copied here.',
   'settings.browser.passwords.empty':
     'No saved passwords. You can import them from another browser.',
   'settings.browser.passwords.search': 'Search sites or usernames',

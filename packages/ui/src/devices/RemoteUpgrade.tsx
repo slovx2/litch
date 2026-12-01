@@ -1,16 +1,23 @@
 // 远程设备服务的一键升级，以及本机强制换上共用的确认框。
 // 状态由核心记（DeviceView.remoteUpgrade），点了按钮、确认之后发 device.upgradeService；判断都在 service.ts 里。
 // 强制换上需明确确认会打断的回合和后台任务。
-import type { DeviceView, RemoteUpgradeView, ServiceUpgradeView } from '@litch/core'
+import type {
+  DeviceView,
+  RemoteUpgradeView,
+  ServiceBusyView,
+  ServiceUpgradeView,
+} from '@litch/core'
 import { useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { Confirm } from '../app/Confirm.tsx'
 import { nameOf } from '../app/device.ts'
-import { Close } from '../app/icons.tsx'
+import { SetupDialog } from '../app/SetupDialog.tsx'
 import { useServices } from '../app/services.tsx'
 import { showToast } from '../app/toasts.tsx'
 import {
   busyLine,
+  busyShort,
+  firstLine,
   installCommand,
   remoteButtonOf,
   remoteDoneLine,
@@ -36,16 +43,53 @@ function useUpgrade(deviceId: string): (mode: Mode) => void {
   }
 }
 
-/** 不闲的原因，一条一行 */
-function BusyList({ device, view }: { device: DeviceView; view: RemoteUpgradeView }) {
+/** 等空闲换上时状态行上的一句：忙的原因压成一小段（“Claude Code 有回合正在运行 · 4 个后台任务”） */
+export function BusySummary({ device, busy }: { device: DeviceView; busy: ServiceBusyView[] }) {
   const t = useT()
-  if (view.phase.step !== 'waiting') return null
+  if (busy.length === 0) return null
+  const parts = busy.map((entry) => {
+    const line = busyShort(entry, (id) => nameOf(device, id, t), t('list.comma'))
+    return t(line.key, line.args)
+  })
   return (
-    <ul className="svc-busy">
-      {view.phase.busy.map((entry) => {
+    <div className="cfail-text svc-busy-sum" data-busy-summary>
+      {parts.join(' · ')}
+    </div>
+  )
+}
+
+/** “详细信息”里忙的原因，一条一行；后台任务每条命令一行、只显示第一行，完整命令在悬停提示里 */
+export function BusyDetails({ device, busy }: { device: DeviceView; busy: ServiceBusyView[] }) {
+  const t = useT()
+  return (
+    <ul className="svc-busy" data-busy-details>
+      {busy.map((entry) => {
+        const key = `${entry.reason}:${entry.harnesses.join(',')}`
+        if (entry.reason === 'backgroundTasks') {
+          const line = busyShort(entry, (id) => nameOf(device, id, t), t('list.comma'))
+          return (
+            <li key={key} data-busy={entry.reason}>
+              {t(line.key, line.args)}
+              {entry.details && entry.details.length > 0 ? (
+                <ul className="svc-tasks">
+                  {entry.details.map((command, index) => (
+                    <li
+                      // biome-ignore lint/suspicious/noArrayIndexKey: 命令可能重复，顺序就是身份
+                      key={index}
+                      className="ell mono"
+                      title={command}
+                    >
+                      {firstLine(command)}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </li>
+          )
+        }
         const line = busyLine(entry, (id) => nameOf(device, id, t), t('list.comma'))
         return (
-          <li key={`${entry.reason}:${entry.harnesses.join(',')}`} data-busy={entry.reason}>
+          <li key={key} data-busy={entry.reason}>
             {t(line.key, line.args)}
           </li>
         )
@@ -187,7 +231,7 @@ export function UpgradeButton({ device, view }: { device: DeviceView; view: Remo
     <>
       <button
         type="button"
-        className="mini retry"
+        className="btn primary"
         data-act={`remote-${button}`}
         onClick={() => setAsking(true)}
       >
@@ -227,6 +271,8 @@ export function RemoteUpgradeNote({
   /** 远端的原话摆没摆出来：默认收着，点“详情”才摆 */
   const [forcing, setForcing] = useState(false)
   const [said, setSaid] = useState(false)
+  /** 开着“查看步骤”的对话框 */
+  const [guide, setGuide] = useState(false)
   const notice = remoteNoticeOf(view)
   const { phase } = view
   const to = view.target
@@ -253,21 +299,6 @@ export function RemoteUpgradeNote({
       {notice === 'older' || notice === 'failed' ? (
         <div className="cfail-text">{t(older.key, older.args)}</div>
       ) : null}
-      {notice === 'older' && view.action === 'swap' && view.installed ? (
-        <div className="cfail-text">
-          {t('service.remote.swapOnly', { installed: view.installed })}
-        </div>
-      ) : null}
-      {notice === 'older' && view.action === 'swap' && view.autostart ? (
-        <div className="cfail-text">{t('service.remote.autostart.pending')}</div>
-      ) : null}
-      {notice === 'older' && view.capable && steps.length > 0 ? (
-        <div className="cfail-text">
-          {t(
-            view.action === 'swap' ? 'service.remote.managedSwap' : 'service.remote.unknownMethod',
-          )}
-        </div>
-      ) : null}
       {notice === 'installing' ? (
         <div className="cfail-text">{t('service.remote.installing', { to })}</div>
       ) : null}
@@ -277,52 +308,45 @@ export function RemoteUpgradeNote({
         </div>
       ) : null}
       {notice === 'waiting' && phase.step === 'waiting' ? (
+        // 等空闲换上：一行原因摘要，加看得见的按钮；原因明细和重试时机在“详细信息”里
         <>
-          <div className="cfail-text">
-            {t(view.autostart ? 'service.remote.waiting.autostart' : 'service.remote.waiting', {
-              to,
-            })}
-          </div>
-          <BusyList device={device} view={view} />
-          <div className="cfail-guide">
-            <span>{t('service.remote.waiting.next')}</span>
-          </div>
-          <div className="cfail-acts">
+          <BusySummary device={device} busy={phase.busy} />
+          <div className="svc-acts">
+            {view.capable && !view.managed && view.action === 'swap' ? (
+              <button
+                type="button"
+                className="btn danger"
+                data-act="remote-force"
+                data-service-restart
+                disabled={phase.checking}
+                onClick={() => setForcing(true)}
+              >
+                {t(view.autostart ? 'service.remote.restartNow' : 'service.remote.force.yes')}
+              </button>
+            ) : null}
             <button
               type="button"
-              className="mini retry"
+              className="btn"
               data-act="remote-retry"
               disabled={phase.checking}
               onClick={() => upgrade('retry')}
             >
               {t(phase.checking ? 'service.remote.checking' : 'service.remote.retry')}
             </button>
-            {view.capable && !view.managed && view.action === 'swap' ? (
-              <button
-                type="button"
-                className="mini"
-                data-act="remote-force"
-                disabled={phase.checking}
-                onClick={() => setForcing(true)}
-              >
-                {t(view.autostart ? 'service.remote.restartNow' : 'service.remote.force')}
-              </button>
-            ) : null}
             <button
               type="button"
-              className="mini"
+              className="btn"
               data-act="remote-cancel"
               disabled={phase.checking}
               onClick={() => upgrade('cancel')}
             >
-              <Close />
               {t('service.batch.cancel')}
             </button>
           </div>
         </>
       ) : null}
       {notice === 'restart' ? (
-        <div className="cfail-text">{t('service.remote.restart', { to })}</div>
+        <div className="cfail-text">{t('service.remote.restart.short', { to })}</div>
       ) : null}
       {notice === 'failed' && phase.step === 'failed' ? (
         <div className="cfail-text" data-failed={phase.at}>
@@ -339,18 +363,28 @@ export function RemoteUpgradeNote({
           ) : null}
         </div>
       ) : null}
-      {steps.length > 0 ? (
-        <GuideSteps steps={steps} args={{ to, pid: device.service?.pid ?? '' }} />
-      ) : null}
-      {notice === 'older' || notice === 'failed' ? (
-        <div className="cfail-acts">
+      {notice === 'older' || notice === 'failed' || steps.length > 0 ? (
+        <div className="svc-acts">
           <UpgradeButton device={device} view={view} />
+          {steps.length > 0 ? (
+            // 要在那台机器上自己动手的：步骤和命令放进对话框
+            <button
+              type="button"
+              className={remoteButtonOf(view) === null ? 'btn primary' : 'btn'}
+              data-act="remote-steps"
+              aria-haspopup="dialog"
+              onClick={() => setGuide(true)}
+            >
+              {t('service.steps')}
+            </button>
+          ) : null}
           {notice === 'older' && view.capable && view.autostart && view.action === 'swap' ? (
             // 系统自启管着、新版已装好：除了等空闲时换上，也可以现在就重启
             <button
               type="button"
-              className="mini"
+              className="btn danger"
               data-act="remote-restart-now"
+              data-service-restart
               onClick={() => setForcing(true)}
             >
               {t('service.remote.restartNow')}
@@ -359,7 +393,7 @@ export function RemoteUpgradeNote({
           {phase.step === 'failed' && phase.detail ? (
             <button
               type="button"
-              className="mini"
+              className="btn"
               aria-expanded={said}
               onClick={() => setSaid((value) => !value)}
             >
@@ -370,6 +404,24 @@ export function RemoteUpgradeNote({
       ) : null}
       {said && phase.step === 'failed' && phase.detail ? (
         <pre className="cfail-detail mono">{phase.detail}</pre>
+      ) : null}
+      {guide && steps.length > 0 ? (
+        <SetupDialog title={t('service.title')} wide onClose={() => setGuide(false)}>
+          <div className="cfail" data-remote-steps>
+            {notice === 'older' && view.capable ? (
+              <div className="cfail-text">
+                {t(
+                  view.action === 'swap'
+                    ? 'service.remote.managedSwap'
+                    : 'service.remote.unknownMethod',
+                )}
+              </div>
+            ) : notice === 'restart' ? (
+              <div className="cfail-text">{t('service.remote.restart', { to })}</div>
+            ) : null}
+            <GuideSteps steps={steps} args={{ to, pid: device.service?.pid ?? '' }} />
+          </div>
+        </SetupDialog>
       ) : null}
       {forcing ? (
         <ForceConfirm

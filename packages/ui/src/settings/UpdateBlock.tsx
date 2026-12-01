@@ -71,12 +71,18 @@ export function UpdateBlock() {
             <span className="update-text" data-update-text>
               {stateText(state, t)}
             </span>
-            {state.phase === 'failed' ? <span className="set-note">{state.message}</span> : null}
+            {/* 出错的原文不常看，收进“详细信息” */}
+            {state.phase === 'failed' && state.message ? (
+              <details className="set-details" data-update-detail>
+                <summary>{t('help.details')}</summary>
+                <span className="mono">{state.message}</span>
+              </details>
+            ) : null}
           </div>
           {state.phase === 'ready' ? (
             <button
               type="button"
-              className="mini"
+              className="btn primary"
               data-act="update-install"
               onClick={() => install(bridge)}
             >
@@ -85,7 +91,7 @@ export function UpdateBlock() {
           ) : null}
           <button
             type="button"
-            className="mini"
+            className="btn"
             data-act="update-check"
             disabled={busy}
             onClick={() => {
@@ -101,7 +107,6 @@ export function UpdateBlock() {
         <div className="set-row">
           <div className="set-switch-text">
             <label htmlFor="set-auto-update">{t('settings.update.auto')}</label>
-            <span className="set-note">{t('settings.update.auto.note')}</span>
           </div>
           <button
             id="set-auto-update"

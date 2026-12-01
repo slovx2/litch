@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useT } from '../../app/appearance.ts'
 import { whyNot } from '../../app/errors.ts'
 import { Fold } from '../../app/Fold.tsx'
+import { InfoTip } from '../../app/InfoTip.tsx'
 import { Icon } from '../../app/icons.tsx'
 import { useLeaveGuard } from '../../app/leave-guard.tsx'
 import { useKey, useServices } from '../../app/services.tsx'
@@ -137,6 +138,7 @@ export function ModelRanking({ device, reveal = false, onSettings = null }: Mode
             {t('ranking.title')}
           </Fold>
         </h2>
+        <InfoTip text={t('ranking.intro')} />
         {summary}
         <span className="grow" />
         {open ? (
@@ -155,7 +157,6 @@ export function ModelRanking({ device, reveal = false, onSettings = null }: Mode
       </div>
       {open ? (
         <div id={id} className="mng-sec-body">
-          <p className="mng-sec-note">{t('ranking.intro')}</p>
           {error != null ? (
             <p className="mng-note err" role="alert">
               {whyNot(error, t)}

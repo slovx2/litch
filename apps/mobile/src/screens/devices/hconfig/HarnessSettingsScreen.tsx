@@ -112,7 +112,8 @@ export function HarnessSettingsScreen({ route, navigation }: Props) {
     >
       {tabs.length > 0 ? (
         <>
-          {ready?.restartRequired ? (
+          {/* 运行设置一页自己有醒目的“重启”：那一页不再挂横幅，免得一屏两个重启 */}
+          {ready?.restartRequired && shown !== 'runtime' ? (
             <RestartBanner deviceId={deviceId} harnessId={harnessId} name={name} />
           ) : null}
           <View

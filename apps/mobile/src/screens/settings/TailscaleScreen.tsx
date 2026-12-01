@@ -16,6 +16,7 @@ import { useChannel, useReplica } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { Button, Field, Loading } from '../../ui/kit/controls'
 import { Fold } from '../../ui/kit/Icon'
+import { InfoTip } from '../../ui/kit/InfoTip'
 import { KeyboardFormScrollView } from '../../ui/kit/KeyboardForm'
 import { Confirm, Dialog } from '../../ui/kit/overlays'
 import { Screen } from '../../ui/kit/Screen'
@@ -206,16 +207,30 @@ export function TailscaleScreen({ navigation, route }: Props) {
                 },
               ]}
             >
-              {status ? (
-                <Text
-                  style={[note, { color: status.state === 'connected' ? theme.c.ok : theme.c.ink }]}
-                  testID="tailscale:state"
-                >
-                  {t(`tailscale.state.${status.state}`)}
-                </Text>
-              ) : (
-                <Loading text={t('tailscale.checking')} testID="tailscale:state" />
-              )}
+              <View style={styles.stateRow}>
+                {status ? (
+                  <Text
+                    style={[
+                      note,
+                      styles.grow,
+                      { color: status.state === 'connected' ? theme.c.ok : theme.c.ink },
+                    ]}
+                    testID="tailscale:state"
+                  >
+                    {t(`tailscale.state.${status.state}`)}
+                  </Text>
+                ) : (
+                  <View style={styles.grow}>
+                    <Loading text={t('tailscale.checking')} testID="tailscale:state" />
+                  </View>
+                )}
+                {/* 只用于本应用、不占系统 VPN、钥匙校验不变：放进问号，不常驻一段字 */}
+                <InfoTip
+                  title={t('tailscale.title')}
+                  text={t('tailscale.scope')}
+                  testID="tailscale:scope"
+                />
+              </View>
               {status?.hostname ? (
                 <Identity label={t('tailscale.node')} value={status.hostname} />
               ) : null}
@@ -223,7 +238,6 @@ export function TailscaleScreen({ navigation, route }: Props) {
                 <Identity label={t('tailscale.tailnet')} value={status.tailnet} />
               ) : null}
             </View>
-            <Text style={note}>{t('tailscale.scope')}</Text>
             {status?.state === 'needsApproval' ? (
               <Text style={note}>{t('tailscale.error.approval')}</Text>
             ) : null}
@@ -350,4 +364,6 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   card: { padding: 14, gap: 12, borderWidth: 1 },
   identity: { flexDirection: 'row', justifyContent: 'space-between', gap: 16 },
+  stateRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  grow: { flex: 1 },
 })

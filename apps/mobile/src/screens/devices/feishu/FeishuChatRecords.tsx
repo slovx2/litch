@@ -20,6 +20,7 @@ import {
 import { useChannel } from '../../../shell/services'
 import { useT } from '../../../ui/i18n'
 import { Button, Field, SectionLabel } from '../../../ui/kit/controls'
+import { InfoTip } from '../../../ui/kit/InfoTip'
 import { useTheme } from '../../../ui/theme'
 import { InfoLine } from '../parts'
 
@@ -75,7 +76,7 @@ export function FeishuBackfillForm({
   onChat(chat: FeishuChat): void
 }) {
   const t = useT()
-  const { c, font } = useTheme()
+  const { c } = useTheme()
   const channel = useChannel()
   const [days, setDays] = useState(() => backfillDefaults(chat.records, Date.now()))
   const [busy, setBusy] = useState(false)
@@ -103,11 +104,19 @@ export function FeishuBackfillForm({
       setBusy(false)
     }
   }
-  const note = [styles.note, { color: c.ink3, fontSize: font.size.meta }]
   return (
     <View testID="feishu:backfill">
-      <SectionLabel>{t('feishu.records.more')}</SectionLabel>
-      <Text style={note}>{t('feishu.records.moreNote', { max: FEISHU_BACKFILL_LIMIT })}</Text>
+      <SectionLabel
+        help={
+          <InfoTip
+            title={t('feishu.records.more')}
+            text={t('feishu.records.moreNote', { max: FEISHU_BACKFILL_LIMIT })}
+            testID="feishu:backfill:help"
+          />
+        }
+      >
+        {t('feishu.records.more')}
+      </SectionLabel>
       <Field
         label={t('feishu.records.from')}
         value={days.from}

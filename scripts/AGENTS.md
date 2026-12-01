@@ -118,7 +118,7 @@ plain `.mjs` / shell.
 
 ## 设备 Chrome 设置验收
 
-先 `npm run client:build`，再运行 `node scripts/check-device-chrome-settings.mjs [截图目录]`。正式桌面设备详情接模拟核心，不连真实设备；覆盖连接后收起、编号步骤、复制全文及停用命令，并用隔离浏览器输出三种皮肤的状态截图。
+先 `npm run client:build`，再运行 `node scripts/check-device-chrome-settings.mjs [截图目录]`。正式桌面设备详情接模拟核心，不连真实设备；覆盖页面只留一行状态、“连接…”对话框里的编号步骤、连上后自动关闭、复制全文及停用命令，并用隔离浏览器输出三种皮肤的状态截图。
 
 ## 手机经理控制台验收
 

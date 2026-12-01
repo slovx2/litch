@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react'
 import { requestAssistant } from '../app/actions.ts'
 import { useT } from '../app/appearance.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { type ManualStatus, manualBridge } from '../assist/manual-bridge.ts'
 import type { MessageKey } from '../i18n/index.ts'
 import { reopenOnboarding } from '../onboarding/state.ts'
@@ -68,8 +69,10 @@ function ManualBlock() {
       <div className="set-rows">
         <div className="set-row">
           <div className="set-switch-text">
-            <label htmlFor="set-manual">{t('assist.manual.switch')}</label>
-            <span className="set-note">{t('assist.manual.note')}</span>
+            <span className="set-name">
+              <label htmlFor="set-manual">{t('assist.manual.switch')}</label>
+              <InfoTip text={t('assist.manual.note')} />
+            </span>
           </div>
           <button
             id="set-manual"
@@ -92,38 +95,40 @@ function ManualBlock() {
           <div className="set-row">
             <span className="set-note">{t('assist.manual.unknown')}</span>
           </div>
-        ) : (
-          <>
-            {status.dir ? (
-              <div className="set-row">
-                <span className="set-note">{t('assist.manual.dir')}</span>
-                <code className="mono" data-manual-dir>
-                  {status.dir}
-                </code>
-              </div>
-            ) : null}
-            {status.error ? (
-              <div className="set-row" data-manual-error>
-                <span className="set-note">
-                  {t('assist.manual.error', { reason: status.error })}
-                </span>
-              </div>
-            ) : null}
-            {status.targets.length > 0 ? (
-              <ul className="assist-targets">
-                {status.targets.map((target) => (
-                  <li key={`${target.harness}:${target.path}`} data-target={target.harness}>
-                    <b>{target.harness}</b>
-                    <span className={STATE_CLASS[target.state]}>{t(STATE_KEY[target.state])}</span>
-                    <code className="mono dim">{target.path}</code>
-                    {target.reason ? <span className="dim">{target.reason}</span> : null}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </>
-        )}
+        ) : status.error ? (
+          <div className="set-row" data-manual-error>
+            <span className="set-note err">
+              {t('assist.manual.error', { reason: status.error })}
+            </span>
+          </div>
+        ) : null}
       </div>
+      {/* 装在哪、各 harness 的情况：不常看，收进“详细信息” */}
+      {status && (status.dir || status.targets.length > 0) ? (
+        <details className="set-details" data-manual-details>
+          <summary>{t('help.details')}</summary>
+          {status.dir ? (
+            <p className="set-para">
+              {t('assist.manual.dir')}{' '}
+              <code className="mono" data-manual-dir>
+                {status.dir}
+              </code>
+            </p>
+          ) : null}
+          {status.targets.length > 0 ? (
+            <ul className="assist-targets">
+              {status.targets.map((target) => (
+                <li key={`${target.harness}:${target.path}`} data-target={target.harness}>
+                  <b>{target.harness}</b>
+                  <span className={STATE_CLASS[target.state]}>{t(STATE_KEY[target.state])}</span>
+                  <code className="mono dim">{target.path}</code>
+                  {target.reason ? <span className="dim">{target.reason}</span> : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </details>
+      ) : null}
     </section>
   )
 }
@@ -132,34 +137,28 @@ export function AssistSection({ onClose }: { onClose(): void }) {
   const t = useT()
   return (
     <>
+      {/* 两个按钮自己说清楚做什么，不再各配一句说明 */}
       <section className="set-block">
-        <h3>{t('assist.section.open')}</h3>
-        <div className="set-rows">
-          <div className="set-row">
-            <span className="set-note">{t('assist.section.openNote')}</span>
-            <button
-              type="button"
-              className="btn"
-              data-act="open-assistant"
-              onClick={requestAssistant}
-            >
-              {t('assist.section.openButton')}
-            </button>
-          </div>
-          <div className="set-row">
-            <span className="set-note">{t('assist.section.onboardNote')}</span>
-            <button
-              type="button"
-              className="btn"
-              data-act="reopen-onboarding"
-              onClick={() => {
-                onClose()
-                reopenOnboarding()
-              }}
-            >
-              {t('assist.section.onboardButton')}
-            </button>
-          </div>
+        <div className="set-actions set-actions-start">
+          <button
+            type="button"
+            className="btn primary"
+            data-act="open-assistant"
+            onClick={requestAssistant}
+          >
+            {t('assist.section.openButton')}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            data-act="reopen-onboarding"
+            onClick={() => {
+              onClose()
+              reopenOnboarding()
+            }}
+          >
+            {t('assist.section.onboardButton')}
+          </button>
         </div>
       </section>
       <ManualBlock />

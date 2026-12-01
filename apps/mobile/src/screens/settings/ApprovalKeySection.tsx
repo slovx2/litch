@@ -44,7 +44,8 @@ export function ApprovalKeySection() {
         </>
       ) : (
         <>
-          <Text style={{ color: c.ink2 }}>{t('approval.settings.none')}</Text>
+          <Text style={{ color: c.ink2 }}>{t('approval.settings.fingerprint')}</Text>
+          <Text style={{ color: c.ink3 }}>{t('approval.settings.none')}</Text>
           <View style={styles.make}>
             <Button
               testID="settings:approval-key:make"

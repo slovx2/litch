@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { useState } from 'react'
 import { useT } from '../app/appearance.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { Archive, Close, Forward } from '../app/icons.tsx'
 import { useServices } from '../app/services.tsx'
 import { AddDevice } from '../devices/AddDevice.tsx'
@@ -68,14 +69,12 @@ const TITLES: Record<SettingsSection, MessageKey> = {
   keys: 'settings.group.keys',
   about: 'settings.group.about',
 }
-/** 组标题下的一句说明：只有这一组有不明显的范围或后果时才写，其余组不写 */
-const INTROS: Partial<Record<SettingsSection, MessageKey>> = {
-  switches: 'settings.switches.intro',
+/** 组标题旁问号里的说明：只有这一组有不明显的范围或后果（安全、影响别的设备）时才给，其余组不写 */
+const HELPS: Partial<Record<SettingsSection, MessageKey>> = {
+  switches: 'switches.note',
   browser: 'settings.browser.intro',
   chrome: 'chrome.note',
   computer: 'settings.computer.intro',
-  notify: 'settings.notify.intro',
-  assist: 'settings.assist.intro',
 }
 
 interface SettingsPageProps {
@@ -114,7 +113,7 @@ export function SettingsPage({
   const sections = shownSections(shell)
   // 要的那一组这里没有（不是 macOS 却要开 Computer Use）：落到第一组
   const section = asked === 'devices' || sections.includes(asked) ? asked : 'look'
-  const intro = section === 'computer' ? computerIntro() : INTROS[section]
+  const help = section === 'computer' ? computerIntro() : HELPS[section]
 
   return (
     <div className="set-page">
@@ -162,9 +161,9 @@ export function SettingsPage({
       ) : (
         <div className="set-body">
           <header className="set-head">
-            <div>
+            <div className="set-title">
               <h2>{t(TITLES[section])}</h2>
-              {intro ? <p>{t(intro)}</p> : null}
+              {help ? <InfoTip text={t(help)} /> : null}
             </div>
             <button
               type="button"

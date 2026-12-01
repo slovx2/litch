@@ -11,6 +11,8 @@ test('agy 安装行：最新版按钮投递到所选远程设备，已装重检�
     ['../app/services.tsx', 'export const useServices=()=>({channel:globalThis.__agyChannel});'],
     ['../app/errors.ts', 'export const whyNot=e=>String(e);'],
     ['../app/toasts.tsx', 'export const showToast=()=>{};'],
+    // 问号说明只渲染成一个带文字的节点，便于断言
+    ['../app/InfoTip.tsx', 'export const InfoTip=({text})=>({type:"InfoTip",props:{text}});'],
     [
       '../transcript/ExternalLink.tsx',
       'export const ExternalLink=({href,children,...props})=>({type:"a",props:{...props,href,children}});',

@@ -115,8 +115,6 @@ export const enPairing: Record<keyof typeof zhPairing, Entry> = {
     'This computer being able to log in doesn’t mean the phone can: ACLs can differ per device.',
   'pairing.tailscale.unchecked':
     'This computer can’t reach this address, so the code wasn’t checked.',
-  'phones.tailscale':
-    'This device uses Tailscale SSH, so revoking only removes the key. To block a phone, change your ACL or remove the device in the Tailscale admin console.',
   'phones.revoke.askTailscale':
     'Revoke the key of “{name}”? This device uses Tailscale SSH: revoking only removes the key, and the phone can still log in through Tailscale. To block it, change your ACL or remove the device in the Tailscale admin console.',
   'phones.title': 'Phones',
@@ -132,8 +130,9 @@ export const enPairing: Record<keyof typeof zhPairing, Entry> = {
   'phones.revoked': 'Revoked the key of “{name}”.',
   'phones.failed': 'Failed: {reason}',
   'phones.upgrade':
-    'The service on this device doesn’t support phone pairing. Update the adapter on the device to generate codes and manage phones here.',
-  'phones.windowsAdmin':
-    'Phone pairing isn’t available yet for Windows administrator accounts: OpenSSH only reads administrators_authorized_keys for them, and changing it requires admin rights. You can add the phone’s public key to that file manually.',
+    'This device’s service doesn’t support phone pairing. Update the device service first.',
+  'phones.windowsAdmin': 'Phone pairing isn’t available for Windows administrator accounts yet.',
+  'phones.windowsAdmin.why':
+    'OpenSSH only reads administrators_authorized_keys for administrators, and changing it requires admin rights. You can add the phone’s public key to that file manually.',
   'phones.offline': 'Device not connected. Paired phones appear once it connects.',
 }

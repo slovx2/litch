@@ -5,10 +5,11 @@ import '@fontsource/literata/400.css'
 import '../../../src/styles/index.css'
 import { type ChromeSettingsState, type ClientAskRequest, keys } from '@litch/core'
 import { createRoot } from 'react-dom/client'
+import { useT } from '../../../src/app/appearance.ts'
+import { InfoTip } from '../../../src/app/InfoTip.tsx'
 import { type Services, ServicesProvider } from '../../../src/app/services.tsx'
 import { ClientAskCard } from '../../../src/composer/ClientAskCard.tsx'
 import { ChromeSection } from '../../../src/settings/ChromeSection.tsx'
-import '../../../src/app/appearance.ts'
 
 let state: ChromeSettingsState = {
   sitePolicy: { trustAll: false, blocked: [] },
@@ -92,6 +93,8 @@ const values = new Map<string, unknown>([
 const services = {
   shell: 'electron',
   channel: {
+    // 审批卡的“限时允许”会订阅设备上的限时授权；夹具里没有，给一个空订阅
+    subscribe: () => () => {},
     async command(name: string, request: Record<string, unknown>) {
       if (name !== 'chrome.settings') return {}
       calls.push(String(request.kind))
@@ -149,6 +152,16 @@ const signIn: ClientAskRequest = {
 }
 document.documentElement.dataset.platform = 'mac'
 document.documentElement.dataset.shell = 'browser'
+/** 同设置页的页头：标题旁的问号里是总开关的范围说明 */
+function ChromeTitle() {
+  const t = useT()
+  return (
+    <div className="set-title">
+      <h2>{t('chrome.title')}</h2>
+      <InfoTip text={t('chrome.note')} />
+    </div>
+  )
+}
 const root = document.getElementById('root')
 if (!root) throw new Error('Missing fixture root')
 createRoot(root).render(
@@ -156,7 +169,7 @@ createRoot(root).render(
     <div className="set-page" style={{ height: '100vh' }}>
       <div className="set-body">
         <header className="set-head">
-          <h2>Chrome</h2>
+          <ChromeTitle />
         </header>
         <div className="set-content">
           <ChromeSection />

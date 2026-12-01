@@ -29,6 +29,7 @@ import type { RootStackParamList } from '../../../nav/routes'
 import { useChannel, useKey } from '../../../shell/services'
 import { useT } from '../../../ui/i18n'
 import { Button, Empty, Field, Row, SectionLabel, ValueRow } from '../../../ui/kit/controls'
+import { InfoTip } from '../../../ui/kit/InfoTip'
 import { KeyboardFormScrollView } from '../../../ui/kit/KeyboardForm'
 import { ChoiceMark } from '../../../ui/kit/marks'
 import { Dialog, Sheet } from '../../../ui/kit/overlays'
@@ -226,9 +227,6 @@ export function FeishuChatScreen({ route, navigation }: Props) {
           testID="feishu:speech"
           onPress={() => (locked ? undefined : setPicking('speech'))}
         />
-        {shown.speech ? (
-          <Text style={note}>{t(`feishu.chat.speech.${shown.speech}Note`)}</Text>
-        ) : null}
         {shown.speech === 'approval' ? (
           <Field
             label={t('feishu.chat.ttl')}
@@ -237,7 +235,6 @@ export function FeishuChatScreen({ route, navigation }: Props) {
             keyboardType="number-pad"
             editable={!locked}
             testID="feishu:ttl"
-            hint={t('feishu.chat.ttlNote')}
             {...(ttlBad
               ? {
                   error: t('feishu.chat.range', {
@@ -258,8 +255,17 @@ export function FeishuChatScreen({ route, navigation }: Props) {
           />
         ) : null}
 
-        <SectionLabel>{t('feishu.chat.wakers')}</SectionLabel>
-        <Text style={note}>{t('feishu.chat.wakersNote')}</Text>
+        <SectionLabel
+          help={
+            <InfoTip
+              title={t('feishu.chat.wakers')}
+              text={t('feishu.chat.wakersNote')}
+              testID="feishu:wakers:help"
+            />
+          }
+        >
+          {t('feishu.chat.wakers')}
+        </SectionLabel>
         <Row
           title={t('feishu.chat.wakeBound')}
           right={

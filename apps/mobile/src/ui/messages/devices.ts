@@ -23,7 +23,6 @@ export const zhCN = {
   'devices.field.port': '端口',
   'devices.field.user': '用户',
   'devices.field.name': '显示名',
-  'devices.field.name.hint': '留空则使用主机名',
   'devices.field.missing': '主机、用户和密钥均为必填',
 
   'devices.key': '密钥',
@@ -49,7 +48,6 @@ export const zhCN = {
   'devices.key.failed': '操作失败：{reason}',
 
   'devices.check': '检查连接',
-  'devices.check.hint': '仅检查，不会启动任何服务。',
   'devices.check.service': '设备服务 {version}',
   'devices.check.codex': '仅有 Codex {version}',
   'devices.check.harnesses': '可用的 harness：{names}',
@@ -81,6 +79,7 @@ export const zhCN = {
   'devices.detail.connection': '连接',
   'devices.detail.user': '用户',
   'devices.detail.key': '密钥',
+  'devices.fix': '处理办法',
   'devices.detail.hostKey': '主机指纹',
   'devices.detail.hostKey.none': '尚未信任',
   'devices.detail.peer.unknown': '从未连接',
@@ -120,7 +119,6 @@ export const en: Record<keyof typeof zhCN, Entry> = {
   'devices.field.port': 'Port',
   'devices.field.user': 'User',
   'devices.field.name': 'Display name',
-  'devices.field.name.hint': 'Leave empty to use the host name',
   'devices.field.missing': 'Host, user and key are all required',
 
   'devices.key': 'Key',
@@ -149,7 +147,6 @@ export const en: Record<keyof typeof zhCN, Entry> = {
   'devices.key.failed': 'Couldn’t complete: {reason}',
 
   'devices.check': 'Check connection',
-  'devices.check.hint': 'Checks only. Nothing is started.',
   'devices.check.service': 'Device service {version}',
   'devices.check.codex': 'Codex {version} only',
   'devices.check.harnesses': 'Harnesses available: {names}',
@@ -186,6 +183,7 @@ export const en: Record<keyof typeof zhCN, Entry> = {
   'devices.detail.connection': 'Connection',
   'devices.detail.user': 'User',
   'devices.detail.key': 'Key',
+  'devices.fix': 'How to fix',
   'devices.detail.hostKey': 'Host fingerprint',
   'devices.detail.hostKey.none': 'Not trusted yet',
   'devices.detail.peer.unknown': 'Never connected',

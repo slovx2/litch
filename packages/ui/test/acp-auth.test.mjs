@@ -19,6 +19,7 @@ async function component(path) {
     whyNot: '(error)=>error.message',
     useAcpAuth: '()=>globalThis.__acpAuthState',
     useState: '(value)=>[value,()=>{}]',
+    useEffect: '()=>{}',
     openOutside: '(url)=>{globalThis.__authOpened=url}',
     Linking: '{openURL:async(url)=>globalThis.__authOpened=url}',
     setStringAsync: 'async(url)=>{globalThis.__authCopied=url}',
@@ -28,6 +29,11 @@ async function component(path) {
     Note: '"Note"',
     Button: '"Button"',
     StyleSheet: '{create:x=>x}',
+    InfoTip: '"InfoTip"',
+    SetupDialog: '"SetupDialog"',
+    SetupSheet: '"SetupSheet"',
+    InfoText: '"InfoText"',
+    useTheme: '()=>({c:{}})',
   }
   if (String(path).endsWith('AcpAccounts.tsx') && String(path).includes('apps/mobile')) {
     imports.set('expo-clipboard', ['setStringAsync'])
@@ -115,8 +121,8 @@ for (const [label, path] of [
       state.busy = null
       state.error = new Error('device offline')
       const failed = JSON.stringify(render())
+      // 失败文案本身带怎么办（检查安装与网络、运行 agy acp --login）；登录的一般说明已收进问号或登录框
       assert.match(failed, /hc.acp.faileddevice offline/)
-      assert.match(failed, /hc.acp.instruction/)
       state.data = { status: 'unknown', logout: false }
       state.methods = []
       assert.equal(logout(), undefined)

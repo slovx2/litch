@@ -307,14 +307,34 @@ export function ErrorBanner({
   )
 }
 
-/** 分组的小标题（复古皮肤里用等宽字） */
-export function SectionLabel({ children, right }: { children: string; right?: ReactNode }) {
+/**
+ * 分组的小标题（复古皮肤里用等宽字）。help 紧跟在标题字后面（标题旁的问号 InfoTip），right 靠行尾
+ */
+export function SectionLabel({
+  children,
+  right,
+  help,
+}: {
+  children: string
+  right?: ReactNode
+  help?: ReactNode
+}) {
   const theme = useTheme()
+  const text = (
+    <Text style={[styles.sectionText, sectionFont(theme), { color: theme.c.ink2 }]}>
+      {children}
+    </Text>
+  )
   return (
     <View style={[styles.section, { backgroundColor: theme.c.win }]}>
-      <Text style={[styles.sectionText, sectionFont(theme), { color: theme.c.ink2 }]}>
-        {children}
-      </Text>
+      {help ? (
+        <View style={styles.sectionHead}>
+          {text}
+          {help}
+        </View>
+      ) : (
+        text
+      )}
       {right}
     </View>
   )
@@ -494,6 +514,7 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
   },
   sectionText: { fontSize: 12 },
+  sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 1 },
   field: { gap: 6 },
   fieldLabel: { fontSize: 13, fontWeight: '500' },
   fieldInput: { borderWidth: 1, paddingHorizontal: 12, fontSize: 15 },

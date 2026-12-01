@@ -1,8 +1,8 @@
 import type { DeviceView } from '@litch/core'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useT } from '../app/appearance.ts'
-import { Fold } from '../app/Fold.tsx'
 import { Ban, Check, Icon } from '../app/icons.tsx'
+import { SetupDialog } from '../app/SetupDialog.tsx'
 import { showToast } from '../app/toasts.tsx'
 import { Dot, type DotTone } from '../external/parts.tsx'
 import type { MessageKey } from '../i18n/index.ts'
@@ -118,10 +118,13 @@ function SetupSteps({ status }: { status: Status }) {
   )
 }
 
+/**
+ * 页面上只一行：名字、状态、一个主要动作。没连上时“连接…”打开对话框，步骤、命令、商店链接和实时状态都在里面；
+ * 连上之后整块按 connected 换一个 key 重挂，对话框随之收起，只剩状态。停用命令同样放进对话框。
+ */
 function ChromePanel({ status, connected }: { status: Status; connected: boolean }) {
   const t = useT()
-  const bodyId = useId()
-  const [panel, setPanel] = useState<'setup' | 'disable' | null>(connected ? null : 'setup')
+  const [dialog, setDialog] = useState<'setup' | 'disable' | null>(null)
   const [condition, tone] =
     status.condition === 'waiting' && !status.enabled
       ? (['chrome.device.disabled', 'mute'] as const)
@@ -129,22 +132,18 @@ function ChromePanel({ status, connected }: { status: Status; connected: boolean
   const note =
     status.condition === 'waiting' && !status.enabled ? undefined : NOTES[status.condition]
   const disableLabel = t('chrome.device.disableCommand')
-  const open = panel === 'setup'
   const label = t(condition)
+  /** 停止、版本不对、出错：原因和办法照写在行下（出错原因和怎么办必须写） */
+  const problem = note && (tone === 'err' || status.condition === 'stopped') ? note : undefined
   return (
     <section
       className="mng-sec"
       data-sec="device-chrome"
       data-condition={status.condition}
-      data-open={open}
+      data-open={dialog === 'setup'}
     >
-      {/* 照同页“手机”“设备服务”：标题即折叠，状态跟在标题后面，操作放行尾。 */}
       <div className="mng-sec-head">
-        <h2>
-          <Fold open={open} controls={bodyId} onToggle={() => setPanel(open ? null : 'setup')}>
-            {t('chrome.device.title')}
-          </Fold>
-        </h2>
+        <h2>{t('chrome.device.title')}</h2>
         <Dot tone={DOT[tone]} label={label} />
         <span
           className="mng-sum ell"
@@ -156,6 +155,17 @@ function ChromePanel({ status, connected }: { status: Status; connected: boolean
         </span>
         <span className="grow" />
         <div className="device-chrome-actions">
+          {connected ? null : (
+            <button
+              type="button"
+              className="btn primary"
+              data-act="device-chrome-setup"
+              aria-haspopup="dialog"
+              onClick={() => setDialog('setup')}
+            >
+              {t('chrome.device.connect')}
+            </button>
+          )}
           {status.enabled ? (
             <button
               type="button"
@@ -163,28 +173,37 @@ function ChromePanel({ status, connected }: { status: Status; connected: boolean
               data-act="device-chrome-disable"
               title={disableLabel}
               aria-label={disableLabel}
-              aria-expanded={panel === 'disable'}
-              aria-controls={panel === 'disable' ? bodyId : undefined}
-              onClick={() => setPanel(panel === 'disable' ? null : 'disable')}
+              aria-haspopup="dialog"
+              onClick={() => setDialog('disable')}
             >
               <Ban />
             </button>
           ) : null}
         </div>
       </div>
-      {/* 已连接的说明并进状态的悬停提示；等待、出错时的处理办法仍要写出来 */}
-      {note && tone !== 'ok' ? <p className="mng-sec-note">{t(note)}</p> : null}
-      {open ? (
-        <div id={bodyId} data-chrome-panel="setup">
-          <SetupSteps status={status} />
-        </div>
-      ) : panel === 'disable' && status.enabled ? (
-        <div id={bodyId} className="mng-sec-body" data-chrome-panel="disable">
-          <p className="mng-sec-note">
-            {t('chrome.device.disableNote', { host: status.hostLabel })}
-          </p>
-          <ChromeCommand key={status.disableCommand} command={status.disableCommand} />
-        </div>
+      {problem ? <p className="mng-sec-note">{t(problem)}</p> : null}
+      {dialog === 'setup' ? (
+        <SetupDialog title={t('chrome.device.title')} wide onClose={() => setDialog(null)}>
+          <div data-chrome-panel="setup">
+            <p className="device-chrome-live" role="status">
+              <Dot tone={DOT[tone]} label={label} />
+              <span>{label}</span>
+            </p>
+            {status.condition === 'waiting' && status.enabled ? (
+              <p className="mng-sec-note">{t('chrome.waitingHelp')}</p>
+            ) : null}
+            <SetupSteps status={status} />
+          </div>
+        </SetupDialog>
+      ) : dialog === 'disable' && status.enabled ? (
+        <SetupDialog title={disableLabel} wide onClose={() => setDialog(null)}>
+          <div className="mng-sec-body" data-chrome-panel="disable">
+            <p className="mng-sec-note">
+              {t('chrome.device.disableNote', { host: status.hostLabel })}
+            </p>
+            <ChromeCommand key={status.disableCommand} command={status.disableCommand} />
+          </div>
+        </SetupDialog>
       ) : null}
     </section>
   )
@@ -194,6 +213,6 @@ export function DeviceChromeSection({ device }: { device: DeviceView }) {
   const status = device.remoteChrome
   if (!status) return null
   const connected = status.condition === 'connected' && status.enabled
-  // 从未连接进入已连接时重新用收起的默认值，而不是沿用等待阶段已经展开的步骤。
+  // 从未连接进入已连接时整块重挂：开着的连接对话框随之关掉，只剩状态。
   return <ChromePanel key={`${device.id}:${connected}`} status={status} connected={connected} />
 }

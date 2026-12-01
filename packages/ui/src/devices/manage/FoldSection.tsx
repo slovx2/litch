@@ -3,11 +3,14 @@
 import { type ReactNode, useId } from 'react'
 import { useT } from '../../app/appearance.ts'
 import { Fold, useFold } from '../../app/Fold.tsx'
+import { InfoTip } from '../../app/InfoTip.tsx'
 
 interface FoldSectionProps {
   title: string
   /** 标题后面的一句摘要。收着的时候靠它知道里面大概是什么状况 */
   summary?: ReactNode
+  /** 标题旁问号里的说明：这一组有不明显的范围或后果时才给 */
+  help?: string | undefined
   /** 里面有不能藏起来的东西：一定开着 */
   forced: boolean
   /** 这一节是什么，给验收和样式认 */
@@ -16,7 +19,15 @@ interface FoldSectionProps {
   children: ReactNode
 }
 
-export function FoldSection({ title, summary, forced, sec, group, children }: FoldSectionProps) {
+export function FoldSection({
+  title,
+  summary,
+  help,
+  forced,
+  sec,
+  group,
+  children,
+}: FoldSectionProps) {
   const t = useT()
   const fold = useFold(forced)
   const id = useId()
@@ -33,6 +44,7 @@ export function FoldSection({ title, summary, forced, sec, group, children }: Fo
             {title}
           </Fold>
         </h2>
+        {help ? <InfoTip text={help} /> : null}
         {summary}
       </div>
       {fold.open ? (

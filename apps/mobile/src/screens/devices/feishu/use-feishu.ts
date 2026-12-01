@@ -1,4 +1,4 @@
-// 手机上飞书的数据入口：直接订阅核心的 feishuDevice / feishuRegistration / feishuChats / feishuInbox / feishuOutbox / feishuBindings / reviews 主题（核心负责断线保留、重连重读），
+// 手机上飞书的数据入口：直接订阅核心的 feishuDevice / feishuRegistration / feishuChats / feishuInbox / feishuBindings / reviews 主题（核心负责断线保留、重连重读），
 // 同设备在用的经理从数据副本取。
 import { keys, type ManagerView } from '@litch/core'
 import { useEffect, useMemo, useState } from 'react'
@@ -7,7 +7,6 @@ import type {
   FeishuChatsView,
   FeishuDeviceView,
   FeishuInboxView,
-  FeishuOutboxView,
   FeishuRegistrationView,
   ReviewsView,
 } from '../../../../../../packages/core/src/projection/feishu.mts'
@@ -109,24 +108,6 @@ export function useFeishuInbox(
     )
   }, [channel, deviceId, managerId, enabled])
   return enabled ? view : undefined
-}
-
-/** 一个应用的发件队列：最近一页（新的在前） */
-export function useFeishuOutbox(deviceId: string, appId: string): FeishuOutboxView | undefined {
-  const channel = useChannel()
-  const [view, setView] = useState<FeishuOutboxView | undefined>()
-  useEffect(() => {
-    setView(undefined)
-    return channel.subscribe(
-      { kind: 'feishuOutbox', deviceId, appId },
-      {
-        snapshot: (value) => setView(value),
-        delta: () => {},
-        error: () => setView(undefined),
-      },
-    )
-  }, [channel, deviceId, appId])
-  return view
 }
 
 /** 一个应用的私聊绑定（已绑定和撤销过的） */

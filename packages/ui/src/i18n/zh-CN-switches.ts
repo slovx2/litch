@@ -7,11 +7,11 @@ export const zhSwitches = {
   'switches.col.taskCards': '任务卡',
   'switches.col.browser': '内置浏览器',
   'switches.col.computer': 'Computer Use',
-  'switches.note': '点击设备一格会统一设置其下所有 harness；之后新安装的 harness 也沿用该设置。',
+  'switches.note': '设备一格统一设置其下所有 harness，之后新装的 harness 也沿用。',
   'switches.note.taskCards':
-    '任务卡：会话中的建议任务卡片和回合收尾。关闭不影响子会话等其他功能。设置保存在设备上，对手机发起的会话和定时任务同样生效；设备离线时无法修改。',
+    '会话中的建议任务卡片和回合收尾。保存在设备上，对手机发起的会话和定时任务同样生效；设备离线时无法修改。',
   'switches.note.tools':
-    '内置浏览器、Computer Use：设置保存在本机。关闭后新会话不带这组工具，已有会话的下一次调用会被拒绝；重新开启后仅对新会话生效。macOS 首次采集画面可能另弹出“直接访问屏幕”确认，请点“允许”。',
+    '保存在本机。关闭后新会话不带这组工具，已有会话下一次调用会被拒绝；重新开启只对新会话生效。',
   'switches.offline': '离线',
   'switches.expand': '展开 {name}',
   'switches.collapse': '收起 {name}',
@@ -27,6 +27,4 @@ export const zhSwitches = {
   'switches.summary.some': '仅对 {names} 开启',
   'switches.summary.unknown': '设备连接后可见',
   'switches.go': '前往设置修改',
-  'switches.detail.note':
-    '按 harness 分别控制此设备会话的任务卡，以及本机的内置浏览器和 Computer Use。',
 } satisfies Record<string, Entry>
