@@ -434,6 +434,14 @@ export const SHORTCUTS = [
     ],
   },
   {
+    id: 'previewRestore',
+    group: 'files',
+    keys: ['Esc'],
+    source: [
+      { file: `${UI}/side/side.ts`, has: "event.key === 'Escape' && !event.defaultPrevented" },
+    ],
+  },
+  {
     id: 'noteSave',
     group: 'files',
     keys: ['Mod+Enter'],

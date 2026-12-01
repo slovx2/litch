@@ -89,3 +89,26 @@ export function treeMove(
       return null
   }
 }
+
+export type Sibling =
+  | { kind: 'file'; path: string }
+  /** 已经是这一头的最后一个 */
+  | { kind: 'end' }
+  /** 这个文件不在摊开的树里（所在目录没展开），说不上前后 */
+  | { kind: 'hidden' }
+
+/**
+ * 铺满预览里的上一个、下一个：同一个目录里、紧挨着的文件（跳过目录和说明行），按树里的顺序。
+ * 只看已经摊开的行：同一层的行连着排，中间夹着的是展开的子目录（更深的行），碰到更浅的行就出了这个目录
+ */
+export function siblingFile(rows: readonly NavRow[], path: string, step: 1 | -1): Sibling {
+  const at = rows.findIndex((row) => row.path === path && row.kind === 'file')
+  const row = rows[at]
+  if (!row) return { kind: 'hidden' }
+  for (let index = at + step; index >= 0 && index < rows.length; index += step) {
+    const next = rows[index]
+    if (!next || next.depth < row.depth) break
+    if (next.depth === row.depth && next.kind === 'file') return { kind: 'file', path: next.path }
+  }
+  return { kind: 'end' }
+}

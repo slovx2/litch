@@ -306,7 +306,7 @@ export function openInFiles(target: FileTarget): void {
   })
 }
 
-// ---------- 树那一栏多宽 ----------
+// ---------- 树那一栏多宽、收没收起 ----------
 // 和面板的宽度一样记在这台电脑的界面里
 
 const WIDTH_KEY = 'litch.files'
@@ -315,30 +315,62 @@ export const TREE_DEFAULT = 200
 /** 右边的文件内容至少留这么宽 */
 const VIEW_MIN = 160
 
-function readTreeWidth(): number {
+interface TreeLayout {
+  /** 树那一栏多宽，像素 */
+  tree: number
+  /** 开着文件的时候把树收起来，内容占满整个文件标签。没开文件时树照常显示 */
+  collapsed: boolean
+}
+
+export function readTreeLayout(raw: string | null): TreeLayout {
   try {
-    const parsed = JSON.parse(localStorage.getItem(WIDTH_KEY) ?? '{}') as { tree?: unknown }
-    return typeof parsed.tree === 'number' && Number.isFinite(parsed.tree)
-      ? Math.max(TREE_MIN, Math.round(parsed.tree))
-      : TREE_DEFAULT
+    const parsed = JSON.parse(raw ?? '{}') as { tree?: unknown; collapsed?: unknown }
+    return {
+      tree:
+        typeof parsed.tree === 'number' && Number.isFinite(parsed.tree)
+          ? Math.max(TREE_MIN, Math.round(parsed.tree))
+          : TREE_DEFAULT,
+      collapsed: parsed.collapsed === true,
+    }
   } catch {
-    return TREE_DEFAULT
+    return { tree: TREE_DEFAULT, collapsed: false }
   }
 }
 
-let treeWidth = readTreeWidth()
+const storedLayout = (): string | null => {
+  try {
+    return localStorage.getItem(WIDTH_KEY)
+  } catch {
+    return null
+  }
+}
+
+let treeLayout = readTreeLayout(storedLayout())
 const widthListeners = new Set<() => void>()
 
-export const useTreeWidth = (): number =>
-  useSyncExternalStore(
-    (listener) => {
-      widthListeners.add(listener)
-      return () => {
-        widthListeners.delete(listener)
-      }
-    },
-    () => treeWidth,
-  )
+const subscribeTree = (listener: () => void) => {
+  widthListeners.add(listener)
+  return () => {
+    widthListeners.delete(listener)
+  }
+}
+
+function publishTree(next: TreeLayout): void {
+  treeLayout = next
+  try {
+    localStorage.setItem(WIDTH_KEY, JSON.stringify(next))
+  } catch {
+    // 记不下来不影响这一次
+  }
+  for (const listener of widthListeners) listener()
+}
+
+export const useTreeWidth = (): number => useSyncExternalStore(subscribeTree, () => treeLayout.tree)
+
+export const useTreeCollapsed = (): boolean =>
+  useSyncExternalStore(subscribeTree, () => treeLayout.collapsed)
+
+export const treeCollapsedNow = (): boolean => treeLayout.collapsed
 
 /** room：文件标签一共多宽。树不能把右边的内容挤没 */
 export const clampTreeWidth = (width: number, room: number): number =>
@@ -346,12 +378,9 @@ export const clampTreeWidth = (width: number, room: number): number =>
 
 export function setTreeWidth(width: number): void {
   const next = Math.max(TREE_MIN, Math.round(width))
-  if (next === treeWidth) return
-  treeWidth = next
-  try {
-    localStorage.setItem(WIDTH_KEY, JSON.stringify({ tree: next }))
-  } catch {
-    // 记不下来不影响这一次
-  }
-  for (const listener of widthListeners) listener()
+  if (next !== treeLayout.tree) publishTree({ ...treeLayout, tree: next })
+}
+
+export function setTreeCollapsed(collapsed: boolean): void {
+  if (collapsed !== treeLayout.collapsed) publishTree({ ...treeLayout, collapsed })
 }

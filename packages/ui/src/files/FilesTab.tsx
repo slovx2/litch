@@ -33,6 +33,7 @@ import { reasonOf } from '../app/errors.ts'
 import { Icon } from '../app/icons.tsx'
 import { useKey, useServices } from '../app/services.tsx'
 import { PathPicker } from '../path-picker/PathPicker.tsx'
+import { useSide } from '../side/side.ts'
 import type { SideTabProps } from '../side/tabs.ts'
 import { type FileAction, type FileSubject, runFileAction } from './actions.ts'
 import { ContextMenu } from './ContextMenu.tsx'
@@ -52,6 +53,7 @@ import {
   TREE_MIN,
   treeKey,
   usePickedRoot,
+  useTreeCollapsed,
   useTreeUi,
   useTreeWidth,
 } from './state.ts'
@@ -118,6 +120,11 @@ function Files({
   const state = useKey<FileTreeState>(keys.fileTree(deviceId, root, scope))
   const showHidden = useKey<boolean>(keys.filesShowHidden) ?? false
   const treeWidth = useTreeWidth()
+  // 树什么时候让出来：铺满的时候一律不要；收起只在开着文件时算数，没开文件时树就是全部内容
+  const { expanded } = useSide()
+  const collapsed = useTreeCollapsed()
+  const hasFiles = useTreeUi(uiKey).tabs.length > 0
+  const treeShown = !expanded && !(collapsed && hasFiles)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const [menu, setMenu] = useState<Menu | null>(null)
@@ -256,101 +263,109 @@ function Files({
   const offline = device !== undefined && device.connection !== 'online'
 
   return (
-    <div className="files" ref={box} data-root={root} data-device={deviceId}>
-      <div className="ft" style={{ '--ft-w': `${treeWidth}px` } as CSSProperties}>
-        <div className="ft-tools">
-          <input
-            ref={input}
-            className="ft-search"
-            type="text"
-            role="combobox"
-            aria-expanded={searching}
-            aria-controls="ft-hits"
-            aria-activedescendant={
-              searching && search.matches[active] ? resultId(active) : undefined
-            }
-            aria-label={t('files.search')}
-            placeholder={t(filterLayer ? 'files.nav.layerSearch' : 'files.search')}
-            spellCheck={false}
-            autoComplete="off"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={onSearchKey}
-          />
-          <button
-            type="button"
-            className="ibtn"
-            data-tool="hidden"
-            title={t('files.hidden')}
-            aria-label={t('files.hidden')}
-            aria-pressed={showHidden}
-            onClick={() => replica.files.setShowHidden(!showHidden)}
-          >
-            <Icon name="eye" small />
-          </button>
-          <button
-            type="button"
-            className="ibtn"
-            data-tool="refresh"
-            title={t('files.refresh')}
-            aria-label={t('files.refresh')}
-            aria-busy={state?.refreshing === true}
-            disabled={offline}
-            onClick={() => void replica.files.refresh(deviceId, root, scope)}
-          >
-            <Icon name="reload" small />
-          </button>
-        </div>
-        {searching ? (
-          <SearchResults
-            search={search}
-            active={active}
-            onPick={(match) => take(match, false)}
-            onOpen={(match) => take(match, true)}
-            onMenu={(match, event) => {
+    <div
+      className="files"
+      ref={box}
+      data-root={root}
+      data-device={deviceId}
+      data-tree={treeShown ? 'shown' : 'hidden'}
+    >
+      {treeShown ? (
+        <div className="ft" style={{ '--ft-w': `${treeWidth}px` } as CSSProperties}>
+          <div className="ft-tools">
+            <input
+              ref={input}
+              className="ft-search"
+              type="text"
+              role="combobox"
+              aria-expanded={searching}
+              aria-controls="ft-hits"
+              aria-activedescendant={
+                searching && search.matches[active] ? resultId(active) : undefined
+              }
+              aria-label={t('files.search')}
+              placeholder={t(filterLayer ? 'files.nav.layerSearch' : 'files.search')}
+              spellCheck={false}
+              autoComplete="off"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={onSearchKey}
+            />
+            <button
+              type="button"
+              className="ibtn"
+              data-tool="hidden"
+              title={t('files.hidden')}
+              aria-label={t('files.hidden')}
+              aria-pressed={showHidden}
+              onClick={() => replica.files.setShowHidden(!showHidden)}
+            >
+              <Icon name="eye" small />
+            </button>
+            <button
+              type="button"
+              className="ibtn"
+              data-tool="refresh"
+              title={t('files.refresh')}
+              aria-label={t('files.refresh')}
+              aria-busy={state?.refreshing === true}
+              disabled={offline}
+              onClick={() => void replica.files.refresh(deviceId, root, scope)}
+            >
+              <Icon name="reload" small />
+            </button>
+          </div>
+          {searching ? (
+            <SearchResults
+              search={search}
+              active={active}
+              onPick={(match) => take(match, false)}
+              onOpen={(match) => take(match, true)}
+              onMenu={(match, event) => {
+                event.preventDefault()
+                menuFrom.current = input.current
+                setMenu({
+                  subject: subjectOf(match.path, match.kind === 'dir'),
+                  x: event.clientX,
+                  y: event.clientY,
+                })
+              }}
+            />
+          ) : (
+            <FileTree
+              deviceId={deviceId}
+              root={root}
+              scope={scope}
+              uiKey={uiKey}
+              onContext={onContext}
+              onOpenPath={openPath}
+            />
+          )}
+          {/* biome-ignore lint/a11y/useSemanticElements: 这是一条能拖、也能用方向键挪的分隔条，hr 做不了 */}
+          <div
+            className="ft-grip"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t('files.tree.resize')}
+            aria-valuenow={treeWidth}
+            aria-valuemin={TREE_MIN}
+            tabIndex={0}
+            onPointerDown={drag}
+            onKeyDown={(event) => {
+              const step = { ArrowLeft: -16, ArrowRight: 16 }[event.key]
+              if (!step) return
               event.preventDefault()
-              menuFrom.current = input.current
-              setMenu({
-                subject: subjectOf(match.path, match.kind === 'dir'),
-                x: event.clientX,
-                y: event.clientY,
-              })
+              setTreeWidth(clampTreeWidth(treeWidth + step, box.current?.clientWidth ?? 0))
             }}
           />
-        ) : (
-          <FileTree
-            deviceId={deviceId}
-            root={root}
-            scope={scope}
-            uiKey={uiKey}
-            onContext={onContext}
-            onOpenPath={openPath}
-          />
-        )}
-        {/* biome-ignore lint/a11y/useSemanticElements: 这是一条能拖、也能用方向键挪的分隔条，hr 做不了 */}
-        <div
-          className="ft-grip"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={t('files.tree.resize')}
-          aria-valuenow={treeWidth}
-          aria-valuemin={TREE_MIN}
-          tabIndex={0}
-          onPointerDown={drag}
-          onKeyDown={(event) => {
-            const step = { ArrowLeft: -16, ArrowRight: 16 }[event.key]
-            if (!step) return
-            event.preventDefault()
-            setTreeWidth(clampTreeWidth(treeWidth + step, box.current?.clientWidth ?? 0))
-          }}
-        />
-      </div>
+        </div>
+      ) : null}
       {openError ? (
         <div className="err" role="alert">
           {openError}
         </div>
       ) : null}
-      <FileViewer deviceId={deviceId} root={root} uiKey={uiKey} />
+      <FileViewer deviceId={deviceId} root={root} scope={scope} uiKey={uiKey} />
       {menu ? (
         <ContextMenu
           x={menu.x}
@@ -435,9 +450,10 @@ export function FilesTab({ place, shown }: SideTabProps) {
         void channel.command('files.reconcile', { deviceId: place.deviceId, root }).catch(() => {}),
     )
   }, [channel, place.deviceId, root, shown])
+  const { expanded } = useSide()
   return (
     <>
-      <div className="ft-navigation">
+      <div className="ft-navigation" hidden={expanded}>
         <button
           className="ibtn"
           type="button"

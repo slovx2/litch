@@ -13,6 +13,11 @@ export interface SideState {
   tab: string
   /** 人打开面板的次数（按钮、快捷键、别处要“在侧面板里看这个”）。切会话带出来的打开不算，面板只在它变了的时候抢焦点 */
   raised: number
+  /**
+   * 面板铺满整个工作区（对话、信息栏都盖住）。只在这次运行里有效、不记下来；
+   * 换标签、换会话、收起面板都还原：铺满是为了看眼前这一个东西
+   */
+  expanded: boolean
 }
 
 const STORAGE_KEY = 'litch.side'
@@ -79,7 +84,13 @@ const tabs = new Map(saved.tabs)
 let lastTab = saved.tab
 /** 眼前看的是哪个会话（viewKey）。空的：眼前不是会话，也不是新建对话页 */
 let viewing = ''
-let side: SideState = { open: false, width: saved.width, tab: saved.tab, raised: 0 }
+let side: SideState = {
+  open: false,
+  width: saved.width,
+  tab: saved.tab,
+  raised: 0,
+  expanded: false,
+}
 // 还没开合过。不能写成 0：页面的钟是从打开页面那一刻走起的，见终端面板里同一处的说明
 let lastToggle = Number.NEGATIVE_INFINITY
 const listeners = new Set<() => void>()
@@ -130,8 +141,8 @@ export function setSideView(key: string): void {
   viewing = key
   const open = key !== '' && opened.has(key)
   const tab = tabs.get(key) ?? lastTab
-  if (side.open !== open || side.tab !== tab) {
-    side = { ...side, open, tab }
+  if (side.open !== open || side.tab !== tab || side.expanded) {
+    side = { ...side, open, tab, expanded: false }
     for (const listener of listeners) listener()
   }
 }
@@ -144,7 +155,7 @@ function withTab(tab: string): SideState {
     tabs.set(viewing, tab)
     trim(tabs)
   }
-  return { ...side, tab }
+  return { ...side, tab, expanded: false }
 }
 
 /** 人在眼前这个会话里开或收面板 */
@@ -155,7 +166,12 @@ function setOpen(open: boolean): void {
     if (open) opened.add(viewing)
     trim(opened)
   }
-  publish({ ...side, open, raised: open ? side.raised + 1 : side.raised })
+  publish({
+    ...side,
+    open,
+    raised: open ? side.raised + 1 : side.raised,
+    expanded: open && side.expanded,
+  })
 }
 
 export function setSideOpen(open: boolean): void {
@@ -168,6 +184,12 @@ export function toggleSide(): void {
   if (now - lastToggle < TOGGLE_GUARD_MS) return
   lastToggle = now
   setOpen(!side.open)
+}
+
+/** 铺满工作区或还原。面板收着的时候不铺满 */
+export function setSideExpanded(expanded: boolean): void {
+  const next = expanded && side.open
+  if (next !== side.expanded) publish({ ...side, expanded: next })
 }
 
 export function setSideWidth(width: number): void {
@@ -221,4 +243,15 @@ export function layoutOf(wanted: number, room: number): SideLayout {
 export function clampWidth(width: number, room: number): number {
   const most = Math.max(SIDE_MIN, room - MAIN_MIN)
   return Math.round(Math.min(Math.max(width, SIDE_MIN), most))
+}
+
+/**
+ * 铺满的时候按 Esc 该不该还原。别处先接了这个键（菜单、对话框、灯箱、查找框清字、输入法在组字）就不还原：
+ * 一次 Esc 只退一层
+ */
+export function escapeRestores(
+  event: { key: string; defaultPrevented: boolean; isComposing: boolean },
+  modalOpen: boolean,
+): boolean {
+  return event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && !modalOpen
 }

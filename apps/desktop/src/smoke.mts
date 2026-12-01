@@ -81,6 +81,7 @@ import { draftImageReloadProbe } from './probe-draft-images.mjs'
 import { runEnginesChecks } from './probe-engines-run.mjs'
 import { entryProbe, judgeEntry } from './probe-entry.mjs'
 import { type FilesMode, runFilesChecks } from './probe-files-run.mjs'
+import { runFilesSpaceChecks } from './probe-files-space-run.mjs'
 import { runFirstTurnChecks } from './probe-first-turn.mjs'
 import { foldProbe, judgeFold } from './probe-fold.mjs'
 import { fullProbe, judgeFull, judgeMockFull, mockFullProbe } from './probe-full.mjs'
@@ -150,6 +151,7 @@ type ProbeMode =
   | 'navigation'
   | 'tasks'
   | 'tree'
+  | 'files-space'
   | 'background'
   | 'goal'
   | 'onboard'
@@ -208,6 +210,7 @@ const PROBE_MODES: readonly string[] = [
   'navigation',
   'tasks',
   'tree',
+  'files-space',
   'background',
   'goal',
   'onboard',
@@ -235,6 +238,7 @@ export const MOCK_MODES: readonly string[] = [
   'navigation',
   'tasks',
   'tree',
+  'files-space',
   'background',
   'goal',
   'onboard',
@@ -345,6 +349,7 @@ async function measure(
     return [{ ...result, sidebar }, [...judgeTasks(result, TASK_NAME), ...sidebar.failed]]
   }
   if (mode === 'tree') return runTreeChecks(window)
+  if (mode === 'files-space') return runFilesSpaceChecks(window)
   if (mode === 'background') {
     // 侧栏里一个空闲的会话（模拟核心的示例数据），在它里面演
     const result = await runInPage(window, backgroundProbe, 'k1')

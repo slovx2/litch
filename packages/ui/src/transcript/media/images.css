@@ -80,3 +80,8 @@
   object-fit: contain;
   user-select: none;
 }
+/* 适应窗口、100%：按下的那一个看得出来 */
+.media-lightbox-tools .mini[aria-pressed="true"] {
+  background: var(--sel);
+  color: var(--ink);
+}
