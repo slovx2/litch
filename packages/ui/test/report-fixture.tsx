@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { ServicesProvider } from '../src/app/services.tsx'
 import { SessionEventBar } from '../src/tree/EventBar.tsx'
 import { TreeCard } from '../src/tree/TreeCards.tsx'
-import '../src/styles/tree.css'
+import '../src/styles/index.css'
 
 const long: SessionNoteView = {
   threadId: 'child',

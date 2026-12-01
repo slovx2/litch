@@ -1,4 +1,4 @@
-// 回报事件条与派出卡：用隔离无头窗口验证展开、完整正文和原回合定位。
+// 回报事件条与派出卡：用隔离无头窗口验证派出卡默认一行（回报收着）、展开、完整正文和原回合定位。
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { globSync, mkdtempSync, readFileSync } from 'node:fs'
@@ -79,6 +79,34 @@ try {
   await cdp.call('Page.navigate', { url: `${base}test/report-fixture.html` })
   await until(() => evaluate('!!document.querySelector(".compact-message")'), '回报组件')
   assert.equal(await evaluate('window.reportFixture.calls.length'), 0, '展开前不读取')
+  // 派出卡默认一行：回报收着，行尾箭头标成未展开；卡片只有一行高
+  assert.equal(
+    await evaluate('!!document.querySelector("[data-card=spawn] .report-text")'),
+    false,
+    '派出卡默认不摊开回报',
+  )
+  assert.equal(
+    await evaluate(
+      'document.querySelector("[data-card=spawn] .tree-card-toggle").getAttribute("aria-expanded")',
+    ),
+    'false',
+  )
+  assert.ok(
+    (await evaluate('document.querySelector("[data-card=spawn]").getBoundingClientRect().height')) <
+      48,
+    '派出卡默认一行高',
+  )
+  await evaluate('document.querySelector("[data-card=spawn] .tree-card-toggle").click()')
+  await until(
+    () => evaluate('!!document.querySelector("[data-card=spawn] .report-text")'),
+    '点箭头后展开回报',
+  )
+  assert.equal(
+    await evaluate(
+      'document.querySelector("[data-card=spawn] .tree-card-toggle").getAttribute("aria-expanded")',
+    ),
+    'true',
+  )
   await evaluate('document.querySelector(".compact-message").click()')
   await until(
     () => evaluate('document.querySelectorAll(".report-expand").length === 2'),
@@ -115,6 +143,12 @@ try {
       '摘录 [已截断]',
     )
   }
+  // 再点箭头收起回报，卡片回到一行
+  await evaluate('document.querySelector("[data-card=spawn] .tree-card-toggle").click()')
+  await until(
+    () => evaluate('document.querySelector("[data-card=spawn] .report-text") === null'),
+    '再点箭头收起回报',
+  )
   const calls = await evaluate('window.reportFixture.calls')
   assert.equal(calls.length, 2)
   for (const call of calls)
@@ -123,7 +157,9 @@ try {
       params: { deviceId: 'device', sessionId: 'child', turnId: 'original' },
     })
   assert.deepEqual(errors, [])
-  console.log('回报事件条、派出卡展开全文验收通过；短回答无入口；按原回合读取；收起恢复摘录。')
+  console.log(
+    '派出卡默认一行、点箭头展开收起回报；回报事件条、派出卡展开全文验收通过；短回答无入口；按原回合读取；收起恢复摘录。',
+  )
 } finally {
   cdp?.close()
   child.kill('SIGTERM')

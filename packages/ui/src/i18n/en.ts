@@ -1494,6 +1494,8 @@ export const en: Record<MessageKey, Entry> = {
   'tree.report.loading': 'Loading…',
   'tree.report.missing': 'The original answer is unavailable. Open the sub-session to inspect it.',
   'tree.child.report': 'Report',
+  'tree.child.showReport': 'Show report',
+  'tree.child.hideReport': 'Hide report',
   'tree.status.running': 'Running',
   'tree.status.waiting': 'Needs you',
   'tree.status.idle': 'Idle',
