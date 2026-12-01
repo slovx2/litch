@@ -23,9 +23,9 @@ tags: [mock]
     id: menu:detail
 - scrollUntilVisible:
     element:
-      id: harness:claude:settings
+      id: harness:claude-code:settings
 - tapOn:
-    id: harness:claude:settings
+    id: harness:claude-code:settings
 # 详情默认进入运行设置；模型配置仍在独立页签。
 - tapOn:
     id: hc:tab:config:pick
@@ -70,10 +70,10 @@ tags: [mock]
     id: hc:leave:discard
 - scrollUntilVisible:
     element:
-      id: harness:claude:settings
+      id: harness:claude-code:settings
     timeout: 10000
 - tapOn:
-    id: harness:claude:settings
+    id: harness:claude-code:settings
 - tapOn:
     id: hc:tab:config:pick
 - extendedWaitUntil:
