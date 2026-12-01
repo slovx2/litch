@@ -30,10 +30,36 @@ button.tree-card-main:hover {
 }
 .tree-card-kind {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 6px;
   font-size: calc(12px * var(--fs));
   color: var(--ink-3);
+}
+/* 派出卡、交接卡：一行主体加行尾展开回报的箭头（TreeCards.tsx 的 SpawnCard）；回报默认收着 */
+.tree-card-row {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.tree-card-row > .tree-card-main {
+  flex: 1;
+  min-width: 0;
+}
+.tree-card-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 12px 0 6px;
+  border: 0;
+  border-radius: var(--r2);
+  background: none;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.tree-card-toggle:hover {
+  background: var(--hover);
+  color: var(--ink);
 }
 .tree-card-line {
   display: flex;

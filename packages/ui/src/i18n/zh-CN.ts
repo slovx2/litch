@@ -1424,6 +1424,8 @@ export const zhCN = {
   'tree.report.loading': '正在读取…',
   'tree.report.missing': '未找到原回合的回答，可打开子会话查看。',
   'tree.child.report': '回报',
+  'tree.child.showReport': '展开回报',
+  'tree.child.hideReport': '收起回报',
   'tree.status.running': '运行中',
   'tree.status.waiting': '待处理',
   'tree.status.idle': '空闲',

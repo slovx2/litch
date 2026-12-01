@@ -865,6 +865,9 @@ woken to continue.
   多条回报一起交给模型时，摘录与错误（正文及 JSON 两份）共享 24000 字符预算，必要时进一步缩短并标明截断。
   桌面回报卡、事件条和待交付回报中，回报标题行末尾的小图标（展开全文 / 收起全文）按需读取原回合的完整回答；手机在标题行末尾用小箭头展开或收起。
   后续新回合不会替换历史回报的全文。设备离线、回答被删除或回滚时保留摘录并提示错误，可重试或打开子会话查看。
+  桌面对话里“派出了子会话”“交给了分叉会话”的卡片默认只有一行（标题、harness、状态），最近一次回报收着，点行尾箭头展开或收起；点卡片本身打开子会话。
+  On desktop, the "Started a sub-session" and "Handed off to a forked session" cards are one line by default (title, harness, status);
+  the latest report stays collapsed until you click the arrow at the end of the row. Clicking the card opens the sub-session.
   If a sub-session finishes several turns while the parent is busy, only its latest report is handed over.
   Users can also stop automatic reports entirely; see [Stop or resume reporting](#stop-or-resume-reporting) below.
 - **Detach as a standalone session** (session menu or the "Started from …" bar at the top of a

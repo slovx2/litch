@@ -1,5 +1,6 @@
 // 对话里露在外面的几种卡片（核心的 cardOf 定哪些条目画成卡片）：
-// 派出的 Litch 子会话（litch_sessions.start）：标题、harness、现在怎样、最近一次回报，点一下跳过去；
+// 派出的 Litch 子会话（litch_sessions.start）：一行标题、harness、现在怎样，点一下跳过去；
+// 最近一次回报默认收着，点行尾的箭头才展开（回报可能有一整屏长，不能让一张卡占满对话区）；
 // 交给分叉会话的 litch_sessions.hand_off：和派出的子会话同一种卡，只是写“交给了分叉会话”；
 // 降成提案的 litch_sessions.start、带了建议的收尾（litch_sessions.wrap_up）：建议任务的卡片（ProposalCard.tsx）；
 // initiation offer 的 litch_sessions.start：“新会话 / 在这里做”的卡（OfferCard.tsx）；
@@ -20,11 +21,12 @@ import {
 import { memo } from 'react'
 import { useT } from '../app/appearance.ts'
 import { badgeOf, nameOf } from '../app/device.ts'
-import { Icon } from '../app/icons.tsx'
+import { Caret, Icon } from '../app/icons.tsx'
 import { useKey } from '../app/services.tsx'
 import { AskCard, AskedCard } from '../transcript/AskCard.tsx'
 import { useOpenSession } from '../transcript/actions.tsx'
 import { type ItemRef, useItem } from '../transcript/messages.tsx'
+import { useToggle } from '../transcript/state.ts'
 import { AgentStatus, AgentTime, useAgentStates } from './agent-view.tsx'
 import { openAgent } from './agents.ts'
 import { OfferCard } from './OfferCard.tsx'
@@ -47,8 +49,10 @@ const SpawnCard = memo(function SpawnCard(ref: ItemRef) {
   const child = useKey<SessionSummary>(keys.summary(deviceId, childId))
   const device = useKey<DeviceView>(keys.device(deviceId))
   const notes = useKey<SessionNotes>(keys.notes(deviceId, sessionId))
+  const [shown, show] = useToggle(`${deviceId}:${sessionId}`, `spawn:${ref.itemId}`, false)
   if (item?.kind !== 'toolCall' || !spawned) return null
   const note = childId ? notes?.[childId] : undefined
+  const reported = !!note && (!!note.excerpt || note.truncated === true)
   const harness = child?.harness ?? spawned.harness
   const failed = item.status === 'failed' || item.error !== null
   const title = spawned.title || (child ? t.text(child.title) : '')
@@ -69,24 +73,23 @@ const SpawnCard = memo(function SpawnCard(ref: ItemRef) {
     state = t(`tree.status.${child.status}`)
     mark = markOf(child.status)
   }
+  const kind = t(handOff ? 'tree.handedOff' : 'tree.spawned')
+  // 一行：图标、派出还是交接、标题、harness、状态
   const body = (
-    <>
-      <span className="tree-card-kind">
-        <Icon name="agents" small />
-        {t(handOff ? 'tree.handedOff' : 'tree.spawned')}
-      </span>
-      <span className="tree-card-line">
-        <i className={mark ? `st ${mark}` : 'st'} />
-        <b className="ell grow">{title}</b>
-        {harness ? (
-          <span className="chip" title={nameOf(device, harness, t)}>
-            {badgeOf(device, harness)}
-          </span>
-        ) : null}
-        <span className="tree-card-state">{state}</span>
-      </span>
-    </>
+    <span className="tree-card-line">
+      <Icon name="agents" small />
+      <span className="tree-card-kind">{kind}</span>
+      <i className={mark ? `st ${mark}` : 'st'} />
+      <b className="ell grow">{title}</b>
+      {harness ? (
+        <span className="chip" title={nameOf(device, harness, t)}>
+          {badgeOf(device, harness)}
+        </span>
+      ) : null}
+      <span className="tree-card-state">{state}</span>
+    </span>
   )
+  const label = t(shown ? 'tree.child.hideReport' : 'tree.child.showReport')
   const canOpen = child !== undefined && open !== undefined
   return (
     <div
@@ -96,19 +99,33 @@ const SpawnCard = memo(function SpawnCard(ref: ItemRef) {
       data-item={ref.itemId}
       data-anchor={`i:${ref.itemId}`}
     >
-      {canOpen ? (
-        <button
-          type="button"
-          className="tree-card-main"
-          title={t('tree.child.open')}
-          onClick={() => open({ deviceId, sessionId: childId })}
-        >
-          {body}
-        </button>
-      ) : (
-        <div className="tree-card-main">{body}</div>
-      )}
-      {note && (note.excerpt || note.truncated) ? (
+      <div className="tree-card-row">
+        {canOpen ? (
+          <button
+            type="button"
+            className="tree-card-main"
+            title={t('tree.child.open')}
+            onClick={() => open({ deviceId, sessionId: childId })}
+          >
+            {body}
+          </button>
+        ) : (
+          <div className="tree-card-main">{body}</div>
+        )}
+        {reported ? (
+          <button
+            type="button"
+            className="tree-card-toggle"
+            aria-expanded={shown}
+            aria-label={label}
+            title={label}
+            onClick={() => show(!shown)}
+          >
+            <Caret />
+          </button>
+        ) : null}
+      </div>
+      {note && reported && shown ? (
         <div className="tree-card-report">
           <ReportText
             deviceId={deviceId}
