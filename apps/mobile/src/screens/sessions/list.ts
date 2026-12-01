@@ -74,7 +74,10 @@ export interface ListInput {
   archived: SessionSummary[] | null
   /** 设备没连着：没取过的已归档也取不到 */
   offline: boolean
-  /** 设备能整理（能加工作区）：这时“项目”空着也画出标题，好在那里添加 */
+  /**
+   * 设备能整理（能加工作区）：这时“项目”空着也画出标题，好在那里添加。
+   * 整台设备一个会话、一个工作区都没有时不画（列表头是空状态，添加项目在右上角的“更多”里）
+   */
   organizable: boolean
   /** 父会话 → 挂在它下面的子会话（keys.children） */
   children: SessionChildren
@@ -84,6 +87,11 @@ export interface ListInput {
   folded: ReadonlySet<string>
   /** 非露出来不可的（keys.pressing 和 keys.unread）：藏不掉，收起的父会话下面也露着 */
   always(sessionId: string): boolean
+}
+
+/** 这台设备上一个会话、一个工作区都没有：列表头显示空状态，下面不再画空的组标题 */
+export function listEmpty(groups: SessionGroups, workspaces: readonly WorkspaceView[]): boolean {
+  return workspaces.length === 0 && Object.values(groups).every((ids) => ids.length === 0)
 }
 
 export function buildList(input: ListInput): ListItem[] {
@@ -159,7 +167,7 @@ export function buildList(input: ListInput): ListItem[] {
     PROJECTS,
     { kind: 'projects' },
     workspaces.filter((entry) => !entry.pinned && !entry.sectionId),
-    input.organizable,
+    input.organizable && !listEmpty(groups, workspaces),
   )
   // 不属于任何工作区的：没有会话就不画
   if (shown(LOOSE).length > 0) {
