@@ -36,7 +36,7 @@ import { useTheme } from '../../ui/theme'
 import { UpdateBanner } from '../devices/UpdateBanner'
 import { DeviceBanner } from './Banner'
 import { foldsOf, pruneFolded, subscribeFolds, toggleFolded } from './folds'
-import { buildList, type GroupHead, type ListItem, PROJECTS } from './list'
+import { buildList, type GroupHead, type ListItem, listEmpty, PROJECTS } from './list'
 import { ArchivedHead, ArchivedNote, ArchivedRow, GroupRow, SessionRow, titleOf } from './rows'
 import { type Ask, type Menu, useSheet } from './useSheet'
 import { WorkspaceDialog, type WorkspaceEdit } from './WorkspaceDialog'
@@ -130,7 +130,7 @@ export function SessionsScreen({ navigation, route }: Props) {
       unread,
     ],
   )
-  const noSessions = Object.values(groups).every((ids) => ids.length === 0)
+  const empty = listEmpty(groups, workspaces)
 
   /** 做一件事；没做成在列表顶上说一句 */
   const act = useCallback(
@@ -340,7 +340,7 @@ export function SessionsScreen({ navigation, route }: Props) {
         refreshing={refreshing}
         onRefresh={refresh}
         ListHeaderComponent={
-          noSessions && workspaces.length === 0 ? (
+          empty ? (
             <Empty
               title={t('sessions.empty')}
               action={

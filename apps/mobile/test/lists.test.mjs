@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { groupOfSection, LOOSE, PINNED } from '@litch/core'
 import { treeUnread } from '../../../packages/ui/src/sidebar/tree.ts'
-import { buildList, groupKeyOf, PROJECTS } from '../src/screens/sessions/list.ts'
+import { buildList, groupKeyOf, listEmpty, PROJECTS } from '../src/screens/sessions/list.ts'
 import { rowsOf, splitPath } from '../src/screens/tools/diff/rows.ts'
 import { nextAfterClose, pickExisting, workspaceOf } from '../src/screens/tools/terminal/pick.ts'
 
@@ -159,15 +159,32 @@ test('收起的组只剩标题行（还带着数目）；收起“项目”连�
 })
 
 test('“项目”：能整理的设备上空着也有标题（好在那里添加）；整理不了又没有工作区的不画', () => {
-  const empty = { groups: {}, workspaces: [] }
+  const noProjects = { groups: { [LOOSE]: ['l1'] }, workspaces: [] }
   assert.deepEqual(
-    buildList(input(empty)).map((item) => item.key),
-    [`g:${PROJECTS}`, 'a:head'],
+    buildList(input(noProjects)).map((item) => item.key),
+    [`g:${PROJECTS}`, `g:${LOOSE}`, 's:l1', 'a:head'],
   )
   assert.deepEqual(
-    buildList(input({ ...empty, organizable: false })).map((item) => item.key),
-    ['a:head'],
+    buildList(input({ ...noProjects, organizable: false })).map((item) => item.key),
+    [`g:${LOOSE}`, 's:l1', 'a:head'],
   )
+})
+
+test('整台设备没有会话也没有工作区：只剩空状态，不画“项目 0”这类空的组标题和它的分隔线', () => {
+  for (const groups of [{}, { [PINNED]: [], [LOOSE]: [] }]) {
+    assert.equal(listEmpty(groups, []), true)
+    assert.deepEqual(
+      buildList(input({ groups, workspaces: [] })).map((item) => item.key),
+      ['a:head'],
+    )
+  }
+  // 有一个空的工作区就不算空：“项目”和那个工作区照常画
+  assert.equal(listEmpty({}, [workspace('w1')]), false)
+  assert.deepEqual(
+    buildList(input({ groups: {}, workspaces: [workspace('w1')] })).map((item) => item.key),
+    [`g:${PROJECTS}`, 'g:w1', 'a:head'],
+  )
+  assert.equal(listEmpty({ [LOOSE]: ['l1'] }, []), false)
 })
 
 test('归档那一段：没取到时按在不在线说“加载中”或“离线”，取到了是空或一条条', () => {
