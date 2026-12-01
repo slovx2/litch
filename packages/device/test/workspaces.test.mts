@@ -324,3 +324,65 @@ test('会话归属：记在设备层、跨 harness，别的字段照旧到引擎
     await env.close()
   }
 })
+
+test('工作区：同一个目录不建第二个，末尾斜杠、重复斜杠、~ 都理过再比；幂等重发照旧', async () => {
+  const pi = new FakeUpstream('pi')
+  const env = rig({ pi })
+  try {
+    const a = env.connect()
+    await a.initialize(BOTH)
+    const home = (await import('node:os')).homedir()
+    const app = (
+      await a.call('project/create', {
+        name: '应用',
+        roots: [{ path: '/work/app' }],
+        idempotencyKey: 'k-app',
+      })
+    ).project
+    for (const path of ['/work/app/', '/work//app', '/work/./app', '/work/x/../app/'])
+      assert.deepEqual(
+        await a.fails('project/create', {
+          name: '又一个',
+          roots: [{ path }],
+          idempotencyKey: `k-${path}`,
+        }),
+        { code: -32602, message: '这个目录已经在项目“应用”中' },
+        path,
+      )
+    // 重发同一次请求不算重复：认回原来那个
+    assert.deepEqual(
+      (
+        await a.call('project/create', {
+          name: '应用',
+          roots: [{ path: '/work/app' }],
+          idempotencyKey: 'k-app',
+        })
+      ).project,
+      app,
+    )
+    // 前缀一样的别的目录照样能建
+    await a.call('project/create', {
+      name: '应用二',
+      roots: [{ path: '/work/application' }],
+      idempotencyKey: 'k-app2',
+    })
+    await a.call('project/create', {
+      name: '主目录',
+      roots: [{ path: `${home}/code` }],
+      idempotencyKey: 'k-home',
+    })
+    assert.equal(
+      (
+        await a.fails('project/create', {
+          name: '主目录二',
+          roots: [{ path: `${home}/code/` }],
+          idempotencyKey: 'k-home2',
+        })
+      ).message,
+      '这个目录已经在项目“主目录”中',
+    )
+    assert.equal((await a.call('project/list', {})).data.length, 3)
+  } finally {
+    await env.close()
+  }
+})

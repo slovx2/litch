@@ -120,8 +120,6 @@ export const enManagerIssues = {
   'issue.filter.byManager': 'Created by manager',
   'issue.filter.allFollow': 'Any follow-up',
   'issue.filter.active': 'Not done',
-  'issue.new.note': 'Title required; body optional',
-  'issue.comment.none': 'No comments yet.',
   'issue.emptyKind': 'Nothing here.',
   'issue.follow.label': 'Follow-up',
   'issue.follow.hint': 'When on, new issues and comments notify the manager',

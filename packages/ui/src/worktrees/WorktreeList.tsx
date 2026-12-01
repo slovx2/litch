@@ -12,6 +12,7 @@ import { keys } from '@litch/core'
 import { useEffect, useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { reasonOf } from '../app/errors.ts'
+import { middlePath } from '../app/path-display.ts'
 import { useKey, useServices } from '../app/services.tsx'
 import { baseName } from './labels.ts'
 
@@ -164,7 +165,9 @@ function WorktreeRow({ deviceId, worktree }: { deviceId: string; worktree: Workt
                 : t('worktree.list.noOwner')}
         </span>
         <span>{t('worktree.list.from', { base: baseName(worktree.baseRef, t) })}</span>
-        <span className="mono ell">{worktree.path}</span>
+        <span className="mono ell" title={worktree.path}>
+          {middlePath(worktree.path)}
+        </span>
       </div>
       {asking === 'remove' ? (
         <div className="phone-ask">

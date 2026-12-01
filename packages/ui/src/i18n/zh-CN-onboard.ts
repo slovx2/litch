@@ -43,11 +43,9 @@ export const zhOnboard = {
   'onboard.close': '关闭',
   'onboard.later': '稍后',
   'onboard.install.title': '安装 harness',
-  'onboard.install.lead':
-    'Litch 本身不运行模型，对话由本机的 harness（Claude Code、Codex 等命令行工具）处理。本机还没有可用的 harness，请先安装一个。',
+  'onboard.install.lead': '对话由本机的 harness（Claude Code、Codex 等）处理。请先安装一个。',
   'onboard.install.ready': '可用 {version}',
-  'onboard.install.login':
-    '安装后需在其命令行中登录或配置 API key（例如在终端运行一次 claude），Litch 不会代为操作。',
+  'onboard.install.login': '安装后在其命令行中登录或配置 API key，例如在终端运行一次 claude。',
   'onboard.install.recheck': '已安装，重新检测',
   'onboard.intro.claude': 'Anthropic 的编程助手，功能最完整，支持审批、计划、技能和分叉。',
   'onboard.intro.codex': 'OpenAI 的编程助手，Litch 的协议基于它。',
@@ -62,7 +60,7 @@ export const zhOnboard = {
   'onboard.intro.other': '本机上的 harness。',
   'onboard.assist.title': '使用配置助手设置 Litch',
   'onboard.assist.lead':
-    '配置助手是一个加载了 Litch 产品手册的对话：用自然语言说明需求，它会通过 litch config 修改设置，涉及放宽权限的操作会先在此处请求确认。例如：',
+    '用一句话说明需求，配置助手按产品手册修改设置；放宽权限前会先请你确认。例如：',
   'onboard.assist.example.remote': '“把服务器 build-01 添加为远程设备”',
   'onboard.assist.example.phone': '“我想在手机上使用 Litch”',
   'onboard.assist.example.harness': '“停用 Pi，只保留 Claude Code”',

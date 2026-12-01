@@ -23,6 +23,7 @@ import { type ComponentType, useEffect, useRef, useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { badgeOf, nameOf } from '../app/device.ts'
 import { Icon, More } from '../app/icons.tsx'
+import { middlePath } from '../app/path-display.ts'
 import { usePopover } from '../app/popover.ts'
 import { useKey, useServices } from '../app/services.tsx'
 import { submitQuestionOnEnter } from '../manager/post-presentation.ts'
@@ -252,7 +253,7 @@ export function ProposalMeta({ deviceId, shape }: { deviceId: string; shape: Pro
       ) : null}
       {cwd ? (
         <span className="mono ell prop-cwd" title={cwd}>
-          {cwd}
+          {middlePath(cwd, 40)}
         </span>
       ) : null}
       <span className="pill mute">{t(kind === 'fork' ? 'proposal.fork' : 'proposal.fresh')}</span>

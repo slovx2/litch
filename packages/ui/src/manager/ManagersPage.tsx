@@ -1,6 +1,5 @@
 import type { DeviceView } from '@litch/core'
 import { managerAttentionCount } from '@litch/core'
-import { useState } from 'react'
 import type { ManagerView } from '../../../core/src/model-manager.mts'
 import type { Selection } from '../app/App.tsx'
 import { type ManagersRoute, requestManagers } from '../app/actions.ts'
@@ -29,7 +28,6 @@ export function ManagersPage({
   const t = useT()
   const route = initial
   const setRoute = onRoute
-  const [summary, setSummary] = useState<string | null>(null)
   const row = (manager: ManagerView) => (
     <div className="mg-list-row" key={manager.id} data-manager-row={manager.id}>
       <button
@@ -66,18 +64,6 @@ export function ManagersPage({
           </span>
         ) : null}
       </button>
-      {manager.status === 'ended' ? (
-        <button
-          type="button"
-          className="btn ghost"
-          onClick={() => setSummary(summary === manager.id ? null : manager.id)}
-        >
-          {t('manager.summary')}
-        </button>
-      ) : null}
-      {summary === manager.id ? (
-        <p className="dim mg-summary-note">{t('manager.summaryPlaceholder')}</p>
-      ) : null}
     </div>
   )
   return (

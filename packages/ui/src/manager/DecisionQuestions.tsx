@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { ManagerDecisionView, ManagerView } from '../../../core/src/model-manager.mts'
 import { useT } from '../app/appearance.ts'
 import { reasonOf } from '../app/errors.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { useKey, useServices } from '../app/services.tsx'
 import { BoardMarkdown } from './BoardMarkdown.tsx'
 import { submitQuestionOnEnter } from './post-presentation.ts'
@@ -75,14 +76,18 @@ export function DecisionQuestions({
             {t('manager.questionTemporary')}
           </button>
         ) : null}
+        {/* 两种追问各自不显眼的去向（随答复提交、下一回合送达、只有看板背景）收进问号 */}
+        <InfoTip
+          text={
+            mode === 'manager'
+              ? t('manager.questionDraftNote')
+              : discussion?.light
+                ? `${t('manager.questionNote')}\n${t('manager.questionLight')}`
+                : t('manager.questionNote')
+          }
+        />
       </fieldset>
       <div className="mg-question-body">
-        <p className="dim">
-          {t(mode === 'manager' ? 'manager.questionDraftNote' : 'manager.questionNote')}
-        </p>
-        {mode === 'temporary' && discussion?.light ? (
-          <p className="dim">{t('manager.questionLight')}</p>
-        ) : null}
         <div className="mg-question-log" aria-live="polite">
           {discussion?.messages.map((entry) => (
             <div className="mg-question-round" key={entry.id}>

@@ -10,6 +10,8 @@
 // 和导入用的 adopt、absorb、link（要沿用引擎里的标识和时间，还要能包在导入的那一个事务里）。
 //
 // 设备层是这份数据唯一的写入者，变了就告诉所有聚合面连接。
+import { homedir } from 'node:os'
+import { posix, win32 } from 'node:path'
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import {
   EXTENSION,
@@ -98,9 +100,32 @@ export class Workspaces {
 
   // ---------- 协议方法 ----------
 
+  /** 要建的工作区目录已经是别的工作区的了：拒绝。同一个幂等键的重发不拦，交给 ProjectStore 认回原来那个 */
+  private refuseTakenRoots(fields: Record<string, unknown>): void {
+    const key = fields.idempotencyKey
+    if (
+      typeof key === 'string' &&
+      this.db.prepare('SELECT 1 FROM projects WHERE idempotency_key=?').get(key)
+    )
+      return
+    if (!Array.isArray(fields.roots)) return
+    const wanted = fields.roots
+      .map((root) =>
+        isObject(root) && typeof root.path === 'string' ? sameRootKey(root.path) : '',
+      )
+      .filter(Boolean)
+    if (wanted.length === 0) return
+    for (const project of this.projects.list()) {
+      if (project.roots.some((root) => wanted.includes(sameRootKey(root.path))))
+        throw new ProtocolError(-32602, `这个目录已经在项目“${project.name}”中`)
+    }
+  }
+
   /** 处理一个工作区或分区方法。调用方要先确认参数里的会话是设备上真有的（索引里有） */
   call(method: string, params: unknown): unknown {
     const fields = isObject(params) ? params : {}
+    // 同一个目录只记一个工作区：哪个客户端、哪条命令来建都一样（重发同一次请求照旧认幂等键）
+    if (method === 'project/create') this.refuseTakenRoots(fields)
     if (method.startsWith('project/'))
       return projectRequest(
         this.projects,
@@ -414,4 +439,16 @@ export class Workspaces {
     this.sections.create(name, appearance, id, createdAt)
     this.sectionsChanged(id, 'created')
   }
+}
+
+/**
+ * 两个工作区目录是不是同一处，拿来比的那把钥匙：~ 按本机主目录展开，折掉 `.`、`..`、重复和末尾的斜杠；
+ * 盘符开头的按 Windows 的规矩不分大小写。只看字面，不解析符号链接
+ */
+export function sameRootKey(path: string): string {
+  let given = path.trim()
+  if (given === '~' || given.startsWith('~/')) given = homedir() + given.slice(1)
+  if (/^[A-Za-z]:[\\/]/.test(given)) return win32.normalize(given).replace(/\\+$/, '').toLowerCase()
+  const normal = posix.normalize(given)
+  return normal.length > 1 ? normal.replace(/\/+$/, '') : normal
 }

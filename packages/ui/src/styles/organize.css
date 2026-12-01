@@ -77,7 +77,14 @@
   height: auto;
   flex: none;
 }
-/* 可以直接挑的目录：一行一个，点一下填进上面那一栏 */
+/* 目录已经是别的项目的了：等待色一句，后面跟“转到项目” */
+.ws-taken {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--wait);
+}
+/* 最近用过的目录：一行一个，目录名正常粗细，上一级淡色、中间省略；点一下填进上面那一栏 */
 .ws-roots {
   list-style: none;
   margin: 4px 0 0;
@@ -85,26 +92,49 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
-  max-height: 168px;
+  max-height: 196px;
   overflow-y: auto;
 }
 .ws-root {
   display: flex;
+  align-items: baseline;
+  gap: 8px;
   width: 100%;
   min-width: 0;
   padding: 3px 8px;
   border-radius: var(--r1);
-  font-size: calc(12px * var(--fs));
-  line-height: round(calc(18px * var(--fs)), 1px);
-  color: var(--ink-2);
+  font-size: calc(13px * var(--fs));
+  line-height: round(calc(20px * var(--fs)), 1px);
+  color: var(--ink);
   text-align: left;
+}
+.ws-root-name {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-root-parent {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: calc(11px * var(--fs));
+  color: var(--ink-3);
+}
+.ws-root.more {
+  color: var(--ink-2);
+  font-size: calc(12px * var(--fs));
 }
 .ws-root:hover {
   background: var(--hover);
-  color: var(--ink);
 }
 .ws-root.on {
   background: var(--sel);
+}
+.ws-root.on .ws-root-name {
   color: var(--accent);
 }
 /* 浏览设备上的目录：顶上一行（上一级、走到的路径、收起），下面这一层的子目录 */

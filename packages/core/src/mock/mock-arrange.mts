@@ -3,8 +3,9 @@
 // 行为照着真的核心（device/organize.mts）：做完之后工作区那张表整份换掉，会话各改各的；
 // 另有一出“别的客户端也在整理这台设备”，给界面试“别处改了，这边不刷新也看得到”用。
 import { ChannelError, type Clock, type Commands, type SidebarOp } from '../channel/protocol.mjs'
+import { isInternalDirectory } from '../device/organize.mjs'
 import { WIRES } from '../device/remote.mjs'
-import { isAbsolutePath } from '../device/workspaces.mjs'
+import { isAbsolutePath, workspaceAtRoot, workspaceRoot } from '../device/workspaces.mjs'
 import type {
   DeviceView,
   SectionView,
@@ -158,10 +159,18 @@ export function createMockOrganize(host: MockOrganizeHost): MockOrganize {
             phrase('fault.workspaceRoot'),
           )
         }
+        const taken = workspaceAtRoot(sidebar.workspaces, path, null)
+        if (taken) {
+          throw new ChannelError(
+            'rejected',
+            `这个目录已经在项目“${taken.name}”中`,
+            phrase('fault.workspaceExists', { name: taken.name }),
+          )
+        }
         const workspace: WorkspaceView = {
           id: `ws${++seq}`,
           name: named(given),
-          roots: [path],
+          roots: [workspaceRoot(path, null)],
           color: colored(color),
           pinned: false,
           sectionId: null,
@@ -256,12 +265,22 @@ export function createMockOrganize(host: MockOrganizeHost): MockOrganize {
         host.replaced(deviceId)
         return {}
       }
+      if (name === 'workspace.existing') {
+        const { deviceId, root } = params as Commands['workspace.existing']['params']
+        const found = workspaceAtRoot(sidebarOf(deviceId).workspaces, String(root ?? ''), null)
+        return { workspace: found ? { id: found.id, name: found.name } : null }
+      }
       if (name === 'workspace.candidates') {
         const { deviceId } = params as Commands['workspace.candidates']['params']
         const sidebar = host.sidebar(deviceId)
         if (!sidebar) throw new ChannelError('notFound', `没有这台设备：${deviceId}`)
         const loose = sidebar.sessions
-          .filter((session) => session.workspaceId === null && isAbsolutePath(session.cwd))
+          .filter(
+            (session) =>
+              session.workspaceId === null &&
+              isAbsolutePath(session.cwd) &&
+              !isInternalDirectory(session.cwd),
+          )
           .sort((a, b) => b.updatedAt - a.updatedAt)
         return { roots: [...new Set(loose.map((session) => session.cwd))] }
       }

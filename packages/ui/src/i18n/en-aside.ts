@@ -5,7 +5,7 @@ import type { Entry } from './types.ts'
 export const enAside = {
   'side.tab.aside': 'Side chat',
   'aside.intro':
-    'Ask something on the side. A side chat starts with this session’s context so far; the main session keeps going and nothing here is added to it. Closing a side chat discards it.',
+    'A side chat starts with this session’s context. Nothing in it goes back to the main session, and closing it discards it.',
   'aside.start': 'Start side chat',
   'aside.forking': 'Starting side chat…',
   'aside.failed': 'Couldn’t start a side chat: {reason}',

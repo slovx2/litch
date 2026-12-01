@@ -9,6 +9,7 @@ import type { ApprovalOption, ClientAskRequest } from '@litch/core'
 import { Fragment, useEffect, useRef } from 'react'
 import { useT } from '../app/appearance.ts'
 import { reasonOf } from '../app/errors.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { Check, Close, Icon } from '../app/icons.tsx'
 import { useServices } from '../app/services.tsx'
 import { showToast } from '../app/toasts.tsx'
@@ -204,6 +205,7 @@ function SiteCard(props: CardProps<ClientAskRequest>) {
               {remoteHost
                 ? t('chrome.device.signIn', { host: remoteHost })
                 : t('chrome.signInNote')}
+              <InfoTip text={t('chrome.signInPrivacy')} />
             </div>
           </>
         ) : null}

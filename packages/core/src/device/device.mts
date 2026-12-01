@@ -2980,6 +2980,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     request: (method, params, requestOptions) => link.request(method, params, requestOptions),
     fail: (error) => fail(error),
     projects: () => rawProjects,
+    home: () => home,
     sections: () => sections,
     reload: () => refreshProjects(),
     thread: (sessionId) => threads.get(sessionId),

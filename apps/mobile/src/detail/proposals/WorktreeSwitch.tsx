@@ -1,11 +1,12 @@
 // 提案卡、offer 卡、“改了再开始”上的“新工作树”开关：开着子会话有自己的工作树和分支，关着共用当前目录。
 // 设备不能建工作树（没有 git、旧设备服务）时不出。初值照设备算的缺省（父会话在工作树里就开着）或模型定的，
 // 和桌面的 packages/ui/src/worktrees/WorktreeCheck.tsx 一样。卡片上用紧凑的（compact）：只写名字、跟在按钮后面，
-// 说明只在读屏提示里；“编辑后开始”那一页照常写出说明。
+// 说明只在读屏提示里；“编辑后开始”那一页把说明收进名字旁的问号。
 import { type DeviceView, keys } from '@litch/core'
 import { StyleSheet, Switch, Text, View } from 'react-native'
 import { useKey } from '../../shell/services'
 import { useT } from '../../ui/i18n'
+import { InfoTip } from '../../ui/kit/InfoTip'
 import { useTheme } from '../../ui/theme'
 
 /** 设备能不能建工作树：能的话开关算数，按钮把它带上 */
@@ -54,9 +55,11 @@ export function WorktreeSwitch({
         <Text style={[styles.label, { color: c.ink, fontSize: font.size.body }]}>
           {t('worktree.check')}
         </Text>
-        <Text style={[styles.hint, { color: c.ink3, fontSize: font.size.meta }]}>
-          {t('worktree.check.hint')}
-        </Text>
+        <InfoTip
+          title={t('worktree.check')}
+          text={t('worktree.check.hint')}
+          testID={`${testID}:help`}
+        />
       </View>
       <Switch
         testID={testID}
@@ -73,7 +76,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 6 },
   inset: { paddingHorizontal: 16 },
   compact: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  text: { flex: 1, gap: 2 },
+  text: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   label: {},
-  hint: { lineHeight: 18 },
 })

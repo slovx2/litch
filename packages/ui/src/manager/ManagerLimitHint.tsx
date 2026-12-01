@@ -59,7 +59,7 @@ export function ManagerLimitHint({
   return (
     <div className="form-note limit-hint" role="status" data-manager-limit>
       <span>{t.text(preview.failure.text)}</span>
-      <button type="button" className="mini" onClick={() => requestDevice(deviceId, 'ranking')}>
+      <button type="button" className="btn" onClick={() => requestDevice(deviceId, 'ranking')}>
         {t('limit.ranking')}
       </button>
     </div>

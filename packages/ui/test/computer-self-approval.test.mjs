@@ -22,7 +22,8 @@ export const render = (request) => renderToStaticMarkup(React.createElement(Clie
       name: 'self-approval-fixture',
       setup(api) {
         api.onResolve(
-          { filter: /app\/(appearance\.ts|clock\.ts|services\.tsx|toasts\.tsx)$/ },
+          // app/ 里的组件（标题旁的问号）用相对路径引 ./appearance.ts，一并替换
+          { filter: /(?:app\/|^\.\/)(appearance\.ts|clock\.ts|services\.tsx|toasts\.tsx)$/ },
           (args) => ({
             path: args.path,
             namespace: 'fixture',

@@ -108,7 +108,7 @@ test('工作区：添加、改名、换颜色、调顺序、删除；每次做�
   // 添加：名字和目录都要合规矩，不合的不发
   const noName = await failureOf(command('workspace.create', { name: '  ', root: '/work/x' }))
   assert.deepEqual([noName.code, noName.text], ['rejected', { key: 'fault.workspaceName' }])
-  const noRoot = await failureOf(command('workspace.create', { name: 'x', root: '~/work/x' }))
+  const noRoot = await failureOf(command('workspace.create', { name: 'x', root: 'work/x' }))
   assert.deepEqual([noRoot.code, noRoot.text], ['rejected', { key: 'fault.workspaceRoot' }])
   assert.equal(sent('project/create').length, 0)
 
@@ -427,5 +427,63 @@ test('没连上的时候整理不了：说是没连上，不是“不支持”',
   })
   await assert.rejects(command('session.place', { sessionId: 'p1', place: 'pinned' }), {
     code: 'offline',
+  })
+})
+
+test('同一个目录不加第二个项目：理过路径再比，当场查得到已在哪个项目里', async () => {
+  const { core, side, command, sent } = setup()
+  core.start()
+  await settle()
+  // 查：末尾斜杠、重复斜杠、. 和 .. 都理过
+  for (const root of ['/work/app', '/work/app/', '/work//app', '/work/x/../app/.'])
+    assert.deepEqual(
+      await command('workspace.existing', { root }),
+      { workspace: { id: 'app', name: 'app' } },
+      root,
+    )
+  assert.deepEqual(await command('workspace.existing', { root: '/work/application' }), {
+    workspace: null,
+  })
+  assert.deepEqual(await command('workspace.existing', { root: 'relative' }), {
+    workspace: null,
+  })
+  // 加：撞上的不发给设备，说清在哪个项目里
+  const taken = await failureOf(command('workspace.create', { name: 'again', root: '/work/docs/' }))
+  assert.deepEqual(
+    [taken.code, taken.text],
+    ['rejected', { key: 'fault.workspaceExists', args: { name: 'docs' } }],
+  )
+  assert.equal(sent('project/create').length, 0)
+  // 记下来的是理过的路径；~ 按设备报的主目录展开
+  await command('workspace.create', { name: 'infra', root: '/scratch//infra/' })
+  assert.deepEqual(sent('project/create').at(-1)?.roots, [{ path: '/scratch/infra' }])
+  await command('workspace.create', { name: 'code', root: '~/code/' })
+  assert.deepEqual(sent('project/create').at(-1)?.roots, [{ path: '/home/dev/code' }])
+  assert.deepEqual(await command('workspace.existing', { root: '/home/dev/code' }), {
+    workspace: { id: side.workspaces.at(-1)?.id, name: 'code' },
+  })
+  assert.deepEqual(
+    side.workspaces.map((entry) => entry.name),
+    ['app', 'docs', 'infra', 'code'],
+  )
+})
+
+test('候选目录不列 Litch 自己的工作树、harness 的临时目录和系统临时目录', async () => {
+  const { core, command } = setup((device) => {
+    organized(device)
+    const cc = device.harnesses.find((entry) => entry.id === 'cc')
+    for (const [id, cwd] of [
+      ['i1', '/home/dev/.codex-harness-adapter/device/worktrees/abc/app'],
+      ['i2', '/Users/me/Library/Application Support/Claude/scratch-12ab'],
+      ['i3', '/Users/me/Documents/Codex/2026-11-30/new-chat'],
+      ['i4', '/private/var/folders/xy/T/tmp-1'],
+      ['i5', '/tmp/try'],
+    ] as const)
+      cc?.threads.push(thread({ id, cwd, updatedAt: 1_700_001_000 }))
+  })
+  core.start()
+  await settle()
+  assert.deepEqual(await command('workspace.candidates', {}), {
+    roots: ['/scratch/notes', '/scratch/tmp'],
   })
 })

@@ -46,10 +46,10 @@ export const enOnboard: Record<keyof typeof zhOnboard, Entry> = {
   'onboard.later': 'Later',
   'onboard.install.title': 'Install a harness',
   'onboard.install.lead':
-    'Litch doesn’t run models itself. Conversations are handled by a harness on this computer, a command-line tool such as Claude Code or Codex. None is available yet, so install one first.',
+    'Conversations run in a harness on this computer, such as Claude Code or Codex. Install one to start.',
   'onboard.install.ready': 'Ready {version}',
   'onboard.install.login':
-    'After installing, sign in or set an API key in its own CLI (for example, run claude once in a terminal). Litch doesn’t do this for you.',
+    'After installing, sign in or set an API key in its CLI, for example by running claude once in a terminal.',
   'onboard.install.recheck': 'Installed, check again',
   'onboard.intro.claude':
     'Anthropic’s coding assistant, with the most features: approvals, plans, skills and forks.',
@@ -66,7 +66,7 @@ export const enOnboard: Record<keyof typeof zhOnboard, Entry> = {
   'onboard.intro.other': 'A harness on this computer.',
   'onboard.assist.title': 'Set up Litch with the config assistant',
   'onboard.assist.lead':
-    'The config assistant is a conversation with the Litch manual loaded. Describe what you want and it changes settings with litch config. Anything that widens access asks you here first. For example:',
+    'Describe what you want and the config assistant changes settings using the manual. It asks you first before widening access. For example:',
   'onboard.assist.example.remote': '“Add my server build-01 as a remote device”',
   'onboard.assist.example.phone': '“I want to use Litch on my phone”',
   'onboard.assist.example.harness': '“Turn off Pi and keep only Claude Code”',

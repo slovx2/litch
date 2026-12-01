@@ -207,6 +207,7 @@ export function IssueThread({
   const [openingError, setOpeningError] = useState('')
   const focused = useIsFocused()
   const [relationsOpen, setRelationsOpen] = useState(false)
+  const [explainFollow, setExplainFollow] = useState(false)
   // biome-ignore lint/correctness/useExhaustiveDependencies: 切换条目或重新进入页面时恢复收起。
   useEffect(() => setRelationsOpen(false), [issue.id, focused])
   const opened =
@@ -345,12 +346,20 @@ export function IssueThread({
                 ))}
               </View>
               <View style={styles.followRow}>
-                <Text style={{ color: c.ink2, fontSize: font.size.meta + 1, flex: 1 }}>
-                  {t('issue.follow.label')}
-                  <Text style={{ color: c.ink3, fontSize: font.size.meta }}>
-                    {`  ${t('issue.follow.hint')}`}
+                <View style={styles.followLabel}>
+                  <Text style={{ color: c.ink2, fontSize: font.size.meta + 1 }}>
+                    {t('issue.follow.label')}
                   </Text>
-                </Text>
+                  {/* 讨论在抽屉（弹窗）里：问号就地展开说明，不再叠一层弹窗 */}
+                  <IconButton
+                    icon="help"
+                    size={15}
+                    label={`${t('issue.follow.label')} · ${t('help.label')}`}
+                    expanded={explainFollow}
+                    testID="issue-follow:help"
+                    onPress={() => setExplainFollow(!explainFollow)}
+                  />
+                </View>
                 <Switch
                   testID="issue-follow"
                   value={issue.followUp.state === 'on'}
@@ -368,6 +377,11 @@ export function IssueThread({
                   }
                 />
               </View>
+              {explainFollow ? (
+                <Text style={{ color: c.ink3, fontSize: font.size.meta }}>
+                  {t('issue.follow.hint')}
+                </Text>
+              ) : null}
             </View>
           ) : null}
           {error ? <Text style={{ color: c.err }}>{error}</Text> : null}
@@ -606,6 +620,7 @@ const styles = StyleSheet.create({
   dot: { width: 7, height: 7, borderRadius: 4 },
   relation: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
   followRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 40 },
+  followLabel: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   answer: { borderLeftWidth: 2, paddingLeft: 8, paddingVertical: 4, marginTop: 4 },
   composer: { gap: 4 },
   composeRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 6 },

@@ -124,7 +124,10 @@ export function ScheduleFields({
       fields = (
         <>
           {numberField('monthDay', t('tasks.form.monthDay'))}
-          <Text style={[styles.hint, { color: c.ink3 }]}>{t('timed.monthDay.note')}</Text>
+          {/* 只在选了有的月份没有的日子（29–31 日）时才说会挪到月底 */}
+          {form.monthDay > 28 ? (
+            <Text style={[styles.hint, { color: c.ink3 }]}>{t('timed.monthDay.note')}</Text>
+          ) : null}
           {timeField(form.time, (time) => onChange({ time }), 'time', 'task:time')}
         </>
       )

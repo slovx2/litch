@@ -4,6 +4,7 @@
 import { type DeviceView, keys, LOOSE, type SessionCatalog, type WorkspaceView } from '@litch/core'
 import { useT } from '../app/appearance.ts'
 import { nameOf, wireStyle } from '../app/device.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { useKey } from '../app/services.tsx'
 import { Picker, type PickerOption } from '../composer/Picker.tsx'
 import { SettingsBar, useComposeOptions } from '../composer/SettingsBar.tsx'
@@ -206,10 +207,12 @@ export function TargetFields({
                   onChange={(event) => onChange({ worktree: event.target.checked })}
                 />
                 {t('tasks.form.worktree')}
+                {branches === null ? null : <InfoTip text={t('tasks.form.worktreeHint')} />}
               </label>
-              <span className={branches === null ? 'form-note err' : 'form-note'}>
-                {t(branches === null ? 'tasks.form.worktreeNoRepo' : 'tasks.form.worktreeHint')}
-              </span>
+              {/* 目录不在仓库里是要处理的问题，照常写在下面；做法说明收进问号 */}
+              {branches === null ? (
+                <span className="form-note err">{t('tasks.form.worktreeNoRepo')}</span>
+              ) : null}
             </div>
           ) : null}
           {options ? (

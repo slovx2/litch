@@ -231,15 +231,16 @@ export const en: Record<MessageKey, Entry> = {
   'workspace.delete': 'Delete',
   'workspace.delete.title': 'Delete project “{name}”?',
   'workspace.delete.note':
-    'Only the project record is deleted; its sessions and the folder on the device are kept. Sessions are regrouped by working folder, and any not under another project move to “No project”. Other clients connected to this device see the change too.',
+    'Only the project record is removed. Its sessions and the folder on the device stay; sessions are regrouped by working folder.',
   'workspace.name': 'Name',
-  'workspace.name.hint': 'Leave empty to use the folder name.',
   'workspace.root': 'Folder',
-  'workspace.root.hint': 'Full path on the device. The folder isn’t created.',
+  'workspace.root.taken': 'Already in “{name}”',
+  'workspace.root.open': 'Go to project',
+  'workspace.root.recent': 'Recent folders',
+  'workspace.root.more': 'More ({n})',
   'workspace.root.fixed': 'The folder can’t be changed. To use another folder, add a new project.',
   'workspace.root.browse': 'Choose…',
   'workspace.root.browse.title': 'Choose project folder',
-  'workspace.root.candidates': 'Folders used by sessions not in a project',
   'workspace.browse.label': 'Browse folders on the device',
   'workspace.browse.up': 'Up',
   'workspace.browse.done': 'Close',
@@ -571,7 +572,7 @@ export const en: Record<MessageKey, Entry> = {
   // ---- 设备详情：设备服务是哪一版，这次连接换没换版本 ----
   'service.batch.title': 'Upgrade device services',
   'service.batch.note':
-    'The app has been updated. Choose how to upgrade each device. Idle upgrades do not interrupt work.',
+    'The app has been updated. The device service on these devices can be upgraded.',
   'turn.claudeRefusal': 'Blocked by Claude safety policy',
   'session.markRead': 'Mark as read',
   'session.markAllRead': 'Mark all as read',
@@ -581,7 +582,7 @@ export const en: Record<MessageKey, Entry> = {
   'service.batch.unknown': 'Activity unknown; the device will check before switching. ',
   'service.batch.idleState': 'Idle',
   'service.batch.forceNote':
-    'Interrupts running turns on this device and terminates {count} detected background tasks. Eligible turns resume after restart; the model must verify and restart background tasks only as needed.',
+    'Interrupts running turns and stops {count} background tasks. Eligible turns resume after the restart.',
   'service.batch.failure': 'Retry in device details.',
   'service.batch.details': 'Device details',
   'service.batch.apply': 'Apply choices',
@@ -808,8 +809,7 @@ export const en: Record<MessageKey, Entry> = {
   'side.tab.diff': 'Diff',
   'side.tab.browser': 'Browser',
   'browser.desktopOnly': 'The built-in browser is only available in the Litch desktop app.',
-  'browser.empty':
-    'No pages open in this session. Enter an address above; pages the agent opens also appear here.',
+  'browser.empty': 'No pages open',
   'browser.tabs': 'Browser tabs',
   'browser.untitled': 'Blank page',
   'browser.newTab': 'New tab',
@@ -1637,7 +1637,7 @@ export const en: Record<MessageKey, Entry> = {
   'session.settingsModelUnknown': 'Select a model before changing the conversation mode.',
   'composer.switch.title': 'Switch provider',
   'composer.switch.note':
-    'Compacting first can reduce the cost of processing your history with the new provider. Your current provider handles compaction; switching happens only after it succeeds.',
+    'Compacting first lowers the cost of the new provider reprocessing your history. The switch happens once compaction succeeds.',
   'composer.switch.compact': 'Compact and switch',
   'composer.switch.direct': 'Switch directly',
   'composer.switch.stop': 'Stop the current turn before switching.',
@@ -1741,7 +1741,6 @@ export const en: Record<MessageKey, Entry> = {
   'composer.extra.count': 'Up to {max} items per message. Remove some first.',
   'peek.close': 'Close',
   'peek.more': '{n} more characters not shown.',
-  'peek.note': 'Sent after the message text.',
   'peek.inline': 'Put back in message',
   'peek.remove': 'Remove',
 
@@ -1972,7 +1971,7 @@ export const en: Record<MessageKey, Entry> = {
   'machine.ask.exec': 'Approval needed: run a command on this computer',
   'machine.enable.prompt': 'Allow this remote device to operate this computer?',
   'machine.enable.body':
-    'A session on this device wants to operate this computer, but access is off. Enabling access lets this device request commands and file operations. Sensitive places will be blocked, and each command or write will require approval. This call will still go through operation approval.',
+    'Once enabled, this device can request commands and file operations. Sensitive places are blocked by default, and each command or write needs approval. This call still needs approval.',
   'machine.enable.allow': 'Enable and continue',
   'machine.enable.decline': 'Don’t allow',
   'machine.enable.settings': 'Open settings',
@@ -2107,6 +2106,7 @@ export const en: Record<MessageKey, Entry> = {
   'fault.localGroupName': 'enter a group name of up to 80 characters',
   'fault.localGroupGone': 'this local group no longer exists',
   'fault.workspaceRoot': 'the folder must be a full path on the device, e.g. /home/me/project',
+  'fault.workspaceExists': 'this folder is already in the project “{name}”',
   'fault.workspaceGone': 'this project no longer exists. It may have been deleted elsewhere',
   'connect.noEntry':
     'This isn’t a packaged app, so there’s no bundled adapter. For development, point LITCH_ADAPTER_ROOT at a staged adapter directory, or set LITCH_ENTRY to an entry socket path.',

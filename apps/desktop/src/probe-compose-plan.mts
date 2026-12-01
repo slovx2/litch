@@ -353,7 +353,6 @@ export async function planProbe(real: boolean): Promise<PlanProbe> {
         const numbers = [
           readable('.dock .mode-btn[aria-checked="true"] .mode-name'),
           readable('.plan-ask-text b'),
-          readable('.plan-ask-text span'),
         ]
         layouts.push(
           `${skin}/${theme}｜${Math.ceil(overflow())}｜${faults()}｜${numbers
@@ -591,11 +590,11 @@ export function judgePlan(probe: PlanProbe, real: boolean): string[] {
     const [which = '', spill = '', faults = '', numbers = ''] = line.split('｜')
     if (spill !== '0') failed.push(`计划模式的样子（${which}）：横向溢出 ${spill} 像素`)
     if (faults) failed.push(`计划模式的样子（${which}）：${faults}`)
-    const [pressed = 0, title = 0, note = 0] = numbers.split(':').map(Number)
+    // 那一问只剩标题（出错时才有一句原因），不再量说明
+    const [pressed = 0, title = 0] = numbers.split(':').map(Number)
     for (const [label, value, least] of [
       ['开着的开关上的字', pressed, 4.5],
       ['那一问的标题', title, 4.5],
-      ['那一问的说明', note, 4.5],
     ] as const) {
       if (value < least) failed.push(`计划模式的样子（${which}）：${label}和底色分不开（${value}）`)
     }

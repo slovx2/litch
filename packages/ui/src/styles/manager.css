@@ -813,10 +813,6 @@
   padding: 12px;
   border-radius: var(--r1);
 }
-.mg-summary-note {
-  flex-basis: 100%;
-  padding: 0 12px;
-}
 .mg-list-open:hover {
   background: var(--hover);
 }
@@ -1071,6 +1067,11 @@
   padding: 4px 0;
   color: var(--ink-3);
   border-bottom: 2px solid transparent;
+}
+.mg-question-modes .info-q {
+  padding: 0;
+  border-bottom: 0;
+  align-self: center;
 }
 .mg-question-modes button[aria-pressed="true"] {
   color: var(--accent);

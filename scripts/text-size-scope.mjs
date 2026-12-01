@@ -31,7 +31,8 @@ export const sharedFiles = [
 const following = {
   'base.css': /^(chip|st|pill|caret-ic|ic)$/,
   'shell.css': /^(dev-(none|row|note)|ws-row|filter-hid|filter-off|row-err|sec-label|ss-[\w-]+)$/,
-  'organize.css': /^(req-rule|harness-said|pick-title|ws-fixed|ws-root|ws-picker-head)$/,
+  'organize.css':
+    /^(req-rule|harness-said|pick-title|ws-fixed|ws-root|ws-root-parent|ws-picker-head)$/,
   'devices.css':
     /^(confirm-body|modal-head|modal-note|modal-foot|form-row|form-label|form-input|form-note)$/,
   skins:

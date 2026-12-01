@@ -946,6 +946,11 @@ export interface Commands extends ExternalCommands, FeishuCommands, ReviewsComma
    * 客户端看不到设备上的文件系统，候选只能从已有的会话里来
    */
   'workspace.candidates': { params: { deviceId: string }; result: { roots: string[] } }
+  /** 这个目录已经是哪个项目的了（理过路径再比，~ 按设备主目录展开）。添加项目时当场提示用；没有是 null */
+  'workspace.existing': {
+    params: { deviceId: string; root: string }
+    result: { workspace: { id: string; name: string } | null }
+  }
   /** 去取这台设备上已归档的会话。取到之后放在侧栏的数据里，之后有变化核心自己跟着改 */
   'device.loadArchived': { params: { deviceId: string }; result: Record<string, never> }
   /**

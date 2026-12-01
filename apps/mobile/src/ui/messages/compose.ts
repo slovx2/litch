@@ -25,7 +25,7 @@ export const zhCN = {
   'compose.new.otherDir': '其他目录…',
   'compose.new.dir': '目录',
   'compose.new.dirTitle': '选择目录',
-  'compose.new.dirPlaceholder': '设备上的完整路径，例如 /home/me/project',
+  'compose.new.dirPlaceholder': '例如 /home/me/project',
   'compose.new.settings': '设置',
   'compose.new.placeholder': '要做什么？',
 } satisfies Record<`compose.${string}`, Entry>
@@ -54,7 +54,7 @@ export const en: Record<keyof typeof zhCN, Entry> = {
   'compose.new.otherDir': 'Another folder…',
   'compose.new.dir': 'Folder',
   'compose.new.dirTitle': 'Choose a folder',
-  'compose.new.dirPlaceholder': 'Full path on the device, e.g. /home/me/project',
+  'compose.new.dirPlaceholder': 'e.g. /home/me/project',
   'compose.new.settings': 'Settings',
   'compose.new.placeholder': 'What should it do?',
 }

@@ -1,7 +1,7 @@
 // 工作区：协议里的“项目”怎么变成界面里的工作区，以及一个会话归到哪个工作区。纯函数。
 import type { Project, Thread } from '../../../protocol/src/index.mjs'
 import type { WireColor, WorkspaceView } from '../model.mjs'
-import { noTwin, type PathTwin } from '../text/paths.mjs'
+import { normalizePath, noTwin, type PathTwin, samePath } from '../text/paths.mjs'
 import { WIRES } from './remote.mjs'
 
 /**
@@ -38,6 +38,30 @@ export function projectWorkspace(project: Project, sections: ReadonlySet<string>
 
 /** 设备上认得的绝对路径：以 / 开头，或者盘符加冒号再加斜杠。相对路径、~ 开头的对面一律不收 */
 export const isAbsolutePath = (path: string): boolean => /^(\/|[A-Za-z]:[\\/])/.test(path)
+
+/**
+ * 用户填的项目目录理成要记下、要拿去比的样子：去掉首尾空白和末尾斜杠、重复斜杠、`.`、`..`，
+ * `~`、`~/…` 按设备的主目录展开（不知道主目录就原样留着，交给绝对路径的检查去拒）
+ */
+export function workspaceRoot(path: string, home: string | null): string {
+  const given = path.trim()
+  if (home && (given === '~' || given.startsWith('~/'))) return normalizePath(home + given.slice(1))
+  return given ? normalizePath(given) : ''
+}
+
+/** 这个目录已经是哪个项目的目录了：理过之后比，Windows 的不分大小写。没有就是 undefined */
+export function workspaceAtRoot<T extends { roots: readonly string[] }>(
+  projects: readonly T[],
+  path: string,
+  home: string | null,
+): T | undefined {
+  const root = workspaceRoot(path, home)
+  // 不知道主目录时 ~ 开头的照字面比（模拟核心、旧设备服务的项目就是这样记的）
+  if (!isAbsolutePath(root) && root !== '~' && !root.startsWith('~/')) return undefined
+  return projects.find((project) =>
+    project.roots.some((other) => samePath(workspaceRoot(other, home), root)),
+  )
+}
 
 /** 工作区上记在 metadata 里的那几样。没给的不动 */
 export interface WorkspaceMarks {

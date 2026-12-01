@@ -117,8 +117,6 @@ export const zhManagerIssues = {
   'issue.filter.byManager': '经理建的',
   'issue.filter.allFollow': '跟进：全部',
   'issue.filter.active': '未完成',
-  'issue.new.note': '标题必填，正文可空',
-  'issue.comment.none': '还没有评论。',
   'issue.emptyKind': '这一类没有内容。',
   'issue.follow.label': '跟进',
   'issue.follow.hint': '开着时，你的新建和评论会通知经理',

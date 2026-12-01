@@ -148,7 +148,7 @@ function TextChip({ extra, label, children, onRemove, onInline }: TextChipProps)
               <div className="peek-more">{t('peek.more', { n: count(rest) })}</div>
             ) : null}
             <div className="peek-foot">
-              <span className="grow">{t('peek.note')}</span>
+              <span className="grow" />
               <button
                 type="button"
                 className="btn"

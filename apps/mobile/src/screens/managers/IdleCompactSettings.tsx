@@ -16,6 +16,7 @@ import {
 import { useChannel } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { Button } from '../../ui/kit/controls'
+import { IconButton } from '../../ui/kit/Icon'
 import { Dialog } from '../../ui/kit/overlays'
 import { useTheme } from '../../ui/theme'
 
@@ -37,6 +38,7 @@ export function IdleCompactSettings({
   const [draft, setDraft] = useState(() => idleCompactDraft(saved))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [explain, setExplain] = useState(false)
   const check = checkIdleCompact(draft, saved)
   const locked = disabled || busy
   async function submit() {
@@ -111,9 +113,23 @@ export function IdleCompactSettings({
       }
     >
       <View style={styles.body} testID="manager-idle-compact">
-        <Text style={{ color: c.ink, fontSize: font.size.body, fontWeight: '600' }}>
-          {t('manager.idleCompact.title')}
-        </Text>
+        {/* 已在对话框里：问号就地展开说明，不再叠一层弹窗 */}
+        <View style={styles.titleRow}>
+          <Text style={{ color: c.ink, fontSize: font.size.body, fontWeight: '600' }}>
+            {t('manager.idleCompact.title')}
+          </Text>
+          <IconButton
+            icon="help"
+            size={15}
+            label={`${t('manager.idleCompact.title')} · ${t('help.label')}`}
+            expanded={explain}
+            testID="manager-idle-help"
+            onPress={() => setExplain(!explain)}
+          />
+        </View>
+        {explain ? (
+          <Text style={[styles.note, { color: c.ink3 }]}>{t('manager.idleCompact.hint')}</Text>
+        ) : null}
         <View>
           <View style={styles.switchRow}>
             <Text style={{ flex: 1, color: c.ink, fontSize: font.size.body }}>
@@ -127,7 +143,6 @@ export function IdleCompactSettings({
               testID="manager-idle-enabled"
             />
           </View>
-          <Text style={[styles.note, { color: c.ink3 }]}>{t('manager.idleCompact.hint')}</Text>
           {!idleCompactSupports(manager.harness) ? (
             <Text style={[styles.note, { color: c.ink3 }]} testID="manager-idle-lines-only">
               {t('manager.idleCompact.linesOnly')}
@@ -162,6 +177,7 @@ export function IdleCompactSettings({
 
 const styles = StyleSheet.create({
   body: { gap: 14 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   note: { fontSize: 12, lineHeight: 17 },
   values: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 20, rowGap: 10 },

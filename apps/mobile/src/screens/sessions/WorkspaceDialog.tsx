@@ -1,10 +1,11 @@
 // 加工作区、改工作区的名字和颜色。加的时候填目录（设备上的完整路径），也可以浏览设备上的目录（FolderPicker），
-// 或者从“还没归进工作区的会话用过的目录”里挑；
+// 或者从最近用过的目录里挑（先列 5 个，点“更多”全列）；
 // 目录定了就不改（照桌面端，要换目录另加一个）。名字不填就用目录的最后一段。
 import type { WireColor, WorkspaceView } from '@litch/core'
 import { useEffect, useState } from 'react'
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native'
 import { reasonOf } from '../../../../../packages/ui/src/app/errors.ts'
+import { splitPath } from '../../../../../packages/ui/src/app/path-display.ts'
 import { useBusy, useChannel } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { Button, Field } from '../../ui/kit/controls'
@@ -12,6 +13,9 @@ import { KeyboardFormScrollView } from '../../ui/kit/KeyboardForm'
 import { ModalKeyboardArea } from '../../ui/kit/ModalKeyboardArea'
 import { PathPicker } from '../../ui/PathPicker'
 import { useTheme } from '../../ui/theme'
+
+/** 候选目录一开始列几个 */
+const RECENT_ROOTS = 5
 
 const COLORS: WireColor[] = ['blue', 'orange', 'green', 'brown', 'slate', 'red', 'yellow', 'violet']
 
@@ -26,11 +30,14 @@ export function WorkspaceDialog({
   deviceId,
   edit,
   onClose,
+  onOpen,
 }: {
   deviceId: string
   /** null：不显示 */
   edit: WorkspaceEdit | null
   onClose(): void
+  /** 目录已经在某个项目里时“转到项目”：把那个项目在列表里亮出来 */
+  onOpen?(workspaceId: string): void
 }) {
   const theme = useTheme()
   const { c } = theme
@@ -42,7 +49,26 @@ export function WorkspaceDialog({
   const [color, setColor] = useState<WireColor | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [candidates, setCandidates] = useState<string[]>([])
+  const [allRoots, setAllRoots] = useState(false)
+  /** 填的目录已经是哪个项目的了（理过路径再比） */
+  const [taken, setTaken] = useState<{ id: string; name: string } | null>(null)
   const adding = edit?.kind === 'add'
+  const path = root.trim()
+
+  useEffect(() => {
+    if (!adding || !path) {
+      setTaken(null)
+      return
+    }
+    let live = true
+    channel.command('workspace.existing', { deviceId, root: path }).then(
+      ({ workspace }) => live && setTaken(workspace),
+      () => live && setTaken(null),
+    )
+    return () => {
+      live = false
+    }
+  }, [adding, path, channel, deviceId])
 
   useEffect(() => {
     setFailure(null)
@@ -57,6 +83,7 @@ export function WorkspaceDialog({
     setRoot('')
     setColor(null)
     setCandidates([])
+    setAllRoots(false)
     let live = true
     channel.command('workspace.candidates', { deviceId }).then(
       ({ roots }) => live && setCandidates(roots),
@@ -135,7 +162,6 @@ export function WorkspaceDialog({
               <>
                 <Field
                   label={t('workspace.root')}
-                  hint={t('workspace.root.hint')}
                   value={root}
                   onChangeText={setRoot}
                   placeholder="/home/me/project"
@@ -143,33 +169,66 @@ export function WorkspaceDialog({
                   style={{ fontFamily: theme.font.mono }}
                 />
                 <PathPicker deviceId={deviceId} value={root} kind="directory" onPick={setRoot} />
-                {candidates.length > 0 ? (
-                  <View style={styles.candidates}>
-                    <Text style={[styles.label, { color: c.ink2 }]}>
-                      {t('workspace.root.candidates')}
+                {taken ? (
+                  <View style={styles.taken} testID="workspace:taken">
+                    <Text style={[styles.takenText, { color: c.wait }]}>
+                      {t('workspace.root.taken', { name: taken.name })}
                     </Text>
-                    {candidates.slice(0, 6).map((path) => (
-                      <Pressable
-                        key={path}
-                        accessibilityRole="button"
-                        onPress={() => setRoot(path)}
-                        style={({ pressed }) => [
-                          styles.candidate,
-                          {
-                            borderColor: c.line1,
-                            backgroundColor: pressed ? c.press : c.panel,
-                            borderRadius: theme.radius.m,
-                          },
-                        ]}
-                      >
-                        <Text
-                          numberOfLines={1}
-                          style={{ color: c.ink, fontFamily: theme.font.mono, fontSize: 12 }}
+                    {onOpen ? (
+                      <Button
+                        kind="plain"
+                        label={t('workspace.root.open')}
+                        testID="workspace:taken:open"
+                        onPress={() => {
+                          onOpen(taken.id)
+                          onClose()
+                        }}
+                      />
+                    ) : null}
+                  </View>
+                ) : null}
+                {candidates.length > 0 ? (
+                  <View style={styles.candidates} accessibilityLabel={t('workspace.root.recent')}>
+                    {(allRoots ? candidates : candidates.slice(0, RECENT_ROOTS)).map((path) => {
+                      const { name: folder, parent } = splitPath(path)
+                      const on = path === root.trim()
+                      return (
+                        <Pressable
+                          key={path}
+                          accessibilityRole="button"
+                          accessibilityLabel={path}
+                          accessibilityState={{ selected: on }}
+                          onPress={() => setRoot(path)}
+                          style={({ pressed }) => [
+                            styles.candidate,
+                            {
+                              borderColor: on ? c.line3 : c.line1,
+                              backgroundColor: pressed ? c.press : c.panel,
+                              borderRadius: theme.radius.m,
+                            },
+                          ]}
                         >
-                          {path}
-                        </Text>
-                      </Pressable>
-                    ))}
+                          <Text numberOfLines={1} style={[styles.folder, { color: c.ink }]}>
+                            {folder}
+                          </Text>
+                          <Text
+                            numberOfLines={1}
+                            ellipsizeMode="middle"
+                            style={[styles.parent, { color: c.ink3, fontFamily: theme.font.mono }]}
+                          >
+                            {parent}
+                          </Text>
+                        </Pressable>
+                      )
+                    })}
+                    {!allRoots && candidates.length > RECENT_ROOTS ? (
+                      <Button
+                        kind="quiet"
+                        label={t('workspace.root.more', { n: candidates.length - RECENT_ROOTS })}
+                        testID="workspace:roots:more"
+                        onPress={() => setAllRoots(true)}
+                      />
+                    ) : null}
                   </View>
                 ) : null}
               </>
@@ -178,7 +237,6 @@ export function WorkspaceDialog({
             )}
             <Field
               label={t('workspace.name')}
-              hint={t('workspace.name.hint')}
               value={name}
               onChangeText={setName}
               placeholder={adding ? baseOf(root) : undefined}
@@ -193,7 +251,7 @@ export function WorkspaceDialog({
                 label={t(adding ? 'workspace.create' : 'workspace.save')}
                 testID="workspace:ok"
                 busy={busy}
-                disabled={adding && !root.trim()}
+                disabled={adding && (!path || taken !== null)}
                 onPress={submit}
               />
             </View>
@@ -220,8 +278,12 @@ const styles = StyleSheet.create({
   label: { fontSize: 13, fontWeight: '500' },
   candidates: { gap: 6 },
   browse: { flexDirection: 'row' },
-  candidate: { borderWidth: 1, paddingHorizontal: 10, paddingVertical: 8 },
+  candidate: { borderWidth: 1, paddingHorizontal: 10, paddingVertical: 6, gap: 1 },
+  folder: { fontSize: 14 },
+  parent: { fontSize: 11 },
   swatches: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   swatch: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   buttons: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10 },
+  taken: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10 },
+  takenText: { fontSize: 13, flexShrink: 1 },
 })

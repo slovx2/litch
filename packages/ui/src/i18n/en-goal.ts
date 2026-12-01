@@ -36,8 +36,7 @@ export const enGoal = {
   'goal.failed.clear': 'Couldn’t clear the goal: {reason}',
   'goal.tab.pick': 'Open a conversation to see its goal.',
   'goal.tab.unsupported': '{harness} doesn’t support goals.',
-  'goal.tab.none':
-    'No goal in this conversation. Type /goal followed by the goal; the model keeps working round after round until it’s done, blocked, or stopped.',
+  'goal.tab.none': 'No goal. Type /goal followed by the goal to set one.',
   'goal.tab.objective': 'Goal',
   'goal.tab.save': 'Save',
   'goal.tab.revert': 'Revert',
@@ -47,7 +46,7 @@ export const enGoal = {
   'goal.tab.tokens': 'Tokens used',
   'goal.tab.budget': 'Budget',
   'goal.tab.noBudget': 'None',
-  'goal.tab.saveHint': 'Save to apply changes. {key} to save',
+  'goal.tab.saveHint': '{key} to save',
   'goal.tab.note.active':
     'Starts the next round whenever a round ends and the conversation is idle. Stopping pauses the goal first.',
   'goal.tab.note.paused': 'Paused. Resume to continue when idle.',

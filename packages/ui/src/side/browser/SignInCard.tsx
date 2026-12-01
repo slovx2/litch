@@ -1,6 +1,7 @@
 // 浏览器面板上的手动登录交接卡；用户交还前清理输入。
 import { type ReactNode, useMemo, useState } from 'react'
 import { useT } from '../../app/appearance.ts'
+import { InfoTip } from '../../app/InfoTip.tsx'
 import type {
   BrowserBridge,
   BrowserOwner,
@@ -132,7 +133,10 @@ function Waiting({
         <strong>{t('browser.signIn.title')}</strong>
         {origin}
         {claim}
-        <span className="bw-signin-note">{t('browser.signIn.note')}</span>
+        <span className="bw-signin-note">
+          {t('browser.signIn.note')}
+          <InfoTip text={t('browser.signIn.privacy')} />
+        </span>
         {request.expiresAt !== null ? <SignInExpiry expiresAt={request.expiresAt} /> : null}
       </div>
       <span className="bw-signin-acts">

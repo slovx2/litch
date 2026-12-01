@@ -4,8 +4,7 @@ import type { Entry } from './types.ts'
 
 export const zhAside = {
   'side.tab.aside': '侧聊',
-  'aside.intro':
-    '从这个会话临时分出一段对话，带着它到目前为止的上下文。主会话照常进行，侧聊里的内容不会进入主会话；关闭后不保留。',
+  'aside.intro': '临时分出一段对话，带着当前上下文。内容不进入主会话，关闭后不保留。',
   'aside.start': '开始侧聊',
   'aside.forking': '正在分出侧聊…',
   'aside.failed': '未能开始侧聊：{reason}',

@@ -232,16 +232,16 @@ export const zhCN = {
   'workspace.down': '下移',
   'workspace.delete': '删除',
   'workspace.delete.title': '删除项目“{name}”？',
-  'workspace.delete.note':
-    '仅删除项目记录，其中的会话和设备上的目录不受影响。会话将按工作目录重新归类，不属于其他项目的归入“无项目”。连接此设备的其他客户端也会同步。',
+  'workspace.delete.note': '只删除项目记录，会话和设备上的目录都保留；会话按工作目录重新归类。',
   'workspace.name': '名称',
-  'workspace.name.hint': '留空则使用目录名。',
   'workspace.root': '目录',
-  'workspace.root.hint': '设备上的完整路径，不会自动创建目录。',
+  'workspace.root.taken': '已在项目「{name}」中',
+  'workspace.root.open': '转到项目',
+  'workspace.root.recent': '最近用过的目录',
+  'workspace.root.more': '更多（{n}）',
   'workspace.root.fixed': '目录添加后不可修改。如需使用其他目录，请添加新项目。',
   'workspace.root.browse': '选择…',
   'workspace.root.browse.title': '选择项目目录',
-  'workspace.root.candidates': '未归入项目的会话使用过的目录',
   'workspace.browse.label': '浏览设备上的目录',
   'workspace.browse.up': '上一级',
   'workspace.browse.done': '收起',
@@ -544,7 +544,7 @@ export const zhCN = {
 
   // ---- 设备详情：设备服务是哪一版，这次连接换没换版本 ----
   'service.batch.title': '升级设备服务',
-  'service.batch.note': '应用已更新。为每台设备选择升级方式；空闲升级不会打断工作。',
+  'service.batch.note': '应用已更新，以下设备的设备服务可升级。',
   'turn.claudeRefusal': '被 Claude 安全策略拦截',
   'session.markRead': '标为已读',
   'session.markAllRead': '全部标为已读',
@@ -554,7 +554,7 @@ export const zhCN = {
   'service.batch.unknown': '忙闲未知；执行前由设备检查。',
   'service.batch.idleState': '空闲',
   'service.batch.forceNote':
-    '会打断这台设备上正在运行的回合，并终止已检测到的 {count} 个后台任务。符合条件的回合将在重启后自动继续；后台任务须由模型核对后按需重新启动。',
+    '将打断正在运行的回合，并终止 {count} 个后台任务；符合条件的回合在重启后自动继续。',
   'service.batch.failure': '可在设备详情重试。',
   'service.batch.details': '设备详情',
   'service.batch.apply': '应用选择',
@@ -764,7 +764,7 @@ export const zhCN = {
   'side.tab.diff': '差异',
   'side.tab.browser': '浏览器',
   'browser.desktopOnly': '内置浏览器仅在 Litch 桌面应用中可用。',
-  'browser.empty': '此会话暂无网页。在上方输入网址打开；代理打开的网页也会显示在这里。',
+  'browser.empty': '暂无网页',
   'browser.tabs': '网页标签',
   'browser.untitled': '空白页',
   'browser.newTab': '新标签',
@@ -1565,8 +1565,7 @@ export const zhCN = {
   'session.switchBusy': '正在等待压缩完成，请稍后再试。',
   'session.settingsModelUnknown': '当前模型未知，请先选择模型再切换模式。',
   'composer.switch.title': '切换供应商',
-  'composer.switch.note':
-    '先压缩上下文再切换，可减少切换后重新处理历史消息的费用。压缩使用当前供应商，成功后再切换。',
+  'composer.switch.note': '先压缩可减少新供应商重新处理历史的费用；压缩成功后再切换。',
   'composer.switch.compact': '压缩后切换',
   'composer.switch.direct': '直接切换',
   'composer.switch.stop': '回合正在进行，请先停止对话。',
@@ -1658,7 +1657,6 @@ export const zhCN = {
   'composer.extra.count': '每条消息最多附加 {max} 项，请先移除部分内容。',
   'peek.close': '收起',
   'peek.more': '另有 {n} 个字符未显示。',
-  'peek.note': '发送时附在正文之后。',
   'peek.inline': '放回正文',
   'peek.remove': '移除',
 
@@ -1884,7 +1882,7 @@ export const zhCN = {
   'machine.ask.exec': '需要批准：在本机运行命令',
   'machine.enable.prompt': '允许远程设备操作本机？',
   'machine.enable.body':
-    '此设备上的会话请求操作这台电脑，但“允许远程设备操作本机”尚未开启。开启后，该设备可请求执行命令及读写文件；默认禁止常用敏感位置，并逐条确认命令和写入。当前调用仍需通过操作审批。',
+    '开启后，该设备可请求执行命令和读写文件；默认禁止常用敏感位置，命令和写入逐条确认。本次调用仍需审批。',
   'machine.enable.allow': '开启并继续',
   'machine.enable.decline': '不允许',
   'machine.enable.settings': '打开设置页',
@@ -2010,6 +2008,7 @@ export const zhCN = {
   'fault.localGroupName': '组名不能为空，最多 80 个字',
   'fault.localGroupGone': '该本地分组已不存在',
   'fault.workspaceRoot': '目录须为设备上的完整路径，例如 /home/me/project',
+  'fault.workspaceExists': '这个目录已在项目“{name}”中',
   'fault.workspaceGone': '该项目已不存在，可能已在其他位置删除',
   'connect.noEntry':
     '当前不是安装版应用，没有自带的适配器。开发时请用环境变量 LITCH_ADAPTER_ROOT 指向已暂存的适配器目录，或用 LITCH_ENTRY 指定入口的套接字路径。',

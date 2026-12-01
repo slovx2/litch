@@ -487,7 +487,6 @@ export async function attachLook(): Promise<AttachLook> {
           readable('.dock .peek-head b'),
           readable('.dock .peek-size'),
           readable('.dock .peek-body'),
-          readable('.dock .peek-foot .grow'),
           readable('.dock .peek-foot [data-act="inline"]'),
         ]
         layouts.push(
@@ -566,16 +565,14 @@ export function judgeAttach(
       const [which = '', spill = '', faults = '', numbers = ''] = line.split('｜')
       if (spill !== '0') failed.push(`带着的文字的样子（${name} ${which}）：横向溢出 ${spill} 像素`)
       if (faults) failed.push(`带着的文字的样子（${name} ${which}）：${faults}`)
-      const [chip = 0, title = 0, size = 0, body = 0, note = 0, button = 0] = numbers
-        .split(':')
-        .map(Number)
+      // 浮层底下不再有说明，只量放回正文的按钮
+      const [chip = 0, title = 0, size = 0, body = 0, button = 0] = numbers.split(':').map(Number)
       // 正文一样要读的字 4.5 起，淡下去的说明 3 起
       for (const [label, value, least] of [
         ['片上的字', chip, 4.5],
         ['浮层的标题', title, 4.5],
         ['行数字数', size, 3],
         ['那段文字', body, 4.5],
-        ['底下的说明', note, 3],
         ['放回正文的按钮', button, 4.5],
       ] as const) {
         if (value < least) {
