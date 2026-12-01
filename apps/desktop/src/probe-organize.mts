@@ -125,14 +125,15 @@ export async function organizeProbe(second: string): Promise<OrganizeProbe> {
   // ---- 二、添加一个项目：目录从候选里挑 ----
   await adding()
   const roots = await until('候选的目录', () => {
-    const found = all('.ws-dialog .ws-root').map(text)
+    // 候选一行分两段显示（目录名、上级目录），完整路径在 title 上
+    const found = all('.ws-dialog .ws-root[title]').map((entry) => entry.title)
     return found.length > 0 ? found : null
   })
   seen.candidates = roots.join('|')
   const app = roots.find((root) => root.endsWith('/work/app')) ?? ''
   const candidates = Boolean(app) && roots.some((root) => root.endsWith('/work/app/web'))
-  all('.ws-dialog .ws-root')
-    .find((entry) => text(entry) === app)
+  all('.ws-dialog .ws-root[title]')
+    .find((entry) => entry.title === app)
     ?.click()
   await until('候选填进了目录那一栏', () => one<HTMLInputElement>('#ws-root')?.value === app)
   await name('应用')
@@ -221,7 +222,7 @@ export async function organizeProbe(second: string): Promise<OrganizeProbe> {
   await until('项目没了', () => !workspaceLine('网页'))
   await until('里面的会话回到上一层的项目', () => groupOf(BUILD) === appKey)
   const deleted =
-    seen.deleteAsk.includes('仅删除项目记录') &&
+    seen.deleteAsk.includes('只删除项目记录') &&
     groupOf(RELEASE) === appKey &&
     Boolean(rowOf(BUILD)) &&
     Boolean(rowOf(RELEASE))

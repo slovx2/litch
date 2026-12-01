@@ -271,8 +271,9 @@ export async function organizeMockProbe(): Promise<OrganizeMockProbe> {
   const refusal = text(await until('核心拒绝的原因', () => one('.ws-dialog .modal-note.err')))
   seen.rootRefused = refusal
   const rootRefused = refusal.includes('完整路径') && Boolean(dialog())
-  const candidates = all('.ws-dialog .ws-root')
-  seen.candidates = candidates.map(text).join('|')
+  // 候选一行分两段显示（目录名、上级目录），完整路径在 title 上
+  const candidates = all('.ws-dialog .ws-root[title]')
+  seen.candidates = candidates.map((entry) => entry.title).join('|')
   // 和外面的 PICKED_FOLDER 是同一个：这个函数被原样送进页面里执行，引用不到外面的
   const PICKED = '/Users/dev/notes/picked'
   const browse = one<HTMLButtonElement>('.ws-dialog [data-path-picker=directory]')
@@ -284,7 +285,7 @@ export async function organizeMockProbe(): Promise<OrganizeMockProbe> {
         ),
       )
     : false
-  candidates.find((entry) => text(entry) === ROOT)?.click()
+  candidates.find((entry) => entry.title === ROOT)?.click()
   await until('候选填进了目录那一栏', () => rootField.value === ROOT)
   const candidate = one<HTMLInputElement>('#ws-name')?.placeholder === 'launchd'
   one<HTMLButtonElement>('.ws-colors button[aria-label="violet"]')?.click()
@@ -328,7 +329,7 @@ export async function organizeMockProbe(): Promise<OrganizeMockProbe> {
   const asking = await until('删除之前的那一问', () => one('.pick-ask', deletePop))
   seen.deleteAsk = text(asking)
   const deleteAsked =
-    seen.deleteAsk.includes('仅删除项目记录') && Boolean(workspaceLine('日志笔记'))
+    seen.deleteAsk.includes('只删除项目记录') && Boolean(workspaceLine('日志笔记'))
   one<HTMLButtonElement>('.btn.danger', asking)?.click()
   await until('项目没了', () => !workspaceLine('日志笔记'))
   const deleted = Boolean(await until('里面的会话回到“无项目”', () => groupOf(S9) === ''))
