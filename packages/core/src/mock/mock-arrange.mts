@@ -3,6 +3,7 @@
 // 行为照着真的核心（device/organize.mts）：做完之后工作区那张表整份换掉，会话各改各的；
 // 另有一出“别的客户端也在整理这台设备”，给界面试“别处改了，这边不刷新也看得到”用。
 import { ChannelError, type Clock, type Commands, type SidebarOp } from '../channel/protocol.mjs'
+import { isInternalDirectory } from '../device/organize.mjs'
 import { WIRES } from '../device/remote.mjs'
 import { isAbsolutePath, workspaceAtRoot, workspaceRoot } from '../device/workspaces.mjs'
 import type {
@@ -274,7 +275,12 @@ export function createMockOrganize(host: MockOrganizeHost): MockOrganize {
         const sidebar = host.sidebar(deviceId)
         if (!sidebar) throw new ChannelError('notFound', `没有这台设备：${deviceId}`)
         const loose = sidebar.sessions
-          .filter((session) => session.workspaceId === null && isAbsolutePath(session.cwd))
+          .filter(
+            (session) =>
+              session.workspaceId === null &&
+              isAbsolutePath(session.cwd) &&
+              !isInternalDirectory(session.cwd),
+          )
           .sort((a, b) => b.updatedAt - a.updatedAt)
         return { roots: [...new Set(loose.map((session) => session.cwd))] }
       }

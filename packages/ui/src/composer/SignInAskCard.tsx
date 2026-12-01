@@ -2,6 +2,7 @@
 import type { ClientAskRequest, SignInAskView } from '@litch/core'
 import { useEffect, useRef, useState } from 'react'
 import { useT } from '../app/appearance.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { type BrowserSignInAnswer, browserBridge } from '../side/browser/bridge.ts'
 import { SignInExpiry, SignInOrigin, useSignIns } from '../side/browser/SignInParts.tsx'
 import { BROWSER_TAB, chooseBrowserTab } from '../side/browser/store.ts'
@@ -104,7 +105,10 @@ export function SignInAskCard(props: CardProps<ClientAskRequest> & { ask: SignIn
             {t('signInAsk.desktopOnly')}
           </div>
         ) : (
-          <div className="req-why">{t('browser.signIn.note')}</div>
+          <div className="req-why">
+            {t('browser.signIn.note')}
+            <InfoTip text={t('browser.signIn.privacy')} />
+          </div>
         )}
         {ask.expiresAt !== null ? (
           <div className="req-why">

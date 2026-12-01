@@ -139,9 +139,8 @@
   align-items: center;
   gap: 8px;
 }
-.goal-edit-row .dim {
+.goal-edit-gap {
   margin-right: auto;
-  font-size: calc(11.5px * var(--fs));
 }
 .goal-acts .btn {
   display: inline-flex;

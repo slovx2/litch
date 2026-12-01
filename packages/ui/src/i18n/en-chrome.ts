@@ -81,7 +81,9 @@ export const enChrome = {
     'Only selected remote devices can use Chrome on this computer. They need no instance or tab approval and follow the same site permissions.',
   'chrome.signIn': 'Sign in with Chrome',
   'chrome.signInNote':
-    'Open the Litch tab group in Chrome and sign in yourself. This card does not switch windows. Agent observation and actions in this Chrome instance are paused. Returning control reloads the page.',
+    'Sign in from the Litch tab group in Chrome, then hand back control. The page reloads.',
+  'chrome.signInPrivacy':
+    'While you sign in, the agent can’t observe or act in this Chrome instance.',
   'chrome.signInDone': 'Sign-in complete',
   'chrome.approve': 'Allow access to a Chrome website',
 } as const

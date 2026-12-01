@@ -221,8 +221,7 @@ export const zhFeishu = {
   'feishu.inbox.text.purged': '已过保留期，原文已清除',
   'feishu.inbox.text.missing': '设备上没有这条消息的记录',
   'feishu.inbox.text.other': '{type} 消息',
-  'feishu.inbox.empty.open':
-    '没有待处理的消息。群里有人 @ 机器人或回复机器人、且在叫醒名单里时会出现在这里。',
+  'feishu.inbox.empty.open': '没有待处理的消息',
   'feishu.inbox.empty.done': '没有已处理的消息',
   'feishu.inbox.more': '加载更多',
   'feishu.inbox.detail.sender': '发送人',
@@ -241,7 +240,7 @@ export const zhFeishu = {
   'feishu.target.user': '私聊 · {name}',
   // 审批（经理页 Console 的“审批”页签）
   'feishu.review.tab': '审批',
-  'feishu.review.empty': '没有审批。经理在审批发言的群里发言时，会在这里等待批准。',
+  'feishu.review.empty': '没有审批',
   'feishu.review.state.pending': '待批',
   'feishu.review.state.approved': '已批准',
   'feishu.review.state.rejected': '已拒绝',

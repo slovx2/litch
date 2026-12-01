@@ -270,6 +270,21 @@ export function createOrganizer(host: OrganizeHost): Organizer {
  * 加工作区时可以直接挑的目录：还没归进任何工作区的会话的工作目录，最近用过的在前，不重复。
  * 客户端看不到设备上的文件系统（远程设备更是），所以候选只能从已有的会话里来；都不合适就手写路径。
  */
+/**
+ * 不该拿来当项目目录推荐的：Litch 自己建的工作树、harness 的临时目录、系统临时目录。
+ * 只影响候选列表；用户自己填这些路径照样能加
+ */
+const INTERNAL_DIRECTORIES = [
+  /[\\/]\.codex-harness-adapter([\\/]|$)/,
+  /[\\/]Library[\\/]Application Support[\\/]Claude[\\/]/,
+  /[\\/]Documents[\\/]Codex[\\/]\d{4}-\d{2}-\d{2}([\\/]|$)/,
+  /^\/(private\/)?(tmp|var\/folders)(\/|$)/,
+  /[\\/]AppData[\\/]Local[\\/]Temp([\\/]|$)/i,
+]
+
+export const isInternalDirectory = (path: string): boolean =>
+  INTERNAL_DIRECTORIES.some((pattern) => pattern.test(path))
+
 export function looseDirectories<T extends Pick<Thread, 'cwd' | 'updatedAt'>>(
   threads: Iterable<T>,
   placed: (thread: T) => boolean,
@@ -278,7 +293,7 @@ export function looseDirectories<T extends Pick<Thread, 'cwd' | 'updatedAt'>>(
   const latest = new Map<string, number>()
   for (const thread of threads) {
     const cwd = thread.cwd
-    if (!cwd || !isAbsolutePath(cwd) || placed(thread)) continue
+    if (!cwd || !isAbsolutePath(cwd) || isInternalDirectory(cwd) || placed(thread)) continue
     latest.set(cwd, Math.max(latest.get(cwd) ?? 0, thread.updatedAt ?? 0))
   }
   return [...latest.entries()]

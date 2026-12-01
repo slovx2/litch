@@ -35,8 +35,7 @@ export const zhGoal = {
   'goal.failed.clear': '清除目标失败：{reason}',
   'goal.tab.pick': '打开会话后，此处显示其目标。',
   'goal.tab.unsupported': '{harness} 不支持持续目标。',
-  'goal.tab.none':
-    '此会话没有目标。在输入框中输入 /goal 和目标内容，模型会逐轮继续，直到完成、受阻或被你停止。',
+  'goal.tab.none': '没有目标。在输入框中输入 /goal 加目标内容即可设置。',
   'goal.tab.objective': '目标',
   'goal.tab.save': '保存',
   'goal.tab.revert': '还原',
@@ -46,7 +45,7 @@ export const zhGoal = {
   'goal.tab.tokens': '已用词元',
   'goal.tab.budget': '预算',
   'goal.tab.noBudget': '未设置',
-  'goal.tab.saveHint': '修改后需保存才能生效。{key} 保存',
+  'goal.tab.saveHint': '{key} 保存',
   'goal.tab.note.active': '回合结束且会话空闲时自动开始下一轮。点击停止会先暂停目标。',
   'goal.tab.note.paused': '已暂停，不会自动继续。点击“继续目标”后，将在空闲时继续。',
   'goal.tab.note.blocked':

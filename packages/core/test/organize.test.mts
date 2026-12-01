@@ -467,3 +467,23 @@ test('同一个目录不加第二个项目：理过路径再比，当场查得�
     ['app', 'docs', 'infra', 'code'],
   )
 })
+
+test('候选目录不列 Litch 自己的工作树、harness 的临时目录和系统临时目录', async () => {
+  const { core, command } = setup((device) => {
+    organized(device)
+    const cc = device.harnesses.find((entry) => entry.id === 'cc')
+    for (const [id, cwd] of [
+      ['i1', '/home/dev/.codex-harness-adapter/device/worktrees/abc/app'],
+      ['i2', '/Users/me/Library/Application Support/Claude/scratch-12ab'],
+      ['i3', '/Users/me/Documents/Codex/2026-11-30/new-chat'],
+      ['i4', '/private/var/folders/xy/T/tmp-1'],
+      ['i5', '/tmp/try'],
+    ] as const)
+      cc?.threads.push(thread({ id, cwd, updatedAt: 1_700_001_000 }))
+  })
+  core.start()
+  await settle()
+  assert.deepEqual(await command('workspace.candidates', {}), {
+    roots: ['/scratch/notes', '/scratch/tmp'],
+  })
+})

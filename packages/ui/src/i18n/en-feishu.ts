@@ -232,8 +232,7 @@ export const enFeishu: Record<keyof typeof zhFeishu, Entry> = {
   'feishu.inbox.text.purged': 'Past retention. The text was removed.',
   'feishu.inbox.text.missing': 'This message is not recorded on the device',
   'feishu.inbox.text.other': '{type} message',
-  'feishu.inbox.empty.open':
-    'Nothing to handle. Messages appear here when someone on the wake list @mentions or replies to the bot.',
+  'feishu.inbox.empty.open': 'Nothing to handle',
   'feishu.inbox.empty.done': 'Nothing handled yet',
   'feishu.inbox.more': 'Load more',
   'feishu.inbox.detail.sender': 'Sender',
@@ -250,8 +249,7 @@ export const enFeishu: Record<keyof typeof zhFeishu, Entry> = {
   'feishu.format.file': 'File',
   'feishu.target.user': 'Direct · {name}',
   'feishu.review.tab': 'Approvals',
-  'feishu.review.empty':
-    'No approvals. When the manager speaks in a chat that requires approval, the message waits here.',
+  'feishu.review.empty': 'No approvals',
   'feishu.review.state.pending': 'Pending',
   'feishu.review.state.approved': 'Approved',
   'feishu.review.state.rejected': 'Rejected',

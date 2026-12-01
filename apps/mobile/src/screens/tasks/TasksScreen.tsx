@@ -3,12 +3,14 @@
 // 设备的服务不支持（deviceTasks 没列）、没连上、还没读到，各说一句。每块只订阅自己那台设备的键。
 import { type DeviceView, keys, type TaskView } from '@litch/core'
 import type { NativeStackScreenProps } from '@react-navigation/native-stack'
+import { useState } from 'react'
 import { ScrollView, StyleSheet, Text, View } from 'react-native'
 import { viewerZone } from '../../../../../packages/ui/src/tasks/describe.ts'
 import type { RootStackParamList } from '../../nav/routes'
 import { useKey } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { Empty, Loading, Row, SectionLabel } from '../../ui/kit/controls'
+import { InfoText, SetupSheet } from '../../ui/kit/InfoTip'
 import { StatusMark } from '../../ui/kit/marks'
 import { Screen } from '../../ui/kit/Screen'
 import { useTheme } from '../../ui/theme'
@@ -113,12 +115,19 @@ export function TasksScreen({ route, navigation }: Props) {
   const now = useNow()
   const t = useT()
   const { c } = useTheme()
+  const [help, setHelp] = useState(false)
   return (
     <Screen
       title={t('tasks.title')}
       subtitle={only && device ? t.text(device.name) : undefined}
       wire={only && device ? c.wire[device.wire] : undefined}
       actions={[
+        {
+          icon: 'help',
+          label: `${t('tasks.title')} · ${t('help.label')}`,
+          testID: 'tasks:help',
+          onPress: () => setHelp(true),
+        },
         {
           icon: 'plus',
           label: t('tasks.new'),
@@ -146,8 +155,11 @@ export function TasksScreen({ route, navigation }: Props) {
             />
           ))
         )}
-        <Text style={[styles.foot, { color: c.ink3 }]}>{t('tasks.intro')}</Text>
       </ScrollView>
+      {/* 任务在设备上跑、手机关着也照常：不显眼但要紧，收进标题栏的问号 */}
+      <SetupSheet visible={help} title={t('tasks.title')} onClose={() => setHelp(false)}>
+        <InfoText>{t('tasks.intro')}</InfoText>
+      </SetupSheet>
     </Screen>
   )
 }
@@ -158,5 +170,4 @@ const styles = StyleSheet.create({
   grow: { flex: 1 },
   note: { fontSize: 14, lineHeight: 20, paddingHorizontal: 16, paddingVertical: 10 },
   busy: { paddingHorizontal: 16, paddingVertical: 6 },
-  foot: { fontSize: 12, lineHeight: 18, padding: 16, paddingBottom: 40 },
 })

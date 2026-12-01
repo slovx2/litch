@@ -334,9 +334,6 @@ export const enManager = {
     'Confirmation starts final tasks, makes chat and board read-only, and preserves unfinished items.',
   'manager.cancel': 'Cancel',
   'manager.close': 'Close',
-  'manager.summary': 'View summary',
-  'manager.summaryPlaceholder':
-    'Summary view is not yet available; open the manager to view its current status.',
   'manager.openSession': 'Open',
   'manager.unverified': 'Unverified',
   'manager.merged': 'Merged',
@@ -346,8 +343,7 @@ export const enManager = {
   'manager.linesCount': ({ n }) => `${n} ${Number(n) === 1 ? 'work line' : 'work lines'} running`,
   'manager.name': 'Name',
   'manager.optionalName': 'Leave blank for an assigned name',
-  'manager.promptPlaceholder':
-    'Optional custom manager prompt, such as role and behavior guidelines',
+  'manager.promptPlaceholder': 'Role, working rules and so on (optional)',
   'manager.device': 'Device',
   'manager.workspace': 'Project',
   'manager.cwd': 'Working folder',

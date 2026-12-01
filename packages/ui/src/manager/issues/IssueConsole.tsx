@@ -592,7 +592,6 @@ function IssueNew({
     <form className="mg-card mg-issue-form" data-issue-form {...formKeys}>
       <header className="mg-issue-form-head">
         <b className="mg-issue-form-title">{t('issue.new')}</b>
-        <span className="dim">{t('issue.new.note')}</span>
       </header>
       <input
         ref={titleRef}

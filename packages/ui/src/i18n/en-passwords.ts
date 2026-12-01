@@ -46,8 +46,9 @@ export const enPasswords: Record<keyof typeof zhPasswords, Entry> = {
   'browser.signIn.closed': 'Sign-in tab closed',
   'browser.signIn.closedNote':
     'The page couldn’t be reloaded safely, so Litch closed the tab. Nothing typed there was passed to the agent.',
-  'browser.signIn.note':
-    'Sign in on the page below (saved passwords work here), then click “Done, hand back”. The agent can’t use this tab meanwhile. Password fields are cleared before it gets the tab back, so it never sees what you typed.',
+  'browser.signIn.note': 'Sign in on the page below, then click “Done, hand back”.',
+  'browser.signIn.privacy':
+    'The agent can’t use this tab meanwhile. Password fields are cleared before it gets the tab back, so it never sees what you typed. Saved passwords work here.',
   'browser.signIn.done': 'Done, hand back',
   'browser.signIn.cancel': 'Cancel',
   'browser.signIn.show': 'Show tab',

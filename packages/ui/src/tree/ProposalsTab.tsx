@@ -17,6 +17,7 @@ import { useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { badgeOf, nameOf } from '../app/device.ts'
 import { Caret } from '../app/icons.tsx'
+import { middlePath } from '../app/path-display.ts'
 import { useKey } from '../app/services.tsx'
 import type { SideTabProps } from '../side/tabs.ts'
 import { OfferActs } from './OfferCard.tsx'
@@ -84,7 +85,7 @@ function ProposalRow({
           ) : null}
           {shape.actual && shape.cwd ? (
             <span className="ell grow mono prop-cwd" data-actual title={shape.cwd}>
-              {shape.cwd}
+              {middlePath(shape.cwd, 40)}
             </span>
           ) : proposal.offer && !proposal.prompt ? (
             <span className="ell grow">{t(OFFER_LINE[status] ?? 'proposal.offer.ask')}</span>

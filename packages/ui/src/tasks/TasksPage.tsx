@@ -7,6 +7,7 @@ import type { TasksRoute } from '../app/actions.ts'
 import { useT } from '../app/appearance.ts'
 import { useNow } from '../app/clock.ts'
 import { wireStyle } from '../app/device.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { Close, Forward, Plus } from '../app/icons.tsx'
 import { useKey } from '../app/services.tsx'
 import type { MessageKey } from '../i18n/index.ts'
@@ -230,8 +231,9 @@ export function TasksPage({ initial, onClose, onOpenSession, onDeviceChange }: T
                 {unread}
               </span>
             ) : null}
+            {/* 不显眼的一点（关了客户端照常跑）收进问号，标题下不再常驻一行说明 */}
+            <InfoTip text={t('tasks.intro')} />
           </h1>
-          <p>{t('tasks.intro')}</p>
         </div>
         <button
           type="button"

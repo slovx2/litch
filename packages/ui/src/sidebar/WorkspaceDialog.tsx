@@ -5,6 +5,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { wireStyle } from '../app/device.ts'
 import { reasonOf } from '../app/errors.ts'
+import { middlePath, splitPath } from '../app/path-display.ts'
 import { useServices } from '../app/services.tsx'
 import { PathPicker } from '../path-picker/PathPicker.tsx'
 
@@ -25,6 +26,9 @@ function revealWorkspace(workspaceId: string): void {
   row.querySelector<HTMLElement>('button, [tabindex]')?.focus()
 }
 
+/** 候选目录一开始列几个 */
+const RECENT_ROOTS = 5
+
 /** 路径的最后一段，拿来当默认的名字 */
 const baseOf = (path: string): string =>
   path
@@ -41,6 +45,8 @@ export function WorkspaceDialog({ deviceId, workspace, onAdded, onClose }: Works
   const [color, setColor] = useState<WireColor | null>(workspace?.color ?? null)
   /** 可以直接挑的目录：还没归进工作区的会话用过的。只在添加时去问 */
   const [candidates, setCandidates] = useState<string[]>([])
+  /** 候选目录先列最近几个，点“更多”才全列 */
+  const [allRoots, setAllRoots] = useState(false)
   /** 填的目录已经是哪个项目的了（理过路径再比）。不是就是 null */
   const [taken, setTaken] = useState<{ id: string; name: string } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -65,6 +71,7 @@ export function WorkspaceDialog({ deviceId, workspace, onAdded, onClose }: Works
 
   const title = t(adding ? 'workspace.add.title' : 'workspace.edit.title')
   const path = root.trim()
+  const shown = allRoots ? candidates : candidates.slice(0, RECENT_ROOTS)
   const named = name.trim() || (adding ? baseOf(path) : '')
   const ready = adding ? path.length > 0 && named.length > 0 && taken === null : named.length > 0
 
@@ -165,30 +172,46 @@ export function WorkspaceDialog({ deviceId, workspace, onAdded, onClose }: Works
                   </button>
                 </span>
               ) : null}
-              <span className="form-note">{t('workspace.root.hint')}</span>
-              {candidates.length > 0 ? (
-                <ul className="ws-roots" aria-label={t('workspace.root.candidates')}>
-                  <li className="form-note">{t('workspace.root.candidates')}</li>
-                  {candidates.map((candidate) => (
-                    <li key={candidate}>
+              {shown.length > 0 ? (
+                <ul className="ws-roots" aria-label={t('workspace.root.recent')}>
+                  {shown.map((candidate) => {
+                    const { name: folder, parent } = splitPath(candidate)
+                    return (
+                      <li key={candidate}>
+                        <button
+                          type="button"
+                          className={candidate === path ? 'ws-root on' : 'ws-root'}
+                          aria-pressed={candidate === path}
+                          title={candidate}
+                          onClick={() => setRoot(candidate)}
+                        >
+                          <span className="ws-root-name">{folder}</span>
+                          <span className="ws-root-parent mono">{middlePath(parent, 40)}</span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                  {candidates.length > shown.length ? (
+                    <li>
                       <button
                         type="button"
-                        className={candidate === path ? 'ws-root on' : 'ws-root'}
-                        aria-pressed={candidate === path}
-                        onClick={() => setRoot(candidate)}
+                        className="ws-root more"
+                        data-act="more-roots"
+                        onClick={() => setAllRoots(true)}
                       >
-                        <span className="mono ell">{candidate}</span>
+                        {t('workspace.root.more', { n: candidates.length - shown.length })}
                       </button>
                     </li>
-                  ))}
+                  ) : null}
                 </ul>
               ) : null}
             </div>
           ) : (
             <div className="form-field">
               <span className="form-label">{t('workspace.root')}</span>
-              <span className="mono ws-fixed">{workspace.roots.join('\n')}</span>
-              <span className="form-note">{t('workspace.root.fixed')}</span>
+              <span className="mono ws-fixed" title={t('workspace.root.fixed')}>
+                {workspace.roots.join('\n')}
+              </span>
             </div>
           )}
           <div className="form-field">
@@ -205,7 +228,6 @@ export function WorkspaceDialog({ deviceId, workspace, onAdded, onClose }: Works
               autoFocus={!adding}
               onChange={(event) => setName(event.target.value)}
             />
-            {adding ? <span className="form-note">{t('workspace.name.hint')}</span> : null}
           </div>
           <div className="form-field">
             <span className="form-label">{t('workspace.color')}</span>

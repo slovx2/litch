@@ -3,7 +3,9 @@
 // 两项：永远显示活动对话（只看某几个 harness 时，在跑、没看过、等人的会话照样列出，默认开）；
 // 显不显示别的应用派出来的会话（Claude 桌面端起的 Claude Code 子会话）。
 // 开关记在界面本地（state.ts）；树里怎么跟着藏在 Sidebar.tsx。
+import { useId } from 'react'
 import { useT } from '../app/appearance.ts'
+import { HelpTip } from '../app/HelpTip.tsx'
 import { Check, More } from '../app/icons.tsx'
 import { usePopover } from '../app/popover.ts'
 import {
@@ -17,6 +19,7 @@ import {
 
 export function SidebarMore() {
   const t = useT()
+  const helpId = useId()
   const nativeChildren = useSidebarNativeChildren()
   const showActive = useSidebarShowActive()
   const autoLocate = useSidebarAutoLocate()
@@ -58,13 +61,14 @@ export function SidebarMore() {
               aria-checked={showActive}
               className="pick-opt"
               data-option="showActive"
+              aria-describedby={`${helpId}-showActive`}
               onClick={() => setSidebarShowActive(!showActive)}
             >
               <b>
                 <span className="pick-mark">{showActive ? <Check /> : null}</span>
                 {t('sidebar.more.showActive')}
+                <HelpTip id={`${helpId}-showActive`} text={t('sidebar.more.showActive.note')} />
               </b>
-              <span>{t('sidebar.more.showActive.note')}</span>
             </button>
             <button
               type="button"
@@ -72,13 +76,17 @@ export function SidebarMore() {
               aria-checked={nativeChildren}
               className="pick-opt"
               data-option="nativeChildren"
+              aria-describedby={`${helpId}-nativeChildren`}
               onClick={() => setSidebarNativeChildren(!nativeChildren)}
             >
               <b>
                 <span className="pick-mark">{nativeChildren ? <Check /> : null}</span>
                 {t('sidebar.more.nativeChildren')}
+                <HelpTip
+                  id={`${helpId}-nativeChildren`}
+                  text={t('sidebar.more.nativeChildren.note')}
+                />
               </b>
-              <span>{t('sidebar.more.nativeChildren.note')}</span>
             </button>
           </div>
         </div>

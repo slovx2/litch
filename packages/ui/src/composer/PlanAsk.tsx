@@ -72,7 +72,7 @@ export function PlanAsk({ deviceId, sessionId }: PlanAskProps) {
       <div className="plan-ask" role="group" aria-label={t('plan.ask.title')} data-plan={planId}>
         <div className="plan-ask-text">
           <b>{t('plan.ask.title')}</b>
-          <span>{error ?? t('plan.ask.note')}</span>
+          {error ? <span>{error}</span> : null}
         </div>
         <div className="plan-ask-acts">
           <button

@@ -18,8 +18,7 @@ export const enBackground: Record<keyof typeof zhBackground, Entry> = {
   'background.running': 'Running',
   'background.ended': 'Finished',
   'background.none': 'No background tasks running',
-  'background.noneEver':
-    'No background tasks in this session. Commands still running after a turn ends, subagents, and sub-sessions appear here.',
+  'background.noneEver': 'No background tasks',
   'background.pick': 'Open a session to see its background tasks.',
   'background.native.unsupported':
     'Background continuation is unavailable: Codex {version} requires an upgrade to ≥0.163.0. Upgrade in device details, then start a new session.',

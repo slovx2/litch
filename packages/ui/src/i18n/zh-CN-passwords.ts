@@ -42,8 +42,9 @@ export const zhPasswords = {
   'browser.signIn.closed': '登录标签已关闭',
   'browser.signIn.closedNote':
     '此页无法安全地重新加载，Litch 已关闭该标签。其中输入的内容未交给代理。',
-  'browser.signIn.note':
-    '请在下方网页中自行登录（可使用已保存的密码），完成后点击“完成并交还”。在此期间代理无法操作此标签；交还前会清空密码框，代理看不到你输入的内容。',
+  'browser.signIn.note': '在下方网页中登录，完成后点击“完成并交还”。',
+  'browser.signIn.privacy':
+    '等待期间代理无法操作此标签；交还前会清空密码框，代理看不到你输入的内容。可使用已保存的密码。',
   'browser.signIn.done': '完成并交还',
   'browser.signIn.cancel': '取消',
   'browser.signIn.show': '切换到该标签',

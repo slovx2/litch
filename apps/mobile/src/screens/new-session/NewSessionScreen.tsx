@@ -33,6 +33,7 @@ import type { RootStackParamList } from '../../nav/routes'
 import { useChannel, useKey, useServices } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { Chip, Row, SectionLabel, ValueRow } from '../../ui/kit/controls'
+import { InfoTip } from '../../ui/kit/InfoTip'
 import { useKeyboardAccessoryHeight } from '../../ui/kit/KeyboardForm'
 import { Prompt } from '../../ui/kit/overlays'
 import { Screen } from '../../ui/kit/Screen'
@@ -311,7 +312,17 @@ export function NewSessionScreen({ navigation, route }: Props) {
             />
             {branches && where.kind === 'workspace' ? (
               <>
-                <SectionLabel>{t('newSession.where')}</SectionLabel>
+                <SectionLabel
+                  help={
+                    <InfoTip
+                      title={t('newSession.where.worktree')}
+                      text={t('newSession.where.worktreeHint')}
+                      testID="new:place:help"
+                    />
+                  }
+                >
+                  {t('newSession.where')}
+                </SectionLabel>
                 <Row
                   testID="new:place:local"
                   title={t('newSession.where.local')}
@@ -321,7 +332,6 @@ export function NewSessionScreen({ navigation, route }: Props) {
                 <Row
                   testID="new:place:worktree"
                   title={t('newSession.where.worktree')}
-                  detail={t('newSession.where.worktreeHint')}
                   selected={place.worktree}
                   onPress={() => choosePlace({ worktree: true })}
                 />

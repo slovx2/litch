@@ -73,8 +73,8 @@ export const zhChrome = {
   'chrome.remoteNote':
     '只有勾选的远程设备能使用这台电脑的 Chrome，无需另批实例或标签；网站权限与本机会话相同。',
   'chrome.signIn': '在 Chrome 中登录',
-  'chrome.signInNote':
-    '请自行打开 Chrome 的 Litch 标签组并完成登录。此卡片不会切换窗口。等待期间，代理无法读取或操作此 Chrome 实例。完成后重新载入页面并交还控制。',
+  'chrome.signInNote': '在 Chrome 的 Litch 标签组中登录，完成后交还控制，页面会重新载入。',
+  'chrome.signInPrivacy': '等待期间，代理无法读取或操作此 Chrome 实例。',
   'chrome.signInDone': '登录已完成',
   'chrome.approve': '允许访问 Chrome 网站',
 } as const

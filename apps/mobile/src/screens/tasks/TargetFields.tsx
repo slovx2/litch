@@ -21,6 +21,7 @@ import { SettingsBar } from '../../detail/composer/SettingsBar'
 import { useKey } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { Chip, Row } from '../../ui/kit/controls'
+import { InfoTip } from '../../ui/kit/InfoTip'
 import { Prompt } from '../../ui/kit/overlays'
 import { PathPicker } from '../../ui/PathPicker'
 import { useTheme } from '../../ui/theme'
@@ -200,17 +201,22 @@ export function TargetFields({
           {device?.worktrees && (branches || form.worktree) ? (
             <View style={styles.switchRow}>
               <View style={styles.switchText}>
-                <Text style={{ color: c.ink, fontSize: font.size.body }}>
-                  {t('tasks.form.worktree')}
-                </Text>
-                <Text
-                  style={[
-                    styles.hint,
-                    { color: branches === null ? c.err : c.ink3, fontSize: font.size.meta },
-                  ]}
-                >
-                  {t(branches === null ? 'tasks.form.worktreeNoRepo' : 'tasks.form.worktreeHint')}
-                </Text>
+                <View style={styles.switchLabel}>
+                  <Text style={{ color: c.ink, fontSize: font.size.body }}>
+                    {t('tasks.form.worktree')}
+                  </Text>
+                  <InfoTip
+                    title={t('tasks.form.worktree')}
+                    text={t('tasks.form.worktreeHint')}
+                    testID="task:worktree:help"
+                  />
+                </View>
+                {/* 不能用的原因照常写出来 */}
+                {branches === null ? (
+                  <Text style={[styles.hint, { color: c.err, fontSize: font.size.meta }]}>
+                    {t('tasks.form.worktreeNoRepo')}
+                  </Text>
+                ) : null}
               </View>
               <Switch
                 testID="task:worktree"
@@ -310,4 +316,5 @@ const styles = StyleSheet.create({
   },
   switchText: { flex: 1, gap: 2 },
   hint: { lineHeight: 18 },
+  switchLabel: { flexDirection: 'row', alignItems: 'center' },
 })

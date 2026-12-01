@@ -18,6 +18,7 @@ import type { Draft, Selection } from '../app/App.tsx'
 import { requestAssistant, requestDevice } from '../app/actions.ts'
 import { useT } from '../app/appearance.ts'
 import { nameOf, nextStep, wireStyle } from '../app/device.ts'
+import { middlePath } from '../app/path-display.ts'
 import { useKey, useServices } from '../app/services.tsx'
 import { showToast } from '../app/toasts.tsx'
 import { useAssistant, warmManualDir } from '../assist/useAssistant.ts'
@@ -142,7 +143,8 @@ function PlaceBar({
       title: entry.name,
       searchText: entry.roots.join('\n'),
       ...(entry.color ? { lead: <i className="ws-dot" style={wireStyle(entry.color)} /> } : {}),
-      ...(entry.roots[0] ? { note: entry.roots[0] } : {}),
+      // 长路径中间省略，悬停看完整路径
+      ...(entry.roots[0] ? { note: middlePath(entry.roots[0]), hint: entry.roots[0] } : {}),
     })),
     {
       id: LOOSE,
@@ -150,7 +152,8 @@ function PlaceBar({
       searchText: '',
       ...(device && harness
         ? {
-            note: t('newSession.looseNote', {
+            // “无项目”是什么意思不常驻，悬停可见
+            hint: t('newSession.looseNote', {
               device: t.text(device.name),
               harness: nameOf(device, harness.id, t),
             }),

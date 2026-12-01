@@ -5,6 +5,7 @@ import { managerIssueActivity } from '../../../../core/src/projection/manager-is
 import type { ManagerIssue } from '../../../../protocol/src/manager-issues.mts'
 import { useT } from '../../app/appearance.ts'
 import { reasonOf } from '../../app/errors.ts'
+import { InfoTip } from '../../app/InfoTip.tsx'
 import { Icon } from '../../app/icons.tsx'
 import { Stamp } from '../../transcript/Stamp.tsx'
 import { BoardMarkdown } from '../BoardMarkdown.tsx'
@@ -151,10 +152,7 @@ export function IssueDiscussion({
             ),
           )}
         </ol>
-      ) : (
-        <p className="mg-issue-note">{t('issue.comment.none')}</p>
-      )}
-      {special ? <p className="mg-issue-note">{t('issue.comment.note')}</p> : null}
+      ) : null}
       {issue.followUp.state === 'off' ? (
         <p className="mg-issue-note" data-follow-note>
           {t(issue.kind === 'report' ? 'issue.follow.reportPausedNote' : 'issue.follow.pausedNote')}
@@ -180,7 +178,11 @@ export function IssueDiscussion({
               >
                 {t('issue.ask')}
               </button>
+              {special ? <InfoTip text={t('issue.comment.note')} /> : null}
             </fieldset>
+          ) : special ? (
+            // 决策、请求、建议上的评论不等于答复：这一点收进问号，不常驻一行
+            <InfoTip text={t('issue.comment.note')} />
           ) : null}
           <textarea
             className="req-input mg-post-input grow-input"

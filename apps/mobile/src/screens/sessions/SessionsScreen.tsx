@@ -29,7 +29,7 @@ import {
 import type { RootStackParamList } from '../../nav/routes'
 import { useChannel, useKey, useServices } from '../../shell/services'
 import { useT } from '../../ui/i18n'
-import { Empty, ErrorBanner } from '../../ui/kit/controls'
+import { Button, Empty, ErrorBanner } from '../../ui/kit/controls'
 import { Confirm, Prompt, Sheet } from '../../ui/kit/overlays'
 import { Screen } from '../../ui/kit/Screen'
 import { useTheme } from '../../ui/theme'
@@ -341,7 +341,16 @@ export function SessionsScreen({ navigation, route }: Props) {
         onRefresh={refresh}
         ListHeaderComponent={
           noSessions && workspaces.length === 0 ? (
-            <Empty title={t('sessions.empty')} detail={t('sessions.empty.note')} />
+            <Empty
+              title={t('sessions.empty')}
+              action={
+                <Button
+                  label={t('newSession.title')}
+                  testID="sessions:empty:new"
+                  onPress={() => navigation.navigate('NewSession', { deviceId })}
+                />
+              }
+            />
           ) : null
         }
         contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}

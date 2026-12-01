@@ -3,6 +3,7 @@ import { GROUP_NAME_MAX, type LocalGroup, type MemberRef } from '@litch/core'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { reasonOf } from '../app/errors.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { useServices } from '../app/services.tsx'
 
 interface LocalGroupDialogProps {
@@ -66,7 +67,11 @@ export function LocalGroupDialog({ group, members, onCreated, onClose }: LocalGr
     >
       <form onSubmit={submit}>
         <div className="modal-head">
-          <span className="grow">{title}</span>
+          <span className="grow">
+            {title}
+            {/* 只存在这台客户端上：不明显，放进标题旁的问号 */}
+            <InfoTip text={t('local.note')} />
+          </span>
         </div>
         <div className="modal-body">
           <div className="form-field">
@@ -84,7 +89,6 @@ export function LocalGroupDialog({ group, members, onCreated, onClose }: LocalGr
               onChange={(event) => setName(event.target.value)}
             />
           </div>
-          {adding ? <div className="modal-note">{t('local.note')}</div> : null}
           {failure ? <div className="modal-note err">{failure}</div> : null}
         </div>
         <div className="modal-foot">

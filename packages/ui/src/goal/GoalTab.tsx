@@ -1,17 +1,21 @@
 // 侧面板的“目标”页：眼前这个会话的持续目标。上面是状态和多久以前更新的，中间是目标的话（能直接改，
 // 保存才生效，Cmd/Ctrl+S 也是保存；改了还没保存可以还原），下面是用时、用掉的词元、预算，
-// 一句话说明现在这个状态意味着什么，最后是暂停或继续、清除。没有目标时说怎么设。
+// 状态旁的问号说明它意味着什么（受阻、用量或预算到顶时说明常驻，写明怎么办），最后是暂停或继续、清除。没有目标时说怎么设。
 import { type DeviceView, keys, type SessionGoalView, type SessionMeta } from '@litch/core'
 import { useEffect, useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { useElapsed, useNow } from '../app/clock.ts'
 import { ago } from '../app/format.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { Icon } from '../app/icons.tsx'
 import { currentPlatform } from '../app/platform.ts'
 import { useKey } from '../app/services.tsx'
 import type { SideTabProps } from '../side/tabs.ts'
 import { compactTokens, goalElapsedMs, goalTime, toggleTarget } from './logic.ts'
 import { useGoalActions, useSessionGoal } from './state.ts'
+
+/** 这几种状态的说明只是解释，放进问号；其余写着怎么办，常驻 */
+const QUIET_NOTES: ReadonlySet<string> = new Set(['active', 'paused', 'complete'])
 
 export function GoalTab({ place }: SideTabProps) {
   const t = useT()
@@ -91,6 +95,8 @@ function GoalPanel({ deviceId, sessionId, goal, live }: GoalPanelProps) {
           <Icon name="target" small />
         </span>
         <b>{t(`goal.status.${goal.status}`)}</b>
+        {/* 进行中、暂停、完成时的说明不常驻；受阻、用量或预算到顶时要写明怎么办，留在下面 */}
+        {QUIET_NOTES.has(goal.status) ? <InfoTip text={t(`goal.tab.note.${goal.status}`)} /> : null}
         <span className="dim">{t('goal.tab.updated', { ago: ago(goal.updatedAt, now, t) })}</span>
       </div>
       <label className="goal-label" htmlFor="goal-objective">
@@ -113,9 +119,7 @@ function GoalPanel({ deviceId, sessionId, goal, live }: GoalPanelProps) {
       />
       {live ? (
         <div className="goal-edit-row">
-          <span className="dim">
-            {dirty ? t('goal.tab.saveHint', { key: isMac ? '⌘S' : 'Ctrl+S' }) : null}
-          </span>
+          <span className="goal-edit-gap" />
           {draft !== null ? (
             <button type="button" className="btn ghost" onClick={() => setDraft(null)}>
               {t('goal.tab.revert')}
@@ -123,8 +127,9 @@ function GoalPanel({ deviceId, sessionId, goal, live }: GoalPanelProps) {
           ) : null}
           <button
             type="button"
-            className="btn"
+            className={dirty ? 'btn primary' : 'btn'}
             data-act="save"
+            title={t('goal.tab.saveHint', { key: isMac ? '⌘S' : 'Ctrl+S' })}
             disabled={!dirty || saving}
             onClick={() => void save()}
           >
@@ -140,7 +145,9 @@ function GoalPanel({ deviceId, sessionId, goal, live }: GoalPanelProps) {
           </div>
         ))}
       </dl>
-      <p className="goal-note dim">{t(`goal.tab.note.${goal.status}`)}</p>
+      {QUIET_NOTES.has(goal.status) ? null : (
+        <p className="goal-note dim">{t(`goal.tab.note.${goal.status}`)}</p>
+      )}
       {live ? (
         <div className="goal-acts">
           {next ? (
