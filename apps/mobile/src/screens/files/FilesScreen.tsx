@@ -201,6 +201,20 @@ export function FilesScreen({ navigation, route }: Props) {
       href: undefined,
       unrecognized: undefined,
     })
+  // 文档里的文件链接同对话区：交给文件解析（可在根外，也可能有多个候选），带上行号和标题锚点
+  const openLink = (to: string, toLine?: number, fragment?: string) =>
+    navigation.push('Files', {
+      deviceId,
+      root,
+      defaultRoot,
+      ...(route.params.sessionId ? { sessionId: route.params.sessionId } : {}),
+      ...(route.params.workspaceId ? { workspaceId: route.params.workspaceId } : {}),
+      path: to,
+      ref: { path: to, line: toLine ?? null, alt: null },
+      href: to,
+      ...(toLine ? { line: toLine } : {}),
+      ...(fragment ? { fragment } : {}),
+    })
   const parent = parentPath(root)
 
   let body: React.ReactNode
@@ -250,6 +264,7 @@ export function FilesScreen({ navigation, route }: Props) {
         deviceId={deviceId}
         root={root}
         fragment={route.params.fragment}
+        onOpen={openLink}
       />
     )
   }

@@ -32,6 +32,23 @@ export function mobilePreviewFormat(content: FileContent): MobilePreviewFormat |
     : null
 }
 
+/** 文本文件里按文档画的：后缀同桌面（.md、.markdown） */
+export function isMarkdownPath(path: string): boolean {
+  return previewKind(path) === 'markdown'
+}
+
+/** 渲染的工作量上限，照桌面的 Markdown 预览：字节守 PREVIEW_LIMIT.markdown，再限行数和标记字符数 */
+export const MARKDOWN_LINES = 10_000
+export const MARKDOWN_MARKS = 30_000
+
+/** 超了哪一项：bytes 有大小可说，work 是重复短行这类字节不大、排版却很重的文档 */
+export function markdownTooLarge(text: string, bytes: number): 'bytes' | 'work' | null {
+  if (bytes > PREVIEW_LIMIT.markdown) return 'bytes'
+  if (text.split('\n').length > MARKDOWN_LINES) return 'work'
+  if ((text.match(/[[\]*`<>|]/g)?.length ?? 0) > MARKDOWN_MARKS) return 'work'
+  return null
+}
+
 /** 核心检查后，进入 WebView 前再守一次传输预算，避免错误夹具/设备把超大字符串送给渲染器。 */
 export function previewFailure(
   result: FilePreview,

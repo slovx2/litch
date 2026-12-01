@@ -1,8 +1,9 @@
 // 只读看一个文件：等宽、带行号、不折行（横着滑）。按行虚拟化，行高固定，几千行的文件也只画看得见的几十行；
 // 一行太长只显示前面一截并说还有多少。按行切、切长行、字节数的写法用桌面的 packages/ui/src/files/lines.ts。
 // 带了 line 的打开时滚到那一行并标出来；图片和 PDF 另走核心的受限预览命令。
-import type { FileContent } from '@litch/core'
-import { useCallback, useMemo, useState } from 'react'
+// .md、.markdown 默认按文档画（preview/MarkdownDocument.tsx），可切到源码；带了 line 的直接看源码，同桌面。
+import { type FileContent, PREVIEW_LIMIT } from '@litch/core'
+import { type ReactNode, useCallback, useMemo, useState } from 'react'
 import {
   FlatList,
   type LayoutChangeEvent,
@@ -15,10 +16,11 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { byteSize, cutLine, splitLines } from '../../../../../packages/ui/src/files/lines.ts'
 import { useT } from '../../ui/i18n'
-import { Empty } from '../../ui/kit/controls'
+import { Button, Chip, Empty } from '../../ui/kit/controls'
 import { useTheme } from '../../ui/theme'
 import { FilePreview } from './preview/FilePreview'
-import { mobilePreviewFormat } from './preview/model'
+import { MarkdownDocument } from './preview/MarkdownDocument'
+import { isMarkdownPath, markdownTooLarge, mobilePreviewFormat } from './preview/model'
 import { CopyPath } from './preview/PreviewNotice'
 import { SavePhoneFile } from './preview/SavePhoneFile'
 
@@ -34,6 +36,7 @@ export function FileView({
   line,
   deviceId,
   root,
+  onOpen,
 }: {
   content: FileContent
   line?: number
@@ -41,6 +44,8 @@ export function FileView({
   root: string
   /** 由文件解析保留；手机暂不定位文档标题。 */
   fragment?: string
+  /** 文档里点了指向别的文件的链接 */
+  onOpen(path: string, line?: number, fragment?: string): void
 }) {
   const t = useT()
   const format = mobilePreviewFormat(content)
@@ -52,6 +57,17 @@ export function FileView({
         root={root}
         path={content.path}
         format={format}
+      />
+    )
+  if (content.kind === 'text' && isMarkdownPath(content.path))
+    return (
+      <MarkdownFile
+        key={content.path}
+        content={content}
+        line={line}
+        deviceId={deviceId}
+        root={root}
+        onOpen={onOpen}
       />
     )
   if (content.kind === 'text') return <TextView content={content} line={line} />
@@ -87,6 +103,99 @@ export function FileView({
   if (content.kind === 'missing')
     return <Empty title={t('files.view.missing')} detail={t('files.view.missing.note')} />
   return <Empty title={t('files.view.failed')} />
+}
+
+function MarkdownFile({
+  content,
+  line,
+  deviceId,
+  root,
+  onOpen,
+}: {
+  content: Extract<FileContent, { kind: 'text' }>
+  line: number | undefined
+  deviceId: string
+  root: string
+  onOpen(path: string, line?: number, fragment?: string): void
+}) {
+  const t = useT()
+  const theme = useTheme()
+  const { c } = theme
+  const [mode, setMode] = useState<'preview' | 'source'>(line ? 'source' : 'preview')
+  const tooLarge = useMemo(
+    () => markdownTooLarge(content.text, content.bytes),
+    [content.text, content.bytes],
+  )
+  let body: ReactNode
+  if (mode === 'source') body = <TextView content={content} line={line} />
+  else if (tooLarge)
+    body = (
+      <Empty
+        title={t('files.view.tooLarge')}
+        {...(tooLarge === 'bytes'
+          ? {
+              detail: t('files.view.tooLarge.note', {
+                size: byteSize(content.bytes),
+                limit: byteSize(PREVIEW_LIMIT.markdown),
+              }),
+            }
+          : {})}
+        action={
+          <Button
+            kind="plain"
+            label={t('preview.openSource')}
+            testID="files:open-source"
+            onPress={() => setMode('source')}
+          />
+        }
+      />
+    )
+  else
+    body = (
+      <MarkdownDocument
+        text={content.text}
+        deviceId={deviceId}
+        root={root}
+        path={content.path}
+        onOpen={onOpen}
+      />
+    )
+  return (
+    <View style={styles.wrap}>
+      <View
+        accessibilityRole="radiogroup"
+        style={[styles.modes, { backgroundColor: c.panel, borderBottomColor: c.line1 }]}
+      >
+        <Chip
+          radio
+          label={t('preview.view')}
+          on={mode === 'preview'}
+          onPress={() => setMode('preview')}
+          testID="files:mode:preview"
+        />
+        <Chip
+          radio
+          label={t('preview.source')}
+          on={mode === 'source'}
+          onPress={() => setMode('source')}
+          testID="files:mode:source"
+        />
+        {mode === 'preview' ? (
+          <Text
+            style={[styles.factText, styles.grow, { color: c.ink3, fontFamily: theme.font.mono }]}
+          >
+            {byteSize(content.bytes)}
+          </Text>
+        ) : null}
+      </View>
+      {mode === 'preview' && content.lossy ? (
+        <Text style={[styles.factText, styles.lossy, { color: c.wait }]}>
+          {t('files.view.lossy.note')}
+        </Text>
+      ) : null}
+      {body}
+    </View>
+  )
 }
 
 interface Line {
@@ -218,6 +327,16 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   factText: { fontSize: 11 },
+  modes: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  grow: { flex: 1, textAlign: 'right' },
+  lossy: { paddingHorizontal: 16, paddingTop: 6 },
   probe: { position: 'absolute', opacity: 0, flexDirection: 'row', top: 0, left: 0 },
   line: { height: LINE_H, flexDirection: 'row', alignItems: 'center' },
   number: {
