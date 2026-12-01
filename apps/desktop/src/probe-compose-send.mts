@@ -1,6 +1,7 @@
 // “回合进行中发消息”两档的验收，只对着模拟核心量（话里带“跑一会儿”时回合里先跑两秒多的命令，见 mock-core.mts）。
 // 在设置页“对话”一组里点立即发送：回合进行中发的消息不进托盘，直接插进同一个回合，提示和按钮说的也是这个；
 // 点排队：发的消息进托盘，提示和按钮说排队，托盘里点“现在就说”照样插进去。量完回到排队（前面几段验收量的是排队）。
+// 停止后留着待发：连同待发回车，待发和新话按顺序一起上屏；输入框空着回车等同全部发送。
 // harness 插不了话时退回排队那一路（模拟核心里没有插不了话的 harness）由单测 packages/ui/test/send-mode.test.mjs 管。
 // 和别的验收一样，下面的函数会被原样送进页面里执行，不能引用函数外面的东西。
 
@@ -38,6 +39,10 @@ export interface SendModeProbe {
     toggle: string
     toggleBesideSend: boolean
     toggled: string[]
+    /** 开着“连同待发”回车：两条待发和新话按顺序都在最后一个回合里，托盘清空；没对上时看 togetherSaw */
+    together: boolean
+    togetherSaw: string[]
+    /** 再停一次留一条待发，输入框空着回车：托盘收起，那条进了对话 */
     resumed: boolean
     /** 每条待发行尾“发送”的箭头，和此刻发送键上的箭头（应当同一条路径） */
     sendIcons: string[]
@@ -100,6 +105,12 @@ export async function sendModeProbe(real: boolean): Promise<SendModeProbe | null
     const found = holders(words).filter((id) => !had.includes(id))
     return found.length === 1 && found[0] === turn && turnOf(all('.turn').at(-1)) === turn
   }
+  /** 最后一个回合里的用户消息，按显示顺序 */
+  const lastUsers = () => {
+    const last = all('.turn').at(-1)
+    return last ? all('.umsg-text', last).map(text) : []
+  }
+  const TOGETHER = ['待发的头一句', '待发的后一句', '停下后的新话']
   /** 没插进去时看的：各回合的标识、用户消息、是否在跑 */
   const turnsNow = () =>
     all('.turn').map((entry) => ({
@@ -222,12 +233,38 @@ export async function sendModeProbe(real: boolean): Promise<SendModeProbe | null
     toggle.click()
     await frame()
     toggled.push(one('.cmp-pending')?.getAttribute('aria-pressed') ?? '')
+    // 开回“连同待发”，回车：两条待发和这句按顺序一起上屏，托盘清空
+    one<HTMLButtonElement>('.cmp-pending')?.click()
+    await frame()
+    enter(await write('停下后的新话'))
+    const together = Boolean(
+      await until(
+        '待发和新话一起上屏',
+        () => !one('.tray-row') && lastUsers().join('|') === TOGETHER.join('|'),
+        10_000,
+      ).catch(() => null),
+    )
+    const togetherSaw = lastUsers()
+    await idle()
+    // 再停一次留一条待发，输入框空着回车：等同全部发送
+    enter(await write('跑一会儿：再停一次'))
+    await runningTurn()
+    enter(await write('空着回车发的待发'))
+    await until('托盘里的那一条', () => all('.tray-row').length === 1, 5000)
     await write('')
-    one<HTMLButtonElement>('[data-pending-inputs] button')?.click()
+    one<HTMLButtonElement>('.dock .send.stop')?.click()
+    await until('又停下来的待发', () => one('[data-pending-inputs]'), 10_000)
+    enter(await write(''))
     const resumed = Boolean(
-      await until('全部发送后托盘收起', () => !one('.tray-row'), 10_000).catch(() => null),
+      await until(
+        '空着回车后托盘收起',
+        () => !one('.tray-row') && lastUsers().join('|') === '空着回车发的待发',
+        10_000,
+      ).catch(() => null),
     )
     held = {
+      together,
+      togetherSaw,
       head: text(head).replace(/\s+/g, ' '),
       rows: rows.length,
       rowHeights,
@@ -320,7 +357,8 @@ export function judgeSendMode(probe: SendModeProbe | null): string[] {
     check(!held.toggleBeforeTyping, `输入框没字时就出现了“连同待发”：${said}`)
     check(held.toggle === '含 2 条待发' && held.toggleBesideSend, `“连同待发”不在发送键旁：${said}`)
     check(held.toggled.join(',') === 'true,false', `“连同待发”点了没有换档：${said}`)
-    check(held.resumed, `点“全部发送”后托盘没有收起：${said}`)
+    check(held.together, `连同待发回车后待发和新话没有按顺序一起上屏：${said}`)
+    check(held.resumed, `输入框空着回车后待发没有发出：${said}`)
     check(
       held.sendKey !== '' &&
         held.sendKey !== icons.chevron &&

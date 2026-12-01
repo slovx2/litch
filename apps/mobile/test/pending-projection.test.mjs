@@ -84,3 +84,59 @@ test('手机正式对话行：queued→held 从气泡移到托盘，重发后只
     files.clear()
   }
 })
+
+test('手机：停止后留着待发、没有回合在跑，发新消息时待发和新消息按顺序全部上屏，托盘清空', async () => {
+  const env = setup(undefined, {
+    'runtime/info': () => runtimeInfo({ engine: 'claude-code', features: { steer: true } }),
+    'turn/steer': (params) => ({ turnId: params.expectedTurnId }),
+  })
+  const clock = {
+    now: Date.now,
+    setTimer(callback, delay) {
+      const id = setTimeout(callback, delay)
+      return () => clearTimeout(id)
+    },
+  }
+  const [ui, server] = createPortPair()
+  const unserve = serveChannel(server, env.core, { clock })
+  const channel = connectChannel(ui)
+  const store = new SessionStore(channel, where.deviceId, where.sessionId)
+  env.core.start()
+  store.start()
+  const users = () =>
+    store
+      .getSnapshot()
+      .rows.filter((row) => row.type === 'user')
+      .map((row) => row.text)
+  try {
+    await until(() => store.getMeta()?.live)
+    await channel.command('session.send', { ...where, text: '长命令' })
+    await channel.command('session.send', { ...where, text: '排队一' })
+    await channel.command('session.send', { ...where, text: '排队二' })
+    await channel.command('session.interrupt', where)
+    env.peer.last().notify('turn/completed', {
+      threadId: 'a',
+      turn: finished('srv-1', { status: 'interrupted' }),
+    })
+    await until(
+      () =>
+        !store.getMeta()?.running &&
+        store.getMeta()?.queued.filter((entry) => entry.delivery === 'held').length === 2,
+    )
+    await channel.command('session.send', { ...where, text: '新消息', pending: 'include' })
+    await until(() => store.getMeta().queued.length === 0 && users().length === 4)
+    // 手机的对话行新的在前（倒排列表），翻过来就是对话里从上到下的顺序
+    assert.deepEqual(users().reverse(), ['长命令', '排队一', '排队二', '新消息'])
+    assert.equal(env.sent('turn/start').length, 2)
+    assert.deepEqual(
+      env.sent('turn/steer').map((params) => params.input[0].text),
+      ['排队二', '新消息'],
+    )
+  } finally {
+    store.stop()
+    channel.close()
+    unserve()
+    env.core.stop()
+    files.clear()
+  }
+})

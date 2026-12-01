@@ -904,6 +904,34 @@ export function createMockCore(options: MockCoreOptions): MockCore {
    * 开一个回合，返回它的标识。event：注入在这条消息开头的那一段（会话树的回报、唤醒）；
    * 不给的话，用户发的消息带上攒着的回报
    */
+  /**
+   * 和真的核心一样：停下以后留着的待发一起放出去（没有回合在跑）时，第一条开回合，其余按顺序插进这个回合；
+   * 插不进去的（不会插话，或带图而插不了图）从那一条起照旧排着
+   */
+  const releaseTogether = (view: SessionView, armed: SessionView['queued']) => {
+    const ready = armed.filter((entry) => !entry.delivery)
+    const [first, ...rest] = ready
+    const together = first ? [first] : []
+    if (view.can.steer)
+      for (const entry of rest) {
+        if (!view.can.steerImages && entry.images.length > 0) break
+        together.push(entry)
+      }
+    applySessionOps(view, [
+      { op: 'queue.set', queued: armed.filter((entry) => !together.includes(entry)) },
+    ])
+    if (!first) return
+    const turnId = startTurn(view, first)
+    applySessionOps(
+      view,
+      together.slice(1).map((entry) => ({
+        op: 'item.add' as const,
+        turnId,
+        item: localUserMessage(`s${++seq}`, entry, mentionsIn(view)),
+      })),
+    )
+  }
+
   const startTurn = (
     view: SessionView,
     message: OutgoingMessage,
@@ -3158,6 +3186,10 @@ export function createMockCore(options: MockCoreOptions): MockCore {
             return ready
           })
           armed.push({ id: `q${++seq}`, ...message })
+          if (!turn && pending !== 'only') {
+            releaseTogether(view, armed)
+            return {}
+          }
           const next = turn ? undefined : armed.find((entry) => !entry.delivery)
           applySessionOps(view, [
             { op: 'queue.set', queued: armed.filter((entry) => entry !== next) },
@@ -3475,6 +3507,10 @@ export function createMockCore(options: MockCoreOptions): MockCore {
           const { delivery: _delivery, ...ready } = entry
           return ready
         })
+        if (!messageId && !running(view)) {
+          releaseTogether(view, armed)
+          return {}
+        }
         const next = running(view) ? undefined : armed.find((entry) => !entry.delivery)
         applySessionOps(view, [
           { op: 'queue.set', queued: armed.filter((entry) => entry !== next) },

@@ -7,6 +7,7 @@ import {
   sendButton,
   sendFlags,
   sendModeOf,
+  sendsHeld,
   takesSend,
   whenRunning,
 } from '../src/detail/composer/send-mode.ts'
@@ -112,4 +113,13 @@ test('上一条还在发时照样接着发；新建会话时要等上一条建�
     assert.equal(takesSend({ ...state, sending, filled: false }), false)
     assert.equal(takesSend({ ...state, sending, blocked: true }), false)
   }
+})
+
+test('输入框空着按发送：停止后留着待发、没有回合在跑才把待发全部发出', () => {
+  const idle = { filled: false, held: 2, running: false, blocked: false }
+  assert.equal(sendsHeld(idle), true)
+  assert.equal(sendsHeld({ ...idle, filled: true }), false, '有内容：正常发送，核心连同待发一起发')
+  assert.equal(sendsHeld({ ...idle, running: true }), false, '回合在跑：空着按是停止')
+  assert.equal(sendsHeld({ ...idle, held: 0 }), false)
+  assert.equal(sendsHeld({ ...idle, blocked: true }), false)
 })

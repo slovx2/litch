@@ -52,3 +52,16 @@ export function canSend(draft: {
   if (!draft.filled || draft.blocked || draft.imagesRefused) return false
   return !(draft.fresh && draft.sending)
 }
+
+/**
+ * 输入框空着时按回车（或发送键）发不发待发：停止后留着待发、现在没有回合在跑才发，
+ * 等同托盘上的“全部发送”。回合在跑时空着按的是停止，不碰待发
+ */
+export function sendsHeld(state: {
+  filled: boolean
+  held: number
+  running: boolean
+  blocked: boolean
+}): boolean {
+  return !state.filled && state.held > 0 && !state.running && !state.blocked
+}

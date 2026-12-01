@@ -313,6 +313,8 @@ interface Live {
   requests: Map<string, Waiting>
   queued: QueuedMessage[]
   immediate: Set<string>
+  /** 正在按顺序插的那一轮“现在发送”。下一轮等它插完再开始，免得两轮交错把顺序打乱 */
+  inserting: Promise<void>
   withdrawn: Set<string>
   paused: boolean
   /** 区分“点击恢复之前已暂停”和“等待对账期间发生的新暂停”。 */
@@ -1910,8 +1912,17 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
           )),
     )
 
-  /** 同步或压缩期间记住的“现在发送”，恢复后使用真实回合号。每条只尝试一次。 */
-  const insertImmediate = async (live: Live): Promise<void> => {
+  /**
+   * 同步或压缩期间记住的“现在发送”，恢复后使用真实回合号。每条只尝试一次。
+   * 一轮插完才开始下一轮：插失败的放回队首时会顺手 pump，两轮并行会让后面的抢先插进去、顺序颠倒
+   */
+  const insertImmediate = (live: Live): Promise<void> => {
+    const run = live.inserting.then(() => insertImmediateRound(live))
+    live.inserting = run.catch(() => {})
+    return run
+  }
+
+  const insertImmediateRound = async (live: Live): Promise<void> => {
     if (
       !live.immediate.size ||
       live.stale ||
@@ -1952,6 +1963,31 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
         setNote(live, reason.text ?? phrase('session.steerQueued', { message: reason.message }))
       }
       if (live.paused || live.loading || live.stale) return
+    }
+  }
+
+  /** 没有回合在跑、也没有回合正在开：这时放出的待发不必一回合一条地等 */
+  const turnFree = (live: Live) =>
+    !live.stale &&
+    !live.loading &&
+    !isCompacting(live) &&
+    !!live.view &&
+    !isRunning(live.view) &&
+    live.dispatching.length === 0
+
+  /**
+   * 停下以后留着的待发一起放出去（连同这次的新消息）：第一条开回合，后面的记成“现在发送”，
+   * 回合开起来就按顺序插进去，全都马上出现在对话里，托盘清空。插不了话的（harness 不会，
+   * 或带图而它插不了图）从那一条起照旧一回合一条，顺序不变。
+   */
+  const sendTogether = (live: Live) => {
+    if (!live.view) return
+    const can = abilities(live.view.harness, live.id)
+    if (!can.steer) return
+    const ready = live.queued.filter((entry) => !entry.delivery)
+    for (const entry of ready.slice(1)) {
+      if (!can.steerImages && entry.images.length > 0) return
+      live.immediate.add(entry.id)
     }
   }
 
@@ -2079,6 +2115,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
     configurationRollback: null,
     steered: new Map(),
     immediate: new Set(),
+    inserting: Promise.resolve(),
     reverting: false,
     revertEchoed: false,
     revertEchoUntil: 0,
@@ -2690,6 +2727,8 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
       const insert =
         now && (live.stale || live.loading !== null || isCompacting(live) || !!isRunning(live.view))
       const held = live.queued.some((entry) => entry.delivery === 'held')
+      // 停下以后留着待发、现在没有回合在跑：带上待发的这一次全部一起发出（见 sendTogether）
+      const together = pending === 'include' && (held || live.paused) && turnFree(live)
       if (held || live.paused) {
         live.paused = false
         if (pending === 'include')
@@ -2710,6 +2749,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
         const id = `q${++localSeq}`
         live.queued = [...live.queued, { id, ...message }]
         if (insert) live.immediate.add(id)
+        if (together) sendTogether(live)
         emit(live, [{ op: 'queue.set', queued: live.queued }])
         if (now && (live.stale || live.loading)) setNote(live, phrase('session.inputSyncing'))
         await insertImmediate(live)
@@ -2746,6 +2786,8 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
         return entry
       })
       live.paused = false
+      // 全部发送、没有回合在跑：一次全部发出，不一回合一条地等（见 sendTogether）
+      if (!messageId && turnFree(live)) sendTogether(live)
       emit(live, [{ op: 'queue.set', queued: live.queued }])
       if (live.stale || live.loading) setNote(live, phrase('session.inputSyncing'))
       await insertImmediate(live)

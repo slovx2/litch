@@ -217,6 +217,14 @@ export function Composer({
         setQueueBusy(null)
       })
   }
+  const resume = (messageId?: string) =>
+    queueAction(messageId ?? 'all', () =>
+      channel.command('session.resumeQueue', {
+        deviceId,
+        sessionId,
+        ...(messageId ? { messageId } : {}),
+      }),
+    )
   const steer = (message: QueuedMessage) =>
     queueAction(message.id, () =>
       channel.command('session.steer', { deviceId, sessionId, messageId: message.id }),
@@ -293,6 +301,7 @@ export function Composer({
         inputRef={inputRef}
         mentions={{ deviceId, sessionId }}
         onSend={goal.send}
+        onSendHeld={() => resume()}
         onStop={stop}
         stopping={interrupt.busy}
         onError={setError}
@@ -345,15 +354,7 @@ export function Composer({
               <QueueTray
                 queued={meta.queued}
                 busy={queueBusy}
-                onResume={(messageId) =>
-                  queueAction(messageId ?? 'all', () =>
-                    channel.command('session.resumeQueue', {
-                      deviceId,
-                      sessionId,
-                      ...(messageId ? { messageId } : {}),
-                    }),
-                  )
-                }
+                onResume={resume}
                 running={running}
                 canSteer={meta.can.steer}
                 steerImages={meta.can.steerImages}
