@@ -1,11 +1,21 @@
 // 文件标签的右半边：开着的文件（一排标签）和正看着的那个的内容。只读。
 // 单击打开的是预览（标签上的名字是斜的），再点别的文件就被换掉；双击、回车，或者双击标签，固定下来。
-import { baseName, type FileContent, type FileGroup, previewKind, relativeTo } from '@litch/core'
+import {
+  baseName,
+  type FileContent,
+  type FileGroup,
+  type FileRow,
+  keys,
+  previewKind,
+  relativeTo,
+} from '@litch/core'
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { whyNot } from '../app/errors.ts'
 import { Close, Icon } from '../app/icons.tsx'
+import { useKey } from '../app/services.tsx'
 import type { MessageKey } from '../i18n/index.ts'
+import { setSideExpanded, useSide } from '../side/side.ts'
 import { type FileAction, type FileSubject, runFileAction } from './actions.ts'
 import { CodeView } from './CodeView.tsx'
 import { ContextMenu } from './ContextMenu.tsx'
@@ -13,15 +23,19 @@ import { useFileContent } from './content.ts'
 import { FileDestination, fileActionLabel, useFileActions } from './FileDestination.tsx'
 import { FileLinkInfo } from './FileLinkDetails.tsx'
 import { byteSize, splitLines } from './lines.ts'
+import { type Sibling, siblingFile } from './nav.ts'
 import { PreviewPanel } from './preview/PreviewPanel.tsx'
 import { rendererFor } from './preview/registry.ts'
 import {
   activateFile,
   closeFile,
   type OpenFile,
+  openFile,
   pinFile,
   retargetFile,
   revealPath,
+  setTreeCollapsed,
+  useTreeCollapsed,
   useTreeUi,
 } from './state.ts'
 
@@ -230,18 +244,63 @@ function FileBody(props: { deviceId: string; root: string; uiKey: string; tab: O
   )
 }
 
+const NO_ROWS: readonly FileRow[] = []
+
+/** 铺满时同目录里的上一个、下一个文件。按钮点不了的时候提示写明为什么 */
+function SiblingButton({
+  sibling,
+  step,
+  onGo,
+}: {
+  sibling: Sibling
+  step: 1 | -1
+  onGo(path: string): void
+}) {
+  const t = useT()
+  const label = t(step < 0 ? 'files.view.prev' : 'files.view.next')
+  const why =
+    sibling.kind === 'hidden'
+      ? t('files.view.siblingsHidden')
+      : sibling.kind === 'end'
+        ? t(step < 0 ? 'files.view.firstFile' : 'files.view.lastFile')
+        : null
+  return (
+    <button
+      type="button"
+      className="ibtn"
+      data-tool={step < 0 ? 'prev-file' : 'next-file'}
+      title={why ? `${label}（${why}）` : label}
+      aria-label={label}
+      disabled={sibling.kind !== 'file'}
+      onClick={() => sibling.kind === 'file' && onGo(sibling.path)}
+    >
+      <Icon name={step < 0 ? 'prev' : 'next'} small />
+    </button>
+  )
+}
+
 export function FileViewer({
   deviceId,
   root,
+  scope,
   uiKey,
 }: {
   deviceId: string
   root: string
+  scope: string
   uiKey: string
 }) {
   const t = useT()
   const ui = useTreeUi(uiKey)
   const active = ui.tabs.find((tab) => tab.path === ui.active) ?? null
+  const { expanded } = useSide()
+  const collapsed = useTreeCollapsed()
+  const rows = useKey<FileRow[]>(expanded ? keys.fileRows(deviceId, root, scope) : '') ?? NO_ROWS
+  // 铺满着把文件都关了：没东西可看，回到面板里（树也回来）
+  useEffect(() => {
+    if (expanded && ui.tabs.length === 0) setSideExpanded(false)
+  }, [expanded, ui.tabs.length])
+  const go = (path: string) => openFile(uiKey, path, { reveal: true })
   const [menu, setMenu] = useState<{ x: number; y: number; subject: FileSubject } | null>(null)
   const actions = useFileActions(menu?.subject ?? null)
   const openMenu = useCallback(
@@ -290,52 +349,85 @@ export function FileViewer({
           onClose={() => setMenu(null)}
         />
       ) : null}
-      <div className="fv-tabs" role="tablist" aria-label={t('files.view.tabs')}>
-        {ui.tabs.map((tab) => {
-          const name = baseName(tab.path)
-          return (
-            <div
-              key={tab.path}
-              className="fv-tab"
-              role="presentation"
-              data-path={tab.path}
-              data-active={tab.path === ui.active}
-              data-preview={!tab.pinned}
-            >
-              <button
-                type="button"
-                role="tab"
-                className="fv-tab-btn"
-                aria-selected={tab.path === ui.active}
-                title={
-                  tab.pinned
-                    ? relativeTo(root, tab.path)
-                    : t('files.view.previewTab', { path: relativeTo(root, tab.path) })
-                }
-                onClick={() => activateFile(uiKey, tab.path)}
-                onDoubleClick={() => pinFile(uiKey, tab.path)}
-                onAuxClick={(event) => {
-                  // 鼠标中键：关掉
-                  if (event.button !== 1) return
-                  event.preventDefault()
-                  closeFile(uiKey, tab.path)
-                }}
+      <div className="fv-bar">
+        {expanded ? null : (
+          <button
+            type="button"
+            className="ibtn"
+            data-tool="tree"
+            title={t(collapsed ? 'files.tree.show' : 'files.tree.hide')}
+            aria-label={t(collapsed ? 'files.tree.show' : 'files.tree.hide')}
+            aria-pressed={!collapsed}
+            {...(collapsed ? { 'data-side-focus': true } : {})}
+            onClick={() => setTreeCollapsed(!collapsed)}
+          >
+            <Icon name="sidebar" small />
+          </button>
+        )}
+        <div className="fv-tabs" role="tablist" aria-label={t('files.view.tabs')}>
+          {ui.tabs.map((tab) => {
+            const name = baseName(tab.path)
+            return (
+              <div
+                key={tab.path}
+                className="fv-tab"
+                role="presentation"
+                data-path={tab.path}
+                data-active={tab.path === ui.active}
+                data-preview={!tab.pinned}
               >
-                <span className="ell">{name}</span>
-              </button>
-              <button
-                type="button"
-                className="ibtn"
-                data-tool="close"
-                title={t('files.view.close', { name })}
-                aria-label={t('files.view.close', { name })}
-                onClick={() => closeFile(uiKey, tab.path)}
-              >
-                <Close />
-              </button>
-            </div>
-          )
-        })}
+                <button
+                  type="button"
+                  role="tab"
+                  className="fv-tab-btn"
+                  aria-selected={tab.path === ui.active}
+                  title={
+                    tab.pinned
+                      ? relativeTo(root, tab.path)
+                      : t('files.view.previewTab', { path: relativeTo(root, tab.path) })
+                  }
+                  onClick={() => activateFile(uiKey, tab.path)}
+                  onDoubleClick={() => pinFile(uiKey, tab.path)}
+                  onAuxClick={(event) => {
+                    // 鼠标中键：关掉
+                    if (event.button !== 1) return
+                    event.preventDefault()
+                    closeFile(uiKey, tab.path)
+                  }}
+                >
+                  <span className="ell">{name}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ibtn"
+                  data-tool="close"
+                  title={t('files.view.close', { name })}
+                  aria-label={t('files.view.close', { name })}
+                  onClick={() => closeFile(uiKey, tab.path)}
+                >
+                  <Close />
+                </button>
+              </div>
+            )
+          })}
+        </div>
+        {expanded && active ? (
+          <>
+            <SiblingButton sibling={siblingFile(rows, active.path, -1)} step={-1} onGo={go} />
+            <SiblingButton sibling={siblingFile(rows, active.path, 1)} step={1} onGo={go} />
+          </>
+        ) : null}
+        <button
+          type="button"
+          className="ibtn"
+          data-tool="expand"
+          title={t(expanded ? 'files.view.restore' : 'files.view.expand')}
+          aria-label={t(expanded ? 'files.view.restore' : 'files.view.expand')}
+          aria-pressed={expanded}
+          onClick={() => setSideExpanded(!expanded)}
+        >
+          <Icon name={expanded ? 'restore' : 'maximize'} small />
+        </button>
       </div>
       {active ? (
         <>

@@ -33,6 +33,8 @@ const repo = fileURLToPath(new URL('../../..', import.meta.url))
 // --sidebar：侧栏的验收（对着模拟核心）
 // --tasks：定时任务的验收（对着模拟核心）
 // --tree：会话树的验收（对着模拟核心，src/probe-tree.mts）
+// --files-space：文件预览铺满、收起文件树、图片灯箱（对着模拟核心，src/probe-files-space.mts）；
+//   给 LITCH_SPACE_SHOTS=<目录> 顺带截两种皮肤的图
 // --onboard：上手功能的验收（对着模拟核心，本机一个 harness 都没装、首启引导打开，src/probe-onboard.mts）
 // --harness-settings：harness 详情设置的验收（对着模拟核心，src/probe-harness-settings.mts）
 // --remote：远程设备的验收，对着假的远程机器（回环上的用户态 sshd，后面接隔离入口）
@@ -71,6 +73,7 @@ const probe = useRemote
           'navigation',
           'tasks',
           'tree',
+          'files-space',
           'background',
           'goal',
           'onboard',
@@ -319,6 +322,10 @@ const child = spawn(
       LITCH_SMOKE: mode,
       LITCH_SCROLL_CPU: process.env.LITCH_SCROLL_CPU ?? '1',
       LITCH_PROFILE: profile,
+      // 文件预览空间的验收：给了目录就把铺满和灯箱在两种皮肤下各截一张
+      ...(probe === 'files-space' && process.env.LITCH_SPACE_SHOTS
+        ? { LITCH_SPACE_SHOTS: process.env.LITCH_SPACE_SHOTS }
+        : {}),
       // 上手功能：本机一个 harness 都没装的开局，首启引导照第一次启动那样出
       ...(probe === 'onboard' ? { LITCH_MOCK_SCENE: 'fresh', LITCH_ONBOARDING: '1' } : {}),
       // 经理冒烟按四类控制台写（设备服务较旧时仍是这一套）；issue 控制台另有验收

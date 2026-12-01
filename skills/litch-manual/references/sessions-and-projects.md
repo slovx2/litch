@@ -574,6 +574,18 @@ explain it:
   are cropped with a notice. Use the original application for editing or full fidelity. Preview
   fonts do not follow Conversation text size. A device without preview support offers its ordinary
   source/type view.
+- **Viewing files with more room (desktop)**: the expand button at the right of the open-files bar
+  lets the preview cover the whole work area (conversation and info panel); the sidebar and title bar
+  stay. While expanded, the file tree, folder navigation and side-panel tabs are hidden, and the
+  previous/next buttons step through files in the same folder (available when that folder is expanded
+  in the tree). The button again, or Esc, restores it; switching session or side-panel tab, or closing
+  the panel, also restores it. The button at the left of that bar hides the file tree while files are
+  open so the preview gets the full panel width; Litch remembers this choice like the tree width. Click
+  an image preview, or an image inside a Markdown preview, to open the full-window image viewer: Fit
+  and 100%, zoom with the wheel or a trackpad/touch pinch around the pointer, drag to pan, copy and
+  save; Esc or a click on the background closes it and focus returns to the image. Works the same for
+  files on remote devices.
+- **更大的文件预览（桌面）**：打开的文件那一栏右端的“铺满工作区”按钮让预览盖住整个工作区（对话和信息栏），侧栏和标题栏保留。铺满时文件树、目录导航和侧面板标签栏隐藏，可用“上一个／下一个”在同一目录的文件间切换（该目录需在文件树中展开）。再按一次或按 Esc 还原；切换会话、切换侧面板标签或收起面板也会还原。同一栏左端的按钮可在打开文件时隐藏文件树，预览占满面板宽度；这一选择与文件树宽度一样会记住。点图片预览或 Markdown 预览中的图片打开全窗口大图：适应窗口与 100%，滚轮或触控板、触摸屏双指以指针为中心缩放，拖动平移，可复制、保存；按 Esc 或点背景关闭，焦点回到图片。远程设备上的文件同样适用。
 - **手机文件预览**：PNG、JPG/JPEG、静态 GIF/WebP 支持双指缩放、拖动平移和双击复原。
   图片上限 8 MiB、2000 万像素、单边 16384 像素；动画图片暂不预览。SVG 显示源码。
   PDF 使用离线渲染器逐页查看，也可缩放和平移；上限 20 MiB、200 页，每次仅保留一页画布。

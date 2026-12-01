@@ -41,6 +41,7 @@
     "check:onboard": "npm run build && node scripts/smoke.mjs --onboard",
     "check:harness-settings": "npm run build && node scripts/smoke.mjs --harness-settings",
     "check:tree": "npm run build && node scripts/smoke.mjs --tree",
+    "check:files-space": "npm run build && node scripts/smoke.mjs --files-space",
     "check:background": "npm run build && node scripts/smoke.mjs --background",
     "check:goal": "npm run build && node scripts/smoke.mjs --goal",
     "check:manage": "npm run build && node scripts/smoke.mjs --manage --mock && node scripts/smoke.mjs --manage",

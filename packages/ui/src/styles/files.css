@@ -263,8 +263,8 @@
   font-size: 12px;
   line-height: 1.6;
 }
-/* 开着的文件 */
-.fv-tabs {
+/* 开着的文件那一条：左边收起文件树，中间一排标签，右边（铺满时的上一个、下一个和）铺满 */
+.fv-bar {
   flex: none;
   display: flex;
   align-items: center;
@@ -273,6 +273,22 @@
   padding: 0 4px;
   border-bottom: 1px solid var(--line-1);
   background: var(--win);
+}
+.fv-bar > .ibtn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+.fv-bar > .ibtn[data-tool="tree"][aria-pressed="false"] {
+  color: var(--ink-3);
+}
+.fv-tabs {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -555,7 +571,10 @@
   overflow-wrap: anywhere;
 }
 
-/* 导航只占一条工具栏；路径从前段截断，完整位置按需展开。 */
+/* 导航只占一条工具栏；路径从前段截断，完整位置按需展开。铺满预览时收起 */
+.ft-navigation[hidden] {
+  display: none;
+}
 .ft-navigation {
   display: flex;
   align-items: center;

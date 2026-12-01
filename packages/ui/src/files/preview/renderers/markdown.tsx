@@ -7,6 +7,7 @@ import { ExternalLink } from '../../../transcript/ExternalLink.tsx'
 import { Markdown } from '../../../transcript/Markdown.tsx'
 import { MermaidBlock } from '../../../transcript/Mermaid.tsx'
 import { type MarkdownPolicy, MarkdownPolicyContext } from '../../../transcript/markdown-policy.ts'
+import { Lightbox } from '../../../transcript/media/Lightbox.tsx'
 import type { PreviewRendererProps } from '../contract.ts'
 import { documentTarget, headingSlug } from '../paths.ts'
 import { usePreviewImage } from '../use-image.ts'
@@ -47,6 +48,7 @@ function DocumentImage({
   const [visible, setVisible] = useState(false)
   const [content, setContent] = useState<FilePreview | null>(null)
   const [readFailed, setReadFailed] = useState(false)
+  const [enlarged, setEnlarged] = useState(false)
   const target = documentTarget(props.scope.root, props.scope.path, href)
   const path = target.kind === 'local' ? target.path : null
   const format = path ? previewKind(path) : null
@@ -80,10 +82,39 @@ function DocumentImage({
     }
   }, [visible, path, format, loads, props.resources, props.scope])
   const shown = url && !failed
+  const label = alt || href
   return (
     <span ref={element} className="fp-resource" data-state={shown ? 'image' : 'note'}>
-      {shown ? (
-        <img className="fp-inline-image" src={url} alt={alt} onError={fail} />
+      {shown && image ? (
+        <>
+          <button
+            type="button"
+            className="fp-image-open"
+            title={t('media.enlarge', { name: label })}
+            aria-label={t('media.enlarge', { name: label })}
+            onClick={(event) => {
+              event.currentTarget.focus()
+              setEnlarged(true)
+            }}
+          >
+            <img className="fp-inline-image" src={url} alt={alt} draggable={false} onError={fail} />
+          </button>
+          {enlarged && path ? (
+            <Lightbox
+              selected={path}
+              entries={[
+                {
+                  id: path,
+                  ...image,
+                  label,
+                  href: path,
+                  source: { kind: 'file', file: { ...props.scope, path } },
+                },
+              ]}
+              close={() => setEnlarged(false)}
+            />
+          ) : null}
+        </>
       ) : (
         <span className="dim">
           {alt || href} ·{' '}

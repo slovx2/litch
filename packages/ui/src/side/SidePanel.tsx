@@ -15,8 +15,10 @@ import { Close, Icon } from '../app/icons.tsx'
 import { useKey } from '../app/services.tsx'
 import {
   clampWidth,
+  escapeRestores,
   layoutOf,
   SIDE_MIN,
+  setSideExpanded,
   setSideOpen,
   setSideTab,
   setSideWidth,
@@ -59,6 +61,7 @@ export function SidePanel({
   const device = useKey<DeviceView>(keys.device(place?.deviceId ?? ''))
   const layout = layoutOf(side.width, room)
   const visible = side.open && available
+  const expanded = visible && side.expanded
   // 要眼前会话的 harness 会某件事才出的标签（目标）：不会的、没有会话的不出，开着它时切过来就显示第一页
   const meta = useKey<SessionMeta>(
     place?.sessionId ? keys.session(place.deviceId, place.sessionId) : '',
@@ -84,6 +87,39 @@ export function SidePanel({
     handle = requestAnimationFrame(seek)
     return () => cancelAnimationFrame(handle)
   }, [side.open, side.raised, available])
+
+  // 铺满工作区：同一行里的对话、信息栏盖在底下，键盘也进不去（inert）；Esc 还原。
+  // 还原时焦点要是落了空（按钮在铺满时才有、或者被换掉了），还给铺满之前拿着焦点的那个，没有就给铺满按钮
+  useEffect(() => {
+    const panel = root.current
+    if (!expanded || !panel) return
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const covered = [...(panel.parentElement?.children ?? [])].filter(
+      (element): element is HTMLElement =>
+        element !== panel && element instanceof HTMLElement && !element.inert,
+    )
+    for (const element of covered) element.inert = true
+    const onKey = (event: KeyboardEvent) => {
+      const modal = document.querySelector('dialog[open], :popover-open, .pick-pop[role="menu"]')
+      if (!escapeRestores(event, modal !== null)) return
+      event.preventDefault()
+      setSideExpanded(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      for (const element of covered) element.inert = false
+      requestAnimationFrame(() => {
+        const now = document.activeElement
+        if (now && now !== document.body && now.isConnected) return
+        const back =
+          before?.isConnected && !before.closest('[inert]')
+            ? before
+            : panel.querySelector<HTMLElement>('[data-tool="expand"]')
+        back?.focus({ preventScroll: true })
+      })
+    }
+  }, [expanded])
 
   // 拖左边那条调宽度。面板靠右，往左拖是变宽
   const drag = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -111,9 +147,10 @@ export function SidePanel({
       hidden={!visible}
       aria-label={t('side.panel')}
       data-mode={layout.mode}
+      data-expanded={expanded || undefined}
       data-device={place?.deviceId ?? ''}
       data-workspace={place?.workspaceId ?? ''}
-      style={{ ...wireStyle(device?.wire), width: layout.width }}
+      style={{ ...wireStyle(device?.wire), ...(expanded ? {} : { width: layout.width }) }}
     >
       {/* biome-ignore lint/a11y/useSemanticElements: 这是一条能拖、也能用方向键挪的分隔条，hr 做不了 */}
       <div

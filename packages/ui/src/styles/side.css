@@ -78,6 +78,21 @@
   color: var(--ink);
   box-shadow: 0 0 0 1px var(--line-2);
 }
+/* 铺满工作区：盖住同一行里的对话和信息栏（还挂着，不卸载，只是盖在底下），侧栏和标题栏不动。
+   层级比对话区里的提示（.toasts）低：铺满时复制、保存的提示照样看得见 */
+.body:has(> .side[data-expanded]) {
+  position: relative;
+}
+.side[data-expanded] {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  border-left: 0;
+}
+.side[data-expanded] > .side-grip,
+.side[data-expanded] > .side-tabs {
+  display: none;
+}
 .side-body {
   flex: 1 1 0;
   min-height: 0;
