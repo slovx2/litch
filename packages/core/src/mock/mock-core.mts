@@ -89,7 +89,7 @@ import { createMockPeer } from './mock-peer.mjs'
 import { createMockRemoteUpgrade } from './mock-remote-upgrade.mjs'
 import { createMockRestart } from './mock-restart.mjs'
 import { createMockService } from './mock-service.mjs'
-import { applyStateDevices } from './mock-states.mjs'
+import { addStateSessions, applyStateDevices } from './mock-states.mjs'
 import { createMockSystem } from './mock-system.mjs'
 import { createMockTasks, type MockTasksHost } from './mock-tasks.mjs'
 import { createMockTerminals } from './mock-terminals.mjs'
@@ -493,6 +493,7 @@ export function createMockCore(options: MockCoreOptions): MockCore {
   const sidebars = new Map<string, SidebarView>(
     sampleSidebars(clock.now(), lang).map((view) => [view.deviceId, view]),
   )
+  if (options.scene === 'states') addStateSessions(sidebars.get('local'), lang, clock.now())
   /** 各设备上已归档的会话。界面要了才放进侧栏的数据里 */
   const shelved =
     options.scene === 'archive'

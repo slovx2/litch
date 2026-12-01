@@ -235,7 +235,10 @@ function createHost(): Core | MockCore {
       lang: process.env.LITCH_LANG === 'en' ? 'en' : 'zh-CN',
       ...(pairTtlMs > 0 ? { pairTtlMs } : {}),
       // fresh：本机一个 harness 都没装（试首启引导、一键安装）
-      ...(process.env.LITCH_MOCK_SCENE === 'fresh' ? { scene: 'fresh' as const } : {}),
+      // states：平常示例里不出现的提示与异常状态凑在一起，给界面打磨和截图用
+      ...(process.env.LITCH_MOCK_SCENE === 'fresh' || process.env.LITCH_MOCK_SCENE === 'states'
+        ? { scene: process.env.LITCH_MOCK_SCENE }
+        : {}),
       // 按四类控制台写的验收关掉经理 issue（设备服务较旧时的样子）
       ...(process.env.LITCH_MOCK_MANAGER_ISSUES === '0' ? { managerIssues: false } : {}),
       ...organizer,
