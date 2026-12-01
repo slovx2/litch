@@ -11,7 +11,9 @@ import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Image, Linking, Modal, Pressable, Text, useWindowDimensions, View } from 'react-native'
 import type { EnrichedMarkdownTextProps } from 'react-native-enriched-markdown'
 import { imageInfo } from '../../../../../packages/core/src/image-info.mts'
+import type { PreviewScope } from '../../../../../packages/ui/src/files/preview/contract'
 import { PreviewResources } from '../../../../../packages/ui/src/files/preview/resources'
+import type { MessageKey } from '../../../../../packages/ui/src/i18n/index.ts'
 import { useChannel, useKey } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { Icon } from '../../ui/kit/Icon'
@@ -75,6 +77,42 @@ function MediaImage({ image, resources }: { image: ImageSegment; resources: Prev
   const target = transcriptImageTarget(image.href, context.scope)
   const path =
     target.kind === 'file' ? target.path : target.kind === 'external' ? target.href : null
+  return (
+    <ImageCard
+      image={image}
+      resources={resources}
+      scope={path ? { deviceId: context.deviceId, root: '', path } : null}
+      format="image"
+      onOpen={() => {
+        if (/^https?:\/\//i.test(image.href)) void Linking.openURL(image.href)
+        else context.openLink(image.href)
+      }}
+    />
+  )
+}
+
+/**
+ * Markdown 里的一张图：靠近屏幕才读，解码前核对结构和像素预算，点了看大图；读不了时写原因，点了交给 onOpen。
+ * scope 是 null 时不读，写 note（默认“无效”）。回答和文件页的文档共用
+ */
+export function ImageCard({
+  image,
+  resources,
+  scope,
+  format,
+  note = 'preview.invalid',
+  onOpen,
+}: {
+  image: ImageSegment
+  resources: PreviewResources
+  scope: PreviewScope | null
+  format: 'image' | 'svg'
+  note?: MessageKey
+  onOpen(): void
+}) {
+  const path = scope?.path ?? null
+  const deviceId = scope?.deviceId
+  const root = scope?.root
   const t = useT()
   const { c, font, radius: r } = useTheme()
   const { height: screenHeight } = useWindowDimensions()
@@ -99,13 +137,13 @@ function MediaImage({ image, resources }: { image: ImageSegment; resources: Prev
     return () => clearInterval(timer)
   }, [visible, screenHeight])
   useEffect(() => {
-    if (!visible || !path) return
+    if (!visible || !path || deviceId === undefined || root === undefined) return
     let live = true
     setData(null)
     setUri('')
     setReady(false)
     setFailure(null)
-    resources.load({ deviceId: context.deviceId, root: '', path }, 'image', true).then(
+    resources.load({ deviceId, root, path }, format, true).then(
       (result) => {
         if (!live) return
         if (result.kind !== 'ready') {
@@ -142,16 +180,12 @@ function MediaImage({ image, resources }: { image: ImageSegment; resources: Prev
     return () => {
       live = false
     }
-  }, [visible, path, resources, context.deviceId])
+  }, [visible, path, resources, deviceId, root, format])
   const fail = () => {
     setFailure((previous) => previous ?? 'invalid')
     setData(null)
     setUri('')
     setFull(false)
-  }
-  const openFile = () => {
-    if (/^https?:\/\//i.test(image.href)) void Linking.openURL(image.href)
-    else context.openLink(image.href)
   }
   return (
     <View ref={host} collapsable={false} style={{ marginVertical: 6 }} testID="media:card">
@@ -197,7 +231,7 @@ function MediaImage({ image, resources }: { image: ImageSegment; resources: Prev
       ) : (
         <Pressable
           testID={failure || !path ? `media:failure:${image.alt}` : 'media:thumbnail-loading'}
-          onPress={openFile}
+          onPress={onOpen}
           accessibilityRole="link"
           style={{ borderWidth: 1, borderColor: c.line1, borderRadius: r.m, padding: 8 }}
         >
@@ -205,7 +239,7 @@ function MediaImage({ image, resources }: { image: ImageSegment; resources: Prev
             {image.alt || image.href} ·{' '}
             {t(
               !path
-                ? 'preview.invalid'
+                ? note
                 : failure === 'tooLarge'
                   ? 'preview.imageTooLarge'
                   : failure

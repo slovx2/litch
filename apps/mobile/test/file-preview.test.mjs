@@ -5,6 +5,10 @@ import { channelFailure } from '../../../packages/core/src/device/faults.mts'
 import { createFiles } from '../../../packages/core/src/device/files.mts'
 import { imageInfo } from '../../../packages/ui/src/files/preview/image-info.ts'
 import {
+  isMarkdownPath,
+  MARKDOWN_LINES,
+  MARKDOWN_MARKS,
+  markdownTooLarge,
   mobilePreviewFormat,
   previewEvent,
   previewFailure,
@@ -115,4 +119,20 @@ test('WebView 消息不允许任意状态、导航或超过预算的页码', () 
     '{"kind":"failed","reason":"navigate"}',
   ])
     assert.equal(previewEvent(data), null)
+})
+
+test('.md/.markdown 按文档画；渲染上限照桌面：字节、行数、标记字符', () => {
+  assert.equal(isMarkdownPath('/work/README.md'), true)
+  assert.equal(isMarkdownPath('/work/notes.MARKDOWN'), true)
+  assert.equal(isMarkdownPath('/work/a.mdx'), false)
+  assert.equal(isMarkdownPath('/work/a.txt'), false)
+  assert.equal(markdownTooLarge('# 标题\n\n正文', 20), null)
+  assert.equal(markdownTooLarge('a', PREVIEW_LIMIT.markdown), null)
+  assert.equal(markdownTooLarge('a', PREVIEW_LIMIT.markdown + 1), 'bytes')
+  const lines = 'a\n'.repeat(MARKDOWN_LINES)
+  assert.equal(markdownTooLarge(lines.slice(0, -1), lines.length), null)
+  assert.equal(markdownTooLarge(lines, lines.length), 'work')
+  const marks = '|'.repeat(MARKDOWN_MARKS)
+  assert.equal(markdownTooLarge(marks, marks.length), null)
+  assert.equal(markdownTooLarge(`${marks}*`, marks.length + 1), 'work')
 })

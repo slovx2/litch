@@ -21,6 +21,11 @@
 - WebView 124 缺少现代 PDF.js 使用的 `Promise.try`、`Map.getOrInsertComputed`。
   因此使用同版本官方 `legacy/build` 主模块与 worker；应用不维护自有 polyfill。
 
+- `.md/.markdown` 不走 `files.preview`，直接用 `files.read` 的文本：`MarkdownDocument` 按顶层块切段
+  （`markdown-document.ts`）放进列表，排版复用回答的 `markdownStyleOf`。上限照桌面渲染器
+  （`model.ts` 的 `markdownTooLarge`），超了显示原因并可看源码。链接和图片用桌面的 `documentTarget`，
+  图片经 `files.preview` 读、只读文件树根以内的；切段逻辑的用例在 `test/native/markdown-document.test.mjs`。
+
 ## 局部验收
 
 ```sh

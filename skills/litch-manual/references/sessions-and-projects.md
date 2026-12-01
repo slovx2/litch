@@ -581,6 +581,8 @@ explain it:
   短音视频按内容识别，支持 MP3、WAV 和设备可解码的 MP4；上限 16 MiB、5 分钟、2000 万像素，提供播放／暂停，不提供拖动进度或流式播放。离页或进入后台会暂停。
   Office、HTML、压缩包和手机不支持的媒体格式不预览。格式不支持、损坏或超限时显示原因；可复制设备路径，或点击“另存到手机”经系统分享菜单保存。
   PDF 不执行文档脚本、动作或外链，渲染器不从网络加载资源。手机另存按 256 KiB 分块从会话设备读取，显示进度并可取消；源文件变化会停止，不会读取手机上同名路径。
+  Markdown 文件（.md、.markdown）默认按文档显示，顶部可切换“预览”和“源码”；带行号的链接直接打开源码。表格和代码块可横向滑动；文档里的相对链接打开对应文件，当前文件树根目录以内的相对图片按图片上限显示，网络图片不加载，Mermaid 每份文档最多画 8 张。超过 512 KiB、1 万行或标记过多时显示原因并可查看源码。手机暂不按标题锚点定位。
+  On the phone, Markdown files (.md, .markdown) open rendered, with a Preview/Source switch at the top; links with a line number open the source. Tables and code blocks scroll sideways. Relative links open the linked file; relative images inside the file tree's root load within the image limits, remote images are not loaded, and up to 8 Mermaid diagrams are drawn per document. Files over 512 KiB, 10,000 lines or with too much markup show the reason and offer the source. Heading anchors don't scroll yet.
 - **Side chat**: a temporary fork of the current session for asking something on the side. It starts
   with the session's context up to the last finished turn (if a turn is running it stops before it, and
   the main turn keeps going), lives in the side panel's Side chat tab, never shows in the sidebar, and
