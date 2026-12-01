@@ -27,8 +27,10 @@ channel.command = ((name, params, options) => {
 const replica = createReplica(channel)
 replica.start()
 const root = '/Users/dev/work/litch',
-  deviceId = 'local'
-const uiKey = treeKey(deviceId, root)
+  deviceId = 'local',
+  sessionId = 's3'
+// 文件面板的界面状态按会话分开记（FilesTab 用 place.sessionId 作 treeKey 的第三段），这里要用同一个键
+const uiKey = treeKey(deviceId, root, sessionId)
 const urls = new Set<string>()
 const create = URL.createObjectURL.bind(URL),
   revoke = URL.revokeObjectURL.bind(URL)
@@ -77,7 +79,7 @@ createRoot(mount).render(
       <div className="preview-check">
         <header>文件预览</header>
         <FilesTab
-          place={{ deviceId, workspaceId: 'litch', roots: [root], cwd: root, sessionId: 's3' }}
+          place={{ deviceId, workspaceId: 'litch', roots: [root], cwd: root, sessionId }}
           shown
         />
       </div>
