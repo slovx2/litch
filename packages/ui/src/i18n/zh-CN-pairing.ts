@@ -106,8 +106,6 @@ export const zhPairing = {
     '此地址由 Tailscale SSH 接管：手机需先安装并登录 Tailscale，能否登录由 Tailscale ACL 决定。tailnet 中被 ACL 允许的设备无需密钥即可以 {user} 登录，在 Litch 中撤销无法阻止它们。',
   'pairing.tailscale.phone': '本机能登录不代表手机能登录：ACL 可以按设备设置。',
   'pairing.tailscale.unchecked': '本机无法连接此地址，未做生成前的检查。',
-  'phones.tailscale':
-    '此设备使用 Tailscale SSH，撤销只删除密钥。要阻止某台手机，请在 Tailscale 管理后台修改 ACL 或移除该设备。',
   'phones.revoke.askTailscale':
     '撤销“{name}”的密钥？此设备使用 Tailscale SSH，撤销只删除密钥，该手机仍可经 Tailscale 登录；要阻止它，请在 Tailscale 管理后台修改 ACL 或移除该设备。',
   'phones.title': '手机',
@@ -121,9 +119,9 @@ export const zhPairing = {
   'phones.revoke.ask': '撤销“{name}”的密钥？之后该手机将无法连接此设备。',
   'phones.revoked': '已撤销“{name}”的密钥。',
   'phones.failed': '操作失败：{reason}',
-  'phones.upgrade':
-    '此设备上的服务版本不支持扫码绑定手机。升级设备上的适配器后，可在此生成二维码和管理已绑定的手机。',
-  'phones.windowsAdmin':
-    'Windows 管理员账号暂不支持扫码绑定手机：OpenSSH 对管理员账号只读取 administrators_authorized_keys，修改它需要管理员权限。可手动将手机的公钥添加到该文件。',
+  'phones.upgrade': '此设备的服务版本不支持扫码绑定手机，请先升级设备服务。',
+  'phones.windowsAdmin': 'Windows 管理员账号暂不支持扫码绑定手机。',
+  'phones.windowsAdmin.why':
+    'OpenSSH 对管理员账号只读取 administrators_authorized_keys，修改它需要管理员权限。可手动将手机的公钥添加到该文件。',
   'phones.offline': '设备未连接，连接后显示已绑定的手机。',
 } satisfies Record<string, Entry>

@@ -209,8 +209,6 @@ export const enTasks: Record<keyof typeof zhTasks, Entry> = {
   'tasks.notice.askingBody':
     '{device} · {line} (declined automatically if no one answers in {minutes} min)',
   'settings.group.notify': 'Notifications',
-  'settings.notify.intro':
-    'System notifications while the window is in the background. Click one to open its session.',
   'settings.notify.sessions': 'Sessions',
   'settings.notify.scope': 'Notification scope',
   'settings.notify.scope.all': 'All conversations',
@@ -230,7 +228,7 @@ export const enTasks: Record<keyof typeof zhTasks, Entry> = {
   'notify.session.permissions': 'Wants access: {text}',
   'notify.session.allow': 'Needs approval: {text}',
   'settings.notify.tasks': 'Scheduled tasks',
-  'settings.notify.failures': 'Always notify on failure',
+  'settings.notify.failures': 'Notify on failure',
   'settings.notify.success': 'Also notify on success',
   'settings.notify.browser': 'System notifications are only available in the desktop app.',
   'tasks.run.notStarted': 'No turn start was recorded: {text}',

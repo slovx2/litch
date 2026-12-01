@@ -13,6 +13,7 @@ import { useChannel, useReplica } from '../../shell/services'
 import { type Key, useT } from '../../ui/i18n'
 import { SectionLabel } from '../../ui/kit/controls'
 import { IconButton } from '../../ui/kit/Icon'
+import { InfoTip } from '../../ui/kit/InfoTip'
 import { useTheme } from '../../ui/theme'
 import { failureText, reasonLabel } from '../managers/external/labels'
 import { ManagerRecovery } from '../managers/external/ManagerRecovery'
@@ -61,7 +62,12 @@ export function UnattendedSection({ device }: { device: DeviceView }) {
   }
   return (
     <View testID="detail:unattended">
-      <SectionLabel>{t('mgh.unattended')}</SectionLabel>
+      {/* 手机上只读：在哪里改放进问号，不在设备页上常驻 */}
+      <SectionLabel
+        help={<InfoTip title={t('mgh.unattended')} text={t('mgh.edit')} testID="unattended:help" />}
+      >
+        {t('mgh.unattended')}
+      </SectionLabel>
       {!online ? (
         <Text style={[styles.note, { color: c.ink3 }]}>{t('external.offline')}</Text>
       ) : null}
@@ -166,9 +172,6 @@ export function UnattendedSection({ device }: { device: DeviceView }) {
           }
         />
       ) : null}
-      <Text style={[styles.note, { color: c.ink3, fontSize: font.size.meta }]}>
-        {t('mgh.edit')}
-      </Text>
     </View>
   )
 }

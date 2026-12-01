@@ -344,20 +344,10 @@ export const SCENES: Scene[] = [
     steps: [nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'reviews' })],
   },
   {
-    id: 'feishu-outbox',
-    group: '设备',
-    name: '飞书 · 发件',
-    note: '示例应用详情往下滚到“发件”：待审批（可撤下）、已发出两条、结果不明已停止重发（可撤下，确认框写明可能已发出）、被拒',
-    steps: [
-      nav('DeviceDetail', { deviceId: 'local' }),
-      nav('FeishuApp', { deviceId: 'local', appId: 'cli_a1b2c3d4e5f60718' }),
-    ],
-  },
-  {
     id: 'feishu-bindings',
     group: '设备',
     name: '飞书 · 私聊绑定',
-    note: '示例应用详情往下滚到“私聊绑定”：待确认配对 1；填 ABCD-EFGH 查找能查到“示例访客”并确认绑定；列表里示例负责人（创建者、审批人）、示例同事、已撤销的示例前同事，点一行可改审批人、保留天数或撤销',
+    note: '示例应用详情往下滚到“私聊绑定”：待确认配对 1；点“输入配对码”，在弹出的框里填 ABCD-EFGH 查找能查到“示例访客”并确认绑定；列表里示例负责人（创建者、审批人）、示例同事、已撤销的示例前同事，点一行可改审批人、保留天数或撤销',
     steps: [
       nav('DeviceDetail', { deviceId: 'local' }),
       nav('FeishuApp', { deviceId: 'local', appId: 'cli_a1b2c3d4e5f60718' }),

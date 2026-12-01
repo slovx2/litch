@@ -555,6 +555,35 @@
   list-style: disc;
   color: var(--ink-2);
 }
+/* 状态行下的操作：看得见的按钮，主要动作在前 */
+.svc-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.svc-acts:empty {
+  display: none;
+}
+/* “详细信息”：默认合上，版本、来源、进程号、忙的原因明细都在里面 */
+.svc-more {
+  display: flex;
+  margin-top: 6px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+/* 后台任务的命令：一条一行，只显示第一行，完整的在悬停提示里 */
+.svc-tasks {
+  margin: 2px 0 0;
+  padding-left: 14px;
+  list-style: circle;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.svc-tasks > li {
+  max-width: 100%;
+}
 .svc-said {
   display: flex;
   flex-direction: column;
@@ -598,7 +627,12 @@
   height: 14px;
 }
 
-/* 设备详情里 Computer Use 开关下面那一句：这台 Mac 没给全系统权限时用等待的颜色，后面跟一个去设置页的文字按钮 */
+/* 设备详情里 Computer Use 一行：权限状态记号，后面跟一个去设置页的文字按钮 */
+.tool-perm {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
 .tool-perm.warn {
   color: var(--wait);
 }

@@ -4,6 +4,7 @@ import type { DeviceView, ModelRankingConfig } from '@litch/core'
 import { type DragEvent, type KeyboardEvent, type ReactNode, useState } from 'react'
 import { useT } from '../../app/appearance.ts'
 import { badgeOf, nameOf } from '../../app/device.ts'
+import { InfoTip } from '../../app/InfoTip.tsx'
 import { Icon } from '../../app/icons.tsx'
 import { usePopover } from '../../app/popover.ts'
 import {
@@ -144,12 +145,9 @@ export function UnrankedZone({ editor, models }: { editor: RankEditor; models: R
       <div className="rk-ladder-head">
         <b>{t('ranking.unranked')}</b>
         <span className="mng-sum">{models.length}</span>
+        {models.length ? <InfoTip text={t('ranking.unknownNote')} /> : null}
       </div>
-      {models.length ? (
-        <p className="mng-sec-note">{t('ranking.unknownNote')}</p>
-      ) : (
-        <p className="mng-sec-note">{t('ranking.drop.unrank')}</p>
-      )}
+      {models.length ? null : <p className="mng-sec-note">{t('ranking.drop.unrank')}</p>}
       <div className="rk-level-rows">
         {models.map((model) => (
           <RankRow key={model.key} editor={editor} model={model} badge />

@@ -138,6 +138,9 @@ export async function toolsSeen(): Promise<ToolsSeen> {
         ? found
         : null
     })
+    // 页面上只有状态和“授权…”；两项权限、打开系统设置、重启助手都在它打开的对话框里
+    one<HTMLButtonElement>('[data-act="computer-setup"]', block)?.click()
+    await until('授权对话框', () => one('[data-setup-dialog][open]', block))
     const rows: Record<string, string> = {}
     for (const row of all('.perm-row', block)) rows[row.dataset.pane ?? ''] = row.dataset.perm ?? ''
     const openButtons = all('[data-act="open-pane"]', block).length
@@ -155,6 +158,7 @@ export async function toolsSeen(): Promise<ToolsSeen> {
         )),
     )
     const appList = one('.set-content [data-apps]') !== null
+    one<HTMLButtonElement>('[data-act="setup-close"]', block)?.click()
     one<HTMLButtonElement>('.set-content [data-act="open-devices"]')?.click()
     const toDevices = await seen(() => one('.page-window:modal .devp'), 3000)
     computer = {
@@ -216,7 +220,14 @@ export async function toolsSeen(): Promise<ToolsSeen> {
     await until('设备列表', () => one('.devp-list'))
   }
   const remoteRow = await openDevice('build')
-  const remoteSaysThisMac = text(remoteRow).includes('你面前的这台')
+  // 说明可能常驻，也可能收在标题旁的问号里（说明挂在 body 下，按 aria-describedby 找）
+  const remoteSaysThisMac =
+    text(remoteRow).includes('你面前的这台') ||
+    all('[data-info-tip]', remoteRow).some((tip) =>
+      text(document.getElementById(tip.getAttribute('aria-describedby') ?? '')).includes(
+        '你面前的这台',
+      ),
+    )
   // 收尾：关掉设备页
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   await seen(() => !one('.devp[data-detail]'), 2000)

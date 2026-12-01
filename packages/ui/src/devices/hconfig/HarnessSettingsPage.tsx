@@ -240,7 +240,7 @@ function RestartBanner({
       <span className="grow">{t('hc.restart.note', { name })}</span>
       <button
         type="button"
-        className="btn"
+        className="btn primary"
         data-act="hc-restart"
         disabled={busy}
         onClick={() => void restart(false)}

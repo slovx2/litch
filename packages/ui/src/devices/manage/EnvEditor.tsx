@@ -5,6 +5,7 @@ import { type InheritedEnvView, looksSecret } from '@litch/core'
 import { useId, useMemo } from 'react'
 import { useT } from '../../app/appearance.ts'
 import { Fold, useFold } from '../../app/Fold.tsx'
+import { InfoTip } from '../../app/InfoTip.tsx'
 import { Close, Plus } from '../../app/icons.tsx'
 import type { ControlProps } from './controls.tsx'
 import { type EnvRow, newRow, rowIsSecret, rowsOf } from './drafts.ts'
@@ -118,13 +119,15 @@ export function InheritedEnv({ entries }: { entries: readonly InheritedEnvView[]
   if (entries.length === 0) return null
   return (
     <div className="env-inherited" data-open={fold.open}>
-      <Fold open={fold.open} onToggle={fold.toggle} controls={id}>
-        {t('manage.env.inherited.title')}
-        <span className="dim">{t('manage.value.env', { count: entries.length })}</span>
-      </Fold>
+      <span className="env-inherited-head">
+        <Fold open={fold.open} onToggle={fold.toggle} controls={id}>
+          {t('manage.env.inherited.title')}
+          <span className="dim">{t('manage.value.env', { count: entries.length })}</span>
+        </Fold>
+        <InfoTip text={t('manage.env.inherited')} />
+      </span>
       {fold.open ? (
         <div id={id} className="env-inherited-body">
-          <span className="form-note">{t('manage.env.inherited')}</span>
           <ul>
             {entries.map((entry) => (
               <li key={entry.name} data-inherited={entry.name}>

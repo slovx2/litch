@@ -7,12 +7,11 @@ export const enSwitches: Record<keyof typeof zhSwitches, Entry> = {
   'switches.col.taskCards': 'Task cards',
   'switches.col.browser': 'Built-in browser',
   'switches.col.computer': 'Computer Use',
-  'switches.note':
-    'Clicking a device cell sets all its harnesses. Harnesses installed later follow the same setting.',
+  'switches.note': 'A device cell sets all its harnesses, including harnesses installed later.',
   'switches.note.taskCards':
-    'Task cards: suggested-task cards and turn wrap-ups in sessions. Turning them off doesn’t affect sub-sessions or other features. Stored on the device, so it also applies to sessions started from a phone and to scheduled tasks. Can’t be changed while the device is offline.',
+    'Suggested-task cards and turn wrap-ups. Stored on the device, so it also applies to sessions started from a phone and to scheduled tasks. Can’t be changed while the device is offline.',
   'switches.note.tools':
-    'Built-in browser and Computer Use: stored on this computer. When off, new sessions don’t get these tools and existing sessions are refused on their next call. Turning them back on applies to new sessions only. On first capture, macOS may also ask for direct screen access; click Allow.',
+    'Stored on this computer. When off, new sessions don’t get these tools and existing sessions are refused on their next call. Turning them back on applies to new sessions only.',
   'switches.offline': 'Offline',
   'switches.expand': 'Expand {name}',
   'switches.collapse': 'Collapse {name}',
@@ -30,6 +29,4 @@ export const enSwitches: Record<keyof typeof zhSwitches, Entry> = {
   'switches.summary.some': 'On for {names} only',
   'switches.summary.unknown': 'Shown once the device connects',
   'switches.go': 'Change in Settings',
-  'switches.detail.note':
-    'Task cards for sessions on this device, and this computer’s built-in browser and Computer Use, are switched per harness.',
 }

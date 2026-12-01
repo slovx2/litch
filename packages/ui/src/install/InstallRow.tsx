@@ -6,6 +6,7 @@ import type { DeviceView, HarnessVersionView, InstallJobView, InstallTopicView }
 import { useId, useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { whyNot } from '../app/errors.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { useServices } from '../app/services.tsx'
 import { showToast } from '../app/toasts.tsx'
 import { ExternalLink } from '../transcript/ExternalLink.tsx'
@@ -245,7 +246,8 @@ export function InstallRow({ device, harnessId, view, name, compact = false }: I
       )}
       {harnessId === 'agy' && !info.installed ? (
         <div className="dim" data-agy-install-note>
-          {t('install.agy.note')}
+          {t('install.agy.short')}
+          <InfoTip text={t('install.agy.note')} />
         </div>
       ) : null}
       {harnessId === 'agy' &&

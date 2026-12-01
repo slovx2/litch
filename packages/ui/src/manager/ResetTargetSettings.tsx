@@ -4,6 +4,7 @@ import type {
   ManagerResetTarget,
 } from '../../../core/src/model-manager.mts'
 import { useT } from '../app/appearance.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { useComposeOptions } from '../composer/SettingsBar.tsx'
 import type { MessageKey } from '../i18n/index.ts'
 import {
@@ -45,7 +46,6 @@ export function ResetTargetSettings({
   return (
     <details className="reset-target-settings">
       <summary>{t('manager.resetSettings')}</summary>
-      <span>{t('manager.resetSettingsHint')}</span>
       <fieldset disabled={disabled}>
         <label>
           {t('manager.harness')}
@@ -106,8 +106,10 @@ export function ResetTargetSettings({
             ))}
           </select>
         </label>
-        <b>{t('manager.dispatch')}</b>
-        <span>{t('manager.resetDispatchNote')}</span>
+        <b>
+          {t('manager.dispatch')}
+          <InfoTip text={t('manager.resetDispatchNote')} />
+        </b>
         <label>
           {t('manager.lineHarness')}
           <select

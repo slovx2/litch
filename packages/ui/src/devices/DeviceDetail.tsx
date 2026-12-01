@@ -6,7 +6,7 @@
 // 再是无人值守和飞书（feishu/FeishuSection.tsx，点一个应用进应用详情页）；
 // 下面是它的管理（harness、设置、诊断、日志）——本机和远程是同一套，本机没有改名、改连接和移除。
 // 对面没有设置接口（只有 codex 的机器、旧版的设备服务）时只有上面这一节，不摆空的管理区。
-// 远程设备还说一句对面是哪一种：设备服务，还是只有 codex；只有 codex 的给出装设备服务的办法。
+// 远程设备还说一句对面是哪一种：设备服务，还是只有 codex；只有 codex 的给一个“安装设备服务…”，步骤在对话框里。
 import { type DeviceView, keys, WIRES, type WireColor } from '@litch/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DeviceSection } from '../app/actions.ts'
@@ -14,6 +14,7 @@ import { useT } from '../app/appearance.ts'
 import { viaOf, wireStyle } from '../app/device.ts'
 import { reasonOf } from '../app/errors.ts'
 import { Back, Close } from '../app/icons.tsx'
+import { SetupDialog } from '../app/SetupDialog.tsx'
 import { useKey, useServices } from '../app/services.tsx'
 import { UnattendedPage } from '../external/UnattendedPage.tsx'
 import { UnattendedSection } from '../external/UnattendedSection.tsx'
@@ -52,6 +53,8 @@ export function DeviceDetail({ deviceId, section = null, onBack, onClose }: Devi
   const [asking, setAsking] = useState(false)
   /** 开着“改连接”的对话框 */
   const [editing, setEditing] = useState(false)
+  /** 开着“安装设备服务”的步骤对话框（只有 codex 的远程设备） */
+  const [guide, setGuide] = useState(false)
   /** 改名、换线色、移除没做成的原因 */
   const [failure, setFailure] = useState<string | null>(null)
   /** 开着哪个 harness 的详情设置（盖住设备详情的一页） */
@@ -326,24 +329,46 @@ export function DeviceDetail({ deviceId, section = null, onBack, onClose }: Devi
               <div className="devp-note">{t.text(device.note)}</div>
             ) : null}
             {online && sole ? (
-              // 只有 codex 的远程机器：照旧能用，顺带说一句装上设备服务能多出什么、怎么装。
-              // 装不装是用户的事，这里只给命令；装好之后点一下，重新连一次就换过去了
-              <div className="cfail" data-manage-state="unsupported" data-peer-hint="codex">
-                <GuideSteps
-                  steps={[{ text: 'devices.hint.codexOnly', command: INSTALL_SERVICE }]}
-                  args={{ name: sole.name }}
-                />
-                <div className="devp-note">{t('devices.hint.codexOnly.after')}</div>
-                <div className="cfail-acts">
-                  <button
-                    type="button"
-                    className="mini retry"
-                    data-act="recheck"
-                    onClick={reconnect}
+              // 只有 codex 的远程机器：照旧能用。页面上只一个“安装设备服务…”，能多出什么、怎么装、
+              // 装好之后“重新检查”都在对话框里；装不装是用户的事，这里只给命令
+              <div className="cfail-acts" data-manage-state="unsupported" data-peer-hint="codex">
+                <button
+                  type="button"
+                  className="btn"
+                  data-act="install-service-guide"
+                  aria-haspopup="dialog"
+                  onClick={() => setGuide(true)}
+                >
+                  {t('devices.hint.install')}
+                </button>
+                {guide ? (
+                  <SetupDialog
+                    title={t('devices.hint.install.title')}
+                    wide
+                    onClose={() => setGuide(false)}
                   >
-                    {t('devices.hint.recheck')}
-                  </button>
-                </div>
+                    <div className="cfail" data-peer-guide="codex">
+                      <GuideSteps
+                        steps={[{ text: 'devices.hint.codexOnly', command: INSTALL_SERVICE }]}
+                        args={{ name: sole.name }}
+                      />
+                      <div className="devp-note">{t('devices.hint.codexOnly.after')}</div>
+                      <div className="cfail-acts">
+                        <button
+                          type="button"
+                          className="btn primary"
+                          data-act="recheck"
+                          onClick={() => {
+                            setGuide(false)
+                            reconnect()
+                          }}
+                        >
+                          {t('devices.hint.recheck')}
+                        </button>
+                      </div>
+                    </div>
+                  </SetupDialog>
+                ) : null}
               </div>
             ) : online && !device.manageable ? (
               <div className="devp-note" data-manage-state="unsupported">

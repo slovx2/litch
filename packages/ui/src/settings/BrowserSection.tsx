@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { Confirm } from '../app/Confirm.tsx'
 import { reasonOf } from '../app/errors.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { currentPlatform } from '../app/platform.ts'
 import { showToast } from '../app/toasts.tsx'
 import {
@@ -52,8 +53,10 @@ function LinkSwitch() {
       <div className="set-rows">
         <div className="set-row">
           <div className="set-switch-text">
-            <label htmlFor="set-links-in-system">{t('settings.browser.links.title')}</label>
-            <span className="set-note">{t('settings.browser.links.note', { key })}</span>
+            <span className="set-name">
+              <label htmlFor="set-links-in-system">{t('settings.browser.links.title')}</label>
+              <InfoTip text={t('settings.browser.links.note', { key })} />
+            </span>
           </div>
           <button
             id="set-links-in-system"
@@ -146,8 +149,10 @@ export function TrustAll({ bridge }: { bridge: SiteSettingsBridge }) {
       <div className="set-rows">
         <div className="set-row">
           <div className="set-switch-text">
-            <label htmlFor="set-trust-all-sites">{t('settings.browser.trust.title')}</label>
-            <span className="set-note">{t('settings.browser.trust.note')}</span>
+            <span className="set-name">
+              <label htmlFor="set-trust-all-sites">{t('settings.browser.trust.title')}</label>
+              <InfoTip text={t('settings.browser.trust.note')} />
+            </span>
           </div>
           <button
             id="set-trust-all-sites"
@@ -170,10 +175,7 @@ export function TrustAll({ bridge }: { bridge: SiteSettingsBridge }) {
       ) : null}
       {on && policy ? (
         <div data-blocked={policy.blocked.length}>
-          <h4 className="set-sub">
-            {t('settings.browser.blocked')}
-            <span>{t('settings.browser.blocked.note')}</span>
-          </h4>
+          <h4 className="set-sub">{t('settings.browser.blocked')}</h4>
           <div className="set-rows">
             <form
               className="set-row set-block-add"
@@ -361,10 +363,9 @@ function BrowsingData({ bridge }: { bridge: BrowserBridge }) {
 
   return (
     <section className="set-block">
-      <h3>{t('settings.browser.data')}</h3>
       <div className="set-rows">
         <div className="set-row">
-          <span className="set-note">{t('settings.browser.data.note')}</span>
+          <span className="grow">{t('settings.browser.data')}</span>
           <button
             type="button"
             className="btn"

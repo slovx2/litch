@@ -11,6 +11,7 @@ export const enChrome = {
   'chrome.device.enableNote':
     'After preparing the connection and installing the extension, run this command to grant access.',
   'chrome.device.accessOn': 'Conversations on this device have access.',
+  'chrome.device.connect': 'Connect…',
   'chrome.device.disableCommand': 'Show disable command',
   'chrome.device.disableNote':
     'Run this command on {host} to turn off Chrome access for conversations on that device.',
@@ -35,9 +36,7 @@ export const enChrome = {
     'Allow the agent to list tab titles and URLs in this Chrome instance. Page access follows Chrome site permissions; user tabs still require individual claims.',
   'chrome.title': 'Chrome',
   'chrome.note':
-    'Use signed-in websites in Chrome on this computer. Manage site permissions separately.',
-  'chrome.permissionsNote':
-    'When enabled, conversations on this device and selected remote devices can use connected Chrome profiles on this computer, including your signed-in tabs. Instances and tabs need no separate approval. Website permissions below control page access; sign-in still requires confirmation.',
+    'The agent works in Chrome on this computer and can use your signed-in sites and tabs. When the master switch is on, conversations here and on the selected devices below can use it without separate instance or tab approval. Site permissions control page access; sign-in still requires confirmation.',
   'chrome.stopped':
     'Chrome control was stopped by the user. Click the Litch extension in the Chrome toolbar to resume.',
   'chrome.enable': 'Allow agents to use Chrome',
@@ -58,10 +57,14 @@ export const enChrome = {
   'chrome.reloadAvailable':
     'Version {version} is in the extension folder. Reload the extension to update.',
   'chrome.connected': 'Extension connected',
+  'chrome.extensionName': 'Litch Browser',
+  'chrome.incompatible': 'Incompatible version',
+  'chrome.connectAction': 'Connect…',
+  'chrome.updateAction': 'Update…',
+  'chrome.setupTitle': 'Connect Chrome',
   'chrome.prepare': 'Prepare extension',
   'chrome.extensions': 'Open extensions',
   'chrome.store': 'Open in Chrome Web Store',
-  'chrome.storeHeading': 'Install Litch Browser',
   'chrome.storeInstallAction': 'Install from Chrome Web Store',
   'chrome.storeInstall':
     'Add Litch Browser in Chrome when the store opens. It connects automatically after installation; no refresh is needed here.',
@@ -75,7 +78,7 @@ export const enChrome = {
   'chrome.version': 'Folder version {version}',
   'chrome.remote': 'Remote devices allowed to use Chrome',
   'chrome.remoteNote':
-    'This is the device scope of the Chrome master switch. Only selected remote devices can use Chrome on this computer. They need no instance or tab approval and follow the same site permissions as local conversations.',
+    'Only selected remote devices can use Chrome on this computer. They need no instance or tab approval and follow the same site permissions.',
   'chrome.signIn': 'Sign in with Chrome',
   'chrome.signInNote':
     'Open the Litch tab group in Chrome and sign in yourself. This card does not switch windows. Agent observation and actions in this Chrome instance are paused. Returning control reloads the page.',

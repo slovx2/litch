@@ -19,7 +19,7 @@ import {
 import { useNavigation } from '@react-navigation/native'
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import { type ReactNode, useEffect, useState } from 'react'
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native'
+import { StyleSheet, Switch, Text, View } from 'react-native'
 import { whyNot } from '../../../../../packages/ui/src/app/errors.ts'
 import { cliPresentation } from '../../../../../packages/ui/src/devices/cli-presentation.ts'
 import {
@@ -30,7 +30,8 @@ import type { RootStackParamList } from '../../nav/routes'
 import { useBusy, useChannel, useKey, useReplica } from '../../shell/services'
 import { type Translator, useT } from '../../ui/i18n'
 import { Button, Loading, Row } from '../../ui/kit/controls'
-import { Caret, Fold, Icon, IconButton } from '../../ui/kit/Icon'
+import { Fold, IconButton } from '../../ui/kit/Icon'
+import { InfoTip } from '../../ui/kit/InfoTip'
 import { Confirm } from '../../ui/kit/overlays'
 import { useTheme } from '../../ui/theme'
 import { useLeaveGuard } from './hconfig/leave'
@@ -346,6 +347,8 @@ function HarnessHead({
       </View>
     )
   }
+  // 运行设置页只回答三件事：现在什么状态、要不要重启、能不能启停。CLI 路径和其他安装收进“详细信息”
+  const urgent = pending || harness.state === 'unavailable'
   return (
     <View>
       <View style={styles.head} testID={`harness:${harness.id}`}>
@@ -358,13 +361,27 @@ function HarnessHead({
           {harness.badge}
         </Text>
         <View style={styles.grow}>
-          <Text style={[styles.name, { color: theme.c.ink }]}>
-            {t.harness(harness.id, harness.name)}{' '}
-            <Text style={[styles.small, { color: theme.c.ink2 }]}>
-              {t(`harness.state.${harness.state}`)}
+          <View style={styles.nameRow}>
+            <Text style={[styles.name, { color: theme.c.ink }]}>
+              {t.harness(harness.id, harness.name)}{' '}
+              <Text
+                style={[styles.small, { color: theme.c.ink2 }]}
+                testID={`harness:${harness.id}:version`}
+              >
+                {[harness.version, t(`harness.state.${harness.state}`)].filter(Boolean).join(' · ')}
+              </Text>
+              {pending ? (
+                <Text style={{ color: theme.c.wait }}> · {t('manage.pending')}</Text>
+              ) : null}
             </Text>
-            {pending ? <Text style={{ color: theme.c.wait }}> · {t('manage.pending')}</Text> : null}
-          </Text>
+            {pending ? (
+              <InfoTip
+                title={t('manage.pending')}
+                text={t('manage.pending.note', { name: t.harness(harness.id, harness.name) })}
+                testID={`harness:${harness.id}:pending`}
+              />
+            ) : null}
+          </View>
           {harnessFailureText(harness, t) ? (
             <Text
               selectable
@@ -375,22 +392,6 @@ function HarnessHead({
             </Text>
           ) : null}
         </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t('manage.restart')}
-          accessibilityHint={on === false ? t('harness.state.disabled') : undefined}
-          accessibilityState={{ disabled: on === false || restarting, busy: restarting }}
-          disabled={on === false || restarting}
-          testID={`harness:${harness.id}:restart`}
-          onPress={() => void restart(false)}
-          style={styles.iconHit}
-        >
-          <Icon
-            name="reload"
-            size={18}
-            color={on === false || restarting ? theme.c.ink3 : theme.c.ink2}
-          />
-        </Pressable>
         {enable && on !== null ? (
           <Switch
             accessibilityLabel={t('devices.manage.enable')}
@@ -402,59 +403,64 @@ function HarnessHead({
           />
         ) : null}
       </View>
-      {detail && (selected || candidates.length) ? (
-        <View style={styles.runtime} testID={`harness:${harness.id}:runtime`}>
-          <View style={styles.runtimeRow}>
-            <Text
-              numberOfLines={1}
-              selectable
-              style={[
-                styles.small,
-                styles.grow,
-                { color: theme.c.ink2, fontFamily: theme.font.mono },
-              ]}
-            >
-              {t(harness.cli ? 'harness.runtime.actual' : 'harness.runtime.selected')}{' '}
-              {selected
-                ? `${selected.version || t('devices.harness.unknown')} · ${selected.path}`
-                : t('harness.runtime.none')}
-            </Text>
-            {candidates.length > 1 ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t('harness.runtime.candidates')}
-                accessibilityState={{ expanded: copiesOpen }}
-                onPress={() => setCopiesOpen(!copiesOpen)}
-                hitSlop={8}
-                style={styles.caretHit}
-              >
-                <Caret open={copiesOpen} color={theme.c.ink2} />
-              </Pressable>
-            ) : null}
-          </View>
-          {copiesOpen
-            ? candidates.map((candidate) => (
-                <Text
-                  key={candidate.path}
-                  selectable
-                  style={[styles.small, { color: theme.c.ink2, fontFamily: theme.font.mono }]}
-                >
-                  {candidate.version || t('devices.harness.unknown')} · {candidate.path}
-                  {candidate.selected
-                    ? ` · ${t(harness.cli ? 'harness.runtime.inUse' : 'harness.runtime.chosen')}`
-                    : ''}
-                </Text>
-              ))
-            : null}
-        </View>
-      ) : null}
-      {pending ? (
-        <Text style={[styles.note, { color: theme.c.wait }]}>
-          {t('manage.pending.note', { name: t.harness(harness.id, harness.name) })}
-        </Text>
-      ) : null}
+      <View style={styles.actions}>
+        <Button
+          kind={urgent ? 'solid' : 'plain'}
+          label={t(restarting ? 'manage.restarting' : 'manage.restart')}
+          spoken={
+            on === false ? `${t('manage.restart')} · ${t('harness.state.disabled')}` : undefined
+          }
+          busy={restarting}
+          disabled={on === false || restarting}
+          testID={`harness:${harness.id}:restart`}
+          onPress={() => void restart(false)}
+        />
+      </View>
       {feedback}
       <RepairCodexControl deviceId={deviceId} harness={harness} />
+      {selected || candidates.length ? (
+        <View style={styles.runtime} testID={`harness:${harness.id}:runtime`}>
+          <Fold
+            open={copiesOpen}
+            onToggle={() => setCopiesOpen(!copiesOpen)}
+            testID={`harness:${harness.id}:details`}
+          >
+            <Text style={[styles.fold, { color: theme.c.ink2 }]}>{t('help.details')}</Text>
+          </Fold>
+          {copiesOpen ? (
+            <>
+              <Text
+                selectable
+                style={[styles.small, { color: theme.c.ink2, fontFamily: theme.font.mono }]}
+              >
+                {t(harness.cli ? 'harness.runtime.actual' : 'harness.runtime.selected')}{' '}
+                {selected
+                  ? `${selected.version || t('devices.harness.unknown')} · ${selected.path}`
+                  : t('harness.runtime.none')}
+              </Text>
+              {candidates.length > 1 ? (
+                <Text style={[styles.small, { color: theme.c.ink3 }]}>
+                  {t('harness.runtime.candidates')}
+                </Text>
+              ) : null}
+              {candidates.length > 1
+                ? candidates.map((candidate) => (
+                    <Text
+                      key={candidate.path}
+                      selectable
+                      style={[styles.small, { color: theme.c.ink2, fontFamily: theme.font.mono }]}
+                    >
+                      {candidate.version || t('devices.harness.unknown')} · {candidate.path}
+                      {candidate.selected
+                        ? ` · ${t(harness.cli ? 'harness.runtime.inUse' : 'harness.runtime.chosen')}`
+                        : ''}
+                    </Text>
+                  ))
+                : null}
+            </>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   )
 }
@@ -591,15 +597,19 @@ export function ManageSection({
         if (group.id === 'power')
           return (
             <View key={group.id}>
-              <Text style={[styles.groupTitle, { color: theme.c.ink2 }]}>
-                {t.said(group.title)}
-              </Text>
-              {/* 只阻止空闲休眠、仍会熄屏锁屏这条边界写在组的说明里，状态行不再重复 */}
-              {group.description ? (
-                <Text style={[styles.groupNote, { color: theme.c.ink3 }]}>
-                  {t.said(group.description)}
+              {/* 只阻止空闲休眠、仍会熄屏锁屏这条边界写在组的说明里（问号），状态行不再重复 */}
+              <View style={styles.groupHead}>
+                <Text style={[styles.groupTitle, { color: theme.c.ink2 }]}>
+                  {t.said(group.title)}
                 </Text>
-              ) : null}
+                {group.description ? (
+                  <InfoTip
+                    title={t.said(group.title)}
+                    text={t.said(group.description)}
+                    testID={`manage:group:${group.id}:help`}
+                  />
+                ) : null}
+              </View>
               <PowerSettings deviceId={deviceId} specs={specs} snapshot={snapshot} />
             </View>
           )
@@ -626,8 +636,6 @@ export function ManageSection({
 }
 
 const styles = StyleSheet.create({
-  iconHit: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  caretHit: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
   block: { borderBottomWidth: 1, paddingBottom: 8 },
   head: {
     flexDirection: 'row',
@@ -641,14 +649,11 @@ const styles = StyleSheet.create({
   name: { fontSize: 15, fontWeight: '600' },
   small: { fontSize: 12, lineHeight: 17 },
   runtime: { paddingHorizontal: 16, paddingVertical: 10, gap: 3 },
-  runtimeRow: { flexDirection: 'row', gap: 12 },
-  /** 标签固定宽度，值排成一列（同桌面的两栏） */
-  runtimeLabel: { width: '32%' },
-  runtimeValue: { flex: 1 },
   fold: { fontSize: 13 },
   foldRow: { paddingHorizontal: 16 },
   groupTitle: { fontSize: 13, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 4 },
-  groupNote: { fontSize: 13, lineHeight: 18, paddingHorizontal: 16 },
+  groupHead: { flexDirection: 'row', alignItems: 'center', paddingRight: 16 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' },
   actions: { flexDirection: 'row', gap: 10, paddingHorizontal: 16 },
   save: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, paddingHorizontal: 16 },
   note: { fontSize: 13, lineHeight: 18, paddingHorizontal: 16, paddingVertical: 6 },

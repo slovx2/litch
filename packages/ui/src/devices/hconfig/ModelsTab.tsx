@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react'
 import { useT } from '../../app/appearance.ts'
 import { Confirm } from '../../app/Confirm.tsx'
 import { whyNot } from '../../app/errors.ts'
+import { InfoTip } from '../../app/InfoTip.tsx'
 import { Down, Up } from '../../app/icons.tsx'
 import { useLeaveGuard } from '../../app/leave-guard.tsx'
 import { useServices } from '../../app/services.tsx'
@@ -168,17 +169,19 @@ export function ModelsTab({ device, harnessId, name, slot }: ModelsTabProps) {
           <h2 className="ell" data-hc-models-state={data.custom ? 'custom' : 'builtin'}>
             {data.custom ? t('hc.models.state.custom') : t('hc.models.state.builtin', { name })}
           </h2>
+          <InfoTip
+            text={
+              data.custom
+                ? t('hc.models.custom.note', { name })
+                : t('hc.models.builtin.note', { name })
+            }
+          />
           {effect ? (
             <span className="mng-tag" data-effect={data.effect}>
               {t(effect)}
             </span>
           ) : null}
         </div>
-        <p className="mng-sec-note">
-          {data.custom
-            ? t('hc.models.custom.note', { name })
-            : t('hc.models.builtin.note', { name })}
-        </p>
         {data.path ? (
           <div className="hc-files form-note" data-hc-models-path>
             {data.custom ? t('hc.files') : t('hc.models.pathLater')}
@@ -206,7 +209,7 @@ export function ModelsTab({ device, harnessId, name, slot }: ModelsTabProps) {
             >
               {t('hc.models.start')}
             </button>
-            <span className="form-note">{t('hc.models.start.note')}</span>
+            <InfoTip text={t('hc.models.start.note')} />
           </div>
         ) : null}
       </section>

@@ -96,7 +96,7 @@ tags: [mock]
     timeout: 10000
 - tapOn:
     id: hc:provider:anthropic:method:console
-# 登录那一块出在卡片底下，屏幕小的模拟器上（流水线用的默认机型）要滚下去才看得见
+# 登录的每一步在弹出的框里；框里内容长时要滚动才看得见
 - scrollUntilVisible:
     element:
       id: hc:attempt:.*:code
@@ -114,6 +114,9 @@ tags: [mock]
     element:
       id: hc:attempt:.*:done
     timeout: 10000
+# 登录完成：框里显示已登录，关掉框回到账号页
+- tapOn:
+    id: setup:close
 # API key 供应商“工作”：填上密钥，卡片上显示末四位
 - scrollUntilVisible:
     element:

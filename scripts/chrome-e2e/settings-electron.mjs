@@ -55,6 +55,15 @@ void app.whenReady().then(async () => {
     await run(`window.__litchLook.set({lang:${JSON.stringify(lang)}})`)
     await wait("document.querySelector('#chrome-enable')?.disabled === false", 'initial status')
   }
+  // 装扩展的步骤在“连接…”对话框里：页面上只有状态牌子和这个按钮
+  const openSetup = async () => {
+    await wait(
+      '!!document.querySelector(\'[data-act="chrome-setup"]:not(:disabled)\')',
+      'setup button',
+    )
+    await click('[data-act="chrome-setup"]')
+    await wait("!!document.querySelector('[data-setup-dialog][open]')", 'setup dialog')
+  }
   const instance = {
     id: 'test',
     epoch: 'test',
@@ -74,6 +83,7 @@ void app.whenReady().then(async () => {
     await scenario('商店安装、等待与自动连接，保持控制开关关闭', async () => {
       await load()
       await status('尚未设置')
+      await openSetup()
       await check(
         "!document.querySelector('[data-chrome-unpacked]').open",
         'manual starts collapsed',
@@ -91,19 +101,22 @@ void app.whenReady().then(async () => {
       await check("window.__chromeFixture.calls.includes('chrome.store')", 'store request')
       await run(`window.__chromeFixture.patch({instances:[${JSON.stringify(instance)}]})`)
       await status('扩展已连接')
-      await check(
-        "document.querySelector('[data-chrome-store]').textContent.includes('在 Chrome 应用商店中打开')",
-        'connected action',
+      await wait(
+        "!document.querySelector('[data-setup-dialog]') && !document.querySelector('[data-act=\"chrome-setup\"]')",
+        'connected: dialog closed, status only',
       )
     })
     await scenario('返回窗口立即刷新断线状态', async () => {
       await run(
         "window.__chromeFixture.patch({instances:[]});window.dispatchEvent(new Event('focus'))",
       )
+      await status('等待扩展连接')
+      await openSetup()
       await wait("!!document.querySelector('[data-chrome-waiting]')", 'focus refresh', 1500)
     })
     await scenario('准备失败显示错误，重试恢复', async () => {
       await load()
+      await openSetup()
       await run('window.__chromeFixture.fail()')
       await click('[data-chrome-store]')
       await wait(
@@ -117,6 +130,7 @@ void app.whenReady().then(async () => {
     })
     await scenario('旧状态回包不能覆盖安装结果', async () => {
       await load()
+      await openSetup()
       await run("window.__chromeFixture.holdStatus();window.dispatchEvent(new Event('focus'))")
       await click('[data-chrome-store]')
       await status('等待扩展连接')
@@ -126,6 +140,7 @@ void app.whenReady().then(async () => {
     })
     await scenario('手动备选展开、准备、目录与扩展页', async () => {
       await load()
+      await openSetup()
       await click('[data-chrome-unpacked] summary')
       await button('准备扩展')
       await status('等待扩展连接')
@@ -144,6 +159,7 @@ void app.whenReady().then(async () => {
     ]) {
       await scenario(`兼容状态 ${state} store=${store}`, async () => {
         await load(state, 'darwin', 'zh-CN', store)
+        await openSetup()
         await wait(
           `document.querySelector('[data-chrome-settings]').textContent.includes(${JSON.stringify(text)})`,
           text,
@@ -154,6 +170,7 @@ void app.whenReady().then(async () => {
       for (const lang of ['zh-CN', 'en']) {
         await scenario(`文案与布局 ${platform}/${lang}`, async () => {
           await load('fresh', platform, lang)
+          await openSetup()
           await wait(
             `document.querySelector('[data-chrome-store]').textContent.includes(${JSON.stringify(lang === 'en' ? 'Install from Chrome Web Store' : '从 Chrome 应用商店安装')})`,
             'translation',
@@ -167,9 +184,13 @@ void app.whenReady().then(async () => {
             for (const width of [1000, 480]) {
               window.setSize(width, 1200)
               await delay(50)
-              await check(
-                "document.documentElement.scrollWidth <= window.innerWidth && document.querySelector('.set-body').scrollWidth <= document.querySelector('.set-body').clientWidth + 1",
-                `${skin}/${width}: no overflow`,
+              // 页面、设置区和“连接…”对话框都不许横向溢出；不通过时报出是哪一块、宽多少
+              const widths = await run(
+                "[[document.documentElement.scrollWidth, window.innerWidth], ...['.set-body', '[data-setup-dialog] .modal-body'].map((s) => { const e = document.querySelector(s); return [e.scrollWidth, e.clientWidth + 1] })]",
+              )
+              assert.ok(
+                widths.every(([used, room]) => used <= room),
+                `${skin}/${width}: no overflow ${JSON.stringify(widths)}`,
               )
             }
           }
@@ -187,8 +208,8 @@ void app.whenReady().then(async () => {
     await scenario('总开关范围和停止控制的提示', async () => {
       await load('connected')
       await check(
-        "document.querySelector('[data-chrome-permissions]').textContent.includes('无需另批实例或标签')",
-        'permissions explanation',
+        "document.querySelector('[role=tooltip]').textContent.includes('无需另批实例或标签')",
+        'permissions explanation in the heading help',
       )
       await run(
         `window.__chromeFixture.patch({instances:[${JSON.stringify({ ...instance, stopped: true })}]});window.dispatchEvent(new Event('focus'))`,
@@ -204,6 +225,7 @@ void app.whenReady().then(async () => {
     app.exit(0)
   } catch (error) {
     console.error(error)
+    if (errors.length) console.error('renderer errors:', errors)
     app.exit(1)
   }
 })

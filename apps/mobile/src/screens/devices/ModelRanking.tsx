@@ -20,6 +20,7 @@ import type { RootStackParamList } from '../../nav/routes'
 import { useChannel, useKey } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { Button } from '../../ui/kit/controls'
+import { InfoTip } from '../../ui/kit/InfoTip'
 import { Confirm, Sheet } from '../../ui/kit/overlays'
 import { useTheme } from '../../ui/theme'
 import { useLeaveGuard } from './hconfig/leave'
@@ -92,31 +93,32 @@ export function ModelRanking({ device, reveal = false }: { device: DeviceView; r
     : null
   return (
     <View testID="model-ranking" style={styles.root}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        onPress={() => setOpen(!open)}
-        style={styles.header}
-        testID="ranking:toggle"
-      >
-        <Text style={{ color: c.ink3, fontSize: font.size.meta }}>{open ? '▾' : '▸'}</Text>
-        <Text style={{ color: c.ink, fontWeight: '600', fontSize: font.size.body }}>
-          {t('ranking.title')}
-        </Text>
-        {summary ? (
-          <Text
-            numberOfLines={1}
-            style={[styles.summary, { color: c.ink3, fontSize: font.size.small }]}
-          >
-            {summary}
+      <View style={styles.headRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+          onPress={() => setOpen(!open)}
+          style={[styles.header, styles.grow]}
+          testID="ranking:toggle"
+        >
+          <Text style={{ color: c.ink3, fontSize: font.size.meta }}>{open ? '▾' : '▸'}</Text>
+          <Text style={{ color: c.ink, fontWeight: '600', fontSize: font.size.body }}>
+            {t('ranking.title')}
           </Text>
-        ) : null}
-      </Pressable>
+          {summary ? (
+            <Text
+              numberOfLines={1}
+              style={[styles.summary, { color: c.ink3, fontSize: font.size.small }]}
+            >
+              {summary}
+            </Text>
+          ) : null}
+        </Pressable>
+        {/* 派子会话只能派同级或更低：不明显的后果放进问号 */}
+        <InfoTip title={t('ranking.title')} text={t('ranking.intro')} testID="ranking:help" />
+      </View>
       {open ? (
         <View style={styles.body}>
-          <Text style={{ color: c.ink3, fontSize: font.size.small, lineHeight: 18 }}>
-            {t('ranking.intro')}
-          </Text>
           {failure != null ? (
             <Text accessibilityRole="alert" style={{ color: c.err, fontSize: font.size.meta }}>
               {whyNot(failure, t)}
@@ -237,6 +239,8 @@ export function ModelRanking({ device, reveal = false }: { device: DeviceView; r
 
 const styles = StyleSheet.create({
   root: { paddingHorizontal: 16, paddingVertical: 12, gap: 10 },
+  headRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  grow: { flex: 1, minWidth: 0 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 },
   summary: { flex: 1, minWidth: 0 },
   body: { gap: 12 },

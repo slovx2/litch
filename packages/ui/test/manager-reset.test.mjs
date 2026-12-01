@@ -25,7 +25,7 @@ export const render = (manager, disabled = false) => renderToStaticMarkup(React.
     {
       name: 'manager-reset-context',
       setup(api) {
-        api.onResolve({ filter: /app\/(appearance\.ts|services\.tsx)$/ }, (args) => ({
+        api.onResolve({ filter: /(^|\/)(appearance\.ts|services\.tsx)$/ }, (args) => ({
           path: args.path,
           namespace: 'fixture',
         }))

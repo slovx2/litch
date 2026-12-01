@@ -4,6 +4,7 @@ import type { SettingSpecView, SettingsSnapshotView } from '@litch/core'
 import { useEffect } from 'react'
 import { useT } from '../../app/appearance.ts'
 import { whyNot } from '../../app/errors.ts'
+import { InfoTip } from '../../app/InfoTip.tsx'
 import { Control, KNOWN_TYPES, useValueText } from './controls.tsx'
 import {
   type Draft,
@@ -65,6 +66,7 @@ export function SettingRow(props: SettingRowProps) {
     onEdit,
   }
   const wide = spec.type === 'env' || !known
+  const description = t.said(spec.description).trim()
   const range =
     spec.type === 'integer' && spec.minimum !== null && spec.maximum !== null
       ? t('manage.range', { minimum: spec.minimum, maximum: spec.maximum })
@@ -113,6 +115,8 @@ export function SettingRow(props: SettingRowProps) {
               </span>
             ) : null}
           </label>
+          {/* 设备给的说明放进问号；取值范围是输入的约束，照样写在名字下面 */}
+          {description ? <InfoTip text={description} /> : null}
           {wide ? (
             <>
               <span className="grow" />
@@ -120,10 +124,7 @@ export function SettingRow(props: SettingRowProps) {
             </>
           ) : null}
         </div>
-        <span className="form-note">
-          {t.said(spec.description)}
-          {range ? ` ${range}` : null}
-        </span>
+        {range ? <span className="form-note">{range}</span> : null}
       </div>
       <div className="mng-row-ctl">
         {spec.type === 'env' ? <EnvEditor {...control} /> : <Control {...control} />}

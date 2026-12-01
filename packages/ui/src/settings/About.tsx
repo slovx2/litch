@@ -121,13 +121,16 @@ export function AboutSection() {
             {core?.mock ? <span className="pill mute">{t('sidebar.mockCore')}</span> : null}
           </span>
           {about || core ? (
-            // 核心的版本原来写在侧栏底部，收到了这里
-            <span className="about-runtime" data-core={core?.version}>
-              {[
-                ...(about ? [`Electron ${about.electron}`, `Chromium ${about.chrome}`] : []),
-                ...(core ? [t('sidebar.core', { version: core.version })] : []),
-              ].join(' · ')}
-            </span>
+            // 运行环境与核心的版本不常看，收进“详细信息”
+            <details className="set-details about-runtime-more">
+              <summary>{t('help.details')}</summary>
+              <span className="about-runtime" data-core={core?.version}>
+                {[
+                  ...(about ? [`Electron ${about.electron}`, `Chromium ${about.chrome}`] : []),
+                  ...(core ? [t('sidebar.core', { version: core.version })] : []),
+                ].join(' · ')}
+              </span>
+            </details>
           ) : null}
         </div>
       </section>
@@ -139,7 +142,7 @@ export function AboutSection() {
             <span className="about-home">{PROJECT_HOME}</span>
             <button
               type="button"
-              className="mini"
+              className="btn"
               data-act="copy-home"
               onClick={() => copy(PROJECT_HOME)}
             >

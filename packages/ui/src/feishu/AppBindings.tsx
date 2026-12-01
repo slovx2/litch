@@ -9,6 +9,7 @@ import { useT } from '../app/appearance.ts'
 import { Confirm } from '../app/Confirm.tsx'
 import { useNow } from '../app/clock.ts'
 import { stamp, stampFull } from '../app/format.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { Ban, Icon, Key, KeyOff } from '../app/icons.tsx'
 import { useServices } from '../app/services.tsx'
 import { showToast } from '../app/toasts.tsx'
@@ -284,13 +285,13 @@ export function AppBindings({
     <section className="ext-block" data-feishu-bindings>
       <div className="ext-block-head">
         <h3>{t('feishu.binding.title')}</h3>
+        <InfoTip text={t('feishu.binding.note')} />
         {pending > 0 ? (
           <span className="pill wait" data-feishu-pending-pairings>
             {t('feishu.binding.pending', { n: pending })}
           </span>
         ) : null}
       </div>
-      <p className="fs-hint">{t('feishu.binding.note')}</p>
       <form
         className="fs-pair-find"
         onSubmit={(event) => {

@@ -415,6 +415,8 @@ export const en: Record<MessageKey, Entry> = {
     'This device only has {name}. Install the device service to add its other harnesses (Claude Code, Pi and more), keep terminals across disconnects, and change settings from here. Run on the device:',
   'devices.hint.codexOnly.after':
     'After installing, click “Check again” to switch to the device service. It enables Codex if it can find it, so existing Codex sessions stay visible; if not, set the Codex CLI path in this device’s settings.',
+  'devices.hint.install': 'Install device service…',
+  'devices.hint.install.title': 'Install the device service',
   'devices.hint.recheck': 'Check again',
   'devices.guide.hostKey': 'Run this in a terminal, verify and accept the fingerprint, then retry:',
   'devices.guide.auth': 'Add keys with a passphrase to the agent first:',
@@ -525,7 +527,6 @@ export const en: Record<MessageKey, Entry> = {
   'manage.discarded.undo': 'Undo',
   'manage.copy.failed': 'Couldn’t copy. Select the text and copy it manually.',
   'manage.ssh.title': 'SSH entries',
-  'manage.ssh.note': 'Turn entries on or off and set ports in the settings below.',
   'manage.ssh.summary.listening': '{count} listening',
   'manage.ssh.summary.none': 'None listening',
   'manage.ssh.summary.failed': '{count} failed',
@@ -541,7 +542,6 @@ export const en: Record<MessageKey, Entry> = {
   'manage.ssh.config.none': 'No config available for this entry',
   'manage.ssh.config.copyAll': 'Copy all',
   'manage.diag.title': 'Diagnostics',
-  'manage.diag.note': 'Checks each harness’s CLI, terminal and SSH entry.',
   'manage.diag.run': 'Run checks',
   'manage.diag.running': 'Checking…',
   'manage.diag.ok': 'Passed',
@@ -600,6 +600,11 @@ export const en: Record<MessageKey, Entry> = {
   'service.launch.detached': 'On demand, in the background',
   'service.launch.managed': 'In the foreground or by a service manager',
   'service.pid': 'PID',
+  'service.sum.ok': 'Running',
+  'service.sum.waiting': 'Waiting to switch to {to}',
+  'service.details': 'Details',
+  'service.steps': 'Show steps…',
+  'service.said.open': 'Show output…',
   'service.sum.replaced': 'Updated from {from}',
   'service.sum.replaced.plain': 'Updated',
   'service.sum.stale': 'Older than bundled',
@@ -615,7 +620,6 @@ export const en: Record<MessageKey, Entry> = {
     'The running device service didn’t report a version, so it’s treated as older than the bundled {to}.',
   'service.older.rebuilt':
     'The running device service has the bundled version ({to}), but the program was replaced after it started, so it’s treated as outdated.',
-  'service.busy': 'The device service is busy, so it wasn’t updated:',
   'service.busy.turns': 'A turn is in progress on {names}',
   'service.busy.turnsUnnamed': 'A turn is in progress',
   'service.busy.terminals': ({ count }) =>
@@ -627,6 +631,8 @@ export const en: Record<MessageKey, Entry> = {
   'service.busy.undeterminedUnnamed':
     'The device process didn’t respond, so it’s unclear whether a turn is in progress',
   'service.busy.backgroundTasks': '{count} background tasks running: {names}',
+  'service.busy.backgroundShort': ({ count }) =>
+    Number(count) === 1 ? '1 background task' : `${count} background tasks`,
   'service.busy.tasks': '{count} scheduled task runs in progress',
   'service.busy.other': 'Other reason: {reason}',
   'service.busy.next':
@@ -637,6 +643,8 @@ export const en: Record<MessageKey, Entry> = {
   'service.retry.done': 'Device service updated to {to}',
   'service.foreground':
     'It runs in the foreground or under a service manager, so the app won’t update it. Update it the way it was started:',
+  'service.foreground.short':
+    'The device service runs in the foreground or under a service manager. Update it the way it was started.',
   'service.foreground.brew': 'If installed with Homebrew, upgrade first:',
   'service.foreground.brew.restart': 'If brew services runs it, restart it:',
   'service.foreground.terminal':
@@ -645,6 +653,8 @@ export const en: Record<MessageKey, Entry> = {
     'If run by systemd or another manager: upgrade that adapter, then restart it the same way.',
   'service.unsupported':
     'It’s too old to accept the app’s stop request (or its control channel is unreachable), so the app can’t replace it. End it manually once:',
+  'service.unsupported.short':
+    'This device service is too old for the app to replace. End it manually once.',
   'service.unsupported.wait':
     'Wait for turns in progress to finish first: ending the process interrupts them.',
   'service.unsupported.check':
@@ -1056,6 +1066,9 @@ export const en: Record<MessageKey, Entry> = {
   'sidebar.look': 'Appearance',
   'sidebar.look.more': 'More appearance settings',
   'sidebar.tasks': 'Schedule',
+  'help.label': 'More info',
+  'help.close': 'Close',
+  'help.details': 'Details',
   'settings.title': 'Settings',
   'settings.close': 'Back to conversation',
   'settings.nav': 'Settings sections',
@@ -1067,20 +1080,14 @@ export const en: Record<MessageKey, Entry> = {
   'settings.group.keys': 'Shortcuts',
   'settings.group.about': 'About',
   'settings.look.skin.inUse': 'In use',
-  'settings.skin.retro.note':
-    'Beige case and green phosphor screen: monospace, square corners, hard shadows',
-  'settings.skin.human.note': 'Thread-bound book: serif type, indigo and gold, soft shadows',
-  'settings.skin.standard.note': 'Cool gray surfaces, indigo accent, small corners, system fonts',
   'settings.preview.said': 'Run the tests',
   'settings.preview.reply': '3 passed in',
   'settings.preview.box': 'Continue',
   'settings.look.zoom.browser': 'In a browser, use the browser’s zoom',
-  'settings.switches.intro':
-    'Turn task cards, the built-in browser and Computer Use on or off per device and harness.',
   'settings.group.chat': 'Conversation',
   'settings.chat.sendMode': 'Sending during a turn',
   'settings.chat.sendMode.note':
-    'Send now: added to the running turn, or queued if the harness doesn’t support it. Queue: sent after the turn ends; queued messages can still be sent early. Applies to all devices and harnesses',
+    'Send now adds the message to the running turn, or queues it if the harness doesn’t support that. Queued messages are sent when the turn ends. Applies to all devices and harnesses.',
   'settings.chat.mode.now': 'Send now',
   'settings.chat.mode.queue': 'Queue',
   'settings.devices.open': 'Open Devices',
@@ -1110,8 +1117,6 @@ export const en: Record<MessageKey, Entry> = {
   'settings.update.check': 'Check for updates',
   'settings.update.install': 'Restart to update',
   'settings.update.auto': 'Check for updates automatically',
-  'settings.update.auto.note':
-    'Checks at launch and every few hours, and downloads updates in the background',
   'settings.update.toast': 'Version {version} is downloaded',
   'settings.group.browser': 'Built-in browser',
   'settings.group.computer': 'Computer Use',
@@ -1122,7 +1127,7 @@ export const en: Record<MessageKey, Entry> = {
   'settings.browser.links': 'Links',
   'settings.browser.links.title': 'Open web links in the system browser',
   'settings.browser.links.note':
-    'Applies to chats, boards, and side panels. When off, links open in the built-in browser. {key}-click or middle-click always opens the system browser.',
+    'When off, links open in the built-in browser. {key}-click or middle-click always opens the system browser.',
   'settings.browser.sites': 'Always-allowed sites',
   'settings.browser.sites.empty': 'No always-allowed sites.',
   'settings.browser.sites.at': 'Allowed {day}',
@@ -1133,18 +1138,15 @@ export const en: Record<MessageKey, Entry> = {
   'settings.browser.trust.note':
     'Except sites on the blocklist. Applies to sessions on all devices, including remote ones.',
   'settings.browser.blocked': 'Blocklist',
-  'settings.browser.blocked.note': 'Domain or URL; includes subdomains',
   'settings.browser.blocked.placeholder': 'example.com',
   'settings.browser.blocked.add': 'Add',
   'settings.browser.blocked.empty': 'The blocklist is empty.',
   'settings.browser.blocked.bad': 'Unrecognized site. Use a format like example.com',
   'settings.browser.data': 'Browsing data',
-  'settings.browser.data.note':
-    'Cookies, sign-ins, site data and cache. After clearing, you’ll need to sign in to sites again; always-allowed sites and saved passwords are kept.',
   'settings.browser.clear': 'Clear browsing data…',
   'settings.browser.clear.title': 'Clear the built-in browser’s data?',
   'settings.browser.clear.note':
-    'Cookies, sign-ins, site data and cache shared by all devices and sessions will be deleted. This can’t be undone. Open pages stay open.',
+    'Cookies, sign-ins, site data and cache shared by all devices and sessions will be deleted. This can’t be undone, and you’ll need to sign in to sites again. Always-allowed sites and saved passwords are kept; open pages stay open.',
   'settings.browser.clear.yes': 'Clear',
   'settings.browser.cleared': 'Browsing data cleared',
   'settings.browser.clearFailed': 'Couldn’t clear browsing data. Try again.',
@@ -1156,10 +1158,9 @@ export const en: Record<MessageKey, Entry> = {
   'settings.computer.helper': 'Helper',
   'settings.computer.helper.state': 'Status',
   'settings.computer.helper.running': 'Running',
-  'settings.computer.helper.idle': 'Not running',
+  'settings.computer.helper.idle': 'Starts when needed',
   'settings.computer.helper.failed': 'Failed to start',
   'settings.computer.helper.version': 'Version {version}, process {pid}',
-  'settings.computer.helper.lazy': 'Starts automatically when needed.',
   'settings.computer.helper.admin':
     'Litch is running as administrator, so the helper can also control administrator windows and the model can reach more. Unless you need this, reopen Litch as a standard user.',
   'settings.computer.helper.uac':
@@ -1182,11 +1183,13 @@ export const en: Record<MessageKey, Entry> = {
   'settings.computer.restart.note':
     'Restart the helper after turning on Screen Recording. Anything it’s doing now is interrupted.',
   'settings.computer.recheck': 'Check again',
+  'settings.computer.setup': 'Grant access…',
+  'settings.computer.setup.title': 'Grant system permissions',
+  'settings.computer.state.missing': 'Permissions missing',
   'settings.computer.checking': 'Checking…',
   'settings.computer.failed': 'The helper failed to start: {reason}',
   'settings.computer.ready': 'All permissions granted. The model can use apps on this Mac.',
-  'settings.computer.devices':
-    'Whether sessions on each device can use Computer Use is set in the device details. Off by default.',
+  'settings.computer.devices': 'Turn on per device (off by default)',
 
   'keys.group.app': 'App and window',
   'keys.group.edit': 'Editing',
@@ -1912,15 +1915,13 @@ export const en: Record<MessageKey, Entry> = {
   'devices.tools.browser': 'Built-in browser',
   'devices.tools.computer': 'Computer Use',
   'devices.tools.computer.remote':
-    'This is a remote device. When on, agents on the remote device control this computer (the one in front of you), not the remote one. If someone takes over that device, they can control your desktop. Agents can use any app without asking first.',
-  'devices.tools.computer.missing':
-    'This Mac hasn’t granted Computer Use the required permissions (Accessibility, Screen Recording). It won’t work until they’re granted.',
-  'devices.tools.computer.unknown':
-    'Computer Use requires Accessibility and Screen Recording permissions for “Litch Computer Use” on this Mac.',
+    'When on, agents on this remote device control this computer (the one in front of you) and can use any app without asking. Anyone who takes over that device can control your desktop.',
+  'devices.tools.computer.missing': 'Permissions missing',
+  'devices.tools.computer.unknown': 'Permissions not checked',
+  'devices.tools.computer.perms':
+    '“Litch Computer Use” needs Accessibility and Screen Recording permissions',
   'devices.tools.computer.check': 'View in Settings',
   'machine.title': 'Operate this computer (commands and files)',
-  'machine.note':
-    'Sessions on this device can run commands and read or write files on this Mac or Windows PC',
   'machine.enable.title': 'Let {device} operate this computer?',
   'machine.enable.note':
     'Any session on {device} can then run commands and read or write files on this computer as you, after your approval. If someone takes over that device, they can do the same.',
@@ -2245,7 +2246,7 @@ export const en: Record<MessageKey, Entry> = {
     'The approval key of “{name}” doesn’t match, so its approval was refused. Pair the phone again.',
   'phones.approvals.title': 'Approve agent sign-ins on phones (experimental)',
   'phones.approvals.note':
-    'When on, sign-in cards from the built-in browser are sent through the session’s device to paired phones, where they can be approved. Applies to all devices. Off by default.',
+    'Sign-in cards from the built-in browser are sent to paired phones for approval. Applies to all devices.',
   // ---- Agent sign-in, plan B: sign-in cards (browser panel and conversation), Touch ID before filling ----
   'browser.signIn.self': 'I’ll sign in myself',
   'browser.signIn.decline': 'Decline',

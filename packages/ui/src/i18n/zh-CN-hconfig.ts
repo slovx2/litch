@@ -70,7 +70,7 @@ export const zhHconfig = {
   'hc.action.failed': '{name} 失败：{reason}',
 
   'hc.accounts.note':
-    '各 provider 的登录状态。模型选单列出所有可用 provider 的模型，会话按所选模型的 provider 运行。凭据保存在设备上。',
+    '模型选单列出所有可用 provider 的模型，会话按所选模型的 provider 运行。凭据保存在设备上。',
   'hc.accounts.note.switch': '各 provider 的登录状态。凭据保存在设备上。',
   'hc.provider.active': '使用中',
   'hc.provider.activate': '设为当前',

@@ -20,6 +20,7 @@ import type { ManagersRoute } from '../app/actions.ts'
 import { useT } from '../app/appearance.ts'
 import { nameOf } from '../app/device.ts'
 import { reasonOf } from '../app/errors.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { useKey, useServices } from '../app/services.tsx'
 import { showToast } from '../app/toasts.tsx'
 import { EFFORT_TEXT } from '../composer/efforts.ts'
@@ -648,17 +649,13 @@ export function ManagerForm({
                 type="checkbox"
                 {...fieldProps('dispatch.worktree')}
                 checked={form.dispatch.worktree}
-                aria-describedby="manager-worktree-note"
                 onChange={(event) =>
                   change({ dispatch: { ...form.dispatch, worktree: event.target.checked } })
                 }
               />
               <span>
                 {t('manager.worktree')}
-                <br />
-                <small id="manager-worktree-note" className="form-note">
-                  {t('manager.worktreeNote')}
-                </small>
+                <InfoTip text={t('manager.worktreeNote')} />
               </span>
             </label>
             <label className="form-field">

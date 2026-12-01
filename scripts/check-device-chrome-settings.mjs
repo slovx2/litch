@@ -70,8 +70,11 @@ try {
   const has = (selector) => read(`Boolean(${one(selector)})`)
   const click = (selector) => read(`${one(selector)}.click()`)
   const connected = `${section}[data-condition="connected"]`
-  const fold = `${section} button.fold`
+  const heading = `${section} h2`
+  const setup = `${section} [data-act="device-chrome-setup"]`
   const disable = `${section} [data-act="device-chrome-disable"]`
+  const dialog = '[data-setup-dialog]'
+  const closeDialog = '[data-setup-dialog] [data-act="setup-close"]'
   const copy = (name) => `${panel(name)} .device-chrome-command button`
   const more = 'window.deviceChromeFixture'
   const state = (name) => read(`${more}.set(${JSON.stringify(name)})`)
@@ -98,9 +101,9 @@ try {
     })
     await until(() => has(`${section}[data-condition="${state}"]`), `设备详情：${state}`)
   }
-  const shot = async (name) => {
+  const shot = async (name, target = section) => {
     const clip = await read(`(async () => {
-      const section = ${one(section)}
+      const section = ${one(target)}
       section.scrollIntoView({ block: 'center', behavior: 'instant' })
       await document.fonts.ready
       await new Promise(requestAnimationFrame)
@@ -119,13 +122,11 @@ try {
   await resize(1050)
   await open('connected')
   assert.equal(await has(`${section} [data-chrome-panel]`), false, '打开已连接设备默认不显示命令')
-  assert.equal(await read(`${one(fold)}.getAttribute('aria-expanded')`), 'false')
+  assert.equal(await has(setup), false, '已连接只显示状态，没有“连接…”')
   assert.equal(await has(disable), true)
-  await click(fold)
-  await until(() => has(panel('setup')), '已连接时可展开设置步骤')
-  assert.equal(await has(`${panel('setup')} code`), true)
   await click(disable)
-  await until(() => has(panel('disable')), '显示停用命令')
+  await until(() => has(panel('disable')), '停用命令在对话框里')
+  assert.equal(await has(`${dialog}[open]`), true)
   assert.equal(await has(panel('setup')), false, '停用时不摊开准备和安装')
   const commands = await read(`${more}.common`)
   assert.equal(
@@ -137,11 +138,14 @@ try {
     () => read(`${more}.copied === ${JSON.stringify(commands.disableCommand)}`),
     '复制停用命令',
   )
-  await click(disable)
+  await click(closeDialog)
   await until(async () => !(await has(panel('disable'))), '关闭停用命令')
 
   await open('unprepared')
   await selectAppearance('standard', 'dark', 'zh-CN')
+  assert.equal(await has(panel('setup')), false, '页面上不摊开步骤')
+  await click(setup)
+  await until(() => has(panel('setup')), '“连接…”打开步骤对话框')
   assert.equal(await read(`document.querySelectorAll('${panel('setup')} ol > li').length`), 3)
   assert.equal(await has(disable), false)
   assert.equal(await read(`${one(`${panel('setup')} a`)}.href`), commands.storeUrl)
@@ -171,7 +175,7 @@ try {
     const action = code.nextElementSibling
     return {
       codeOverflow: code.scrollWidth > code.clientWidth,
-      wholeAction: action.getBoundingClientRect().right <= ${one(section)}.getBoundingClientRect().right,
+      wholeAction: action.getBoundingClientRect().right <= ${one(dialog)}.getBoundingClientRect().right,
       nowrap: getComputedStyle(code).whiteSpace,
     }
   })()`)
@@ -180,12 +184,12 @@ try {
   await state('waiting')
   await until(
     () => has(`${section}[data-condition="waiting"] [data-chrome-panel="setup"]`),
-    '等待时仍展示步骤',
+    '等待时对话框里的状态随之更新、步骤仍在',
   )
   // 模拟设备主动推送连接状态，不能要求用户离开页面再进来。
   await state('connected')
   await until(() => has(connected), '设备推送已连接')
-  assert.equal(await has(`${section} [data-chrome-panel]`), false, '连接成功后立即收起')
+  assert.equal(await has(`${section} [data-chrome-panel]`), false, '连接成功后对话框自动关闭')
   for (const [skin, theme, lang] of [
     ['standard', 'dark', 'zh-CN'],
     ['human', 'light', 'zh-CN'],
@@ -194,11 +198,15 @@ try {
   ]) {
     await selectAppearance(skin, theme, lang)
     await state('unprepared')
-    await until(() => has(panel('setup')), '未连接默认打开步骤')
+    await until(() => has(setup), '未连接时有“连接…”')
+    assert.equal(await has(panel('setup')), false, '未连接也不在页面上摊开步骤')
     assert.equal(
-      await read(`${one(fold)}.textContent`),
+      await read(`${one(heading)}.textContent`),
       lang === 'en' ? 'Device Chrome' : '设备 Chrome',
     )
+    await shot(`${skin}-${lang}-unprepared`)
+    await click(setup)
+    await until(() => has(panel('setup')), '打开步骤对话框')
     assert.equal(
       await read(`(async () => {
         await document.fonts.ready
@@ -213,11 +221,12 @@ try {
     await resize(540)
     const narrow = await read(`(() => {
       const section = ${one(section)}
-      const commands = [...section.querySelectorAll('.device-chrome-command')]
-      const right = section.getBoundingClientRect().right
+      const box = ${one(dialog)}
+      const commands = [...box.querySelectorAll('.device-chrome-command')]
+      const right = box.getBoundingClientRect().right
       return {
         sectionFits: section.scrollWidth <= section.clientWidth + 1,
-        actionsFit: section.querySelector('.device-chrome-actions').getBoundingClientRect().right <= right + 1,
+        actionsFit: section.querySelector('.device-chrome-actions').getBoundingClientRect().right <= section.getBoundingClientRect().right + 1,
         commandsFit: commands.every(command => {
           const code = command.querySelector('code')
           return code.scrollWidth > code.clientWidth &&
@@ -232,7 +241,7 @@ try {
       `${skin}/${lang} 在 540px 下只滚动命令，按钮和设置节不溢出`,
     )
     await resize(1050)
-    await shot(`${skin}-${lang}-unprepared`)
+    await shot(`${skin}-${lang}-setup-dialog`, dialog)
     await state('connected')
     await until(() => has(connected), '连接状态已更新')
     assert.equal(await has(`${section} [data-chrome-panel]`), false)
@@ -243,7 +252,7 @@ try {
     await shot(`${skin}-${lang}-connected`)
   }
   console.log(
-    `通过：已连接默认收起、状态变化自动收起、手动重开、停用命令、完整命令复制与商店链接、窄屏滚动。截图：${output}`,
+    `通过：页面只留一行、“连接…”打开步骤对话框、连上后对话框自动关闭、停用命令、完整命令复制与商店链接、窄屏滚动。截图：${output}`,
   )
 } finally {
   cdp?.close()

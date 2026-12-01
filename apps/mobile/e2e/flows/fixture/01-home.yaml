@@ -23,7 +23,7 @@ tags: [fixture, smoke]
     element:
       id: harness:pi
     direction: DOWN
-# 概览显示名称和状态；版本与实际路径在详情的运行设置中。
+# 概览显示名称和状态；版本在详情的运行设置中，实际路径收在“详细信息”里。
 - assertVisible:
     text: Pi (Ready|可用)
 - tapOn:
@@ -32,6 +32,9 @@ tags: [fixture, smoke]
     visible:
       id: harness:pi:runtime
     timeout: 20000
+# 版本与状态在名字旁；CLI 路径收在“详细信息”里，点开才看得到
+- tapOn:
+    id: harness:pi:details
 - assertVisible:
     text: .*\d+\.\d+\.\d+ · .*
 - tapOn:

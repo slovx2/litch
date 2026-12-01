@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react'
 import { useT } from '../../app/appearance.ts'
 import { badgeOf, nameOf } from '../../app/device.ts'
 import { whyNot } from '../../app/errors.ts'
+import { InfoTip } from '../../app/InfoTip.tsx'
 import { useServices } from '../../app/services.tsx'
 import { showToast } from '../../app/toasts.tsx'
 import type { MessageKey } from '../../i18n/index.ts'
@@ -122,24 +123,25 @@ export function SshEntries({ device, snapshot }: SshEntriesProps) {
         </>
       }
     >
-      <p className="mng-sec-note">{t('manage.ssh.note')}</p>
       <ul className="ssh-entries">
         {entries.map((entry) => (
           <Entry key={entry.harness} device={device} entry={entry} />
         ))}
       </ul>
-      <button
-        type="button"
-        className="btn ssh-config-btn"
-        data-act="ssh-config"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-      >
-        {t('manage.ssh.config')}
-      </button>
+      <div className="ssh-config-head">
+        <button
+          type="button"
+          className="btn ssh-config-btn"
+          data-act="ssh-config"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+        >
+          {t('manage.ssh.config')}
+        </button>
+        <InfoTip text={t('manage.ssh.config.note')} />
+      </div>
       {open ? (
         <div className="ssh-config" data-ssh-config-panel>
-          <span className="form-note">{t('manage.ssh.config.note')}</span>
           {failure ? (
             <span className="form-note err">
               {t('manage.failed', { reason: whyNot(failure, t) })}

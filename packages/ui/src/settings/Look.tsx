@@ -12,14 +12,9 @@ import {
   useT,
   ZOOMS,
 } from '../app/appearance.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { useServices } from '../app/services.tsx'
-import type { Lang, MessageKey } from '../i18n/index.ts'
-
-const SKIN_NOTES: Record<Skin, MessageKey> = {
-  retro: 'settings.skin.retro.note',
-  human: 'settings.skin.human.note',
-  standard: 'settings.skin.standard.note',
-}
+import type { Lang } from '../i18n/index.ts'
 
 /** 语言的名字用它自己的字写，不跟着界面的语言变：找不着北的时候也认得出自己那一种 */
 export const LANG_NAMES: Record<Lang, string> = { 'zh-CN': '中文', en: 'English' }
@@ -91,16 +86,22 @@ export function Choice<T extends string | number>({
 export function Row({
   title,
   note,
+  help,
   children,
 }: {
   title: string
-  /** 只有选了会有不明显后果、或者控件不能用要说明原因时才给 */
+  /** 控件不能用时说明原因（常驻）；别的说明不放这里 */
   note?: string | undefined
+  /** 选了会有不明显后果时的说明，收在名字旁的问号里 */
+  help?: string | undefined
   children: ReactNode
 }) {
   return (
     <div className="set-row">
-      <span className="set-label">{title}</span>
+      <span className="set-label">
+        {title}
+        {help ? <InfoTip text={help} label={title} /> : null}
+      </span>
       {children}
       {note ? <span className="set-note">{note}</span> : null}
     </div>
@@ -138,7 +139,6 @@ export function LookSection() {
                     <span className="skin-on">{t('settings.look.skin.inUse')}</span>
                   ) : null}
                 </b>
-                <span>{t(SKIN_NOTES[skin])}</span>
               </span>
             </button>
           ))}

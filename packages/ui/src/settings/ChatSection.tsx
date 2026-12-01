@@ -11,7 +11,7 @@ export function ChatSection() {
   return (
     <section className="set-block">
       <div className="set-rows">
-        <Row title={t('settings.chat.sendMode')} note={t('settings.chat.sendMode.note')}>
+        <Row title={t('settings.chat.sendMode')} help={t('settings.chat.sendMode.note')}>
           <Choice
             name="sendMode"
             value={mode}

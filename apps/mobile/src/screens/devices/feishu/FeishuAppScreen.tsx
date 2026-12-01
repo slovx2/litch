@@ -1,4 +1,4 @@
-// 一台设备上一个飞书应用的详情：连接状态、启用、分配经理、能力自检（检查、补申请、待审核，含用户身份缺的权限与设置）、群、私聊绑定、发件、App Secret 更新时间、移除。
+// 一台设备上一个飞书应用的详情：连接状态、启用、分配经理、能力自检（检查、补申请、待审核，含用户身份缺的权限与设置）、群、私聊绑定、App Secret 更新时间、移除。
 // 与桌面一致，只少“更换 App Secret”（秘密只在桌面输入，litch config 也不收）。写操作带 expectedRevision，冲突时重读并提示重试；
 // 这条连接不是设备管理员时写操作都不可点，页首写明原因。
 import { type DeviceView, keys } from '@litch/core'
@@ -23,13 +23,13 @@ import { useChannel, useKey } from '../../../shell/services'
 import { useT } from '../../../ui/i18n'
 import { Button, Empty, Row, SectionLabel, ValueRow } from '../../../ui/kit/controls'
 import { IconButton } from '../../../ui/kit/Icon'
+import { InfoTip } from '../../../ui/kit/InfoTip'
 import { Confirm, Sheet } from '../../../ui/kit/overlays'
 import { Screen } from '../../../ui/kit/Screen'
 import { useTheme } from '../../../ui/theme'
 import { InfoLine } from '../parts'
 import { FeishuBindings } from './FeishuBindings'
 import { FeishuChats } from './FeishuChats'
-import { FeishuOutbox } from './FeishuOutbox'
 import { BotAvatar, stateColor, stateText } from './FeishuSection'
 import { useDeviceManagers, useFeishuDevice } from './use-feishu'
 
@@ -132,6 +132,13 @@ export function FeishuAppScreen({ route, navigation }: Props) {
   const block = writeBlock(online, view?.admin)
   const writable = block === null && busy === null
   const note = [styles.note, { color: c.ink3, fontSize: font.size.meta }]
+  // 补申请的后果（提交新版本、管理员审核）和用户身份那几项的来由：放进能力自检旁的问号
+  const capHelp = [
+    canUpgrade(capability) ? t('feishu.cap.upgradeNote') : '',
+    userIdentityMissing(capability) ? t('feishu.cap.userNote') : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
   return (
     <Screen
       title={title}
@@ -162,7 +169,6 @@ export function FeishuAppScreen({ route, navigation }: Props) {
         <InfoLine label={t('feishu.appId')} value={app.appId} />
         <Row
           title={t('feishu.app.enabled')}
-          detail={t('feishu.app.disableNote')}
           right={
             <Switch
               accessibilityLabel={t('feishu.app.enabled')}
@@ -183,6 +189,11 @@ export function FeishuAppScreen({ route, navigation }: Props) {
         {options.length === 0 ? <Text style={note}>{t('feishu.app.noManagers')}</Text> : null}
 
         <SectionLabel
+          help={
+            capHelp ? (
+              <InfoTip title={t('feishu.cap.title')} text={capHelp} testID="feishu:cap:help" />
+            ) : undefined
+          }
           right={
             <IconButton
               icon="reload"
@@ -226,17 +237,10 @@ export function FeishuAppScreen({ route, navigation }: Props) {
             {t('feishu.cap.refreshToken')}
           </Text>
         ) : null}
-        {userIdentityMissing(capability) ? (
-          <Text testID="feishu:user-note" style={note}>
-            {t('feishu.cap.userNote')}
-          </Text>
-        ) : null}
         {canUpgrade(capability) ? (
           <View style={styles.block}>
-            <Text style={note}>{t('feishu.cap.upgradeNote')}</Text>
             <View style={styles.buttons}>
               <Button
-                kind="plain"
                 label={t('feishu.cap.upgrade')}
                 testID="feishu:upgrade"
                 busy={busy === 'upgrade'}
@@ -263,8 +267,6 @@ export function FeishuAppScreen({ route, navigation }: Props) {
 
         <FeishuBindings deviceId={deviceId} app={app} block={block} />
 
-        <FeishuOutbox deviceId={deviceId} appId={appId} block={block} />
-
         <SectionLabel>{t('feishu.secret.title')}</SectionLabel>
         <InfoLine
           label={t('feishu.secret.updated', {
@@ -286,7 +288,6 @@ export function FeishuAppScreen({ route, navigation }: Props) {
       <Sheet
         visible={picking}
         title={t('feishu.app.manager')}
-        note={t('feishu.app.managerNote')}
         onClose={() => setPicking(false)}
         actions={[
           {

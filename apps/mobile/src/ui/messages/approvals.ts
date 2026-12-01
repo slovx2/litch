@@ -15,10 +15,10 @@ export const zhCN = {
   'approval.sent': '已送出，等电脑确认',
   'approval.settings': '远程批准',
   'approval.settings.fingerprint': '批准钥匙指纹',
-  'approval.settings.none': '还没有批准钥匙。扫码绑定或第一次批准时会自动生成',
+  'approval.settings.none': '尚未生成',
   'approval.settings.make': '现在生成',
   'approval.settings.note':
-    '批准 Litch 自身访问前需通过指纹、面容或锁屏验证；电脑上显示相同的批准钥匙指纹。',
+    '批准 Litch 自身访问前需通过指纹、面容或锁屏验证；电脑上显示相同的批准钥匙指纹。批准钥匙在扫码绑定或第一次批准时自动生成。',
 } satisfies Record<`approval.${string}`, Entry>
 
 export const en: Record<keyof typeof zhCN, Entry> = {
@@ -39,9 +39,8 @@ export const en: Record<keyof typeof zhCN, Entry> = {
   'approval.sent': 'Sent; waiting for the computer',
   'approval.settings': 'Remote approvals',
   'approval.settings.fingerprint': 'Approval key fingerprint',
-  'approval.settings.none':
-    'No approval key yet. One is made when you pair by scanning or approve for the first time',
+  'approval.settings.none': 'Not created yet',
   'approval.settings.make': 'Make one now',
   'approval.settings.note':
-    'Approving access to Litch requires fingerprint, face or screen-lock verification. The desktop shows the same approval-key fingerprint.',
+    'Approving access to Litch requires fingerprint, face or screen-lock verification. The desktop shows the same approval-key fingerprint. The key is created when you pair by scanning or approve for the first time.',
 }

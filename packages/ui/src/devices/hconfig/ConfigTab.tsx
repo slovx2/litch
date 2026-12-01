@@ -15,6 +15,7 @@ import { useEffect, useState } from 'react'
 import { useT } from '../../app/appearance.ts'
 import { Confirm } from '../../app/Confirm.tsx'
 import { whyNot } from '../../app/errors.ts'
+import { InfoTip } from '../../app/InfoTip.tsx'
 import { useLeaveGuard } from '../../app/leave-guard.tsx'
 import { useServices } from '../../app/services.tsx'
 import { showToast } from '../../app/toasts.tsx'
@@ -204,8 +205,8 @@ export function ConfigTab({ device, harnessId, slot }: ConfigTabProps) {
           <section key={group.id} className="mng-sec hc-group" data-hc-group={group.id}>
             <div className="mng-sec-head">
               <h2>{t.said(group.title)}</h2>
+              {group.description ? <InfoTip text={t.said(group.description)} /> : null}
             </div>
-            {group.description ? <p className="mng-sec-note">{t.said(group.description)}</p> : null}
             {specs.length > 0 ? (
               <div className="mng-h">
                 <div className="mng-rows">
@@ -238,9 +239,7 @@ export function ConfigTab({ device, harnessId, slot }: ConfigTabProps) {
                     >
                       {t.said(action.title)}
                     </button>
-                    {action.description ? (
-                      <span className="form-note">{t.said(action.description)}</span>
-                    ) : null}
+                    {action.description ? <InfoTip text={t.said(action.description)} /> : null}
                   </span>
                 ))}
               </div>
@@ -386,6 +385,8 @@ function ConfigRow({ device, spec, data, draft, parsed, refused, saving, onDraft
             ) : null}
             {spec.readOnly ? <span className="mng-tag">{t('hc.readOnly')}</span> : null}
           </label>
+          {/* harness 给的说明放进问号；取值范围是输入的约束，照样写在名字下面 */}
+          {spec.description ? <InfoTip text={t.said(spec.description)} /> : null}
           {wide ? (
             <>
               <span className="grow" />
@@ -393,12 +394,7 @@ function ConfigRow({ device, spec, data, draft, parsed, refused, saving, onDraft
             </>
           ) : null}
         </div>
-        {spec.description || range ? (
-          <span className="form-note">
-            {spec.description ? t.said(spec.description) : null}
-            {range ? ` ${range}` : null}
-          </span>
-        ) : null}
+        {range ? <span className="form-note">{range}</span> : null}
         {!written && spec.default !== null && spec.type !== 'boolean' && spec.type !== 'secret' ? (
           <span className="form-note" data-hc-default>
             {t('hc.default', { value: valueText(spec, spec.default) })}

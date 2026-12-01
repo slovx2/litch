@@ -11,6 +11,7 @@ import { knownHost } from '../../platform/known-hosts'
 import { useChannel, useKey } from '../../shell/services'
 import { type Translator, useT } from '../../ui/i18n'
 import { Button, Empty, Row, SectionLabel, ValueRow } from '../../ui/kit/controls'
+import { SetupSheet } from '../../ui/kit/InfoTip'
 import { KeyboardFormScrollView } from '../../ui/kit/KeyboardForm'
 import { Prompt } from '../../ui/kit/overlays'
 import { Screen } from '../../ui/kit/Screen'
@@ -65,6 +66,7 @@ export function DeviceDetailScreen({ route, navigation }: Props) {
   const trust = useHostTrust()
   const [renaming, setRenaming] = useState(false)
   const [removing, setRemoving] = useState(false)
+  const [showingKey, setShowingKey] = useState(false)
   const [error, setError] = useState<string | null>(null)
   /** 重新信任之后要重画一次：记下的主机指纹不在订阅里 */
   const [, setTrusted] = useState(0)
@@ -193,13 +195,14 @@ export function DeviceDetailScreen({ route, navigation }: Props) {
           testID="detail:hostKey"
         />
         <InfoLine label={t('devices.peer')} value={peerText(device, t)} />
+        {/* 公钥和加到对面的命令是配置步骤：行上只有指纹，点开看公钥、复制命令 */}
         {key ? (
-          <View style={styles.pad}>
-            <InfoLine label={t('devices.detail.key')} value={key.fingerprint} />
-            <View style={styles.side}>
-              <PublicKeyCard publicKey={key.publicKey} />
-            </View>
-          </View>
+          <ValueRow
+            title={t('devices.detail.key')}
+            value={key.fingerprint}
+            testID="detail:key"
+            onPress={() => setShowingKey(true)}
+          />
         ) : null}
 
         <SectionLabel>{t('tasks.title')}</SectionLabel>
@@ -242,6 +245,15 @@ export function DeviceDetailScreen({ route, navigation }: Props) {
         ) : null}
       </KeyboardFormScrollView>
       {trust.dialog}
+      {key ? (
+        <SetupSheet
+          visible={showingKey}
+          title={t('devices.detail.key')}
+          onClose={() => setShowingKey(false)}
+        >
+          <PublicKeyCard publicKey={key.publicKey} />
+        </SetupSheet>
+      ) : null}
       <Prompt
         visible={renaming}
         title={t('devices.rename')}
@@ -274,7 +286,5 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   note: { fontSize: 14, lineHeight: 20, paddingHorizontal: 16, paddingVertical: 8 },
-  pad: { paddingBottom: 12, gap: 8 },
-  side: { paddingHorizontal: 16 },
   remove: { padding: 16, paddingBottom: 40 },
 })

@@ -4,8 +4,6 @@ import type { zhBimport } from './zh-CN-bimport.ts'
 
 export const enBimport: Record<keyof typeof zhBimport, Entry> = {
   'bimport.entry.title': 'Import from another browser',
-  'bimport.entry.note':
-    'One-time import of cookies and saved passwords from Chrome, Edge, Firefox and others. Not kept in sync.',
   'bimport.entry.button': 'Import…',
   'bimport.entry.last': 'Last imported {day}',
   'bimport.menu': 'Browser menu',

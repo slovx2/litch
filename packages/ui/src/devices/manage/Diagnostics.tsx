@@ -80,7 +80,6 @@ export function Diagnostics({ device }: { device: DeviceView }) {
           {t(running ? 'manage.diag.running' : 'manage.diag.run')}
         </button>
       </div>
-      <p className="mng-sec-note">{t('manage.diag.note')}</p>
       {failure ? (
         <div className="mng-note err" role="alert">
           {t('manage.failed', { reason: whyNot(failure, t) })}

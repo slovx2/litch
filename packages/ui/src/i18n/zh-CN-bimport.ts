@@ -6,8 +6,6 @@ import type { Entry } from './types.ts'
 export const zhBimport = {
   // 入口
   'bimport.entry.title': '从浏览器导入',
-  'bimport.entry.note':
-    '将 Chrome、Edge、Firefox 等浏览器的 Cookie 和已保存的密码一次性导入内置浏览器，不会持续同步。',
   'bimport.entry.button': '导入…',
   'bimport.entry.last': '上次导入：{day}',
   'bimport.menu': '浏览器菜单',

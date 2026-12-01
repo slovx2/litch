@@ -399,6 +399,8 @@ export const zhCN = {
     '此设备上只有 {name}。安装设备服务后，可接入该设备上的其他 harness（Claude Code、Pi 等），终端在断线后保留，并可在此修改设置。在该设备上运行：',
   'devices.hint.codexOnly.after':
     '安装后点击“重新检查”，将改为连接设备服务。设备服务找到 Codex 后会自动启用，原有的 Codex 会话仍然可见；如果找不到，请在此设备的设置中填写 Codex 命令行路径。',
+  'devices.hint.install': '安装设备服务…',
+  'devices.hint.install.title': '安装设备服务',
   'devices.hint.recheck': '重新检查',
   'devices.guide.hostKey': '在终端中运行以下命令，核对并接受主机指纹后重试：',
   'devices.guide.auth': '带口令的密钥需先加入密钥代理：',
@@ -500,7 +502,6 @@ export const zhCN = {
   'manage.discarded.undo': '撤销',
   'manage.copy.failed': '复制失败，请手动选中复制',
   'manage.ssh.title': 'SSH 入口状态',
-  'manage.ssh.note': '入口的开关和端口在下方设置中修改。',
   'manage.ssh.summary.listening': '{count} 个监听中',
   'manage.ssh.summary.none': '无监听中的入口',
   'manage.ssh.summary.failed': '{count} 个启动失败',
@@ -516,7 +517,6 @@ export const zhCN = {
   'manage.ssh.config.none': '此入口当前无可用配置',
   'manage.ssh.config.copyAll': '复制全部',
   'manage.diag.title': '诊断',
-  'manage.diag.note': '检查每个 harness 的命令行、终端和 SSH 入口。',
   'manage.diag.run': '运行检查',
   'manage.diag.running': '正在检查…',
   'manage.diag.ok': '通过',
@@ -572,6 +572,11 @@ export const zhCN = {
   'service.launch.detached': '按需启动，后台运行',
   'service.launch.managed': '前台运行或由服务管理器启动',
   'service.pid': '进程号',
+  'service.sum.ok': '运行正常',
+  'service.sum.waiting': '等待换上 {to}',
+  'service.details': '详细信息',
+  'service.steps': '查看步骤…',
+  'service.said.open': '查看命令行输出…',
   'service.sum.replaced': '已从 {from} 更新',
   'service.sum.replaced.plain': '已更新',
   'service.sum.stale': '比应用自带的版本旧',
@@ -585,7 +590,6 @@ export const zhCN = {
   'service.older.unknown': '正在运行的设备服务未报告版本，视为比应用自带的 {to} 旧。',
   'service.older.rebuilt':
     '正在运行的设备服务与应用自带的版本号相同（{to}），但程序在服务启动后已被替换，视为旧版。',
-  'service.busy': '设备服务当前忙碌，本次未更新：',
   'service.busy.turns': '{names} 有回合正在运行',
   'service.busy.turnsUnnamed': '有回合正在运行',
   'service.busy.terminals': '{count} 个终端正在运行',
@@ -593,6 +597,7 @@ export const zhCN = {
   'service.busy.undetermined': '设备进程无响应，无法判断 {names} 是否有回合正在运行',
   'service.busy.undeterminedUnnamed': '设备进程无响应，无法判断是否有回合正在运行',
   'service.busy.backgroundTasks': '{count} 个后台任务正在运行：{names}',
+  'service.busy.backgroundShort': '{count} 个后台任务',
   'service.busy.tasks': '{count} 次定时任务正在运行',
   'service.busy.other': '其他原因：{reason}',
   'service.busy.next':
@@ -603,6 +608,7 @@ export const zhCN = {
   'service.retry.done': '设备服务已更新为 {to}',
   'service.foreground':
     '设备服务在前台运行或由服务管理器管理，应用不会自动更新。请按其启动方式更新：',
+  'service.foreground.short': '设备服务在前台运行或由服务管理器管理，需按原来的方式手动更新。',
   'service.foreground.brew': '如果使用 Homebrew 安装，先升级：',
   'service.foreground.brew.restart': '如果由 brew services 管理，再重启：',
   'service.foreground.terminal':
@@ -610,6 +616,7 @@ export const zhCN = {
   'service.foreground.other': '如果由 systemd 或其他方式管理：升级该适配器后，用同样的方式重启。',
   'service.unsupported':
     '该服务版本过旧，无法识别应用的停止请求（或其控制通道无法连接），应用无法替换它。需要手动结束一次：',
+  'service.unsupported.short': '设备服务版本过旧，应用无法替换，需要手动结束一次。',
   'service.unsupported.wait': '先等待进行中的回合结束：结束该进程会中断正在运行的回合。',
   'service.unsupported.check':
     '确认 {pid} 号进程就是该服务（输出中应包含 codex-harness-adapter）：',
@@ -1006,6 +1013,9 @@ export const zhCN = {
   'sidebar.look': '外观',
   'sidebar.look.more': '更多外观设置',
   'sidebar.tasks': '定时任务',
+  'help.label': '说明',
+  'help.close': '关闭',
+  'help.details': '详细信息',
   'settings.title': '设置',
   'settings.close': '返回对话',
   'settings.nav': '设置分组',
@@ -1017,18 +1027,14 @@ export const zhCN = {
   'settings.group.keys': '快捷键',
   'settings.group.about': '关于',
   'settings.look.skin.inUse': '使用中',
-  'settings.skin.retro.note': '米色机箱与绿色荧光屏：等宽字体、直角、硬投影',
-  'settings.skin.human.note': '线装书风格：衬线字体、磁青与泥金、柔和投影',
-  'settings.skin.standard.note': '冷灰底色、靛蓝强调色、小圆角、系统字体',
   'settings.preview.said': '运行测试',
   'settings.preview.reply': '3 项通过，用时',
   'settings.preview.box': '继续',
   'settings.look.zoom.browser': '在浏览器中请使用浏览器自带的缩放',
-  'settings.switches.intro': '按设备和 harness 分别开关任务卡、内置浏览器和 Computer Use。',
   'settings.group.chat': '对话',
   'settings.chat.sendMode': '回合进行中发消息',
   'settings.chat.sendMode.note':
-    '立即发送：插入正在进行的回合，harness 不支持时自动排队。排队：回合结束后发送，排队中的消息也可立即发送。对所有设备和 harness 生效',
+    '立即发送会插入正在进行的回合，harness 不支持时自动排队；排队的消息在回合结束后发出。对所有设备和 harness 生效。',
   'settings.chat.mode.now': '立即发送',
   'settings.chat.mode.queue': '排队',
   'settings.devices.open': '前往设备页',
@@ -1058,7 +1064,6 @@ export const zhCN = {
   'settings.update.check': '检查更新',
   'settings.update.install': '重启以更新',
   'settings.update.auto': '自动检查更新',
-  'settings.update.auto.note': '启动时及每隔几小时检查一次，并在后台下载新版本',
   'settings.update.toast': '新版本 {version} 已下载',
   'settings.group.browser': '内置浏览器',
   'settings.group.computer': 'Computer Use',
@@ -1067,7 +1072,7 @@ export const zhCN = {
   'settings.browser.links': '链接',
   'settings.browser.links.title': '在系统浏览器中打开网页链接',
   'settings.browser.links.note':
-    '适用于对话、看板和侧面板。关闭时使用内置浏览器；按住 {key} 点击或中键点击仍用系统浏览器。',
+    '关闭时网页链接在内置浏览器中打开。按住 {key} 点击或中键点击始终用系统浏览器。',
   'settings.browser.sites': '始终允许的网站',
   'settings.browser.sites.empty': '暂无始终允许的网站。',
   'settings.browser.sites.at': '{day} 允许',
@@ -1077,18 +1082,15 @@ export const zhCN = {
   'settings.browser.trust.title': '信任所有网站，不再询问',
   'settings.browser.trust.note': '黑名单中的网站除外。对所有设备的会话生效，包括远程设备。',
   'settings.browser.blocked': '黑名单',
-  'settings.browser.blocked.note': '填写域名或网址，包含子域名',
   'settings.browser.blocked.placeholder': 'example.com',
   'settings.browser.blocked.add': '添加',
   'settings.browser.blocked.empty': '黑名单为空。',
   'settings.browser.blocked.bad': '无法识别该网站，请按 example.com 的格式填写',
   'settings.browser.data': '浏览数据',
-  'settings.browser.data.note':
-    'Cookie、登录状态、网站数据和缓存。清除后需重新登录各网站；始终允许的网站和已保存的密码不受影响。',
   'settings.browser.clear': '清除浏览数据…',
   'settings.browser.clear.title': '清除内置浏览器的浏览数据？',
   'settings.browser.clear.note':
-    '所有设备和会话共用的 Cookie、登录状态、网站数据和缓存将被删除，且无法恢复。已打开的网页不会关闭。',
+    '所有设备和会话共用的 Cookie、登录状态、网站数据和缓存将被删除，且无法恢复；之后需重新登录各网站。始终允许的网站和已保存的密码保留，已打开的网页不会关闭。',
   'settings.browser.clear.yes': '清除',
   'settings.browser.cleared': '浏览数据已清除',
   'settings.browser.clearFailed': '清除浏览数据失败，请重试',
@@ -1099,10 +1101,9 @@ export const zhCN = {
   'settings.computer.helper': '助手',
   'settings.computer.helper.state': '状态',
   'settings.computer.helper.running': '运行中',
-  'settings.computer.helper.idle': '未运行',
+  'settings.computer.helper.idle': '按需启动',
   'settings.computer.helper.failed': '启动失败',
   'settings.computer.helper.version': '版本 {version}，进程 {pid}',
-  'settings.computer.helper.lazy': '模型需要时自动启动。',
   'settings.computer.helper.admin':
     'Litch 正以管理员身份运行，助手也能操作管理员窗口，模型可访问的范围更大。如无必要，请以普通身份重新打开 Litch。',
   'settings.computer.helper.uac':
@@ -1124,11 +1125,13 @@ export const zhCN = {
   'settings.computer.restart.note':
     '开启屏幕录制后需重启助手才能生效。助手正在进行的操作会被中断。',
   'settings.computer.recheck': '重新检查',
+  'settings.computer.setup': '授权…',
+  'settings.computer.setup.title': '授予系统权限',
+  'settings.computer.state.missing': '缺少权限',
   'settings.computer.checking': '正在检查…',
   'settings.computer.failed': '助手启动失败：{reason}',
   'settings.computer.ready': '权限已全部授予，模型可以操作本机应用。',
-  'settings.computer.devices':
-    '各设备上的会话能否使用 Computer Use，需在设备详情中设置，默认关闭。',
+  'settings.computer.devices': '按设备开启（默认关闭）',
 
   'keys.group.app': '应用与窗口',
   'keys.group.edit': '编辑',
@@ -1826,14 +1829,12 @@ export const zhCN = {
   'devices.tools.browser': '内置浏览器',
   'devices.tools.computer': 'Computer Use',
   'devices.tools.computer.remote':
-    '这是远程设备。开启后，该设备上运行的代理将操作本机（你面前的这台电脑），而不是远程设备。如果该设备被他人控制，对方即可远程操作你的桌面。代理可操作本机任意应用，不逐个确认。',
-  'devices.tools.computer.missing':
-    '本机尚未授予 Computer Use 所需的两项系统权限（辅助功能、屏幕录制），开启后也无法使用。',
-  'devices.tools.computer.unknown':
-    'Computer Use 需要在本机为“Litch Computer Use”授予两项系统权限（辅助功能、屏幕录制）。',
+    '开启后，该远程设备上的代理操作的是本机（你面前的这台电脑），可使用任意应用且不逐个确认。该设备被他人控制时，对方即可操作你的桌面。',
+  'devices.tools.computer.missing': '缺少系统权限',
+  'devices.tools.computer.unknown': '权限未确认',
+  'devices.tools.computer.perms': '需要为“Litch Computer Use”授予辅助功能和屏幕录制权限',
   'devices.tools.computer.check': '在设置中查看',
   'machine.title': '操作本机（命令与文件）',
-  'machine.note': '该设备上的会话可在本机运行命令、读写文件（支持 macOS 和 Windows）',
   'machine.enable.title': '允许 {device} 操作本机？',
   'machine.enable.note':
     '开启后，{device} 上的任何会话经你同意，即可以你的身份在本机运行命令、读写文件。如果该设备被他人控制，对方也能这样做。',
@@ -2124,7 +2125,7 @@ export const zhCN = {
   'approvals.mismatch': '手机“{name}”的批准钥匙不一致，已拒绝其批准。请在手机上重新扫码绑定。',
   'phones.approvals.title': '在手机上批准代理登录（实验功能）',
   'phones.approvals.note':
-    '打开后，内置浏览器的登录卡片会经会话所在设备发到已绑定的手机，可在手机上批准。对所有设备生效，默认关闭。',
+    '内置浏览器的登录卡片会发到已绑定的手机，可在手机上批准。对所有设备生效。',
   // ---- 代理登录方案 B：登录卡片（浏览器面板、对话里）、代填前的 Touch ID ----
   'browser.signIn.self': '我自己登录',
   'browser.signIn.decline': '拒绝',

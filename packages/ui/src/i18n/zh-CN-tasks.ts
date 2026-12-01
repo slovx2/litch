@@ -213,7 +213,6 @@ export const zhTasks = {
   'tasks.notice.askingBody': '{device} · {line}（{minutes} 分钟内没人处理会自动拒绝）',
   // 设置里的一组
   'settings.group.notify': '通知',
-  'settings.notify.intro': '窗口不在前台时发送系统通知，点击通知可打开对应会话。',
   'settings.notify.sessions': '会话',
   'settings.notify.scope': '通知范围',
   'settings.notify.scope.all': '全部对话',
@@ -233,7 +232,7 @@ export const zhTasks = {
   'notify.session.permissions': '要更多权限：{text}',
   'notify.session.allow': '要你批准：{text}',
   'settings.notify.tasks': '定时任务',
-  'settings.notify.failures': '失败时始终通知',
+  'settings.notify.failures': '失败时通知',
   'settings.notify.success': '成功时也通知',
   'settings.notify.browser': '浏览器中不支持系统通知，此项仅在桌面应用中生效。',
   'tasks.run.notStarted': '未记录到回合启动：{text}',

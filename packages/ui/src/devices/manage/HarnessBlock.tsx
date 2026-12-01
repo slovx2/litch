@@ -51,6 +51,8 @@ export function HarnessBlock(props: HarnessBlockProps) {
   const deviceId = device.id
   const name = t.harness(harnessId, harness?.name)
   const ready = harness?.state === 'ready'
+  /** 改过的设置等着重启，或者启动异常：重启是主要动作 */
+  const needsRestart = harness !== undefined && harness.state !== 'disabled' && (pending || !ready)
 
   const restart = async (force: boolean) => {
     setAsking(false)
@@ -143,17 +145,15 @@ export function HarnessBlock(props: HarnessBlockProps) {
         {harnessRecoveryAvailable(harness) && harness ? (
           <div className="mng-h-why mng-h-recover">
             <HarnessWhy harness={harness} />
-            {/* 与详情页标题行的重启同一个图标按钮，放在原因的右上角 */}
+            {/* 启动异常时重启是这一行唯一要做的事：一个看得见的按钮，放在原因的右上角 */}
             <button
               type="button"
-              className="ibtn"
+              className="btn primary"
               data-act="restart"
-              title={t(restarting ? 'manage.restarting' : 'manage.restart')}
-              aria-label={t(restarting ? 'manage.restarting' : 'manage.restart')}
               disabled={restarting || device.connection !== 'online'}
               onClick={() => void restart(false)}
             >
-              <Icon name="reload" />
+              {t(restarting ? 'manage.restarting' : 'manage.restart')}
             </button>
           </div>
         ) : null}
@@ -190,11 +190,22 @@ export function HarnessBlock(props: HarnessBlockProps) {
           </span>
         ) : null}
         {pending ? (
-          <span className="pill wait" data-pending-pill>
+          <span className="pill wait" data-pending-pill title={t('manage.pending.note', { name })}>
             {t('manage.pending')}
           </span>
         ) : null}
-        {harness ? (
+        {harness && needsRestart ? (
+          // 待重启或没起来：重启是现在要做的事，写成看得见的按钮
+          <button
+            type="button"
+            className="btn primary"
+            data-act="restart"
+            disabled={restarting}
+            onClick={() => void restart(false)}
+          >
+            {t(restarting ? 'manage.restarting' : 'manage.restart')}
+          </button>
+        ) : harness ? (
           <button
             type="button"
             className="ibtn"
@@ -268,7 +279,6 @@ export function HarnessBlock(props: HarnessBlockProps) {
               <HarnessWhy harness={harness} />
             </div>
           ) : null}
-          {pending ? <div className="mng-h-note">{t('manage.pending.note', { name })}</div> : null}
           <div className="mng-rows">{children}</div>
         </div>
       ) : null}

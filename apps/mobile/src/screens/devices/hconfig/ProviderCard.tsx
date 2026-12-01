@@ -2,12 +2,13 @@
 // 粘贴授权码直接开始；API key、只认环境变量的先在卡里填）、登出；自定义的能改、能删（先问）。
 // 进行中的登录挂在卡下面一步一步往下走（Attempt.tsx）。
 import type { HcAttempt, HcAuthField, HcAuthMethod, HcProvider, HcProvidersView } from '@litch/core'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 import { usableMethods } from '../../../../../../packages/ui/src/devices/hconfig/logic.ts'
 import { useChannel } from '../../../shell/services'
 import { useT } from '../../../ui/i18n'
 import { Button, Chip } from '../../../ui/kit/controls'
+import { SetupSheet } from '../../../ui/kit/InfoTip'
 import { Confirm } from '../../../ui/kit/overlays'
 import { useTheme } from '../../../ui/theme'
 import { AttemptView } from './Attempt'
@@ -44,6 +45,13 @@ export function ProviderCard({
   const methods = usableMethods(provider.methods)
   const { auth } = provider
   const live = attempts.some(isLive)
+  /** 开着登录进度的框。新开始一次登录自己打开 */
+  const [signing, setSigning] = useState(false)
+  // 登录完成后框里换成“已登录”，由用户关；卡上的登录状态同时更新
+  const liveId = attempts.find(isLive)?.attemptId ?? null
+  useEffect(() => {
+    if (liveId) setSigning(true)
+  }, [liveId])
   const title = t.said(provider.title)
   const tid = `hc:provider:${provider.id}`
 
@@ -155,15 +163,32 @@ export function ProviderCard({
           onClose={() => setMethod(null)}
         />
       ) : null}
-      {attempts.map((attempt) => (
-        <AttemptView
-          key={attempt.attemptId}
-          deviceId={deviceId}
-          harness={harnessId}
-          attempt={attempt}
-          title={title}
-        />
-      ))}
+      {/* 登录的每一步在弹出的框里走；框关了卡上留一个入口，登录完成自己收起 */}
+      {attempts.length > 0 && !signing ? (
+        <View style={styles.acts}>
+          <Chip
+            label={t('hcm.auth.progress')}
+            testID={`${tid}:progress`}
+            onPress={() => setSigning(true)}
+          />
+        </View>
+      ) : null}
+      <SetupSheet
+        visible={signing && attempts.length > 0}
+        title={t('hc.auth.title', { name: title })}
+        onClose={() => setSigning(false)}
+      >
+        {attempts.map((attempt) => (
+          <AttemptView
+            key={attempt.attemptId}
+            deviceId={deviceId}
+            harness={harnessId}
+            attempt={attempt}
+            title={title}
+            bare
+          />
+        ))}
+      </SetupSheet>
       <SaidNote said={said} testID={`${tid}:said`} />
       <Confirm
         visible={asking !== null}

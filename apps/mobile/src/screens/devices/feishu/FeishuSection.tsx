@@ -11,6 +11,7 @@ import {
 import { type Translator, useT } from '../../../ui/i18n'
 import { Row, SectionLabel } from '../../../ui/kit/controls'
 import { IconButton } from '../../../ui/kit/Icon'
+import { InfoTip } from '../../../ui/kit/InfoTip'
 import { type Theme, useTheme } from '../../../ui/theme'
 import { useDeviceManagers, useFeishuDevice } from './use-feishu'
 
@@ -70,6 +71,16 @@ export function FeishuSection({
   return (
     <View testID="detail:feishu">
       <SectionLabel
+        help={
+          // 只读连接：加号不能点，原因在问号里，不在设备页上常驻一段字
+          block === 'readOnly' ? (
+            <InfoTip
+              title={t('feishu.title')}
+              text={t('feishu.readOnly')}
+              testID="feishu:read-only"
+            />
+          ) : undefined
+        }
         right={
           <IconButton
             icon="plus"
@@ -82,9 +93,6 @@ export function FeishuSection({
       >
         {t('feishu.title')}
       </SectionLabel>
-      {block === 'readOnly' ? (
-        <Text style={[styles.note, { color: c.ink3 }]}>{t('feishu.readOnly')}</Text>
-      ) : null}
       {error ? (
         <Text style={[styles.note, { color: c.err }]}>
           {error.text ? t.text(error.text) : error.message}

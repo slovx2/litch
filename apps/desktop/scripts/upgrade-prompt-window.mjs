@@ -62,8 +62,15 @@ app.whenReady().then(async () => {
     await click(`${select(id)} option[value="${value}"]`)
     await wait(`document.querySelector('${select(id)}').value === '${value}'`)
   }
+  /** 设备服务一节每种状态只摆一个重启按钮 */
+  const restarts = () =>
+    read(
+      '[...document.querySelectorAll("[data-sec=service] [data-service-restart]")].map(b => b.dataset.act)',
+    )
   try {
     await window.loadURL(process.env.LITCH_UPGRADE_URL)
+    await wait('document.querySelector("[data-sec=service]")')
+    assert.deepEqual(await restarts(), ['service-restart'], '平时只有一个“强制重启”')
     assert.equal(await read('document.querySelectorAll("[data-upgrade-device]").length'), 0)
     await wait('document.querySelectorAll("[data-upgrade-device]").length === 4')
     assert.equal(
@@ -141,20 +148,33 @@ app.whenReady().then(async () => {
       true,
     )
     await wait('document.querySelector("[data-act=remote-cancel]")')
+    assert.deepEqual(await restarts(), ['remote-force'], '等空闲换上时只有一个“立即换上”')
+    // 状态行只有一句摘要；后台任务的命令收在“详细信息”里，展开后一条一行
+    assert.equal(
+      await read('document.querySelector("[data-busy-summary]").textContent'),
+      '1 个后台任务',
+    )
+    assert.equal(await read('Boolean(document.querySelector("[data-busy-details]"))'), false)
+    await click('[data-sec=service] .svc-more .fold')
+    await wait('document.querySelector("[data-busy-details] .svc-tasks li")')
+    assert.equal(
+      await read('document.querySelector("[data-busy-details] .svc-tasks li").title'),
+      'npm run dev',
+    )
     for (const skin of ['standard', 'retro', 'human'])
       for (const theme of ['light', 'dark']) {
         await read(`window.__litchLook.set({ skin: '${skin}', theme: '${theme}' })`)
         await new Promise((resolve) => setTimeout(resolve, 100))
+        // 三个按钮同一排、同样高：主要动作“立即换上”和另两个都是正常大小的按钮
         const metrics = await read(`(() => {
-        const cancel = document.querySelector('[data-act=remote-cancel]'), retry = document.querySelector('[data-act=remote-retry]');
-        const a = cancel.getBoundingClientRect(), b = retry.getBoundingClientRect(), icon = cancel.querySelector('svg').getBoundingClientRect();
-        const range = document.createRange(); range.selectNodeContents(cancel.lastChild); const text = range.getBoundingClientRect();
-        return { top: a.top-b.top, height: a.height-b.height, icon: icon.height, font: parseFloat(getComputedStyle(cancel).fontSize), center: (icon.top+icon.bottom-text.top-text.bottom)/2 };
+        const [force, retry, cancel] = ['remote-force', 'remote-retry', 'remote-cancel'].map(act => document.querySelector('[data-act=' + act + ']').getBoundingClientRect());
+        return { top: [force.top - retry.top, cancel.top - retry.top], height: [force.height - retry.height, cancel.height - retry.height], tall: retry.height >= 24 };
       })()`)
-        assert.equal(metrics.top, 0)
-        assert.equal(metrics.height, 0)
-        assert.ok(metrics.icon <= metrics.font + 1, JSON.stringify(metrics))
-        assert.ok(Math.abs(metrics.center) <= 2, JSON.stringify(metrics))
+        assert.deepEqual(
+          metrics,
+          { top: [0, 0], height: [0, 0], tall: true },
+          JSON.stringify(metrics),
+        )
         writeFileSync(
           `${process.env.LITCH_UPGRADE_PROFILE}/buttons-${skin}-${theme}.png`,
           (await window.webContents.capturePage()).toPNG(),

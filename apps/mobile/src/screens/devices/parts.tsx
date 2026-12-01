@@ -14,6 +14,7 @@ import { tailscaleErrorKey } from '../../platform/tailscale'
 import { useT } from '../../ui/i18n'
 import { Button } from '../../ui/kit/controls'
 import { Fold } from '../../ui/kit/Icon'
+import { SetupSheet } from '../../ui/kit/InfoTip'
 import { Confirm } from '../../ui/kit/overlays'
 import { useTheme } from '../../ui/theme'
 import { authorizeCommand, hostKeyCommand, reasonText, stepsOf } from './failure'
@@ -97,7 +98,10 @@ export function PublicKeyCard({ publicKey }: { publicKey: string }) {
   )
 }
 
-/** 没连上的原因、该怎么办、对面的原话。publicKey 给了的话，登录被拒时把公钥卡也摆上 */
+/**
+ * 没连上的原因、该怎么办、对面的原话。页面上只留原因和一个“处理办法”按钮，
+ * 步骤、命令、装设备服务和公钥（登录被拒时）放进弹出的框里；没有步骤时对面的原话就地折叠。
+ */
 export function FailureCard({
   failure,
   target,
@@ -113,9 +117,15 @@ export function FailureCard({
 }) {
   const theme = useTheme()
   const t = useT()
-  const [open, setOpen] = useState(false)
-  const steps = stepsOf(failure, target)
+  const [fixing, setFixing] = useState(false)
+  const steps = stepsOf(failure, target).filter(
+    (entry) => failure.stage !== 'notInstalled' || entry.text === 'devices.guide.install.codex',
+  )
+  const install = failure.stage === 'notInstalled' && target !== null
+  const keyCard = failure.stage === 'auth' && publicKey ? publicKey : null
+  const fix = install || steps.length > 0 || keyCard !== null
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>()
+  const stage = t(`add.stage.${failure.stage}`)
   return (
     <View
       style={[
@@ -128,9 +138,7 @@ export function FailureCard({
       ]}
       testID={`failure:${failure.stage}`}
     >
-      <Text style={[styles.failureStage, { color: theme.c.err }]}>
-        {t(`add.stage.${failure.stage}`)}
-      </Text>
+      <Text style={[styles.failureStage, { color: theme.c.err }]}>{stage}</Text>
       <Text style={[styles.note, { color: theme.c.ink }]} testID="failure:reason">
         {reasonText(failure, t)}
       </Text>
@@ -142,15 +150,16 @@ export function FailureCard({
           onPress={() => navigation.navigate('Tailscale')}
         />
       ) : null}
-      {failure.stage === 'notInstalled' && target ? (
-        <InstallService target={target} onConnected={onInstalled} />
+      {fix ? (
+        <View style={styles.fixButton}>
+          <Button label={t('devices.fix')} testID="failure:fix" onPress={() => setFixing(true)} />
+        </View>
       ) : null}
-      {steps
-        .filter(
-          (entry) =>
-            failure.stage !== 'notInstalled' || entry.text === 'devices.guide.install.codex',
-        )
-        .map((step) => (
+      {actions}
+      {fix ? null : <SaidFold detail={failure.detail} />}
+      <SetupSheet visible={fixing} title={stage} onClose={() => setFixing(false)}>
+        {install && target ? <InstallService target={target} onConnected={onInstalled} /> : null}
+        {steps.map((step) => (
           <View key={step.text} style={styles.block}>
             <Text style={[styles.note, { color: theme.c.ink2 }]}>{t(step.text)}</Text>
             {step.command ? (
@@ -158,23 +167,31 @@ export function FailureCard({
             ) : null}
           </View>
         ))}
-      {failure.stage === 'auth' && publicKey ? <PublicKeyCard publicKey={publicKey} /> : null}
-      {actions}
-      {failure.detail ? (
-        <View>
-          <Fold open={open} onToggle={() => setOpen(!open)} testID="failure:said">
-            <Text style={[styles.toggle, { color: theme.c.ink3 }]}>{t('harness.said')}</Text>
-          </Fold>
-          {/* 原话放在折叠行外面：选字时不会误触收起 */}
-          {open ? (
-            <Text
-              selectable
-              style={[styles.code, { color: theme.c.ink2, fontFamily: theme.font.mono }]}
-            >
-              {failure.detail}
-            </Text>
-          ) : null}
-        </View>
+        {keyCard ? <PublicKeyCard publicKey={keyCard} /> : null}
+        <SaidFold detail={failure.detail} />
+      </SetupSheet>
+    </View>
+  )
+}
+
+/** 对面的原话：默认收着，点开看（原话放在折叠行外面，选字时不会误触收起） */
+function SaidFold({ detail }: { detail?: string | null }) {
+  const theme = useTheme()
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  if (!detail) return null
+  return (
+    <View>
+      <Fold open={open} onToggle={() => setOpen(!open)} testID="failure:said">
+        <Text style={[styles.toggle, { color: theme.c.ink3 }]}>{t('harness.said')}</Text>
+      </Fold>
+      {open ? (
+        <Text
+          selectable
+          style={[styles.code, { color: theme.c.ink2, fontFamily: theme.font.mono }]}
+        >
+          {detail}
+        </Text>
       ) : null}
     </View>
   )
@@ -321,6 +338,7 @@ const styles = StyleSheet.create({
   note: { fontSize: 14, lineHeight: 20 },
   failure: { margin: 16, padding: 12, borderWidth: 1, gap: 10 },
   failureStage: { fontSize: 13, fontWeight: '600' },
+  fixButton: { alignItems: 'flex-start' },
   toggle: { fontSize: 13 },
   wires: {
     flexDirection: 'row',

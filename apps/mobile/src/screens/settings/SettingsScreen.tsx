@@ -15,6 +15,7 @@ import { devToolsEnabled } from '../../shell/build-mode'
 import { type Prefs, useServices } from '../../shell/services'
 import { type Key, useT } from '../../ui/i18n'
 import { Row, SectionLabel, ValueRow } from '../../ui/kit/controls'
+import { InfoTip } from '../../ui/kit/InfoTip'
 import { Confirm, Sheet } from '../../ui/kit/overlays'
 import { Screen } from '../../ui/kit/Screen'
 import { SKINS, type Skin, useTheme } from '../../ui/theme'
@@ -31,15 +32,12 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Settings'>
 function Pick<V extends string>({
   name,
   title,
-  note,
   value,
   options,
   onPick,
 }: {
   name: string
   title: string
-  /** 选择单标题下的说明 */
-  note?: string
   value: V
   options: { value: V; label: string }[]
   onPick(value: V): void
@@ -56,7 +54,6 @@ function Pick<V extends string>({
       <Sheet
         visible={open}
         title={title}
-        {...(note ? { note } : {})}
         onClose={() => setOpen(false)}
         actions={options.map((option) => ({
           label: option.label,
@@ -164,7 +161,6 @@ export function SettingsScreen({ navigation }: Props) {
           <Pick<Prefs['sendMode']>
             name="sendMode"
             title={t('settings.chat.sendMode')}
-            note={t('settings.chat.sendMode.note')}
             value={prefs.sendMode}
             options={SEND_MODES.map((mode) => ({
               value: mode,
@@ -181,19 +177,36 @@ export function SettingsScreen({ navigation }: Props) {
           testID="settings:tailscale"
         />
 
-        <SectionLabel>{t('switches.col.taskCards')}</SectionLabel>
-        <TaskCardsSection />
         {/* 统一设置整台设备的说明在每台设备的选择单里 */}
-        <Note>{t('switches.note.taskCards')}</Note>
+        <SectionLabel
+          help={
+            <InfoTip
+              title={t('switches.col.taskCards')}
+              text={t('sessions.settings.cards.help')}
+              testID="settings:task-cards:help"
+            />
+          }
+        >
+          {t('switches.col.taskCards')}
+        </SectionLabel>
+        <TaskCardsSection />
 
-        <SectionLabel>{t('approval.settings')}</SectionLabel>
+        <SectionLabel
+          help={
+            <InfoTip
+              title={t('approval.settings')}
+              text={t('approval.settings.note')}
+              testID="settings:approval-key:help"
+            />
+          }
+        >
+          {t('approval.settings')}
+        </SectionLabel>
         <ApprovalKeySection />
-        <Note>{t('approval.settings.note')}</Note>
 
         <SectionLabel>{t('settings.group.about')}</SectionLabel>
         <View style={[styles.about, { backgroundColor: c.panel, borderColor: c.line2 }]}>
           <Text style={[styles.name, { color: c.ink }]}>Litch</Text>
-          <Text style={{ color: c.ink2 }}>{t('settings.about.tagline')}</Text>
           <Text testID="settings:version" style={{ color: c.ink2, fontFamily: theme.font.mono }}>
             {t('settings.about.version', { version: CURRENT_VERSION })}
           </Text>

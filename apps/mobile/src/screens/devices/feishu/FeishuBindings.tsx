@@ -48,6 +48,7 @@ import { useChannel } from '../../../shell/services'
 import { useT } from '../../../ui/i18n'
 import { Button, Row, SectionLabel } from '../../../ui/kit/controls'
 import { IconButton } from '../../../ui/kit/Icon'
+import { InfoText, SetupSheet } from '../../../ui/kit/InfoTip'
 import { Confirm, Prompt, Sheet, type SheetAction } from '../../../ui/kit/overlays'
 import { useTheme } from '../../../ui/theme'
 import { useFeishuBindings } from './use-feishu'
@@ -161,6 +162,8 @@ export function FeishuBindings({
   /** 命令结果和冲突后重读到的绑定 */
   const [fresh, setFresh] = useState<FeishuBinding[]>([])
   const [code, setCode] = useState('')
+  /** 开着填配对码的框 */
+  const [pairing, setPairing] = useState(false)
   const [found, setFound] = useState<{ code: string; pairing: FeishuPairing } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [findError, setFindError] = useState('')
@@ -236,6 +239,7 @@ export function FeishuBindings({
     keep(result.binding)
     setFound(null)
     setCode('')
+    setPairing(false)
   }
   const update = async (
     binding: FeishuBinding,
@@ -394,89 +398,100 @@ export function FeishuBindings({
       >
         {t('feishu.binding.title')}
       </SectionLabel>
-      <Text style={note}>{t('feishu.binding.note')}</Text>
-      <View style={styles.find}>
-        <TextInput
-          accessibilityLabel={t('feishu.binding.code')}
-          value={code}
-          onChangeText={(text) => {
-            setCode(text)
-            setFound(null)
-            setFindError('')
-          }}
-          placeholder="ABCD-EFGH"
-          placeholderTextColor={c.ink3}
-          autoCapitalize="characters"
-          autoCorrect={false}
-          spellCheck={false}
-          maxLength={12}
-          editable={block === null}
-          returnKeyType="search"
-          onSubmitEditing={() => void lookup()}
-          testID="feishu:pairing:code"
-          style={[
-            styles.input,
-            {
-              color: c.ink,
-              fontFamily: font.mono,
-              backgroundColor: c.raised,
-              borderColor: bad ? c.err : c.line2,
-              borderRadius: theme.radius.m,
-              minHeight: theme.hit,
-              opacity: block === null ? 1 : 0.5,
-            },
-          ]}
-        />
-        <Button
-          kind="plain"
-          label={t('feishu.binding.lookup')}
-          testID="feishu:pairing:lookup"
-          busy={busy === 'lookup'}
-          disabled={block !== null || !normalized || busy !== null}
-          onPress={() => void lookup()}
-        />
-      </View>
-      {block === 'readOnly' ? <Text style={note}>{t('feishu.readOnly')}</Text> : null}
-      {bad ? (
-        <Text style={[styles.note, { color: c.err }]}>{t('feishu.binding.codeBad')}</Text>
-      ) : null}
-      {findError ? (
-        <Text testID="feishu:pairing:error" style={[styles.note, { color: c.err }]}>
-          {findError}
-        </Text>
-      ) : null}
-      {found ? (
-        <View
-          testID="feishu:pairing"
-          style={[styles.found, { borderColor: c.line2, borderRadius: theme.radius.m }]}
-        >
-          <Text numberOfLines={1} style={{ color: c.ink, fontWeight: '600' }}>
-            {bindingName(found.pairing)}
-          </Text>
-          <Text numberOfLines={1} style={[meta, { fontFamily: font.mono }]}>
-            {found.pairing.openId}
-          </Text>
-          <Text style={meta}>
-            {t('feishu.binding.requested', {
-              time: stamp(found.pairing.createdAt * 1000, now, t.lang),
-            })}
-            {' · '}
-            <Text style={left ? null : { color: c.err }}>
-              {left ? timeLeftText(t, left) : t('feishu.binding.expired')}
-            </Text>
-          </Text>
-          <View style={styles.buttons}>
-            <Button
-              label={t('feishu.binding.approve')}
-              testID="feishu:pairing:approve"
-              busy={busy === 'approve'}
-              disabled={block !== null || busy !== null || !left}
-              onPress={() => void approve()}
+      {/* 私聊配对是要动手的一步：页面上只留一行，填码、查找和确认在弹出的框里 */}
+      <Row title={t('mfs.pair')} testID="feishu:pairing:open" onPress={() => setPairing(true)} />
+      <SetupSheet
+        visible={pairing}
+        title={t('feishu.binding.title')}
+        onClose={() => setPairing(false)}
+      >
+        <InfoText>{t('feishu.binding.note')}</InfoText>
+        {/* 下面几块沿用页面上的左右留白：在框里往回收，和说明文字对齐 */}
+        <View style={styles.inSheet}>
+          <View style={styles.find}>
+            <TextInput
+              accessibilityLabel={t('feishu.binding.code')}
+              value={code}
+              onChangeText={(text) => {
+                setCode(text)
+                setFound(null)
+                setFindError('')
+              }}
+              placeholder="ABCD-EFGH"
+              placeholderTextColor={c.ink3}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              spellCheck={false}
+              maxLength={12}
+              editable={block === null}
+              returnKeyType="search"
+              onSubmitEditing={() => void lookup()}
+              testID="feishu:pairing:code"
+              style={[
+                styles.input,
+                {
+                  color: c.ink,
+                  fontFamily: font.mono,
+                  backgroundColor: c.raised,
+                  borderColor: bad ? c.err : c.line2,
+                  borderRadius: theme.radius.m,
+                  minHeight: theme.hit,
+                  opacity: block === null ? 1 : 0.5,
+                },
+              ]}
             />
-            <Button kind="plain" label={t('feishu.cancel')} onPress={() => setFound(null)} />
+            <Button
+              kind="plain"
+              label={t('feishu.binding.lookup')}
+              testID="feishu:pairing:lookup"
+              busy={busy === 'lookup'}
+              disabled={block !== null || !normalized || busy !== null}
+              onPress={() => void lookup()}
+            />
           </View>
+          {block === 'readOnly' ? <Text style={note}>{t('feishu.readOnly')}</Text> : null}
+          {bad ? (
+            <Text style={[styles.note, { color: c.err }]}>{t('feishu.binding.codeBad')}</Text>
+          ) : null}
+          {findError ? (
+            <Text testID="feishu:pairing:error" style={[styles.note, { color: c.err }]}>
+              {findError}
+            </Text>
+          ) : null}
+          {found ? (
+            <View
+              testID="feishu:pairing"
+              style={[styles.found, { borderColor: c.line2, borderRadius: theme.radius.m }]}
+            >
+              <Text numberOfLines={1} style={{ color: c.ink, fontWeight: '600' }}>
+                {bindingName(found.pairing)}
+              </Text>
+              <Text numberOfLines={1} style={[meta, { fontFamily: font.mono }]}>
+                {found.pairing.openId}
+              </Text>
+              <Text style={meta}>
+                {t('feishu.binding.requested', {
+                  time: stamp(found.pairing.createdAt * 1000, now, t.lang),
+                })}
+                {' · '}
+                <Text style={left ? null : { color: c.err }}>
+                  {left ? timeLeftText(t, left) : t('feishu.binding.expired')}
+                </Text>
+              </Text>
+              <View style={styles.buttons}>
+                <Button
+                  label={t('feishu.binding.approve')}
+                  testID="feishu:pairing:approve"
+                  busy={busy === 'approve'}
+                  disabled={block !== null || busy !== null || !left}
+                  onPress={() => void approve()}
+                />
+                <Button kind="plain" label={t('feishu.cancel')} onPress={() => setFound(null)} />
+              </View>
+            </View>
+          ) : null}
         </View>
-      ) : null}
+      </SetupSheet>
       {snapshotError ? (
         <Text style={[styles.note, { color: c.err }]}>
           {snapshotError.text ? t.text(snapshotError.text) : snapshotError.message}
@@ -574,6 +589,7 @@ export function FeishuBindings({
 
 const styles = StyleSheet.create({
   note: { lineHeight: 18, paddingHorizontal: 16, paddingVertical: 4 },
+  inSheet: { marginHorizontal: -16, gap: 4 },
   find: {
     flexDirection: 'row',
     alignItems: 'center',

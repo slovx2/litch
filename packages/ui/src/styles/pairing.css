@@ -256,10 +256,9 @@
   gap: 2px;
   min-width: 0;
 }
-.phone-approvals-text span {
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--ink-3);
+.phone-approvals-text > span {
+  display: inline-flex;
+  align-items: center;
 }
 
 /* 指纹不能截断；窄窗口和长地址也可逐字核对。 */

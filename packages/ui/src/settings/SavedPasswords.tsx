@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { Confirm } from '../app/Confirm.tsx'
 import { reasonOf } from '../app/errors.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import { showToast } from '../app/toasts.tsx'
 import type {
   BrowserBridge,
@@ -79,7 +80,7 @@ export function SavedPasswords({ bridge }: { bridge: BrowserBridge }) {
     <section className="set-block" data-passwords={phase}>
       <h3>
         {t('settings.browser.passwords')}
-        <span>{t('settings.browser.passwords.note')}</span>
+        <InfoTip text={t('settings.browser.passwords.note')} />
       </h3>
       {phase === 'loading' ? (
         <p className="set-para">{t('settings.about.loading')}</p>

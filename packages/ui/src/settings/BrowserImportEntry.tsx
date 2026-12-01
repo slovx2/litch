@@ -48,11 +48,10 @@ export function BrowserImportRow({ bridge }: { bridge: BrowserBridge }) {
   const [open, setOpen] = useState(false)
   return (
     <section className="set-block" data-browser-import={state?.lastImportAt ? 'done' : 'never'}>
-      <h3>{t('bimport.entry.title')}</h3>
       <div className="set-rows">
         <div className="set-row">
           <div className="set-switch-text">
-            <span className="set-note">{t('bimport.entry.note')}</span>
+            <span className="set-name">{t('bimport.entry.title')}</span>
             {state?.lastImportAt ? (
               <span className="set-note" data-last-import>
                 {t('bimport.entry.last', { day: dayOf(state.lastImportAt) })}

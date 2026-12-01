@@ -11,6 +11,7 @@ import { type KeyInfo, listKeys } from '../../platform/keys'
 import { useBusy, useChannel } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { Button, Field, SectionLabel } from '../../ui/kit/controls'
+import { InfoTip } from '../../ui/kit/InfoTip'
 import { KeyboardArea, KeyboardFormFooter, KeyboardFormScrollView } from '../../ui/kit/KeyboardForm'
 import { Screen } from '../../ui/kit/Screen'
 import { useTheme } from '../../ui/theme'
@@ -147,16 +148,31 @@ export function AddDeviceScreen({ navigation }: Props) {
     <Screen title={t('add.title')} testID="add-device">
       <KeyboardArea>
         <KeyboardFormScrollView ref={scroll} keyboardShouldPersistTaps="handled">
-          <SectionLabel>{t('pair.entry')}</SectionLabel>
+          <SectionLabel
+            help={
+              <InfoTip title={t('pair.entry')} text={t('pair.entry.hint')} testID="add:pair:help" />
+            }
+          >
+            {t('pair.entry')}
+          </SectionLabel>
           <View style={styles.form}>
-            <Text style={[styles.note, { color: theme.c.ink3 }]}>{t('pair.entry.hint')}</Text>
             <Button
               label={t('pair.entry')}
               testID="add:pair"
               onPress={() => navigation.navigate('PairDevice')}
             />
           </View>
-          <SectionLabel>{t('devices.where')}</SectionLabel>
+          <SectionLabel
+            help={
+              <InfoTip
+                title={t('devices.where')}
+                text={t('devices.field.host.hint')}
+                testID="add:host:help"
+              />
+            }
+          >
+            {t('devices.where')}
+          </SectionLabel>
           <TailscaleChoice
             value={tailscale}
             disabled={checking || adding}
@@ -172,7 +188,6 @@ export function AddDeviceScreen({ navigation }: Props) {
           <View style={styles.form}>
             <Field
               label={t('devices.field.host')}
-              hint={t('devices.field.host.hint')}
               value={host}
               onChangeText={edit(setHost)}
               keyboardType="url"
@@ -199,7 +214,8 @@ export function AddDeviceScreen({ navigation }: Props) {
             </View>
             <Field
               label={t('devices.field.name')}
-              hint={t('devices.field.name.hint')}
+              // 留空用主机名：直接把主机名摆成占位字
+              placeholder={host.trim()}
               value={name}
               onChangeText={setName}
               testID="add:name"
@@ -223,7 +239,6 @@ export function AddDeviceScreen({ navigation }: Props) {
           />
           <SectionLabel>{t('devices.check')}</SectionLabel>
           <View style={styles.form}>
-            <Text style={[styles.note, { color: theme.c.ink3 }]}>{t('devices.check.hint')}</Text>
             {trust.notice ? (
               <Text style={[styles.note, { color: theme.c.ink2 }]}>{trust.notice}</Text>
             ) : null}

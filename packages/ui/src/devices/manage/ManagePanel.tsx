@@ -241,6 +241,7 @@ export function ManagePanel({
             sec="group"
             group={bucket.group?.id ?? ''}
             title={bucket.group ? t.said(bucket.group.title) : t('manage.group.other')}
+            help={bucket.group?.description ? t.said(bucket.group.description) : undefined}
             forced={touched(bucket.specs)}
             summary={
               on === null ? null : (
@@ -250,9 +251,6 @@ export function ManagePanel({
               )
             }
           >
-            {bucket.group?.description ? (
-              <p className="mng-sec-note">{t.said(bucket.group.description)}</p>
-            ) : null}
             {bucket.group?.id === 'power' ? (
               <PowerSettings deviceId={deviceId} specs={bucket.specs} snapshot={snapshot} />
             ) : (

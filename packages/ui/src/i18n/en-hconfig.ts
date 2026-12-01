@@ -77,7 +77,7 @@ export const enHconfig: Record<keyof typeof zhHconfig, Entry> = {
   'hc.action.failed': '{name} failed: {reason}',
 
   'hc.accounts.note':
-    'Sign-in status for each provider. The model menu lists models from every usable provider, and each session runs on the provider of its model. Credentials stay on the device.',
+    'The model menu lists models from every usable provider, and each session runs on the provider of its model. Credentials stay on the device.',
   'hc.accounts.note.switch': 'Sign-in status for each provider. Credentials stay on the device.',
   'hc.provider.active': 'In use',
   'hc.provider.activate': 'Use',

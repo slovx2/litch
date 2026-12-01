@@ -4,7 +4,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-const { restartFailureKey, restarting, restartItemOf } = await import('../src/devices/service.ts')
+const { restartActionOf, restartFailureKey, restarting, restartItemOf } = await import(
+  '../src/devices/service.ts'
+)
 const { translate } = await import('../src/i18n/index.ts')
 
 const device = (restart) => ({ connection: 'online', restart })
@@ -99,4 +101,42 @@ test('做完的提示：英文按个数说单复数', () => {
     translate('zh-CN', 'restart.done.interrupted', { name: 'build-01', count: 3 }),
     '已重启 build-01 的设备服务，3 个会话被打断',
   )
+})
+
+// 设备详情“设备服务”一节每种状态只摆一个重启按钮（界面上带 data-service-restart）。这里守着按哪种状态摆哪一个
+test('设备服务一节：平时、等空闲换上、系统自启只差重启、本机忙着没换，各只有一个重启', () => {
+  const remote = (phase, patch = {}) => ({
+    ...device({ blocked: null, phase: idle }),
+    remoteUpgrade: {
+      capable: true,
+      managed: false,
+      autostart: false,
+      action: 'swap',
+      phase,
+      ...patch,
+    },
+    upgrade: null,
+  })
+  // 平时：设备服务自己的“强制重启”
+  assert.equal(
+    restartActionOf({ ...device({ blocked: null, phase: idle }), upgrade: null }),
+    'restart',
+  )
+  // 远程等空闲换上：只有“立即换上”
+  const waiting = { step: 'waiting', busy: [], checking: false }
+  assert.equal(restartActionOf(remote(waiting)), 'remoteForce')
+  // 由前台或服务管理器管着的：没有“立即换上”，回到平时那个
+  assert.equal(restartActionOf(remote(waiting, { managed: true })), 'restart')
+  // 系统自启管着、新版已装好：只有“现在重启”
+  assert.equal(restartActionOf(remote(idle, { autostart: true })), 'remoteForce')
+  assert.equal(restartActionOf(remote(idle)), 'restart')
+  // 本机因为忙没换成：只有那一处的“立即换上”
+  const busy = {
+    ...device({ blocked: null, phase: idle }),
+    remoteUpgrade: null,
+    upgrade: { action: 'kept', reason: 'busy', busy: [] },
+  }
+  assert.equal(restartActionOf(busy), 'force')
+  // 没有重启这项能力（手机端、另外指定了入口）：一个都不摆
+  assert.equal(restartActionOf({ ...device(null), upgrade: null, remoteUpgrade: null }), null)
 })

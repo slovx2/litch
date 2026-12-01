@@ -1,13 +1,14 @@
 // 设备详情里的“用这台电脑的能力”：任务卡、内置浏览器、Computer Use 按 harness 分别开关，开关本身在设置页
 // “按 harness 开关”那棵树里（settings/HarnessSwitches.tsx），这里每样一行摘要（全开、全关、只对哪几个开着），加一个去那里的链接。
-// 这台桌面执行不了的那一项（DeviceView.tools 里是 null）不出。远程设备的 Computer Use 多一句说明：那台机器上的代理操作的是这台 Mac。
-// Computer Use 还要这台 Mac 给两项系统权限：知道没给全时那一行下面说一句，并能直接去设置页的 Computer Use 那一组。
+// 这台桌面执行不了的那一项（DeviceView.tools 里是 null）不出。远程设备的 Computer Use 标题旁有个问号：那台机器上的代理操作的是这台 Mac。
+// Computer Use 还要这台 Mac 给两项系统权限：没给全（或没问过）时行内一个状态记号，加去设置页 Computer Use 那一组的按钮。
 // 这里不为看一眼去拉起助手，只问在跑的那个、或者这次运行里上一次问到的（computer-bridge.ts 的 status(false)）。
 // 远程设备在这一组里还多一行“操作这台电脑（命令与文件）”（machine/MachineAccess.tsx），它不分 harness，开关还在这里。
 import type { DeviceView } from '@litch/core'
 import { useEffect, useRef, useState } from 'react'
 import { requestSettings } from '../app/actions.ts'
 import { useT } from '../app/appearance.ts'
+import { InfoTip } from '../app/InfoTip.tsx'
 import type { MessageKey, Translator } from '../i18n/index.ts'
 import { MachineAccess } from '../machine/MachineAccess.tsx'
 import { type ComputerUseState, computerBridge } from '../settings/computer-bridge.ts'
@@ -64,7 +65,6 @@ export function ToolSwitches({ device, reveal = false }: { device: DeviceView; r
           </button>
         ) : null}
       </div>
-      {rows.length > 0 ? <div className="devp-note">{t('switches.detail.note')}</div> : null}
       {rows.map(({ column, title }) => {
         const summary = summaryOf(device, column, t.harness)
         return (
@@ -76,15 +76,17 @@ export function ToolSwitches({ device, reveal = false }: { device: DeviceView; r
           >
             <div className="mng-row-text">
               <div className="mng-row-head">
-                <span className="mng-row-title">{t(title)}</span>
+                <span className="mng-row-title">
+                  {t(title)}
+                  {column === 'computer' && remote ? (
+                    <InfoTip text={t('devices.tools.computer.remote')} />
+                  ) : null}
+                </span>
                 <span className="mng-sum">{summaryText(summary, t)}</span>
+                {column === 'computer' && permitted !== undefined ? (
+                  <PermissionHint state={permitted} />
+                ) : null}
               </div>
-              {column === 'computer' && remote ? (
-                <span className="form-note">{t('devices.tools.computer.remote')}</span>
-              ) : null}
-              {column === 'computer' && permitted !== undefined ? (
-                <PermissionHint state={permitted} />
-              ) : null}
             </div>
           </div>
         )
@@ -117,17 +119,21 @@ function usePermissions(wanted: boolean): ComputerUseState | null | 'pending' | 
   return bridge && wanted ? state : undefined
 }
 
-/** 开关下面的一句：没给全（知道的）说清楚，没问过的淡淡提一句；都给了不说。后面是去设置页那一组的按钮 */
+/** 权限没给全（知道的）或没问过时的状态记号，悬停写明是哪两项；都给了不出。后面是去设置页那一组的按钮 */
 function PermissionHint({ state }: { state: ComputerUseState | null | 'pending' }) {
   const t = useT()
   const hint = state === 'pending' ? null : deviceHint(state)
   if (!hint) return null
   return (
-    <span
-      className={hint === 'missing' ? 'form-note warn tool-perm' : 'form-note tool-perm'}
-      data-perm={hint}
-    >
-      {t(hint === 'missing' ? 'devices.tools.computer.missing' : 'devices.tools.computer.unknown')}{' '}
+    <span className="tool-perm" data-perm={hint}>
+      <span
+        className={hint === 'missing' ? 'pill err' : 'pill mute'}
+        title={t('devices.tools.computer.perms')}
+      >
+        {t(
+          hint === 'missing' ? 'devices.tools.computer.missing' : 'devices.tools.computer.unknown',
+        )}
+      </span>
       <button
         type="button"
         className="linkish"

@@ -7,6 +7,7 @@ import type { Entry } from '../../../../../packages/ui/src/i18n/types.ts'
 export const zhCN = {
   'hcm.readonly.mcp': '手机上仅可查看。添加、修改、开关和授权请在桌面端 Litch 中操作。',
   'hcm.readonly.instructions': '手机上仅可查看。编辑和统一模式请在桌面端 Litch 中操作。',
+  'hcm.auth.progress': '登录进度',
   'hcm.mcp.on': '启用',
   'hcm.mcp.off': '未启用',
   'hcm.instr.link': '此文件是指向 {target} 的软链接（统一模式下各 harness 共用一份）。',
@@ -29,6 +30,7 @@ export const en: Record<keyof typeof zhCN, Entry> = {
     'View only on the phone. Add, edit, switch and authorize in Litch on the desktop.',
   'hcm.readonly.instructions':
     'View only on the phone. Edit and use unified mode in Litch on the desktop.',
+  'hcm.auth.progress': 'Sign-in progress',
   'hcm.mcp.on': 'Enabled',
   'hcm.mcp.off': 'Disabled',
   'hcm.instr.link': 'Symlink to {target} (in unified mode all harnesses share one file).',
