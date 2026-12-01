@@ -72,7 +72,7 @@ import { rowLayout } from './layout'
 import { useMentionInput } from './MentionInput'
 import { MentionList, mentionTrigger } from './MentionList'
 import { type SettingsProps, useComposeSettings } from './SettingsBar'
-import { sendButton, takesSend } from './send-mode'
+import { sendButton, sendsHeld, takesSend } from './send-mode'
 import { UsageRing } from './UsageRing'
 
 export interface Draft {
@@ -227,6 +227,7 @@ export function ComposeBox({
   inputRef,
   mentions,
   onSend,
+  onSendHeld,
   onStop,
   stopping = false,
   onError,
@@ -266,6 +267,8 @@ export function ComposeBox({
    * 并给外面一个说法
    */
   onSend(text: string, images: ImageAttachment[], extras: MessageExtra[]): Promise<void>
+  /** 输入框空着、没有回合在跑、留着待发时按发送：把待发全部发出（同托盘上的“全部发送”）。不给就不发 */
+  onSendHeld?(): void
   onStop?(): void
   stopping?: boolean
   onError(message: string | null): void
@@ -311,11 +314,18 @@ export function ComposeBox({
     steer: steer && (steerImages || draft.images.length === 0),
     stoppable: onStop !== undefined,
   })
+  const heldSend =
+    onSendHeld !== undefined &&
+    sendsHeld({ filled, held: pending?.count ?? 0, running, blocked: !!blocked || uploading })
 
   const send = () => {
     if (mode === 'stop') {
       if (stopping) return
       onStop?.()
+      return
+    }
+    if (heldSend) {
+      onSendHeld?.()
       return
     }
     if (uploadingRef.current) return
@@ -451,7 +461,9 @@ export function ComposeBox({
       ? t(stopping ? 'composer.stopping' : 'composer.stop')
       : mode === 'queue'
         ? t('composer.queue')
-        : t('composer.send')
+        : heldSend
+          ? t('composer.pendingSendAll')
+          : t('composer.send')
   return (
     <View
       testID={testID}
@@ -559,7 +571,7 @@ export function ComposeBox({
         </Pressable>
         <HardwareKeyboard
           style={styles.keyboard}
-          submitEnabled={filled && !blocked && !uploading}
+          submitEnabled={(filled && !blocked && !uploading) || heldSend}
           onSubmit={send}
         >
           <TextInput
@@ -615,7 +627,8 @@ export function ComposeBox({
             accessibilityRole="button"
             accessibilityLabel={sendLabel}
             accessibilityState={{
-              disabled: mode === 'stop' ? stopping : !filled || !!blocked || uploading,
+              disabled:
+                mode === 'stop' ? stopping : !heldSend && (!filled || !!blocked || uploading),
               busy: mode === 'stop' && stopping,
             }}
             disabled={mode === 'stop' && stopping}
@@ -629,7 +642,11 @@ export function ComposeBox({
                 backgroundColor: mode === 'stop' ? 'transparent' : c.accentSolid,
                 borderColor: mode === 'stop' ? c.err : c.accentSolid,
                 opacity:
-                  mode !== 'stop' && (!filled || blocked || uploading) ? 0.45 : pressed ? 0.75 : 1,
+                  mode !== 'stop' && !heldSend && (!filled || blocked || uploading)
+                    ? 0.45
+                    : pressed
+                      ? 0.75
+                      : 1,
               },
             ]}
           >

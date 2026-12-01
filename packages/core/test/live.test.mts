@@ -998,15 +998,17 @@ test('排着队的消息没发出去：放回队首并说明原因，不自己�
     args: { message: 'quota exceeded' },
   })
   assert.equal(sent('turn/start').length, 2)
-  // 没有回合在跑、队里有东西：再发一条时先把队首发出去，说明随之消失
+  // 没有回合在跑、队里有东西：再发一条时队首开回合、这条紧跟着插进去，说明随之消失
   world.startFailure = null
   await command('session.send', { ...where, text: '三' })
   await settle()
   assert.equal(session.seen.view?.note, null)
+  assert.equal((sent('turn/start')[2] as { input: { text: string }[] }).input[0]?.text, '二')
   assert.deepEqual(
-    session.seen.view?.queued.map((message) => message.text),
+    sent('turn/steer').map((params) => (params as { input: { text: string }[] }).input[0]?.text),
     ['三'],
   )
+  assert.deepEqual(session.seen.view?.queued, [])
 })
 
 test('打断：用对面给的回合标识；对面还没给标识、或者没有回合在跑时报“做不了”', async () => {
@@ -2554,14 +2556,91 @@ test('交付：明确取消才待发，未知不自动重发；新消息可选�
   assert.equal(sent('turn/start').length, 2)
   await command('session.send', { ...where, text: '继续', pending: 'include' })
   await settle()
+  // 待发开回合，新消息紧跟着插进同一个回合；状态不明的不带
   assert.equal((sent('turn/start')[2] as { input: { text: string }[] }).input[0]?.text, '明确取消')
-  peer.last().notify('turn/completed', { threadId: 'a', turn: finished('srv-3') })
-  await settle()
-  assert.equal((sent('turn/start')[3] as { input: { text: string }[] }).input[0]?.text, '继续')
+  assert.equal(sent('turn/start').length, 3)
+  assert.equal((sent('turn/steer').at(-1) as { input: { text: string }[] }).input[0]?.text, '继续')
   assert.deepEqual(
     session.seen.view?.queued.map((entry) => entry.text),
     ['状态不明'],
   )
+})
+
+/** 停下一个回合、留着两条待发：停止前排的两条变成 held，没有回合在跑 */
+async function stoppedWithHeld() {
+  const env = setup()
+  env.core.start()
+  await settle()
+  const session = watch(env.core)
+  await settle()
+  await env.command('session.send', { ...where, text: '长命令' })
+  await env.command('session.send', { ...where, text: '排队一' })
+  await env.command('session.send', { ...where, text: '排队二' })
+  await env.command('session.interrupt', where)
+  env.peer
+    .last()
+    .notify('turn/completed', { threadId: 'a', turn: finished('srv-1', { status: 'interrupted' }) })
+  await settle()
+  assert.deepEqual(
+    session.seen.view?.queued.map((entry) => [entry.text, entry.delivery]),
+    [
+      ['排队一', 'held'],
+      ['排队二', 'held'],
+    ],
+  )
+  assert.equal(env.sent('turn/start').length, 1)
+  return { ...env, session }
+}
+
+const startTexts = (sent: (method: string) => unknown[]) =>
+  sent('turn/start').map((params) => (params as { input: { text: string }[] }).input[0]?.text)
+const steerTexts = (sent: (method: string) => unknown[]) =>
+  sent('turn/steer').map((params) => (params as { input: { text: string }[] }).input[0]?.text)
+/** 对话里最后一个回合的用户消息，按显示顺序 */
+const lastTurnUserTexts = (view: SessionView | null | undefined) => {
+  const last = view?.turns.at(-1)
+  return (last?.itemIds ?? [])
+    .map((id) => view?.items[id])
+    .filter((item) => item?.kind === 'userMessage')
+    .map((item) => (item as { text: string }).text)
+}
+
+test('停止后有待发、没有回合在跑：回车把待发和新消息按顺序一起发出，队列清空', async () => {
+  const { command, sent, session } = await stoppedWithHeld()
+  await command('session.send', { ...where, text: '新消息', pending: 'include' })
+  await settle()
+  // 第一条开回合，后面的紧跟着插进这个回合，不等回合结束
+  assert.deepEqual(startTexts(sent).slice(1), ['排队一'])
+  assert.deepEqual(steerTexts(sent), ['排队二', '新消息'])
+  assert.deepEqual(session.seen.view?.queued, [])
+  assert.deepEqual(lastTurnUserTexts(session.seen.view), ['排队一', '排队二', '新消息'])
+})
+
+test('停止后有待发：输入框空着回车（全部发送）同样一次发出全部待发', async () => {
+  const { command, sent, session } = await stoppedWithHeld()
+  await command('session.resumeQueue', where)
+  await settle()
+  assert.deepEqual(startTexts(sent).slice(1), ['排队一'])
+  assert.deepEqual(steerTexts(sent), ['排队二'])
+  assert.deepEqual(session.seen.view?.queued, [])
+  assert.deepEqual(lastTurnUserTexts(session.seen.view), ['排队一', '排队二'])
+})
+
+test('停止后有待发：插不了话的 harness 照旧一回合一条，顺序不变', async () => {
+  const { command, sent, session, peer, handlers } = await stoppedWithHeld()
+  handlers['turn/steer'] = () => {
+    throw new RpcFailure(-32601, 'Method not found')
+  }
+  // 试过一次插话、对面不认识：记为不会插话
+  await command('session.send', { ...where, text: '新消息', pending: 'include' })
+  await settle()
+  assert.deepEqual(startTexts(sent).slice(1), ['排队一'])
+  peer.last().notify('turn/completed', { threadId: 'a', turn: finished('srv-2') })
+  await settle()
+  peer.last().notify('turn/completed', { threadId: 'a', turn: finished('srv-3') })
+  await settle()
+  assert.deepEqual(startTexts(sent).slice(1), ['排队一', '排队二', '新消息'])
+  assert.deepEqual(session.seen.view?.queued, [])
 })
 
 test('交付：queued 回显不算已发送，中断没有取消回执时保留待确认', async () => {
@@ -3210,10 +3289,9 @@ test('唯一输入：未知不自动重发，已接纳消息不因迟到取消�
     (env.sent('turn/start').at(-1) as { input: { text: string }[] }).input[0]!.text,
     '待发',
   )
-  env.peer.last().notify('turn/completed', { threadId: 'a', turn: finished('srv-2') })
-  await settle()
+  // 没有回合在跑：草稿紧跟着待发插进同一个回合，不等回合结束
   assert.equal(
-    (env.sent('turn/start').at(-1) as { input: { text: string }[] }).input[0]!.text,
+    (env.sent('turn/steer').at(-1) as { input: { text: string }[] }).input[0]!.text,
     '草稿',
   )
   assert.deepEqual(
@@ -3262,18 +3340,22 @@ test('唯一输入：单发不释放其余待发，全发按原顺序且同文�
   env.peer.last().notify('turn/completed', { threadId: 'a', turn: finished('srv-2') })
   await settle()
   assert.equal(env.sent('turn/start').length, 2)
+  const steered = env.sent('turn/steer').length
   await env.command('session.resumeQueue', where)
   await settle()
-  env.peer.last().notify('turn/completed', { threadId: 'a', turn: finished('srv-3') })
-  await settle()
-  const requests = env.sent('turn/start').slice(1) as {
-    input: { type: string; text?: string; url?: string }[]
-  }[]
+  // 全部发送、没有回合在跑：第一条开回合，其余按顺序插进同一个回合
+  type Input = { input: { type: string; text?: string; url?: string }[] }
+  const requests = [
+    ...(env.sent('turn/start').slice(1) as Input[]),
+    ...(env.sent('turn/steer').slice(steered) as Input[]),
+  ]
+  assert.equal(env.sent('turn/start').length, 3)
   assert.deepEqual(
     requests.map((request) => request.input[0]!.text),
     ['同文', '同文', '图文'],
   )
   assert.equal(requests[2]!.input[1]!.url, PNG)
+  assert.equal(env.session.seen.view!.queued.length, 0)
   assert.equal(env.users().filter((entry) => entry.text === '同文').length, 2)
   assert.equal(env.users().filter((entry) => entry.text === '图文').length, 1)
   env.session.close()

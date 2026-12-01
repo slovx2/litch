@@ -45,3 +45,15 @@ test('上一条还在发时照样能发；新建会话时要等上一条建好�
     assert.equal(canSend({ ...draft, sending, imagesRefused: true }), false)
   }
 })
+
+test('输入框空着：停止后留着待发、没有回合在跑时回车把待发全部发出', async () => {
+  const { sendsHeld } = await import('../src/composer/send-mode-logic.ts')
+  const idle = { filled: false, held: 2, running: false, blocked: false }
+  assert.equal(sendsHeld(idle), true)
+  // 有内容时是正常发送（核心连同待发按顺序一起发）
+  assert.equal(sendsHeld({ ...idle, filled: true }), false)
+  // 回合在跑：空着按是停止，不碰待发
+  assert.equal(sendsHeld({ ...idle, running: true }), false)
+  assert.equal(sendsHeld({ ...idle, held: 0 }), false)
+  assert.equal(sendsHeld({ ...idle, blocked: true }), false)
+})

@@ -489,6 +489,13 @@ explain it:
   排队中的消息同样每条一行，行尾是立即插入（拐进去的回车箭头 ⏎，与发送区分；桌面、手机相同）、编辑、移除，
   手机不另占标题行，第一条前写“◷ N”。输入框有内容时发送键旁出现小开关“含 N 条待发”（默认开）：开着连同待发
   一起发，保持各条消息的顺序与附件归属；关着只发这条，待发的留着。手机的发送、停止是圆形图标键（↑、■）。
+  没有回合在运行时，连同待发发送或点“全部发送”会一次全部发出：第一条开启回合，其余按原顺序立即插入该回合，
+  全部显示在对话中，托盘清空。输入框为空时按回车（手机按发送键）等同“全部发送”。引擎不支持插话或不能插入带图消息时，
+  从该条起仍逐回合发送，顺序不变。
+  With no turn running, sending with pending entries or choosing Send all sends everything at once: the first entry
+  starts a turn and the rest are inserted into it in their original order, so all appear in the transcript and the
+  tray empties. Pressing Enter in an empty composer (the Send button on the phone) does the same as Send all. If the
+  harness cannot insert messages, or cannot insert one with images, entries from that point go out one turn each, in order.
   插话状态在气泡左边用一个小记号表示，不占一行：桌面是图标（钟、暂停、圈 i），悬停提示和读屏名称是整句说明；
   手机是小记号，点一下在对话区底部显示整句说明。排队、停止待发、状态待确认分别表示。手机用户消息的发送时刻也在气泡左边。
   正常已发送消息不显示状态记号，读屏名称仍包含状态。“已发送”只表示运行时已接纳，

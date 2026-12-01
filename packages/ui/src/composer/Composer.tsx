@@ -103,7 +103,7 @@ import type { ProjectPermissionController } from './project-permission.ts'
 import { switchedProvider } from './provider-switch.ts'
 import { SettingsBar, useComposeOptions } from './SettingsBar.tsx'
 import { useRunningSend } from './send-mode.ts'
-import { canSend, runningPlaceholder } from './send-mode-logic.ts'
+import { canSend, sendsHeld as heldOnEnter, runningPlaceholder } from './send-mode-logic.ts'
 import { syncMentioned } from './session-hits.ts'
 import { rememberSubmitted, submittedHistory } from './submitted-history.ts'
 import { useInterrupt } from './useInterrupt.ts'
@@ -392,6 +392,11 @@ export function Composer(props: ComposerProps) {
     sending: busy,
     fresh: props.fresh === true,
   })
+  const heldCount = queued.filter((entry) => entry.delivery === 'held').length
+  /** 输入框空着、没有回合在跑、留着待发：回车和发送键把待发全部发出（同托盘上的“全部发送”） */
+  const sendsHeld =
+    props.onResumeQueue !== undefined &&
+    heldOnEnter({ filled, held: heldCount, running, blocked: !!blocked })
 
   const suggest = useSuggest({
     deviceId,
@@ -703,6 +708,7 @@ export function Composer(props: ComposerProps) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
     event.preventDefault()
     if (ready) send()
+    else if (sendsHeld) resume()
   }
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -810,7 +816,6 @@ export function Composer(props: ComposerProps) {
   const queuing = running === true && !props.steerNow
   // 有字、有图或带着东西的时候主按钮是发送（回合进行中就是排队）；什么都没写而回合在跑，主按钮是停止
   const mode = filled ? (queuing ? 'queue' : 'send') : running && onStop ? 'stop' : 'send'
-  const heldCount = queued.filter((entry) => entry.delivery === 'held').length
   const resume = (id?: string) => queueAction(id ?? 'all', () => props.onResumeQueue?.(id))
   return (
     <>
@@ -1157,10 +1162,22 @@ export function Composer(props: ComposerProps) {
               <button
                 type="button"
                 className="send"
-                title={t(mode === 'queue' ? 'composer.queue' : 'composer.send')}
-                aria-label={t(mode === 'queue' ? 'composer.queue' : 'composer.send')}
-                disabled={!ready}
-                onClick={send}
+                title={t(
+                  sendsHeld
+                    ? 'composer.pendingSendAll'
+                    : mode === 'queue'
+                      ? 'composer.queue'
+                      : 'composer.send',
+                )}
+                aria-label={t(
+                  sendsHeld
+                    ? 'composer.pendingSendAll'
+                    : mode === 'queue'
+                      ? 'composer.queue'
+                      : 'composer.send',
+                )}
+                disabled={!ready && !sendsHeld}
+                onClick={sendsHeld ? () => resume() : send}
               >
                 <Send />
               </button>
