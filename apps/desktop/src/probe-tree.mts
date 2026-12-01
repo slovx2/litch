@@ -142,6 +142,12 @@ export async function treeProbe(): Promise<TreeSeen> {
     box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await sleep(200)
   }
+  /** 唤醒提示条。最后一个系统回合块收着时先展开它（展开过的不再点，免得又收起来） */
+  const wakes = () => {
+    const run = $$('.main button.proc-head[data-run]').at(-1)
+    if (run?.getAttribute('aria-expanded') === 'false') run.click()
+    return $$('.main .sev[data-event="wake"]')
+  }
   const select = async (sessionId: string) => {
     $(
       `.row-line[data-session="${sessionId}"]:not(.projection-group *) .ss-row:not(.projection-group *)`,
@@ -185,15 +191,17 @@ export async function treeProbe(): Promise<TreeSeen> {
   await sleep(150)
   const unfolded = kids().length === 2 && node?.querySelector('.tree-sum') === null
 
-  // 唤醒：两个子会话都停下之后父会话被唤醒
-  await until(() => $('.main .sev[data-event="wake"]') !== null, 15000)
+  // 唤醒：两个子会话都停下之后父会话被唤醒。唤醒回合跑完后收进“已处理 … · N 条回报”的块里（RunHead），
+  // 先等它跑完，再展开最后那个块看唤醒提示条（跑着时看到的那一条，回合结束就收起来了）
+  await until(() => wakes().length > 0, 15000)
+  await idle()
+  await until(() => wakes().length > 0, 5000)
   $('.main .sev[data-event="wake"] button.compact-message')?.click()
   await sleep(100)
   const wakeBar = await until(
     () => ($('.main .sev[data-event="wake"]')?.querySelectorAll('.sev-note').length ?? 0) === 2,
     15000,
   )
-  await idle()
   const wakeTurn = $('.main .sev[data-event="wake"]')?.closest('.turn')
   const noBubble = wakeTurn ? wakeTurn.querySelector('.umsg') === null : false
   const noRawTag = !($('.main .tr')?.textContent ?? '').includes('litch-session-event')
@@ -738,11 +746,11 @@ export async function treeProbe(): Promise<TreeSeen> {
 
   // —— 未答问题跨回合保留：用刚脱离的会话，避免前面提案数量的断言互相影响 ——
   const pending = () => $$('.main .pending-asks [data-pending-question]')
-  const wakesBefore = $$('.main .sev[data-event="wake"]').length
+  const wakesBefore = wakes().length
   await say('收尾后回报')
   await until(() => pending().length >= 1)
   const questionId = pending()[0]?.dataset.pendingQuestion
-  await until(() => $$('.main .sev[data-event="wake"]').length > wakesBefore, 15000)
+  await until(() => wakes().length > wakesBefore, 15000)
   await idle()
   const pendingSurvived =
     pending()[0]?.dataset.pendingQuestion === questionId &&

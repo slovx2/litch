@@ -1,4 +1,5 @@
 // 回报事件条与派出卡：用隔离无头窗口验证派出卡默认一行（回报收着）、展开、完整正文和原回合定位。
+// 跑法：npm run client:check:report-text（不进流水线）。
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { globSync, mkdtempSync, readFileSync } from 'node:fs'
