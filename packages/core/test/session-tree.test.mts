@@ -993,6 +993,25 @@ test('投影：收尾调用的每条建议按顺序对上结果里的提案或�
   })
   assert.equal(quietOf(asking), false)
   assert.equal(cardPlace(asking), 'tail')
+  // 同一回合已收过尾又调一次（设备回错）：被拒的调用没有提问，不画问题卡，整条不画
+  const again = projectItem({
+    type: 'dynamicToolCall',
+    id: 'w7',
+    namespace: 'litch_sessions',
+    tool: 'wrap_up',
+    arguments: { suggestions: [], ask: '在这里接着修吗？', actions: [{ label: '修吧' }] },
+    status: 'failed',
+    contentItems: [
+      {
+        type: 'inputText',
+        text: '[litch:invalid] This turn is already wrapped up; do not call wrap_up again.',
+      },
+    ],
+    success: false,
+    durationMs: 1,
+  } as never) as ToolCallItem
+  assert.deepEqual(again.wrapUp, { suggestions: [] })
+  assert.equal(quietOf(again), true)
   const buttonsOnly = wrapUpItem('w6', [], { suggestions: [] })
   assert.equal(quietOf(buttonsOnly), true)
   // 只有成功调用的明确撤回才影响待答集合，失败的调用不能撤掉用户的问题。

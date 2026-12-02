@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { wrapQuestionId } from '../../protocol/src/pending-asks.mjs'
 import type { ItemView, TurnView, UserMessageItem } from '../src/model.mjs'
-import { adjacentAskReply, askReplySource } from '../src/projection/ask-reply.mjs'
+import { adjacentAskReply, askReplySource, firstWrapAsk } from '../src/projection/ask-reply.mjs'
 import { askQuestionId, askReplyText, gatherAnswers } from '../src/projection/asks.mjs'
 import { blockInput, bucketItems } from '../src/projection/blocks.mjs'
 import { projectTurn } from '../src/projection/session.mjs'
@@ -158,4 +158,13 @@ test('相同题面不混淆来源；缺失来源、附件与会话消息都不�
     ),
     false,
   )
+})
+
+test('同一回合收尾区里题目和按钮都一样的问题只画第一张；按钮不同的照画', () => {
+  const seen = new Set<string>()
+  const actions = [{ label: '确认' }]
+  assert.equal(firstWrapAsk(seen, { ask: title, actions }), true)
+  assert.equal(firstWrapAsk(seen, { ask: ` ${title} `, actions }), false)
+  assert.equal(firstWrapAsk(seen, { ask: title, actions: [{ label: '先不' }] }), true)
+  assert.equal(firstWrapAsk(new Set(), { ask: title, actions }), true, '别的回合各画各的')
 })

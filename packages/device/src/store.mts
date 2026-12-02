@@ -6,7 +6,11 @@
 import { closeSync, existsSync, openSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { assertStoreFormat, initializeStoreFormat } from '../../shared/src/store-format.mjs'
+import {
+  assertStoreFormat,
+  initializeStoreFormat,
+  readStoreHeader,
+} from '../../shared/src/store-format.mjs'
 import { ensureParent } from '../../shared/src/util.mjs'
 
 /**
@@ -17,12 +21,9 @@ import { ensureParent } from '../../shared/src/util.mjs'
 const SCHEMA_VERSION = 6
 
 function schemaVersion(path: string): number {
-  const db = new DatabaseSync(path, { readOnly: true })
-  try {
-    return Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
-  } finally {
-    db.close()
-  }
+  return readStoreHeader(path, (db) =>
+    Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0),
+  )
 }
 
 export function openDeviceStore(stateDir: string): DatabaseSync {

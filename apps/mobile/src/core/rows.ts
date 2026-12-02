@@ -51,6 +51,7 @@ import {
   blockInput,
   bucketItems,
   type FoldTurn,
+  firstWrapAsk,
   foldTurnOf,
   goalReachedIn,
   processDuration,
@@ -768,11 +769,12 @@ export class RowBuilder {
   private tail(view: SessionView, turn: TurnView, itemIds: string[]): Row[] {
     const asks: Row[] = []
     const cards: Row[] = []
+    const asked = new Set<string>()
     for (const id of itemIds) {
       const item = view.items[id]
       if (item?.kind !== 'toolCall') continue
       cards.push(...this.proposals(turn, item, cardsOf(item, view.proposals) ?? []))
-      if (item.wrapUp?.ask)
+      if (item.wrapUp?.ask && firstWrapAsk(asked, item.wrapUp))
         asks.push(
           this.keep({
             type: 'wrapAsk',

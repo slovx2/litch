@@ -193,6 +193,20 @@ test('收尾区：带建议、留了问题的收尾在过程里只留一步，�
   )
   // 没有阶段的正文保留，工具组摘要也留在原位，问题照样排在回答下面
   assert.deepEqual(types(askOnly), ['user', 'process', 'group', 'md', 'wrapAsk', 'status'])
+  // 同一回合收了两次尾、问的是同一道题：只排一张问题卡（待答集合本来就按题目合并）
+  const twice = new RowBuilder().build(
+    viewOf(
+      ['u', 'w2', 'w3', 'a'],
+      [
+        user('u', '做吧'),
+        call('w2', 'wrap_up', { wrapUp: { ...wrapUp, suggestions: [] } }),
+        call('w3', 'wrap_up', { wrapUp: { ...wrapUp, suggestions: [] } }),
+        answer,
+      ],
+    ),
+    'all',
+  )
+  assert.equal(twice.filter((row) => row.type === 'wrapAsk').length, 1)
 })
 
 test('收尾区：回合还在跑时收尾带的卡片和问题先不排，过程里那一步照留；中途 start 的提案排在调用的位置', () => {
