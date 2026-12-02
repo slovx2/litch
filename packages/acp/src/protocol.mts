@@ -15,6 +15,7 @@ import {
 import { codexUserAgent, platformFamily, platformOs } from '../../shared/src/runtime-version.mjs'
 import { PINNED_SECTION, PINNED_SECTION_ID } from '../../shared/src/thread-sections.mjs'
 import type { RpcPeer } from '../../shared/src/types.mjs'
+import { AGY_COMPACT_COMMAND } from './agy-compact.mjs'
 import {
   type Catalog,
   currentEffort,
@@ -79,8 +80,11 @@ export function models(
 function skills(s: AcpServer, cwd: string): any[] {
   const opened = [...s.live.values()].find((live) => live.projection.thread.cwd === cwd)
   const commands: any[] = opened?.projection.commands ?? s.store.getMeta('commands', cwd) ?? []
+  // agy 的 /compact 接在 Litch 自己的压缩上（agy-compact.mts），不再当技能列一遍
+  const listed = (name: unknown) =>
+    typeof name === 'string' && !!name && (s.agentId !== 'agy' || name !== AGY_COMPACT_COMMAND)
   return commands
-    .filter((command) => typeof command?.name === 'string' && command.name)
+    .filter((command) => listed(command?.name))
     .map((command) => ({
       name: command.name,
       description: String(command.description ?? ''),
@@ -413,6 +417,10 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
       return {}
     case 'turn/steer':
       return s.steer(await s.load(requiredString(p.threadId, 'threadId')), p)
+    // 只有 agy 的会话报了 compact 命令时有（agy-compact.mts），别的答 -32601
+    case 'thread/compact/start':
+      s.compact(peer, await s.load(requiredString(p.threadId, 'threadId')))
+      return {}
     case 'thread/name/set': {
       const live = await s.load(requiredString(p.threadId, 'threadId'))
       const name = requiredString(p.name, 'name')

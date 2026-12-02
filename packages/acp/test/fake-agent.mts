@@ -8,6 +8,8 @@
 //   FAKE_ACP_MODES        availableModes 整个换成这一份 JSON（演 agy 报 auto）
 //   FAKE_ACP_REJECT_MODE  切到这个模式时回 -32602（演 agy 报了 Auto 却切不过去）
 //   FAKE_ACP_STEER=1      照 agy 插话：回合进行中又来一条 prompt，前一条立刻回 end_turn，新这条接着演
+//   FAKE_ACP_COMMANDS     available_commands_update 的命令清单整个换成这一份 JSON（演 agy 报 compact）
+//   FAKE_ACP_COMPACT_MS   “/compact”（照 agy 的压缩）要等多久才回，默认立刻
 // 建会话、接回会话时带了 stdio 的 MCP 服务就起起来，握手、列工具（记一行 { mcp: … } 到 FAKE_ACP_LOG），
 // 回合里按“tool…”那几句调它的工具（见 callTool）。
 import { type ChildProcess, spawn } from 'node:child_process'
@@ -236,10 +238,12 @@ function create(cwd: string): Session {
     () =>
       notify(created.sessionId, {
         sessionUpdate: 'available_commands_update',
-        availableCommands: [
-          { name: 'review', description: '审一遍改动' },
-          { name: 'init', description: '生成说明文件' },
-        ],
+        availableCommands: process.env.FAKE_ACP_COMMANDS
+          ? JSON.parse(process.env.FAKE_ACP_COMMANDS)
+          : [
+              { name: 'review', description: '审一遍改动' },
+              { name: 'init', description: '生成说明文件' },
+            ],
       }),
     5,
   )
@@ -293,6 +297,21 @@ async function prompt(params: any): Promise<object> {
   const argument = rest.join(' ')
   let usage: object | undefined
   switch (word) {
+    // 照 agy 的压缩：不推正文，压完报一次占用；历史换成一条摘要
+    case '/compact': {
+      await Promise.race([stopped, sleep(Number(process.env.FAKE_ACP_COMPACT_MS ?? 0))])
+      if (cancelled) break
+      log({ compacted: sessionId })
+      current.history = [{ role: 'agent', text: '摘要' }]
+      current.updatedAt = new Date().toISOString()
+      persist()
+      cancels.delete(sessionId)
+      notify(sessionId, { sessionUpdate: 'usage_update', used: 300, size: 200000 })
+      return {
+        stopReason: 'end_turn',
+        usage: { totalTokens: 9000, inputTokens: 8800, outputTokens: 200 },
+      }
+    }
     case 'ask-cancel': {
       const requestId = nextId
       const result = request('elicitation/create', {
