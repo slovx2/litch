@@ -2081,8 +2081,6 @@ export class SessionStore {
 
   close(): void {
     this.flushAll()
-    // 写事务都是同步做完的，正常不会有开着的；万一有（中途抛错没收拾），回滚掉再关，不留半截
-    if (this.db.isTransaction) this.db.exec('ROLLBACK')
     this.db.close()
   }
 

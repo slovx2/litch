@@ -18,7 +18,7 @@ import { CodexClaudeAppServer } from './server.mjs'
 import { loadRuntimeModelCatalog } from './server-helpers.mjs'
 import { SessionStore } from './store.mjs'
 import type { RpcPeer } from './types.mjs'
-import { debugLog, defaultSocketPath, ensureParent, flushDebugLog } from './util.mjs'
+import { debugLog, defaultSocketPath, ensureParent } from './util.mjs'
 
 // Install global crash guards FIRST, before anything else can fail. Without
 // these, a single uncaught rejection or a synchronous EPIPE from a write to a
@@ -120,10 +120,7 @@ async function main(): Promise<void> {
     if (shuttingDown) return
     shuttingDown = true
     debugLog('adapter.shutdown', { reason, pid: process.pid })
-    // 当场落盘：之后若被强杀，日志里也看得出收到过停止信号
-    flushDebugLog()
     await server.stop()
-    debugLog('adapter.stopped', { reason, pid: process.pid })
     if (pidFile) {
       try {
         unlinkSync(pidFile)

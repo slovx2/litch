@@ -548,11 +548,7 @@ export class MockRuntime implements ClaudeRuntime {
     ]
   }
 
-  /** 测试用：CHA_CLAUDE_MOCK_STOP_MS 让停止拖这么久，模拟停不下来的运行时 */
-  async stop(): Promise<void> {
-    const ms = Number(process.env.CHA_CLAUDE_MOCK_STOP_MS ?? 0)
-    if (ms > 0) await sleep(ms)
-  }
+  async stop(): Promise<void> {}
 }
 
 function fileChangeFromPrompt(context: RuntimeTurnContext): {
