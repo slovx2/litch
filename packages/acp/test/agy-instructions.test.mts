@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import {
+  PRESENTATION_RULES,
+  PRESENTATION_SPEC,
+} from '../../protocol/src/client-tools-presentation.mjs'
+import { capabilitiesOf } from '../src/declaration.mjs'
+import { AcpServer } from '../src/server.mjs'
+import { client, type Isolated, isolate, type Scene, text, turn, violations } from './client.mjs'
+
+// Litch 的会话规矩交给 agy（session-instructions.mts）：握手声明了 _meta.antigravity.systemPrompt.append 的，
+// 建会话时放进 _meta、接上时只给没存下的会话带；没声明的（旧版）照旧放在 MCP 服务的 instructions 里。
+
+const APPEND_CAPS = JSON.stringify({
+  loadSession: true,
+  promptCapabilities: { image: true, embeddedContext: true, audio: false },
+  sessionCapabilities: { list: {}, resume: {} },
+  _meta: { antigravity: { tier: true, systemPrompt: { append: true } } },
+})
+const OLD_CAPS = JSON.stringify({
+  loadSession: true,
+  promptCapabilities: { image: true, embeddedContext: true, audio: false },
+  sessionCapabilities: { list: {}, resume: {} },
+})
+
+const MANAGER = {
+  type: 'namespace',
+  name: 'litch_manager',
+  description: '经理看板。',
+  instructions: '你是经理：先读看板。',
+  tools: [
+    { type: 'function', name: 'summary', description: '看板摘要', inputSchema: { type: 'object' } },
+  ],
+}
+const RULES = `# Tool instructions: litch_manager\n你是经理：先读看板。\n\n# Tool instructions: litch_presentation\n${PRESENTATION_RULES}`
+
+function agy(isolated: Isolated, caps: string): Scene {
+  const env = {
+    ...isolated.env,
+    CHA_ACP_AGENT: 'agy',
+    CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
+    CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+    FAKE_ACP_CAPS: caps,
+  }
+  const server = new AcpServer(isolated.home, env)
+  return { ...isolated, env, server, desktop: client(server) }
+}
+
+async function open(s: Scene): Promise<void> {
+  await s.desktop.call('initialize', { capabilities: { litchExtensions: ['threadCapabilities'] } })
+}
+
+/** 假 agent 每次挂上 MCP 服务时记的那一行 */
+async function mounts(s: Isolated): Promise<any[]> {
+  const raw = await readFile(join(s.root, 'agent-messages.jsonl'), 'utf8').catch(() => '')
+  return raw
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+    .filter((entry) => entry.mcp)
+    .map((entry) => entry.mcp)
+}
+
+const sent = async (s: Isolated, method: string) =>
+  (await s.received()).filter((m) => m.method === method)
+
+test('握手的 _meta.antigravity.systemPrompt.append 认成能力；缺的、形状不对的按没有', () => {
+  assert.equal(
+    capabilitiesOf(JSON.parse(`{"agentCapabilities":${APPEND_CAPS}}`)).systemPromptAppend,
+    true,
+  )
+  assert.equal(
+    capabilitiesOf({ agentCapabilities: JSON.parse(OLD_CAPS) }).systemPromptAppend,
+    false,
+  )
+  assert.equal(
+    capabilitiesOf({
+      agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: 'yes' } } } },
+    }).systemPromptAppend,
+    false,
+  )
+})
+
+test('agy 声明了追加系统提示：经理会话的规矩随 session/new 交，MCP 服务不再带；换进程接回不重交', async () => {
+  const isolated = await isolate()
+  let s = agy(isolated, APPEND_CAPS)
+  try {
+    await open(s)
+    const { thread } = await s.desktop.call('thread/start', {
+      cwd: s.cwd,
+      dynamicTools: [MANAGER, PRESENTATION_SPEC],
+    })
+    const [created] = await sent(s, 'session/new')
+    assert.deepEqual(created.params._meta, {
+      antigravity: { systemPrompt: { append: RULES } },
+    })
+    // 工具照挂，规矩不再放在 MCP 服务里
+    const mounted = (await mounts(s)).filter((entry) => entry.sessionId === thread.id)
+    assert.deepEqual(mounted.at(-1).servers, [
+      { name: 'litch', instructions: null, tools: ['manager_summary'] },
+    ])
+    // 只有规矩、没有工具的会话：不挂 MCP 服务，规矩照交
+    await s.desktop.call('thread/start', { cwd: s.cwd, dynamicTools: [PRESENTATION_SPEC] })
+    const plain = (await sent(s, 'session/new')).at(-1)
+    assert.deepEqual(plain.params.mcpServers, [])
+    assert.equal(
+      plain.params._meta.antigravity.systemPrompt.append,
+      `# Tool instructions: litch_presentation\n${PRESENTATION_RULES}`,
+    )
+    // 没有规矩的会话不带 _meta
+    await s.desktop.call('thread/start', { cwd: s.cwd })
+    assert.equal((await sent(s, 'session/new')).at(-1).params._meta, undefined)
+    await s.server.close()
+
+    // 适配器重启：agy 已经把建会话时的那段存进会话，接回时不再带
+    s = agy(isolated, APPEND_CAPS)
+    await open(s)
+    await s.desktop.call('thread/resume', { threadId: thread.id })
+    assert.equal((await turn(s, thread.id, text('hello'))).status, 'completed')
+    const resumed = (await sent(s, 'session/resume')).at(-1)
+    assert.equal(resumed.params.sessionId, thread.id)
+    assert.equal(resumed.params._meta, undefined)
+    assert.equal(resumed.params.mcpServers[0]?.name, 'litch')
+    assert.deepEqual([...violations], [])
+  } finally {
+    await s.server.close()
+    await isolated.restore()
+  }
+})
+
+test('旧版 agy 没声明：规矩照旧放在 MCP 服务的 instructions 里；升级之后接回这类会话时每次都带', async () => {
+  const isolated = await isolate()
+  let s = agy(isolated, OLD_CAPS)
+  try {
+    await open(s)
+    const { thread } = await s.desktop.call('thread/start', {
+      cwd: s.cwd,
+      dynamicTools: [MANAGER, PRESENTATION_SPEC],
+    })
+    const [created] = await sent(s, 'session/new')
+    assert.equal(created.params._meta, undefined)
+    const mounted = (await mounts(s)).filter((entry) => entry.sessionId === thread.id)
+    assert.deepEqual(mounted.at(-1).servers, [
+      { name: 'litch', instructions: RULES, tools: ['manager_summary'] },
+    ])
+    assert.equal((await turn(s, thread.id, text('hello'))).status, 'completed')
+    await s.server.close()
+
+    // agy 升级到声明了的版本：建会话时没存下规矩，接上时带（只管这一次接上），两次接上都带
+    for (let round = 0; round < 2; round++) {
+      s = agy(isolated, APPEND_CAPS)
+      await open(s)
+      await s.desktop.call('thread/resume', { threadId: thread.id })
+      assert.equal((await turn(s, thread.id, text('hello'))).status, 'completed')
+      const resumed = (await sent(s, 'session/resume')).at(-1)
+      assert.deepEqual(resumed.params._meta, {
+        antigravity: { systemPrompt: { append: RULES } },
+      })
+      const again = (await mounts(s)).filter((entry) => entry.sessionId === thread.id)
+      assert.equal(again.at(-1).servers[0].instructions, null)
+      if (round === 0) await s.server.close()
+    }
+    assert.equal((await sent(s, 'session/resume')).length, 2)
+    assert.deepEqual([...violations], [])
+  } finally {
+    await s.server.close()
+    await isolated.restore()
+  }
+})

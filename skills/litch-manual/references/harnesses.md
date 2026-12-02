@@ -277,6 +277,15 @@ agy 拒绝），Litch 只为这个会话自动批准每次工具请求，不弹�
 Antigravity 订阅会话可在用户回合里调用收尾工具。模型没调用时，Litch 不再追加“提醒收尾”回合，
 避免模型为了查找收尾工具而额外运行工具、请求审批。
 
+agy 支持追加系统提示时（握手声明，agy 1.5.18 起已有），Litch 的会话说明（工具、经理、呈现风格等规则）
+在新建会话时追加到 agy 的系统提示末尾，由 agy 随会话保存，之后恢复会话不再重复发送；不支持时仍随
+Litch 的 MCP 服务提供，agy 可能读不到。在此之前创建、或创建时 agy 还不支持的会话，每次恢复时临时附上。
+会话保存的是创建时的说明；Litch 更新后规则有变，新会话才用新规则。
+
+会话报出 agy 的 `/compact` 命令后，上下文用量弹层的“压缩上下文”和 `/compact` 指令会交给 agy 压缩：
+agy 让模型写一份接续摘要替换历史，对话里显示压缩分隔线，不显示摘要内容。压缩期间发的消息等压缩结束后送达。会话里
+还没有任何回合时不压缩。agy 的 `/compact` 不再单列为技能；旧版 agy 没有该命令时不提供压缩入口。
+
 ACP 在回合外推来的正文会显示为“后台续跑”，不再等下一条用户消息。agy 1.5.15 起，回合会等
 子智能体跑完、结果在回合内显示，Litch 不再回读。更早的 agy 可能在父回合结束后停止推送子智能体
 结果；对这些版本，Litch 只在观察到 `invoke_subagent` 且父回合正常结束后，显示“子智能体可能仍在
@@ -302,6 +311,19 @@ command titles are omitted from approval reasons on desktop and mobile.
 Antigravity subscription sessions can use the wrap-up tool during the user turn. If the model skips
 it, Litch does not start a reminder turn that could trigger extra tool approvals.
 
+When agy declares system-prompt appending (present since agy 1.5.18), Litch's session instructions
+(tool, manager and presentation rules) are appended to agy's system prompt when the session is created.
+agy keeps them with the session, so resuming does not send them again. Otherwise they stay in Litch's
+MCP server, which agy may not read. Sessions created earlier, or while agy lacked the feature, get them
+attached again on every resume. A session keeps the instructions it was created with; rule changes in a
+Litch update apply to new sessions.
+
+Once the session reports agy's `/compact` command, Compact context in the context meter and the `/compact`
+command ask agy to compact: agy has the model write a continuation summary that replaces the history. The
+conversation shows the compaction divider, not the summary. Messages sent meanwhile are delivered after
+compaction finishes, and a session with no turns yet is not compacted. agy's own `/compact` is no longer listed as a skill; older agy
+without the command offers no compaction.
+
 ACP output received between turns appears as a background continuation. From agy 1.5.15 the turn
 waits for subagents and their results appear inside it, so Litch does not check history. Older agy
 may stop forwarding subagent output after the parent turn ends; for those versions, after an
@@ -319,7 +341,8 @@ Litch only suggests asking about the result if no content arrived.
 消息，只有 agent 明确授予取消能力时才能单独中断。
 
 会话删除仅在 agent 声明支持时显示；最后一个订阅关闭且没有回合运行时可释放 ACP 会话，
-历史仍保留。回退和主动压缩没有通用 ACP v1 方法，相关入口保持关闭。中途插话只对 Antigravity
+历史仍保留。回退和主动压缩没有通用 ACP v1 方法，相关入口保持关闭（Antigravity 的压缩走 agy 自己的
+`/compact`，见上文）。中途插话只对 Antigravity
 开放：agy 在当前步骤之后把插进来的话并入同一回合；其他 ACP agent 收到新消息会排队到回合结束。
 `acpControls` 集成接口支持按声明列登录方式、显式 authenticate/logout、通用 select/boolean
 配置、MCP 服务和附加目录；不会自动登录、自动执行终端鉴权命令或扩大权限。URL 征询和音频

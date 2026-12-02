@@ -12,6 +12,7 @@ import type {
 import { HARNESS_IDENTITY } from '../../protocol/src/harness-identity.mjs'
 import { builtinPreset, PRESET } from '../../shared/src/harness-declaration.mjs'
 import type { AcpAgentId } from './agent.mjs'
+import { hasCompactCommand } from './agy-compact.mjs'
 import { type Catalog, modes } from './catalog.mjs'
 
 /** agent 在 initialize 里报的、我们用得上的那几项 */
@@ -39,6 +40,11 @@ export interface AgentCapabilities {
   image: boolean
   /** prompt 里能带内嵌的资源（文件内容） */
   embeddedContext: boolean
+  /**
+   * agy 的扩展 `_meta.antigravity.systemPrompt.append`：session/new 等可带一段追加到系统提示末尾的文字
+   *（session-instructions.mts）
+   */
+  systemPromptAppend: boolean
   /** agent 要求的登录方式；有的 agent 没登录时 session/new 会报要先登录 */
   authMethods: {
     id: string
@@ -76,6 +82,7 @@ export function capabilitiesOf(response: any): AgentCapabilities {
     mcpSse: caps.mcpCapabilities?.sse === true,
     image: prompt.image === true,
     embeddedContext: prompt.embeddedContext === true,
+    systemPromptAppend: caps._meta?.antigravity?.systemPrompt?.append === true,
     authMethods: (Array.isArray(response?.authMethods) ? response.authMethods : [])
       .filter((method: any) => typeof method?.id === 'string')
       .map((method: any) => ({
@@ -112,7 +119,7 @@ export function featuresOf(caps: AgentCapabilities | null): HarnessFeatures {
     steer: false,
     // session/cancel；agent 迟迟不结束时由适配器收尾（AcpServer.interrupt）。
     interrupt: true,
-    // ACP 没有压缩、回退、设备侧队列：-32601。
+    // ACP v1 没有压缩、回退、设备侧队列：-32601。agy 的压缩走它的斜杠命令（declarationFor）。
     compact: false,
     // agent 声明了 session/fork 才有；只能从会话末尾分（ACP 的分叉不带位置）。
     fork: caps?.fork ?? false,
@@ -159,7 +166,7 @@ const PRESET_TEXT = {
 export function declarationFor(
   id: AcpAgentId,
   caps: AgentCapabilities | null,
-  catalog?: Catalog | null,
+  catalog?: (Catalog & { commands?: unknown }) | null,
 ): HarnessDeclaration {
   const agentModes = catalog ? modes(catalog) : []
   const agyAuto = id === 'agy' && agentModes.some((mode) => mode.value === 'auto')
@@ -184,7 +191,14 @@ export function declarationFor(
       backgroundTasks: true,
       // agy 1.5.0 起回合进行中再发一条 session/prompt 就是插话：agy 在当前步骤后把它并进这一轮，
       // 前一条 prompt 随即以 end_turn 返回（AcpServer.steer）。ACP v1 没有规定这种行为，别的 agent 不声明。
-      ...(id === 'agy' ? { steer: true, steerInputTypes: inputTypes(caps) } : {}),
+      // 会话报的斜杠命令里有 compact 才能压缩（agy-compact.mts）；没报过命令清单的按没有算
+      ...(id === 'agy'
+        ? {
+            steer: true,
+            steerInputTypes: inputTypes(caps),
+            compact: hasCompactCommand(catalog?.commands),
+          }
+        : {}),
     },
     permissionPresets: [
       ...(id === 'agy'

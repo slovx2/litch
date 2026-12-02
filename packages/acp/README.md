@@ -56,7 +56,9 @@
 - ACP 冒烟使用的精确版本写在 `protocol/versions.json` 的 `acpSmoke`：Gemini CLI 0.66.0、OpenCode 1.18.33。两者均验证工具调用、无重复审批和 MCP instructions 进入模型上下文，普通命令仍需要审批；见 `test/smoke.test.mts`。
 - 权限模式来自 agent 会话目录（`acp:mode:<id>`）；没有目录时只有 agent 自主管理的一档。适配器不增加 OS 沙箱。
 - 插话只给 agy：回合进行中再交一条 `session/prompt`，agy 在当前步骤后把它并进同一轮，前一条 prompt 立刻回 `end_turn`，回合按最后一条的应答收尾（`AcpServer.steer`）。ACP v1 没有规定回合中的 prompt（v2 草案才允许），Gemini CLI 收到新 prompt 会中止上一条，所以别的 agent 不声明。
-- 主动压缩、回退仍无通用 v1 方法；删除按 sessionCapabilities.delete 开放，表单提问通过 MCP 征询卡呈现。未宣告 URL 征询、音频输入、v2。`mcpServerStatus/list` 等答 -32004。
+- 会话规矩（各命名空间的 instructions）：agent 握手声明了 `_meta.antigravity.systemPrompt.append`（agy）的，放进 `session/new` 的 `_meta.antigravity.systemPrompt.append`，agy 存进会话，之后接回不再带；没存下的会话（以前建的、建时 agent 不支持）每次接回时带。这时 MCP 服务不带规矩，只有规矩的命名空间不挂 MCP 服务。没声明的照旧放在 MCP `initialize` 的 `instructions` 里（`src/session-instructions.mts`）。
+- 主动压缩：只有 agy，且会话报的命令清单里有 `compact` 时声明 `features.compact`。`thread/compact/start` 开一个只有 `contextCompaction` 条目的回合，交一条 `/compact`；没有回合的会话不压（agy 会把它当普通的话），压缩中插话答 -32009；agy 的 `compact` 不再列为技能（`src/agy-compact.mts`）。
+- 回退仍无通用 v1 方法，别的 agent 也没有压缩；删除按 sessionCapabilities.delete 开放，表单提问通过 MCP 征询卡呈现。未宣告 URL 征询、音频输入、v2。`mcpServerStatus/list` 等答 -32004。
 
 ## 运行与测试
 
@@ -101,7 +103,7 @@ npm run smoke:acp
 
 ## 嵌入和扩展
 
-Antigravity 权限验收（agy-permissions 已验证 CLI 1.5.2；经 Litch 的三项已验证 1.5.18、1.5.22）单独运行，
+Antigravity 权限验收（agy-permissions 已验证 CLI 1.5.2；经 Litch 的四项已验证 1.5.18、1.5.22）单独运行，
 不使用真实账号或模型服务：
 
 ```sh
@@ -109,6 +111,7 @@ TEST_AGY_CLI=/absolute/path/to/agy node --test packages/acp/dist/acp/test/manual
 TEST_AGY_CLI=/absolute/path/to/agy node --test packages/acp/dist/acp/test/manual/agy-litch-permissions.mjs
 TEST_AGY_CLI=/absolute/path/to/agy node --test packages/acp/dist/acp/test/manual/agy-litch-steer.mjs
 TEST_AGY_CLI=/absolute/path/to/agy node --test packages/acp/dist/acp/test/manual/agy-litch-subagent.mjs
+TEST_AGY_CLI=/absolute/path/to/agy node --test packages/acp/dist/acp/test/manual/agy-litch-instructions.mjs
 ```
 
 完全访问在 agy 报了 `auto` 模式时切到原生 Auto，不再由 Litch 代答；没报（API key、企业账号、旧版、

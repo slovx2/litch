@@ -549,7 +549,7 @@ explain it:
   contents of text files only; other files and folders on this computer go by their path here only when
   the device has "Operate this computer" on, so the agent reads them with `litch_machine`. Context meter. In an existing session, clicking the meter shows context
   usage and a Compact context button (dimmed with the reason underneath while a turn runs or when the
-  harness can't compact). When the harness is signed in with a subscription (Claude Code with an
+  harness can't compact; Antigravity compacts once the session reports agy's `/compact` command). When the harness is signed in with a subscription (Claude Code with an
   Anthropic subscription, Codex with ChatGPT) it also lists the plan limits: the 5-hour and weekly
   limits, per-model weekly limits when there are any, how much of each is used and when it resets. API
   keys and third-party providers have no plan limits, and those rows are not shown.

@@ -37,6 +37,7 @@ import { sleep } from '../../shared/src/util.mjs'
 import { type AcpAgentId, agentId, BACKGROUND_SHELL_AGENTS } from './agent.mjs'
 import { AGY_MAX_REPLAY_BYTES, AgyBackgroundWatch, agyNeedsReadback } from './agy-background.mjs'
 import { AgyCatalog } from './agy-catalog.mjs'
+import { AGY_COMPACT_COMMAND, hasCompactCommand } from './agy-compact.mjs'
 import { AGY_AUTO_MODE, requestPermission } from './approvals.mjs'
 import {
   type Catalog,
@@ -53,7 +54,7 @@ import {
   setModel,
 } from './catalog.mjs'
 import { readTextFile, Terminals, writeTextFile } from './client-side.mjs'
-import { ClientTools } from './client-tools.mjs'
+import { ClientTools, toolInstructions } from './client-tools.mjs'
 import { AcpError, HandlerError, type RequestTiming } from './connection.mjs'
 import { present } from './declaration.mjs'
 import { elicit } from './elicitation.mjs'
@@ -62,6 +63,7 @@ import { type AcpThread, type AcpTurn, Projection } from './projection.mjs'
 import { dispatch } from './protocol.mjs'
 import { AcpRuntime, type AgentHandle } from './runtime.mjs'
 import { SessionAgents } from './session-agents.mjs'
+import { SYSTEM_PROMPT_META, systemPromptMeta } from './session-instructions.mjs'
 import { sessionOptions } from './session-options.mjs'
 import { AcpStore } from './store.mjs'
 import { TerminalLogin } from './terminal-login.mjs'
@@ -269,12 +271,13 @@ export class AcpServer {
                     this.store.getMeta('environment', id),
                     agent.caps,
                   )
-                  const { servers } = await this.clientTools.mount(id, this.clientTools.raw(id))
+                  const { servers, meta } = await this.equip(agent, id, this.clientTools.raw(id))
                   await this.ask(agent, 'session/load', {
                     sessionId: id,
                     cwd: live.projection.thread.cwd,
                     ...environment,
                     mcpServers: [...environment.mcpServers, ...servers],
+                    ...meta,
                   })
                   return capture.overflow ? null : capture.updates
                 } finally {
@@ -670,6 +673,7 @@ export class AcpServer {
       this.childUpdate(live, patch)
       return
     }
+    const compactable = hasCompactCommand(live.projection.commands)
     const change = live.projection.update(update, (method, params) =>
       this.notify(id, method, params),
     )
@@ -678,6 +682,9 @@ export class AcpServer {
       this.notify(id, 'thread/settings/updated', { threadSettings: settings(this, live) })
     } else if (change === 'commands') {
       this.store.setMeta('commands', live.projection.thread.cwd, live.projection.commands)
+      // agy 能不能压缩跟着命令清单走（declaration.mts）：变了让客户端重读会话能力
+      if (this.agentId === 'agy' && hasCompactCommand(live.projection.commands) !== compactable)
+        this.notify(id, 'thread/settings/updated', { threadSettings: settings(this, live) })
       for (const peer of this.skillPeers.values())
         peer.send({ method: 'skills/changed', params: {} } as any)
     } else if (change === 'name') {
@@ -958,6 +965,7 @@ export class AcpServer {
     agent: AgentHandle,
     projection: Projection,
     mcpServers: unknown[],
+    meta: { _meta?: unknown } = {},
   ): Promise<any> {
     const { id, cwd } = projection.thread
     projection.startReplay()
@@ -969,6 +977,7 @@ export class AcpServer {
         cwd,
         ...environment,
         mcpServers,
+        ...meta,
       })
     } finally {
       this.replays.delete(id)
@@ -992,7 +1001,7 @@ export class AcpServer {
       throw new ProtocolError(-32004, '子会话由父 agent 管理，不能单独恢复')
     const { thread } = live.projection
     // 会话的动态工具每次接上都要重新挂（新的 agent 进程里没有上一次的 MCP 服务）
-    const { servers } = await this.clientTools.mount(thread.id, this.clientTools.raw(thread.id))
+    const { servers, meta } = await this.equip(agent, thread.id, this.clientTools.raw(thread.id))
     const environment = sessionOptions(this.store.getMeta('environment', thread.id), agent.caps)
     let response: any
     if (agent.caps.resume)
@@ -1001,12 +1010,15 @@ export class AcpServer {
         cwd: thread.cwd,
         ...environment,
         mcpServers: [...environment.mcpServers, ...servers],
+        ...meta,
       })
     else if (agent.caps.loadSession)
-      response = await this.replay(agent, this.fresh({ ...thread }).projection, [
-        ...environment.mcpServers,
-        ...servers,
-      ])
+      response = await this.replay(
+        agent,
+        this.fresh({ ...thread }).projection,
+        [...environment.mcpServers, ...servers],
+        meta,
+      )
     else
       throw new ProtocolError(
         -32600,
@@ -1017,6 +1029,22 @@ export class AcpServer {
     for (const update of this.early.get(thread.id) ?? []) this.apply(live, update)
     this.early.delete(thread.id)
     return agent
+  }
+
+  /**
+   * 一次 session/new、load、resume、fork 要挂的 MCP 桥，和要带的规矩（session-instructions.mts）：
+   * agent 声明了追加系统提示的，规矩放进 _meta、桥不带；会话建时已经存下的（threadId 记过）接上时不再带。
+   * threadId 是 null：新建、分叉，会话号还不知道
+   */
+  private async equip(
+    agent: AgentHandle,
+    threadId: string | null,
+    raw: unknown,
+  ): Promise<{ servers: unknown[]; key: string | null; meta: { _meta?: unknown } }> {
+    const append = agent.caps.systemPromptAppend
+    const { servers, key } = await this.clientTools.mount(threadId, raw, !append)
+    const stored = threadId !== null && this.store.getMeta(SYSTEM_PROMPT_META, threadId) === true
+    return { servers, key, meta: append && !stored ? systemPromptMeta(toolInstructions(raw)) : {} }
   }
 
   /** session/new、load、resume、fork 的应答里带的模型、模式、配置项 */
@@ -1186,11 +1214,12 @@ export class AcpServer {
       throw new ProtocolError(-32603, error instanceof Error ? error.message : String(error))
     }
     const environment = sessionOptions(options, agent.caps)
-    const { servers, key } = await this.clientTools.mount(null, dynamicTools)
+    const { servers, key, meta } = await this.equip(agent, null, dynamicTools)
     const response = await this.ask(agent, 'session/new', {
       cwd,
       ...environment,
       mcpServers: [...environment.mcpServers, ...servers],
+      ...meta,
     }).catch(async (error) => {
       this.clientTools.bind(key, null)
       await incubated.discard()
@@ -1208,6 +1237,8 @@ export class AcpServer {
     this.clientTools.bind(key, response.sessionId)
     this.store.setMeta('environment', response.sessionId, environment)
     this.clientTools.remember(response.sessionId, dynamicTools)
+    // agent 把建会话时带的规矩存进了会话，之后接上不再带（session-instructions.mts）
+    if (meta._meta) this.store.setMeta(SYSTEM_PROMPT_META, response.sessionId, true)
     const now = Math.floor(Date.now() / 1000)
     const live = this.fresh({
       id: response.sessionId,
@@ -1242,12 +1273,14 @@ export class AcpServer {
     // 分叉出来的会话带着原会话的动态工具
     const tools = this.clientTools.raw(thread.id)
     const environment = sessionOptions(this.store.getMeta('environment', thread.id), agent.caps)
-    const { servers, key } = await this.clientTools.mount(null, tools)
+    // 分叉出来的会话没记过存下规矩，接上时照样带（session-instructions.mts）
+    const { servers, key, meta } = await this.equip(agent, null, tools)
     const response = await this.ask(agent, 'session/fork', {
       sessionId: thread.id,
       cwd: thread.cwd,
       ...environment,
       mcpServers: [...environment.mcpServers, ...servers],
+      ...meta,
     }).catch((error) => {
       this.clientTools.bind(key, null)
       throw error
@@ -1381,6 +1414,32 @@ export class AcpServer {
   }
 
   /**
+   * thread/compact/start，仅 agy（agy-compact.mts）：开一个只有压缩条目的回合，交一条“/compact”。
+   * 会话的命令清单里没有 compact 的（旧版 agy、还没报过清单）答 -32601，和声明一致（declaration.mts）
+   */
+  compact(peer: RpcPeer, live: LiveThread): void {
+    const { projection } = live
+    const threadId = projection.thread.id
+    if (this.agentId !== 'agy' || !hasCompactCommand(projection.commands))
+      throw new ProtocolError(-32601, `${this.agentName()} 不支持手动压缩`)
+    if (projection.thread.ephemeral) throw new ProtocolError(-32004, '临时线程没有 agent 会话')
+    if (!projection.hasActiveTools()) this.finishUnsolicited(threadId)
+    if (projection.active) throw new ProtocolError(-32009, '会话已有活动回合')
+    // 什么都没有时 agy 会把“/compact”当普通的话交给模型
+    if (!projection.turns.some((turn) => turn.status === 'completed'))
+      throw new ProtocolError(-32600, '会话里还没有可压缩的内容')
+    this.agyBackground?.stop(threadId)
+    this.stoppedUnsolicited.delete(threadId)
+    const notify = (method: string, value: any) => this.notify(threadId, method, value)
+    this.subscribe(peer, threadId)
+    const turn = projection.beginLive(notify)
+    live.starter = { turnId: turn.id, peerId: peer.id }
+    projection.compaction(notify)
+    this.save(live, true)
+    this.drive(live, turn, async () => [{ type: 'text', text: `/${AGY_COMPACT_COMMAND}` }])
+  }
+
+  /**
    * 回合开了之后在后台做的：接上会话、交设置、交提示词（prompt 给出要交的内容），按 agent 的应答收尾；
    * 出错按失败收尾，被打断的按打断
    */
@@ -1468,6 +1527,7 @@ export class AcpServer {
           endedNormally &&
           turn.status === 'completed' &&
           !running.stopped &&
+          turn.items[0]?.type !== 'contextCompaction' &&
           agyNeedsReadback(running.agent?.caps.agentInfo?.version)
         )
           this.agyBackground?.start(threadId, turn.id)
@@ -1500,6 +1560,9 @@ export class AcpServer {
       projection.active !== running.turn ||
       running.turn.id !== params.expectedTurnId
     if (stale()) throw new ProtocolError(-32009, '指定回合与活动回合不一致')
+    // 压缩不是对话：这时交的话会被 agy 当成压缩之后的新一轮，留给压完之后的回合
+    if (projection.compacting())
+      throw new ProtocolError(-32009, '正在压缩上下文，请等压缩结束后再发送')
     const current = running as Running
     // 回合刚开、提示词还没交给 agent：等它交出去再插，交不出去就是回合已经收尾
     if (!(await current.accepted) || stale() || !current.agent)
@@ -1790,6 +1853,7 @@ export class AcpServer {
       'agyApproval',
       'environment',
       'dynamicTools',
+      SYSTEM_PROMPT_META,
     ])
       this.store.deleteMeta(scope, id)
     this.store.deleteInputs(id)

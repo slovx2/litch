@@ -13,7 +13,8 @@
 // 认不出的另起一条（projection.mts 的 claimDynamic、addDynamic）。
 //
 // 命名空间的 instructions（挂上时要进系统提示的规矩）放在 MCP initialize 应答的 instructions 里，
-// 读不读看 agent（Gemini CLI 读，拼在它的记忆末尾）。
+// 读不读看 agent（Gemini CLI 读，拼在它的记忆末尾）；声明了追加系统提示的 agent（agy）改走那里，
+// 见 session-instructions.mts。
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
@@ -331,13 +332,16 @@ export class ClientTools {
    * 给一次 session/new、load、resume、fork 准备 mcpServers：raw 是要挂的动态工具（没有工具也没有 instructions 就不挂；
    * 只有 instructions 的照挂，工具清单是空的。桥是这个会话独有的，别的会话看不到）。
    * 会话号已知的（接回）直接记上；不知道的（新建、分叉）返回桥的标识，agent 应答之后用 bind 补上。
+   * withInstructions 为假：规矩改走系统提示（session-instructions.mts），桥不带，只有规矩的不挂。
    */
   async mount(
     threadId: string | null,
     raw: unknown,
+    withInstructions = true,
   ): Promise<{ servers: StdioMcpServer[]; key: string | null }> {
     const specs = [...dynamicToolSpecs(raw), ...this.builtIn]
-    if (!specs.length && !toolInstructions(raw)) return { servers: [], key: null }
+    const instructions = withInstructions ? toolInstructions(raw) : ''
+    if (!specs.length && !instructions) return { servers: [], key: null }
     let path: string
     try {
       path = await this.listen()
@@ -350,7 +354,7 @@ export class ClientTools {
       return { servers: [], key: null }
     }
     const key = (threadId && this.keys.get(threadId)) || randomUUID()
-    this.bridges.set(key, { threadId, specs, instructions: toolInstructions(raw) })
+    this.bridges.set(key, { threadId, specs, instructions })
     if (threadId) this.keys.set(threadId, key)
     return {
       key,

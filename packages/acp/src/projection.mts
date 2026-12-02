@@ -235,6 +235,21 @@ export class Projection {
     this.put(turn, { type: 'userMessage', id: `${turn.id}:user`, content, clientId }, true, notify)
   }
 
+  /**
+   * 手动压缩的回合（agy-compact.mts）：回合开头放一个压缩条目，回合正常结束时完成；
+   * 失败、被打断的不发完成，客户端按“没压成”画
+   */
+  compaction(notify: Notify): void {
+    const turn = this.active
+    if (!turn) return
+    this.put(turn, { type: 'contextCompaction', id: `${turn.id}:compaction` }, false, notify)
+  }
+
+  /** 进行中的回合是不是手动压缩 */
+  compacting(): boolean {
+    return this.active?.items[0]?.type === 'contextCompaction'
+  }
+
   /** 插话：进行中的回合里再加一条用户的话，之后的正文另起一段 */
   steerMessage(content: any[], clientId: string | null, notify: Notify): void {
     const turn = this.active
@@ -768,7 +783,8 @@ export class Projection {
       reasoningOutputTokens: usage.thoughtTokens ?? 0,
     }
     for (const key of Object.keys(turn) as Array<keyof Breakdown>) this.total[key] += turn[key]
-    this.last ??= turn
+    // 压缩回合的用量是写摘要那一次请求的，不是压完之后上下文里的；压完的占用等 agent 的 usage_update
+    if (!this.compacting()) this.last ??= turn
     this.reportUsage(notify)
   }
 
@@ -792,6 +808,9 @@ export class Projection {
           : 'completed'
     if ('error' in outcome)
       turn.error = { message: outcome.error, codexErrorInfo: null, additionalDetails: null }
+    const compaction = turn.items[0]
+    if (compaction?.type === 'contextCompaction' && turn.status === 'completed' && !this.replaying)
+      notify('item/completed', { turnId: turn.id, item: compaction })
     for (const state of this.tools.values()) {
       if (state.turn !== turn || state.item.status !== 'inProgress') continue
       if (preserveTools) continue
