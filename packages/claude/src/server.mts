@@ -394,6 +394,14 @@ const NATIVE_WATCH_MS = 30_000
 const NATIVE_FOLLOW_MS = 3000
 /** 两次 get_usage 之间至少隔多久：每次都要起一个 CLI，服务端那头也有频率限制 */
 const ACCOUNT_USAGE_INTERVAL_MS = 60_000
+/**
+ * 停机时等 MCP、后台进程、运行时自己收尾的总时限（毫秒）。到点不再等，照样把回合写成中断、关库，
+ * 保证在外层强杀（codex-harness-adapter 停运行时的宽限）之前库已关好，不在写事务中途被杀、留下热日志
+ */
+const stopBudgetMs = () => {
+  const given = Number(process.env.CHA_CLAUDE_STOP_BUDGET_MS)
+  return Number.isFinite(given) && given >= 0 ? given : 8000
+}
 
 export class CodexClaudeAppServer {
   private readonly rateLimits = new AccountRateLimits()
@@ -697,17 +705,33 @@ export class CodexClaudeAppServer {
     this.permissionSessionGrants.clear()
     this.mcpOAuth.close()
     this.harnessConfig.close()
-    await this.mcp.close()
+    const deadline = Date.now() + stopBudgetMs()
+    const bounded = async (step: string, work: Promise<unknown>) => {
+      let timer: NodeJS.Timeout | undefined
+      const late = new Promise<'late'>((resolve) => {
+        timer = setTimeout(() => resolve('late'), Math.max(0, deadline - Date.now()))
+      })
+      const outcome = await Promise.race([work.then(() => 'done' as const), late]).catch(
+        (error: unknown) => {
+          debugLog('server.stop.failed', { step, error: String(error) })
+          return 'done' as const
+        },
+      )
+      clearTimeout(timer)
+      if (outcome === 'late') debugLog('server.stop.late', { step })
+    }
+    await bounded('mcp', this.mcp.close())
     this.filesystem.close()
-    await this.processes.close()
+    await bounded('processes', this.processes.close())
     // Child turns are created directly from Task/Workflow events and are not
     // registered in activeTurnByThread. Finalize them before aborting the
     // runtime or closing SQLite, otherwise stdio EOF can leave child turns
     // persisted as inProgress until a later restart recovery pass.
     this.finalizeActiveSubagentsForShutdown('server stopped')
     this.completeActiveTurns('interrupted', { message: 'server stopped' })
-    await this.runtime.stop()
+    await bounded('runtime', this.runtime.stop())
     this.skills.close()
+    // 关库（先补写记着的流式内容）；关了以后再来的写入（运行时迟到的事件）会报错，不会开新事务
     this.store.close()
   }
 
@@ -766,6 +790,8 @@ export class CodexClaudeAppServer {
         !!this.store.pendingContextInjection(threadId))
     let locked = false
     try {
+      // 停机中不再接新的请求：库马上要关，新的写入只会半途而废
+      if (this.stopped) throw new ProtocolError(-32000, 'The runtime is stopping; retry shortly.')
       if (
         request.params === null &&
         ['experimentalFeature/list', 'experimentalFeature/enablement/set'].includes(request.method)

@@ -139,15 +139,7 @@ func serveRuntime(ctx context.Context, c configuration, autoInit bool, stage *st
 	done := make(chan struct{})
 	var waitErr error
 	go func() { waitErr = process.Wait(); close(done) }()
-	defer func() {
-		_ = hostplatform.Terminate(process)
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			_ = hostplatform.Kill(process)
-			<-done
-		}
-	}()
+	defer stopRuntimeProcess(process, done, runtimeStopGrace, log)
 	deadline := time.NewTimer(30 * time.Second)
 	defer deadline.Stop()
 	ticker := time.NewTicker(50 * time.Millisecond)
@@ -200,5 +192,27 @@ func serveRuntime(ctx context.Context, c configuration, autoInit bool, stage *st
 		return nil
 	case <-done:
 		return runtimeFailure(stateStopped, stopped, waitErr)
+	}
+}
+
+// 停运行时先发 SIGTERM，等它自己收尾（不再接新请求、写完或回滚事务、关库）这么久还没退出才强杀。
+// 要比引擎自己的停机时限长（Claude 入口默认 8 秒，见 packages/claude/src/server.mts 的 stopBudgetMs）：
+// 强杀落在写库中途会留下热日志，下次启动就得靠回滚收拾。
+var runtimeStopGrace = 15 * time.Second
+
+// 停掉运行时进程并等它退出；宽限到点才强杀，并在运行时日志里记一行。返回是不是强杀的
+func stopRuntimeProcess(process *exec.Cmd, done <-chan struct{}, grace time.Duration, log io.Writer) bool {
+	_ = hostplatform.Terminate(process)
+	select {
+	case <-done:
+		return false
+	case <-time.After(grace):
+		fmt.Fprintf(log, "\n%s\n", tr(
+			fmt.Sprintf("引擎收到停止信号 %s 后仍未退出，已强制结束", grace),
+			fmt.Sprintf("The engine did not exit within %s of the stop signal; it was killed", grace),
+		))
+		_ = hostplatform.Kill(process)
+		<-done
+		return true
 	}
 }
