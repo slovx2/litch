@@ -4,11 +4,13 @@ import { test } from 'node:test'
 import {
   blockInput,
   bucketItems,
+  type ItemView,
   processDuration,
   processSegments,
   processSettled,
   projectTurn,
   turnAddition,
+  visibleProcessParts,
 } from '../src/index.mjs'
 import { agentText, turn, userText } from './fixtures.mjs'
 
@@ -151,4 +153,60 @@ test('分段耗时要求该段所有条目的完整时间，历史缺时间不�
   assert.equal(processDuration(view.turn, view.items, true), 5000)
   view.items[0]!.span.to = null
   assert.equal(processDuration(view.turn, view.items, true), null)
+})
+
+test('用户发起的回合中途插进来的系统消息不切开过程：按时间排在过程里，整个回合一段过程', () => {
+  const items: ItemView[] = [
+    { id: 'u', kind: 'userMessage', text: '查一下', attachments: [] },
+    { id: 'n1', kind: 'agentMessage', text: '先看日志', phase: 'commentary', status: 'completed' },
+    {
+      id: 'r',
+      kind: 'userMessage',
+      text: '',
+      attachments: [],
+      event: {
+        kind: 'notes',
+        notes: [{ threadId: 'c', title: '子会话', status: 'completed', excerpt: '做完了' }],
+      },
+    },
+    {
+      id: 'bg',
+      kind: 'userMessage',
+      text: '',
+      attachments: [],
+      event: { kind: 'background-completed', notes: [] },
+    },
+    { id: 'n2', kind: 'agentMessage', text: '再看回报', phase: 'commentary', status: 'completed' },
+    { id: 'a', kind: 'agentMessage', text: '结论', phase: 'final', status: 'completed' },
+  ]
+  const blocks = bucketItems(items.map((item) => blockInput(item.id, item)))
+  assert.deepEqual(
+    blocks.map((block) => block.type),
+    ['user', 'process', 'answer'],
+  )
+  const process = blocks[1]
+  assert.equal(process?.type, 'process')
+  if (process?.type === 'process')
+    assert.deepEqual(process.parts, [
+      { type: 'note', itemId: 'n1' },
+      { type: 'message', itemId: 'r' },
+      { type: 'message', itemId: 'bg' },
+      { type: 'note', itemId: 'n2' },
+    ])
+  const segments = [...new Set(processSegments(blocks).values())]
+  assert.equal(segments.length, 1)
+  assert.deepEqual(segments[0]?.itemIds, ['n1', 'r', 'bg', 'n2'])
+  // 收起时插进来的消息跟着收；用户自己插的话照旧切开
+  assert.deepEqual(
+    visibleProcessParts(process?.type === 'process' ? process.parts : [], true, false),
+    [],
+  )
+  const steered = bucketItems(
+    [
+      ...items.slice(0, 2),
+      { id: 'u2', kind: 'userMessage', text: '补充', attachments: [] } as ItemView,
+      ...items.slice(4),
+    ].map((item) => blockInput(item.id, item)),
+  )
+  assert.equal(new Set(processSegments(steered).values()).size, 2)
 })

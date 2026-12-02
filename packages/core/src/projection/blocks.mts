@@ -6,12 +6,15 @@
 // 原来调用的位置在过程里只留一行；等回合结束才进收尾区：规矩是先收尾、再写最终回答，收到就画的话卡片比回答先出来，
 // 没头没尾（照 Claude 桌面端：下一步框在回合结束前藏着）。
 // 回合中途 start 提的提案、offer 卡露在调用的位置，跟着对话往上走，后面的过程和回答接着往下长。
+// 回合中途插进来的系统消息（回报、后台任务结束、别的会话的消息……）按时间排进过程里，不切开过程，跟着过程收起；
+// 只有用户本人插的话才把过程切成几段。
 
 import { CLIENT_TOOL_NAMESPACE } from '../../../protocol/src/client-tools.mjs'
 import type { ItemView, TurnStatus, TurnView } from '../model.mjs'
 import type { AgentThreadView } from '../model-tree.mjs'
 import type { Text } from '../phrase.mjs'
 import { spanOf } from './span.mjs'
+import { systemMessageOf } from './system-message.mjs'
 import { agentRowShown, agentRunState, agentStatesOf, isAgentSpawn } from './tree.mjs'
 
 /** 分块只需要知道条目的标识和种类；助手消息还要知道它是过程说明还是回答 */
@@ -31,6 +34,8 @@ export interface BlockInput {
   wrapUp?: boolean
   /** 设备进程提醒收尾的那条用户消息（event.kind 是 remind）：这个回合对用户透明，只留收尾带出来的卡片 */
   remind?: boolean
+  /** 系统消息（systemMessageOf）：不是回合开头的那条时排进过程里，不切开过程 */
+  system?: boolean
 }
 
 /** 过程里的一段 */
@@ -41,6 +46,8 @@ export type ProcessPart =
   | { type: 'steps'; key: string; itemIds: string[] }
   /** 启动子代理那一行 */
   | { type: 'card'; itemId: string }
+  /** 回合中途插进来的系统消息（回报、后台任务结束、别的会话的消息……）：画法同用户消息那一块，跟着过程收起 */
+  | { type: 'message'; itemId: string }
 
 export type Block =
   | { type: 'user'; itemId: string }
@@ -138,7 +145,9 @@ export function bucketItems(items: BlockInput[], options: BucketOptions = {}): B
     return parts
   }
   for (const item of shown) {
-    if (item.kind === 'userMessage') {
+    if (item.kind === 'userMessage' && item.system === true && item !== shown[0]) {
+      process(item.id).push({ type: 'message', itemId: item.id })
+    } else if (item.kind === 'userMessage') {
       blocks.push({ type: 'user', itemId: item.id })
     } else if (item.kind === 'plan') {
       blocks.push({ type: 'plan', itemId: item.id })
@@ -210,7 +219,7 @@ export interface ProcessSegment {
   keepSteps: boolean
 }
 
-/** 只在用户消息处断开。待办、卡片等仍露在原处，不增加摘要行。 */
+/** 只在用户消息处断开（回合中途的系统消息在过程里，不断开）。待办、卡片等仍露在原处，不增加摘要行。 */
 export function processSegments(blocks: Block[]): Map<string, ProcessSegment> {
   const segments = new Map<string, ProcessSegment>()
   let current: ProcessSegment | undefined
@@ -302,6 +311,7 @@ export function quietOf(item: ItemView): boolean {
 
 /**
  * 一个条目交给 bucketItems 的样子（桌面、手机分块共用这一份）：助手消息带阶段和卡片位置，提醒收尾的那条用户消息带 remind，
+ * 系统消息带 system，
  * 画成卡片的带位置（收尾调用另带 wrapUp），空收尾标 quiet，别的只有标识和种类
  */
 export function blockInput(id: string, item: ItemView): BlockInput {
@@ -312,6 +322,8 @@ export function blockInput(id: string, item: ItemView): BlockInput {
     return { id, kind: item.kind, phase: item.phase, ...(place ? { card: place } : {}) }
   if (item.kind === 'userMessage' && item.event?.kind === 'remind')
     return { id, kind: item.kind, remind: true }
+  if (item.kind === 'userMessage' && systemMessageOf(item))
+    return { id, kind: item.kind, system: true }
   if (place) return { id, kind: item.kind, card: place, ...wrapUp }
   if (quietOf(item)) return { id, kind: item.kind, quiet: true, ...wrapUp }
   return { id, kind: item.kind }

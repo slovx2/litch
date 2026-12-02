@@ -24,7 +24,6 @@ import type {
   PeerView,
   ProcessPart,
   ReasoningItem,
-  RunRole,
   SessionMentionView,
   SessionNoteView,
   SessionProposalView,
@@ -32,6 +31,7 @@ import type {
   SpawnedView,
   SystemMessageCount,
   SystemMessageView,
+  SystemRun,
   Text,
   TodoStep,
   ToolCallItem,
@@ -58,9 +58,9 @@ import {
   processSegments,
   processSettled,
   processTally,
-  runOpen,
   spanFrom,
   spanOf,
+  systemMessageCounts,
   systemRuns,
   thoughtShown,
   turnAddition,
@@ -220,8 +220,8 @@ export type Row =
       /** 整段过程里各条目的标识（空格隔开）：回合结束后单元格拿它对着后台集合数还有几个在跑 */
       ids: string
       /**
-       * 跨回合收起块（核心的 systemRuns）的标题行才有：块里几种系统消息各几条（“· 4 条回报”）。
-       * 这时 durationMs 是块里各回合用时之和，键是 `第一个回合:run`
+       * 收着的系统消息各几条（“· 1 条回报”）：系统回合收起块（核心的 systemRuns）的标题行，键是 `回合:run`；
+       * 用户发起的回合里过程收着回合中途插进来的系统消息时也有
        */
       messages?: SystemMessageCount[]
     }
@@ -367,27 +367,22 @@ export class RowBuilder {
   private readonly processOpen = new Map<string, boolean>()
   /** 上一次给出的过程段开没开着：点那一行时从它翻 */
   private readonly processShown = new Map<string, boolean>()
-  /** 各回合在跨回合收起块里的样子（核心的 foldTurnOf），回合变了、子代理列表换了才重算 */
+  /** 各回合收成系统回合收起块的样子（核心的 foldTurnOf），回合变了、子代理列表换了才重算 */
   private readonly shapes = new Map<string, { turn: TurnView; shape: FoldTurn }>()
   private shapeAgents: SessionView['agents'] | undefined
-  /** 上一次排各回合的行时它在收起块里的样子：变了（并进来、块开合）就重排它 */
+  /** 上一次排各回合的行时它的收起块的样子：变了（块开合、条目变了）就重排它 */
   private readonly runSigs = new Map<string, string>()
-  /** 收起块的成员和上一次给出的开合（键是第一个回合）：点标题行时一起翻 */
-  private readonly runMembers = new Map<string, string[]>()
-  private readonly runShown = new Map<string, boolean>()
 
   /**
-   * 展开或收起一样东西。key 是整段过程那一行（`回合:process`）时翻它的开关；跨回合收起块的标题行（`第一个回合:run`）
-   * 把块里每个回合的开关一起翻（核心的 runOpen）；别的进出 expanded
+   * 展开或收起一样东西。key 是整段过程那一行（`回合:process`、`回合:process:段`）或系统回合收起块的标题行
+   * （`回合:run`）时从上一次给出的开合翻它的开关；别的进出 expanded
    */
   toggle(key: string, turnId: string): void {
-    if (key === `${turnId}:run`) {
-      const next = !(this.runShown.get(turnId) ?? false)
-      for (const id of this.runMembers.get(turnId) ?? [turnId])
-        this.processOpen.set(`${id}:run`, next)
-      return
-    }
-    if (key === `${turnId}:process` || key.startsWith(`${turnId}:process:`)) {
+    if (
+      key === `${turnId}:run` ||
+      key === `${turnId}:process` ||
+      key.startsWith(`${turnId}:process:`)
+    ) {
       this.processOpen.set(key, !(this.processShown.get(key) ?? false))
       return
     }
@@ -414,35 +409,21 @@ export class RowBuilder {
     const alive = new Set<string>()
     const dirty = (id: string) => dirtyTurns === 'all' || dirtyTurns.has(id)
     // 系统回合各收成一个收起块，回合之间不合并（规矩在核心的 systemRuns，和桌面端同一份）
-    const roles = systemRuns(this.foldShapes(view, dirtyTurns))
-    const opens = new Map<string, boolean>()
-    this.runMembers.clear()
-    for (const { run } of roles.values()) {
-      if (opens.has(run.key)) continue
-      // 没点过的照默认：块里哪个回合手动展开过东西就开着，否则收着
-      const touched = run.turnIds.some((id) => this.touchedTurn(view, id))
-      const open = runOpen(
-        run.turnIds.map((id) => this.processOpen.get(`${id}:run`)),
-        touched,
-      )
-      opens.set(run.key, open)
-      this.runShown.set(run.key, open)
-      this.runMembers.set(run.key, run.turnIds)
-    }
+    const runs = systemRuns(this.foldShapes(view, dirtyTurns))
     for (const turn of view.turns) {
       alive.add(turn.id)
-      const role = roles.get(turn.id)
-      const open = role ? (opens.get(role.run.key) ?? false) : true
-      const sig = role ? runSig(role, open) : ''
+      const run = runs.get(turn.id)
+      let open = true
+      if (run) {
+        // 没点过的照默认：回合里手动展开过东西就开着，否则收着
+        const items = turn.itemIds.flatMap((id) => view.items[id] ?? [])
+        open = this.processOpen.get(`${turn.id}:run`) ?? this.touchedIn(turn, items)
+        this.processShown.set(`${turn.id}:run`, open)
+      }
+      const sig = run ? runSig(run, open) : ''
       let rows = this.turnRows.get(turn.id)
-      if (
-        !rows ||
-        dirty(turn.id) ||
-        this.runSigs.get(turn.id) !== sig ||
-        // 标题行的统计看块里所有回合的条目
-        (role?.head === true && role.run.turnIds.some(dirty))
-      ) {
-        rows = this.buildTurn(view, turn, role, open)
+      if (!rows || dirty(turn.id) || this.runSigs.get(turn.id) !== sig) {
+        rows = this.buildTurn(view, turn, run, open)
         this.turnRows.set(turn.id, rows)
         this.runSigs.set(turn.id, sig)
       }
@@ -484,25 +465,15 @@ export class RowBuilder {
     })
   }
 
-  /** 这个回合里的东西手动展开过没有 */
-  private touchedTurn(view: SessionView, turnId: string): boolean {
-    const turn = view.turns.find((each) => each.id === turnId)
-    if (!turn) return false
-    return this.touchedIn(
-      turn,
-      turn.itemIds.flatMap((id) => view.items[id] ?? []),
-    )
-  }
-
   /**
-   * 一个回合的行。role：它在跨回合收起块里（核心的 systemRuns），系统消息、过程、正文都归块管；
-   * open：块开没开着。块收着时只露整串最后那段结尾文字（连同它的状态行）和本来就不随过程收的块；
-   * 标题行画在块里第一个回合的开头
+   * 一个回合的行。run：它收成了系统回合收起块（核心的 systemRuns），系统消息、过程、正文都归块管；
+   * open：块开没开着。块收着时只露回合的结尾文字（连同它的状态行）和本来就不随过程收的块；
+   * 标题行画在回合开头
    */
-  private buildTurn(view: SessionView, turn: TurnView, role?: RunRole, open = true): Row[] {
+  private buildTurn(view: SessionView, turn: TurnView, run?: SystemRun, open = true): Row[] {
     const out: Row[] = []
-    const folded = role !== undefined && !open
-    if (role?.head) out.push(this.runHead(view, role, open))
+    const folded = run !== undefined && !open
+    if (run) out.push(this.runHead(view, run, open))
     const running = turn.status === 'running'
     const items = turn.itemIds.flatMap((id) => {
       const item = view.items[id]
@@ -539,22 +510,23 @@ export class RowBuilder {
     const answerIds = blocks.filter((block) => block.type === 'answer').map((block) => block.itemId)
     const segments = processSegments(blocks)
     const firstSegment = segments.values().next().value
-    const divided = items.some((item) => item.kind === 'userMessage' && turnAddition(turn, item.id))
+    // 用户本人插的话才分段（回合中途的系统消息在过程里，不算）
+    const divided = blocks.some(
+      (block) => block.type === 'user' && turnAddition(turn, block.itemId),
+    )
     const touched = this.touchedIn(turn, items)
     const unfinished = agentsUnfinished(items, view.agents)
-    /** 收着时这个回合露出整串最后那段结尾文字 */
-    const shownHere =
-      role !== undefined &&
-      blocks.some((block) => block.type === 'answer' && role.run.shown.includes(block.itemId))
+    /** 收着时露出回合的结尾文字 */
+    const shownHere = run !== undefined && run.shown.length > 0
     /** 最后一条回答的末尾在 out 里的位置：目标达成那一句插在这里 */
     let answerEnd = -1
     blocks.forEach((block, index) => {
-      // 收起块里的系统消息、过程、正文：块收着时不画，只露整串最后那段结尾文字
+      // 收起块里的系统消息、过程、正文：块收着时不画，只露回合的结尾文字
       if (
         folded &&
         (block.type === 'user' ||
           block.type === 'process' ||
-          (block.type === 'answer' && !role.run.shown.includes(block.itemId)))
+          (block.type === 'answer' && !run.shown.includes(block.itemId)))
       )
         return
       switch (block.type) {
@@ -616,7 +588,7 @@ export class RowBuilder {
         case 'process': {
           const segment = segments.get(block.key)!
           // 收起块里的过程没有自己的收起行：块开着就照原样摊开（步骤组仍是收着的汇总行）
-          if (role) {
+          if (run) {
             for (const part of block.parts) this.part(out, view, turn, part, reportedOf)
             return
           }
@@ -816,9 +788,8 @@ export class RowBuilder {
     return [...asks, ...cards]
   }
 
-  /** 跨回合收起块的标题行（照桌面端）：块里各回合用时之和、步数等，末尾几种系统消息各几条 */
-  private runHead(view: SessionView, role: RunRole, open: boolean): Row {
-    const { run } = role
+  /** 系统回合收起块的标题行（照桌面端）：回合用时、步数等，末尾几种系统消息各几条 */
+  private runHead(view: SessionView, run: SystemRun, open: boolean): Row {
     const images = imagesOf(view, run.itemIds)
     const tally = processTally(
       run.itemIds.flatMap((id) => view.items[id] ?? []),
@@ -852,16 +823,17 @@ export class RowBuilder {
     divided: boolean,
   ): Row {
     const images = imagesOf(view, ids)
-    const tally = processTally(
-      ids.flatMap((id) => {
-        const item = view.items[id]
-        return item ? [item] : []
-      }),
-      view.agents,
-    )
+    const values = ids.flatMap((id) => {
+      const item = view.items[id]
+      return item ? [item] : []
+    })
+    const tally = processTally(values, view.agents)
+    // 回合中途插进来的系统消息收在过程里：末尾写“· 1 条回报”这些
+    const messages = systemMessageCounts(values)
     return this.keep({
       type: 'process',
       ...(images.length ? { images } : {}),
+      ...(messages.length ? { messages } : {}),
       key,
       turnId: turn.id,
       expanded: open,
@@ -883,7 +855,7 @@ export class RowBuilder {
     })
   }
 
-  /** 过程里的一段：说明按正文画，启动子代理那一行，步骤组 */
+  /** 过程里的一段：说明按正文画，启动子代理那一行，回合中途插进来的系统消息，步骤组 */
   private part(
     out: Row[],
     view: SessionView,
@@ -895,6 +867,10 @@ export class RowBuilder {
       const item = view.items[part.itemId]
       if (item?.kind === 'agentMessage')
         out.push(...this.markdown(turn.id, item.id, item.text, item.status === 'inProgress', false))
+      return
+    }
+    if (part.type === 'message') {
+      this.userRows(out, turn, view, view.items[part.itemId])
       return
     }
     if (part.type === 'card') {
@@ -1125,15 +1101,12 @@ function imagesOf(view: SessionView, ids: readonly string[]): ToolImage[] {
   ]
 }
 
-/** 一个回合在收起块里的样子写成一串字：和上一次不同就重排这个回合 */
-function runSig(role: RunRole, open: boolean): string {
-  const { run } = role
+/** 一个回合的收起块写成一串字：和上一次不同就重排这个回合 */
+function runSig(run: SystemRun, open: boolean): string {
   return [
     run.key,
-    role.head,
     run.shown.join(' '),
     open,
-    run.turnIds.join(' '),
     run.itemIds.join(' '),
     run.durationMs,
     JSON.stringify(run.messages),

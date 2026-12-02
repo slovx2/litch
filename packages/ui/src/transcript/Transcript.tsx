@@ -16,9 +16,9 @@ import {
   processSegments,
   processSettled,
   type RequestView,
-  type RunRole,
   type SessionMeta,
   type SessionSummary,
+  type SystemRun,
   type Text,
   type TurnStatus,
   type TurnView,
@@ -71,15 +71,7 @@ import { ProcessHead, ProcessParts, RunHead } from './process.tsx'
 import { Recovery } from './Recovery.tsx'
 import { Stamp } from './Stamp.tsx'
 import { PinProvider, savedFindRoom, savedTurns, useTranscriptScroll } from './scroll.ts'
-import {
-  TurnTouch,
-  touchTurn,
-  useFold,
-  useRunFold,
-  useToggle,
-  useTurnsTouched,
-  useTurnTouched,
-} from './state.ts'
+import { runFoldId, TurnTouch, touchTurn, useFold, useToggle, useTurnTouched } from './state.ts'
 import { useSystemRuns } from './system-runs.ts'
 import { TodoCard } from './Todo.tsx'
 import { FIRST_TURNS, growWindow, restoreWindow, WINDOWED_TURNS } from './turn-window.ts'
@@ -317,8 +309,8 @@ const Turn = memo(function Turn({
 }: SessionRef & {
   turnId: string
   kept: boolean
-  /** 这个回合在跨回合收起块里（核心的 systemRuns）：领头几块归块管，块收着时不画 */
-  run?: RunRole | undefined
+  /** 这个回合收成系统回合的收起块（核心的 systemRuns）：系统消息、过程、正文归块管，块收着时不画 */
+  run?: SystemRun | undefined
 }) {
   const turn = useKey<TurnView>(keys.turn(deviceId, sessionId, turnId))
   const meta = useKey<SessionMeta>(keys.session(deviceId, sessionId))
@@ -349,35 +341,13 @@ const Turn = memo(function Turn({
   const hasTail = blocks.some((block) => block.type === 'tail')
   if (running) seen.current = { running: true, tail: seen.current.tail || hasTail }
   const freshTail = !running && seen.current.running && !seen.current.tail
-  // 跨回合收起块：没手动展开过块里任何一个回合的东西就收着；点标题行一起开合
-  const members = run?.run.turnIds ?? NO_ITEMS
-  const [runOpen, setRunOpen] = useRunFold(
-    sessionKey,
-    members,
-    useTurnsTouched(sessionKey, members),
-  )
+  // 系统回合的收起块：没手动展开过回合里的东西就收着
+  const [runOpen, setRunOpen] = useFold(sessionKey, runFoldId(turnId), touched)
   const folded = run !== undefined && !runOpen
-  // 收着时露在外面的：整串最后那段结尾文字（在哪个回合里就由哪个回合画，连同它的回合尾），
-  // 以及计划、待办、压缩、卡片、收尾区这些本来就不随过程收的块
-  const shownHere =
-    run !== undefined &&
-    blocks.some((block) => block.type === 'answer' && run.run.shown.includes(block.itemId))
-  const keepsOutside = blocks.some(
-    (block) => block.type !== 'user' && block.type !== 'process' && block.type !== 'answer',
-  )
+  // 收着时露回合的结尾文字（连同回合尾）；一句话都没写的只有标题行
+  const shownHere = run !== undefined && run.shown.length > 0
   // 正常提醒收尾只留卡片；失败必须显示错误和失败状态，不能把安全拒答一起隐藏。
   if (!turn || (remind && blocks.length === 0 && turn.status !== 'failed')) return null
-  // 收着的块里什么都不露的回合：只留一个空的回合（查找、滚动认得出它），什么都不画
-  if (folded && !run.head && !shownHere && !keepsOutside)
-    return (
-      <section
-        className="turn"
-        hidden
-        data-run-hidden=""
-        data-search-turn={turnId}
-        data-search-keep={kept ? '' : undefined}
-      />
-    )
   // 告一段落之后，每段的第一块过程显示摘要；没告一段落时过程照常摊开。
   const firstSegment = segments.values().next().value
   const divided = blocks.some((block) => block.type === 'user' && turnAddition(turn, block.itemId))
@@ -405,8 +375,8 @@ const Turn = memo(function Turn({
       <section className="turn" data-search-turn={turnId} data-search-keep={kept ? '' : undefined}>
         {/* 后台任务结束后、目标续跑时 harness 自己开的回合：开头一行写怎么来的 */}
         {/* 别的会话发来消息、定时任务开的回合：开头那条消息（来自 X 的消息、定时任务卡片）自己写着来源，不再另写一行 */}
-        {/* 跨回合收起块的标题行，画在块里第一个回合的开头 */}
-        {run?.head ? <RunHead {...ref} run={run.run} open={runOpen} onToggle={setRunOpen} /> : null}
+        {/* 系统回合收起块的标题行 */}
+        {run ? <RunHead {...ref} run={run} open={runOpen} onToggle={setRunOpen} /> : null}
         {turn.origin &&
         turn.origin !== 'peer' &&
         turn.origin !== 'schedule' &&
@@ -419,12 +389,12 @@ const Turn = memo(function Turn({
           />
         ) : null}
         {blocks.map((block, index) => {
-          // 收起块里的系统消息、过程、正文：块收着时不画，只露整串最后那段结尾文字
+          // 收起块里的系统消息、过程、正文：块收着时不画，只露回合的结尾文字
           if (
             folded &&
             (block.type === 'user' ||
               block.type === 'process' ||
-              (block.type === 'answer' && !run.run.shown.includes(block.itemId)))
+              (block.type === 'answer' && !run.shown.includes(block.itemId)))
           )
             return null
           if (block.type === 'user')
@@ -805,7 +775,7 @@ export function Transcript({ deviceId, sessionId, footer, onOpen, aside }: Trans
     return gaps
   }, [finding, turnIds, drawn])
   // 连续的系统回合并成的收起块（查找时跳过的位置前后不并）
-  const runs = useSystemRuns(deviceId, sessionId, drawn ?? turnIds, searchGaps)
+  const runs = useSystemRuns(deviceId, sessionId, drawn ?? turnIds)
   const { restore } = scroll
   const older = useOlderHistory(
     deviceId,

@@ -6,7 +6,6 @@ import {
   type FoldTurn,
   foldTurnOf,
   type ItemView,
-  runOpen,
   systemMessageOf,
   systemRuns,
   type TurnView,
@@ -93,12 +92,9 @@ function fold(entry: { turn: TurnView; items: Items }): FoldTurn {
   return foldTurnOf(turn, blocks, (id) => items[id])
 }
 
-/** 每个收起块的回合，按块分组 */
-function runsOf(turns: (FoldTurn | null)[]): string[][] {
-  const roles = systemRuns(turns)
-  const seen = new Map<string, string[]>()
-  for (const role of roles.values()) seen.set(role.run.key, role.run.turnIds)
-  return [...seen.values()]
+/** 收起的回合，一个块一组（块只装一个回合） */
+function runsOf(turns: FoldTurn[]): string[][] {
+  return [...systemRuns(turns).keys()].map((id) => [id])
 }
 
 test('系统消息：不是用户本人在对话里说的一律算；用户打的字（哪怕附着回报）不算', () => {
@@ -184,16 +180,15 @@ test('Claude 经理连续 5 个带结尾文字的事件回合：不跨回合合�
   assert.deepEqual(runsOf(turns), [['e1'], ['e2'], ['e3'], ['e4'], ['e5']])
   const role = systemRuns(turns).get('e3')
   assert.ok(role)
-  assert.equal(role.head, true)
-  assert.deepEqual(role.run.shown, ['e3-end'])
-  assert.deepEqual(role.run.messages, [{ kind: 'report', n: 1 }])
-  assert.deepEqual(systemRuns(turns).get('e2')?.run.messages, [{ kind: 'message', n: 1 }])
+  assert.deepEqual(role.shown, ['e3-end'])
+  assert.deepEqual(role.messages, [{ kind: 'report', n: 1 }])
+  assert.deepEqual(systemRuns(turns).get('e2')?.messages, [{ kind: 'message', n: 1 }])
   // 标题行统计：系统消息、这个回合的工具，以及收进去的中途文字；别的回合的条目不算进来
   for (const id of ['e3-u', 'e3-read', 'e3-mid', 'e3-start', 'e3-send'])
-    assert.ok(role.run.itemIds.includes(id), id)
+    assert.ok(role.itemIds.includes(id), id)
   for (const id of ['e3-end', 'e2-end', 'e4-read'])
-    assert.equal(role.run.itemIds.includes(id), false, id)
-  assert.equal(role.run.durationMs, 1000)
+    assert.equal(role.itemIds.includes(id), false, id)
+  assert.equal(role.durationMs, 1000)
 })
 
 test('单个系统回合中途有文字：整段过程连同中途文字收起，只留结尾那一段', () => {
@@ -201,8 +196,8 @@ test('单个系统回合中途有文字：整段过程连同中途文字收起�
   assert.deepEqual(shape.texts, ['e1-mid', 'e1-end'])
   assert.deepEqual(shape.ending, ['e1-end'])
   const role = systemRuns([shape]).get('e1')
-  assert.deepEqual(role?.run.shown, ['e1-end'])
-  assert.ok(role?.run.itemIds.includes('e1-mid'))
+  assert.deepEqual(role?.shown, ['e1-end'])
+  assert.ok(role?.itemIds.includes('e1-mid'))
   // 最后一段文字后面还跟着工具：结尾文字仍是那一段
   const tail = fold(turnOf('t', [report('t-u'), text('t-a', 'unknown'), tool('t-c')]))
   assert.deepEqual(tail.ending, ['t-a'])
@@ -211,8 +206,8 @@ test('单个系统回合中途有文字：整段过程连同中途文字收起�
     fold(turnOf('c1', [report('c1-u'), text('c1-n', 'commentary'), tool('c1-c'), text('c1-a')])),
     fold(turnOf('c2', [report('c2-u'), text('c2-n', 'commentary'), tool('c2-c'), text('c2-a')])),
   ]
-  assert.deepEqual(systemRuns(codex).get('c1')?.run.shown, ['c1-a'])
-  assert.deepEqual(systemRuns(codex).get('c2')?.run.shown, ['c2-a'])
+  assert.deepEqual(systemRuns(codex).get('c1')?.shown, ['c1-a'])
+  assert.deepEqual(systemRuns(codex).get('c2')?.shown, ['c2-a'])
 })
 
 test('中间夹着用户自己发的消息：用户的回合不进收起块，前后的系统回合各自一块', () => {
@@ -224,8 +219,8 @@ test('中间夹着用户自己发的消息：用户的回合不进收起块，�
   ]
   assert.deepEqual(runsOf(turns), [['e1'], ['e2'], ['e3']])
   assert.equal(systemRuns(turns).has('u'), false)
-  assert.deepEqual(systemRuns(turns).get('e2')?.run.shown, ['e2-end'])
-  assert.deepEqual(systemRuns(turns).get('e3')?.run.shown, ['e3-end'])
+  assert.deepEqual(systemRuns(turns).get('e2')?.shown, ['e2-end'])
+  assert.deepEqual(systemRuns(turns).get('e3')?.shown, ['e3-end'])
 })
 
 test('回合没写字：只有标题行，不借前一个回合的结尾文字', () => {
@@ -234,8 +229,8 @@ test('回合没写字：只有标题行，不借前一个回合的结尾文字',
     fold(turnOf('t2', [report('r2'), tool('a2')])),
     fold(turnOf('t3', [report('r3'), tool('a3')])),
   ]
-  assert.deepEqual(systemRuns(turns).get('t3')?.run.shown, [])
-  assert.deepEqual(systemRuns(turns).get('e1')?.run.shown, ['e1-end'])
+  assert.deepEqual(systemRuns(turns).get('t3')?.shown, [])
+  assert.deepEqual(systemRuns(turns).get('e1')?.shown, ['e1-end'])
 })
 
 test('正在跑、出错、被打断的系统回合照常单独画，结束后自成一块', () => {
@@ -247,8 +242,8 @@ test('正在跑、出错、被打断的系统回合照常单独画，结束后�
   const done = systemRuns([t1, fold(running)])
   assert.deepEqual(runsOf([t1, fold(running)]), [['e1'], ['e2']])
   // 前一个回合的结尾文字照旧露着
-  assert.deepEqual(done.get('e1')?.run.shown, ['e1-end'])
-  assert.deepEqual(done.get('e2')?.run.shown, ['e2-end'])
+  assert.deepEqual(done.get('e1')?.shown, ['e1-end'])
+  assert.deepEqual(done.get('e2')?.shown, ['e2-end'])
   const failed = fold(turnOf('t3', [report('r3'), tool('a3')], 'failed'))
   const t4 = fold(claudeEvent('e4'))
   assert.deepEqual(runsOf([t1, failed, t4]), [['e1'], ['e4']])
@@ -256,7 +251,7 @@ test('正在跑、出错、被打断的系统回合照常单独画，结束后�
   assert.deepEqual(runsOf([t1, { ...t4, agentsRunning: true }]), [['e1']])
 })
 
-test('自发回合、跑着时插进来的回报、用户插话、对用户透明的提醒回合、查找时的跳行', () => {
+test('自发回合、跑着时插进来的回报、用户插话、对用户透明的提醒回合', () => {
   // 后台任务结束开的回合没有开场消息，本身算一条
   const background = fold(turnOf('b', [tool('x1')], 'completed', { origin: 'backgroundTask' }))
   assert.deepEqual(background.messages, [{ kind: 'background', n: 1 }])
@@ -295,7 +290,6 @@ test('自发回合、跑着时插进来的回报、用户插话、对用户透�
   assert.equal(remind.hidden, true)
   const after = fold(claudeEvent('e9'))
   assert.deepEqual(runsOf([background, remind, after]), [['b'], ['e9']])
-  assert.deepEqual(runsOf([background, null, after]), [['b'], ['e9']])
 })
 
 /** 定时任务开的回合（开场是定时任务那条消息） */
@@ -331,24 +325,16 @@ test('定时任务、后台任务结束一个接一个开的回合：每个回�
   assert.deepEqual(runsOf(turns), [['b1'], ['s1'], ['b2'], ['s2']])
   const roles = systemRuns(turns)
   for (const id of ['b1', 's1', 'b2', 's2']) {
-    assert.equal(roles.get(id)?.head, true, id)
-    assert.deepEqual(roles.get(id)?.run.shown, [`${id}-end`], id)
-    assert.equal(roles.get(id)?.run.durationMs, 1000, id)
+    assert.deepEqual(roles.get(id)?.shown, [`${id}-end`], id)
+    assert.equal(roles.get(id)?.durationMs, 1000, id)
   }
   // 回合里插进来的系统消息不切块：开场消息、插进来的那条、两段过程和中途文字都在同一块里
-  const s2 = roles.get('s2')?.run
+  const s2 = roles.get('s2')
   assert.deepEqual(s2?.messages, [
     { kind: 'schedule', n: 1 },
     { kind: 'background', n: 1 },
   ])
   for (const id of ['s2-u', 's2-c', 's2-mid', 's2-bg', 's2-d'])
     assert.ok(s2?.itemIds.includes(id), id)
-  assert.deepEqual(roles.get('b1')?.run.messages, [{ kind: 'background', n: 1 }])
-})
-
-test('开合：成员里有一个开着就开；都没开、有一个点收就收；都没点过照默认', () => {
-  assert.equal(runOpen([undefined, undefined], false), false)
-  assert.equal(runOpen([undefined, undefined], true), true)
-  assert.equal(runOpen([false, true], false), true)
-  assert.equal(runOpen([false, undefined], true), false)
+  assert.deepEqual(roles.get('b1')?.messages, [{ kind: 'background', n: 1 }])
 })

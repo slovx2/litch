@@ -35,7 +35,7 @@ export function revealSearchParents(
     const blocks = bucketItems(items, { turnRunning: turn?.status === 'running' })
     const segments = processSegments(blocks)
     const first = segments.values().next().value
-    // 命中在系统消息或过程里：这个回合要是并进了跨回合收起块，也替块打开（块的开关按回合记）
+    // 命中在系统消息或过程里：这个回合要是收成了系统回合收起块，也替块打开
     const hitItem = store.get<ItemView>(keys.item(deviceId, sessionId, itemId))
     if (hitItem?.kind === 'userMessage') ids.add(runFoldId(turnId))
     for (const [key, segment] of segments)

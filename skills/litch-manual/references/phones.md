@@ -220,7 +220,8 @@ Pasted text respects the terminal program's bracketed paste mode.
 
 Pending questions are answered above the composer; settled questions leave a combined question/answer
 record in the conversation. Mid-turn messages say “Added to this turn” and divide folded activity into
-segments. The rules are shared with the desktop and described in `sessions-and-projects.md`.
+segments; system messages arriving mid-turn stay inside the folded activity instead. The rules are
+shared with the desktop and described in `sessions-and-projects.md`.
 Manager events can be read as expandable system rows. The manager page has Console, Chat, Lines
 and Overview tabs. Chat remembers whether you were at the bottom or reading a message: returning
 follows the latest bottom in the first case and restores that message in the second, including when

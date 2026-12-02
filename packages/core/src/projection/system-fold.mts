@@ -14,55 +14,16 @@
 
 import type { ItemView, TurnStatus, TurnView } from '../model.mjs'
 import { type Block, processSegments } from './blocks.mjs'
+import { addCount, type SystemMessageCount, systemMessageOf } from './system-message.mjs'
 
-/**
- * 系统消息的几种：子会话回报、别的会话发来的消息、后台任务结束、定时任务、看板动态（答复、忽略、规矩、议题、
- * 经理开始与结束、工作线建议、外部事件）、目标续做、其他（唤醒、简报、在这里做、确认后继续、重启续跑）
- */
-export type SystemMessageKind =
-  | 'report'
-  | 'message'
-  | 'background'
-  | 'schedule'
-  | 'board'
-  | 'goal'
-  | 'other'
-
-export interface SystemMessageCount {
-  kind: SystemMessageKind
-  n: number
-}
-
-/**
- * 一条用户消息是不是系统消息；是就给它算哪一种、几条。原则：不是用户本人在对话里说的话，一律算系统消息。
- * 用户自己打的字（哪怕前面附着回报）、回合中途插的话、答题的话都是 null。
- * 没调收尾时的提醒另算（对用户透明，见 FoldTurn.hidden）
- */
-export function systemMessageOf(item: ItemView | undefined): SystemMessageCount | null {
-  if (item?.kind !== 'userMessage') return null
-  const event = item.event
-  if (event?.kind === 'remind') return null
-  const reports = event?.notes.length ?? 0
-  if (item.peer) return reports > 0 ? { kind: 'report', n: reports } : { kind: 'message', n: 1 }
-  if (item.system)
-    return { kind: item.system.kind === 'scheduledTask' ? 'schedule' : 'other', n: 1 }
-  if (!event) return null
-  // 事件后面跟着用户自己打的字：用户在说话，回报只是附带的
-  if (item.text.trim() !== '' || item.attachments.length > 0) return null
-  if (event.kind === 'background-completed') return { kind: 'background', n: 1 }
-  if (reports > 0) return { kind: 'report', n: reports }
-  if (event.kind.startsWith('manager-')) return { kind: 'board', n: 1 }
-  return { kind: 'other', n: 1 }
-}
-
-/** 一个回合在跨回合收起里要知道的 */
+/** 一个回合收成系统回合收起块要知道的 */
 export interface FoldTurn {
   id: string
   status: TurnStatus
   durationMs: number | null
   /** 系统回合：各种系统消息几条（没有开场消息的自发回合也算一条）。用户参与的是 null */
   messages: SystemMessageCount[] | null
-  /** 整个回合不画（提醒收尾、什么都没带出来）：不打断前后的收起块 */
+  /** 整个回合不画（提醒收尾、什么都没带出来）：不成块 */
   hidden: boolean
   /** 收起块管着的条目：系统消息和各段过程的全部条目（不含正文） */
   itemIds: string[]
@@ -72,13 +33,6 @@ export interface FoldTurn {
   ending: string[]
   /** 还有没做完的子代理 */
   agentsRunning: boolean
-}
-
-/** 按种类累加，种类按第一次出现的先后 */
-function addCount(counts: SystemMessageCount[], add: SystemMessageCount): void {
-  const same = counts.find((entry) => entry.kind === add.kind)
-  if (same) same.n += add.n
-  else counts.push({ ...add })
 }
 
 /** 回合的结尾文字：最后一块正文，连同紧挨在它前面的正文块。最后一块正文后面还有工具的，也取它 */
@@ -125,6 +79,12 @@ export function foldTurnOf(
         ids.push(block.itemId)
       }
     } else if (block.type === 'process') {
+      // 回合中途插进来的系统消息排在过程里：照样算条数
+      for (const part of block.parts) {
+        if (part.type !== 'message') continue
+        const message = systemMessageOf(item(part.itemId))
+        if (message) addCount(messages, message)
+      }
       // 一段过程只记一次：同一段被露在外面的块隔开时会分成几块
       const segment = segments.get(block.key)
       if (segment && !governed.has(segment.key)) {
@@ -147,12 +107,10 @@ export function foldTurnOf(
   }
 }
 
-/** 一个收起块：它的回合、管着的条目、各种系统消息几条、用时 */
+/** 一个系统回合的收起块：管着的条目、各种系统消息几条、用时 */
 export interface SystemRun {
   /** 回合的标识 */
   key: string
-  /** 块里的回合：只有一个（回合是最强的切分点） */
-  turnIds: string[]
   /** 标题行统计的条目：系统消息、过程，和收进去的正文 */
   itemIds: string[]
   /** 收着时露在外面的正文：回合的结尾文字。一句话都没写就是空的，只有标题行 */
@@ -162,52 +120,31 @@ export interface SystemRun {
   durationMs: number | null
 }
 
-/** 一个回合在收起块里的位置 */
-export interface RunRole {
-  run: SystemRun
-  /** 收起块的标题行画在这个回合的开头（块只有一个回合，总是 true） */
-  head: boolean
-}
-
 /**
- * 各回合的收起块：回合是最强的切分点，一个收起块只装一个回合，不管前后是不是也是系统回合。
- * null 是没画出来的回合（查找时的跳行），跳过。只返回在收起块里的回合
+ * 各回合的收起块（键是回合标识）：回合是最强的切分点，一个收起块只装一个回合，不管前后是不是也是系统回合。
+ * 只收已完成、没有子代理还在跑的系统回合；只返回收起的回合
  */
-export function systemRuns(turns: readonly (FoldTurn | null)[]): Map<string, RunRole> {
-  const roles = new Map<string, RunRole>()
+export function systemRuns(turns: readonly FoldTurn[]): Map<string, SystemRun> {
+  const runs = new Map<string, SystemRun>()
   for (const turn of turns) {
-    if (!turn || turn.hidden || turn.messages === null) continue
+    if (turn.hidden || turn.messages === null) continue
     if (turn.status !== 'completed' || turn.agentsRunning) continue
-    const run: SystemRun = {
+    runs.set(turn.id, {
       key: turn.id,
-      turnIds: [turn.id],
       itemIds: [...turn.itemIds, ...turn.texts.filter((id) => !turn.ending.includes(id))],
       shown: turn.ending,
       messages: turn.messages.map((count) => ({ ...count })),
       durationMs: turn.durationMs,
-    }
-    roles.set(turn.id, { run, head: true })
+    })
   }
-  return roles
+  return runs
 }
 
-/**
- * 收起块开没开。每个回合各记一个开关（查找、跳到原文时只开命中的那个回合的），picks 是它们现在的值：
- * 有一个开着就开；都没开、有一个点成收起就收；都没点过照默认（没手动展开过里面的东西就收着）。
- * 点标题行时把所有成员一起设成同一个值，后来并进来的回合没点过，跟着前面的走
- */
-export function runOpen(picks: readonly (boolean | undefined)[], fallback: boolean): boolean {
-  if (picks.includes(true)) return true
-  if (picks.includes(false)) return false
-  return fallback
-}
-
-/** 两次分出来的收起块一样不一样（客户端拿它沿用上一次的对象，没变的回合不重画） */
+/** 两次算出来的收起块一样不一样（客户端拿它沿用上一次的对象，没变的回合不重画） */
 export function sameRun(a: SystemRun, b: SystemRun): boolean {
   return (
     a.key === b.key &&
     a.durationMs === b.durationMs &&
-    a.turnIds.join(' ') === b.turnIds.join(' ') &&
     a.itemIds.join(' ') === b.itemIds.join(' ') &&
     a.shown.join(' ') === b.shown.join(' ') &&
     JSON.stringify(a.messages) === JSON.stringify(b.messages)
