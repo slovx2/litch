@@ -5,6 +5,9 @@
 //   FAKE_ACP_CAPS         agentCapabilities 整个换成这一份 JSON
 //   FAKE_ACP_IGNORE_EOF=1 标准输入关了也不退（收场要发信号才走）
 //   FAKE_ACP_IGNORE_TERM=1 收到结束信号也不退（只能强杀）
+//   FAKE_ACP_MODES        availableModes 整个换成这一份 JSON（演 agy 报 auto）
+//   FAKE_ACP_REJECT_MODE  切到这个模式时回 -32602（演 agy 报了 Auto 却切不过去）
+//   FAKE_ACP_STEER=1      照 agy 插话：回合进行中又来一条 prompt，前一条立刻回 end_turn，新这条接着演
 // 建会话、接回会话时带了 stdio 的 MCP 服务就起起来，握手、列工具（记一行 { mcp: … } 到 FAKE_ACP_LOG），
 // 回合里按“tool…”那几句调它的工具（见 callTool）。
 import { type ChildProcess, spawn } from 'node:child_process'
@@ -98,10 +101,12 @@ const configOptions = (session: Session) => [
 ]
 const modes = (session: Session) => ({
   currentModeId: session.mode,
-  availableModes: [
-    { id: 'default', name: 'Default' },
-    { id: 'plan', name: 'Plan', description: '只出计划' },
-  ],
+  availableModes: process.env.FAKE_ACP_MODES
+    ? JSON.parse(process.env.FAKE_ACP_MODES)
+    : [
+        { id: 'default', name: 'Default' },
+        { id: 'plan', name: 'Plan', description: '只出计划' },
+      ],
 })
 const settings = (session: Session) => ({
   configOptions: configOptions(session),
@@ -199,6 +204,8 @@ async function mountMcp(sessionId: string, servers: unknown): Promise<void> {
 
 // 每个会话正在跑的提示词：取消时让它以 cancelled 收尾
 const cancels = new Map<string, () => void>()
+/** FAKE_ACP_STEER：各会话正在等的那条 prompt，来了新的就让它以 end_turn 先回 */
+const steering = new Map<string, () => void>()
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const session = (params: any): Session => {
@@ -726,11 +733,26 @@ async function handle(method: string, params: any): Promise<unknown> {
           notify(found.sessionId, update)
         return {}
       }
+      if (params.modeId === process.env.FAKE_ACP_REJECT_MODE)
+        throw { code: -32602, message: `Mode ${params.modeId} is not available` }
       found.mode = params.modeId
       return {}
     }
-    case 'session/prompt':
-      return prompt(params)
+    case 'session/prompt': {
+      if (process.env.FAKE_ACP_STEER !== '1') return prompt(params)
+      const sessionId = String(params.sessionId)
+      steering.get(sessionId)?.()
+      let steered = () => {}
+      const replaced = new Promise<object>((resolve) => {
+        steered = () => resolve({ stopReason: 'end_turn' })
+      })
+      steering.set(sessionId, steered)
+      try {
+        return await Promise.race([prompt(params), replaced])
+      } finally {
+        if (steering.get(sessionId) === steered) steering.delete(sessionId)
+      }
+    }
     default:
       throw { code: -32601, message: `Method not found: ${method}` }
   }

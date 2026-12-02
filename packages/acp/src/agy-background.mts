@@ -1,5 +1,17 @@
-// agy 1.5.x 的 ACP prompt 结束后停止推送正文。只对已观察到的异步派发做有界历史回读。
+// agy 1.5.15 之前的 ACP prompt 结束后停止推送正文。只对已观察到的异步派发做有界历史回读。
 import type { LitchBackgroundTask } from '../../protocol/src/background-tasks.mjs'
+
+/**
+ * agy 1.5.15 起 session/prompt 等非守护的子智能体、后台任务跑完、父模型接着答完才结束，子结果在回合内送达，
+ * 不再回读（否则回合已收全也挂着“可能仍在运行”，十分钟后还报没收到）。远程设备可能还跑着旧版，旧版照旧回读；
+ * 报不出版本的按新版处理。
+ */
+export function agyNeedsReadback(version: string | null | undefined): boolean {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? '')
+  if (!match) return false
+  const [major, minor, patch] = match.slice(1).map(Number) as [number, number, number]
+  return major < 1 || (major === 1 && (minor < 5 || (minor === 5 && patch < 15)))
+}
 
 interface Entry {
   key: string

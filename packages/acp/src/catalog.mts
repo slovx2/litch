@@ -62,6 +62,9 @@ export function modes(catalog: Catalog): Choice[] {
     }))
 }
 
+export const hasMode = (catalog: Catalog, id: string): boolean =>
+  modes(catalog).some((mode) => mode.value === id)
+
 export const currentModel = (catalog: Catalog): string | null =>
   select(catalog, 'model')?.currentValue ?? catalog.models?.currentModelId ?? null
 

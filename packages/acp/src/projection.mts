@@ -235,6 +235,19 @@ export class Projection {
     this.put(turn, { type: 'userMessage', id: `${turn.id}:user`, content, clientId }, true, notify)
   }
 
+  /** 插话：进行中的回合里再加一条用户的话，之后的正文另起一段 */
+  steerMessage(content: any[], clientId: string | null, notify: Notify): void {
+    const turn = this.active
+    if (!turn) return
+    this.closeCurrent(notify, false)
+    this.put(
+      turn,
+      { type: 'userMessage', id: this.nextId(turn, 'user'), content, clientId },
+      true,
+      notify,
+    )
+  }
+
   private nextId(turn: AcpTurn, kind: string): string {
     return `${turn.id}:${kind}${++this.counter}`
   }

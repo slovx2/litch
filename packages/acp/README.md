@@ -55,7 +55,8 @@
 - 动态工具的条目画成 `dynamicToolCall`，条目号就是 `item/tool/call` 的 `callId`。Gemini CLI 0.66 的调用 ID 带有真实工具名前缀，入口精确匹配当前会话注册的 MCP 工具；旧 agent 则匹配完整的服务限定标题（如 `litch_<工具>` 或 `<工具> (litch MCP Server)`）。命令文字、参数或 ID 后缀提到工具名不算。确认身份后只允许这一次，不额外转发 agent 的审批，要不要问用户仍由执行方决定；认不出的照普通审批转给用户，调用进来后再尝试认领条目。
 - ACP 冒烟使用的精确版本写在 `protocol/versions.json` 的 `acpSmoke`：Gemini CLI 0.66.0、OpenCode 1.18.33。两者均验证工具调用、无重复审批和 MCP instructions 进入模型上下文，普通命令仍需要审批；见 `test/smoke.test.mts`。
 - 权限模式来自 agent 会话目录（`acp:mode:<id>`）；没有目录时只有 agent 自主管理的一档。适配器不增加 OS 沙箱。
-- 插话、主动压缩、回退仍无通用 v1 方法；删除按 sessionCapabilities.delete 开放，表单提问通过 MCP 征询卡呈现。未宣告 URL 征询、音频输入、v2。`mcpServerStatus/list` 等答 -32004。
+- 插话只给 agy：回合进行中再交一条 `session/prompt`，agy 在当前步骤后把它并进同一轮，前一条 prompt 立刻回 `end_turn`，回合按最后一条的应答收尾（`AcpServer.steer`）。ACP v1 没有规定回合中的 prompt（v2 草案才允许），Gemini CLI 收到新 prompt 会中止上一条，所以别的 agent 不声明。
+- 主动压缩、回退仍无通用 v1 方法；删除按 sessionCapabilities.delete 开放，表单提问通过 MCP 征询卡呈现。未宣告 URL 征询、音频输入、v2。`mcpServerStatus/list` 等答 -32004。
 
 ## 运行与测试
 
@@ -100,12 +101,18 @@ npm run smoke:acp
 
 ## 嵌入和扩展
 
-Antigravity 权限验收（已验证 CLI 1.5.2）单独运行，不使用真实账号或模型服务：
+Antigravity 权限验收（agy-permissions 已验证 CLI 1.5.2；经 Litch 的三项已验证 1.5.18、1.5.22）单独运行，
+不使用真实账号或模型服务：
 
 ```sh
 TEST_AGY_CLI=/absolute/path/to/agy node --test packages/acp/dist/acp/test/manual/agy-permissions.mjs
 TEST_AGY_CLI=/absolute/path/to/agy node --test packages/acp/dist/acp/test/manual/agy-litch-permissions.mjs
+TEST_AGY_CLI=/absolute/path/to/agy node --test packages/acp/dist/acp/test/manual/agy-litch-steer.mjs
+TEST_AGY_CLI=/absolute/path/to/agy node --test packages/acp/dist/acp/test/manual/agy-litch-subagent.mjs
 ```
+
+完全访问在 agy 报了 `auto` 模式时切到原生 Auto，不再由 Litch 代答；没报（API key、企业账号、旧版、
+没有终端沙箱）或切换被拒时才选 `allow_once`。假 key 的会话没有 Auto，Auto 那条只有假 agent 的用例覆盖。
 
 它用隔离 HOME 和回环假 Gemini 验证默认审批、免审批启动参数、`toolPermission` 配置、
 空闲时切换原生模式及同进程另一会话的行为。未提供 CLI 时直接失败。当前免审批参数和
@@ -119,7 +126,8 @@ TEST_AGY_CLI=/absolute/path/to/agy node --test packages/acp/dist/acp/test/manual
 TEST_AGY_CLI=/absolute/path/to/agy node --test packages/acp/dist/acp/test/manual/agy-background.mjs
 ```
 
-它真实创建异步子智能体，控制子回答在父 `end_turn` 后到达；验证有界回读、增量追加和
+只适用于 agy 1.5.15 之前：之后的版本等子智能体跑完才回 `end_turn`，Litch 按 `agentInfo.version`
+不再回读（`agy-litch-subagent.mjs` 验证）。它真实创建异步子智能体，控制子回答在父 `end_turn` 后到达；验证有界回读、增量追加和
 `backgroundTask` 来历，输出短历史与 256 KiB 旧正文的回读耗时、字节数。
 通用 ACP 的回合外正文立即展示，以 250ms 静默合并片段；仍有工具在跑则等工具结束。
 这是 v1 缺少独立结束帧时的展示分段，不冒充 v2 的前台状态。尚未实现完整 ACP v2。

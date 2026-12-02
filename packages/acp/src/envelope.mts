@@ -1,4 +1,5 @@
 import { PINNED_SECTION, PINNED_SECTION_ID } from '../../shared/src/thread-sections.mjs'
+import { AGY_AUTO_MODE, agyEmulatesApproval } from './approvals.mjs'
 import { type Catalog, currentEffort, currentMode, currentModel, planMode } from './catalog.mjs'
 import { declarationFor } from './declaration.mjs'
 import type { AcpThread, AcpTurn } from './projection.mjs'
@@ -9,8 +10,10 @@ import type { AcpServer, LiveThread } from './server.mjs'
 export const PROFILE = ':danger-full-access'
 
 export const profileOf = (live: LiveThread | undefined): string => {
-  if (live?.agyAutoApprove) return PROFILE
+  if (live?.agyFullAccess) return PROFILE
   const mode = live && (live.pending.agentMode ?? currentMode(live.projection))
+  // agy 的 Auto 就是 Litch 的完全访问（declaration.mts 不单列它）
+  if (mode === AGY_AUTO_MODE && live?.projection.server === 'agy') return PROFILE
   return mode ? `acp:mode:${mode}` : PROFILE
 }
 
@@ -103,7 +106,7 @@ export function settings(s: AcpServer, live: LiveThread): any {
     modelProvider: s.agentId,
     cwd: thread.cwd,
     // 适配器不拦：agent 想问的时候才问
-    approvalPolicy: live.agyAutoApprove ? 'never' : 'on-request',
+    approvalPolicy: agyEmulatesApproval(live) ? 'never' : 'on-request',
     approvalsReviewer: 'user',
     sandbox: { type: 'dangerFullAccess' },
     sandboxPolicy: { type: 'dangerFullAccess' },

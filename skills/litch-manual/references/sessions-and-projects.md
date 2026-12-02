@@ -481,7 +481,8 @@ explain it:
   when the harness can't take messages mid-turn (or can't take images mid-turn and the message has
   some), it waits in the queue above the composer until the turn ends and the button reads Queue
   (the composer's placeholder says which). Codex, Claude Code, Pi, DSH and OpenCode take images
-  mid-turn; ACP agents (Gemini, Qwen and the generic ACP entry) take no messages mid-turn. "Send now"
+  mid-turn; Antigravity takes messages and images mid-turn (agy adds them after its current step);
+  other ACP agents (Gemini, Qwen and the generic ACP entry) take no messages mid-turn. "Send now"
   on a queued message puts it into the running turn. With nothing typed the button is Stop, which interrupts the turn.
   Pressing Enter again while the previous message is still being sent is accepted too (desktop and
   phone): it goes in order, queued or into the running turn per the setting. On the new-conversation

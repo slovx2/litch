@@ -411,6 +411,8 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
     case 'turn/interrupt':
       await s.interrupt(requiredString(p.threadId, 'threadId'))
       return {}
+    case 'turn/steer':
+      return s.steer(await s.load(requiredString(p.threadId, 'threadId')), p)
     case 'thread/name/set': {
       const live = await s.load(requiredString(p.threadId, 'threadId'))
       const name = requiredString(p.name, 'name')
