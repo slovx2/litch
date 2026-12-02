@@ -68,6 +68,8 @@ function fixture() {
     lines: { lines: [], checkedAt: null, failed: 0 },
   })
   let summaryGate: Promise<void> | null = null
+  /** 测试补上的其余方法（写入等） */
+  const extra: Record<string, (params: any) => Promise<unknown>> = {}
   const host: ManagersHost = {
     clock: systemClock,
     deviceId: 'local',
@@ -102,6 +104,7 @@ function fixture() {
         case METHOD.lines:
           return { lines: [], checkedAt: null, failed: 0 }
         default:
+          if (extra[method]) return extra[method](params)
           throw new Error(`意外调用 ${method}`)
       }
     }) as ManagersHost['request'],
@@ -111,6 +114,7 @@ function fixture() {
     calls,
     decisions,
     manager,
+    extra,
     gate(value: Promise<void> | null) {
       summaryGate = value
     },
@@ -326,4 +330,197 @@ test('删除已读决策后清掉详情缓存，页外草稿读取后可核对�
   )
   await service.refresh()
   assert.equal(view.board?.decisions.length, 0, '已删除详情不能被旧 revision 拦住')
+})
+
+test('重读只补读卡头变了的和最近打开过的详情，不随打开过的卡数线性增长', async () => {
+  const f = fixture()
+  const service = new PagedManagerBoard(f.host, f.manager.id, () => {})
+  await service.refresh()
+  for (let i = 1; i <= 20; i++) await service.detail(`D-${i}`)
+  await service.history('D-2')
+  const third = f.decisions[2]
+  const second = f.decisions[1]
+  assert.ok(third && second)
+  f.decisions[2] = { ...third, revision: third.revision + 1 }
+  f.decisions[1] = { ...second, revision: second.revision + 1 }
+  f.calls.length = 0
+  await service.refresh()
+  const read = (method: string) =>
+    f.calls
+      .filter((call) => call.method === method)
+      .map((call) => call.params.id)
+      .sort()
+  // 卡头变了的 D-2、D-3，加最近打开的六个（D-16…D-20 和刚看过历史的 D-2）
+  assert.deepEqual(read(METHOD.detail), ['D-16', 'D-17', 'D-18', 'D-19', 'D-2', 'D-20', 'D-3'])
+  assert.deepEqual(read(METHOD.history), ['D-2'])
+  f.calls.length = 0
+  await service.refresh()
+  assert.equal(read(METHOD.detail).includes('D-3'), false, '已对上的卡头不再补读')
+})
+
+test('写入在途先画成写完的样子，撤销后原样恢复', async () => {
+  const f = fixture()
+  let view: Pick<ManagerBoardTopicView, 'board' | 'paging'> = { board: null }
+  const service = new PagedManagerBoard(f.host, f.manager.id, (next) => {
+    view = next
+  })
+  await service.refresh()
+  await service.detail('D-1')
+  const undo = service.expect([
+    {
+      id: 'D-1',
+      kind: 'decision',
+      status: 'answered',
+      object: (current) => ({ ...(current as ManagerDecision), status: 'answered' }),
+    },
+  ])
+  assert.equal(view.board?.decisions[0]?.status, 'answered')
+  assert.equal(view.paging?.summary.counts.decision.open, 64)
+  assert.equal(view.paging?.summary.counts.decision.answered, 1)
+  const head = view.paging?.pages['decision/open/newest']?.entries.find((one) => one.id === 'D-1')
+  assert.equal(head?.status, 'answered', '在途时留在原列表里只换状态')
+  undo()
+  assert.equal(view.board?.decisions[0]?.status, 'open')
+  assert.equal(view.paging?.summary.counts.decision.open, 65)
+  assert.equal(view.paging?.summary.counts.decision.answered, 0)
+})
+
+function boardOf(f: ReturnType<typeof fixture>) {
+  let view: ManagerBoardTopicView | null = null
+  const service = createManagers(f.host)
+  const sink = {
+    snapshot(next: ManagerBoardTopicView) {
+      view = next
+    },
+    delta(operations: any[]) {
+      for (const operation of operations)
+        if (operation.op === 'managerBoard.set') view = operation.view
+    },
+    error() {},
+  }
+  const close = service.openBoard(f.manager.id, sink as never)
+  return {
+    service,
+    view: () => view as ManagerBoardTopicView | null,
+    close() {
+      close()
+      service.offline()
+    },
+  }
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+test('答复在途时决策立刻显示已答复，回包后落下设备的结果', async () => {
+  const f = fixture()
+  let reply = (_value: unknown) => {}
+  f.extra['litch/manager/feedback/submit'] = () =>
+    new Promise((resolve) => {
+      reply = resolve
+    })
+  const board = boardOf(f)
+  board.service.resync()
+  await settle()
+  await board.service.detail(f.manager.id, 'D-1')
+  const first = f.decisions[0]
+  assert.ok(first)
+  const submitting = board.service.feedback({
+    managerId: f.manager.id,
+    answers: [{ decisionId: 'D-1', revision: first.revision, optionId: null, text: '好' }],
+    questions: [],
+  })
+  const during = board.view()?.board?.decisions.find((one) => one.id === 'D-1')
+  assert.equal(during?.status, 'answered')
+  assert.equal(during?.answer?.text, '好')
+  assert.equal(board.view()?.paging?.summary.counts.decision.open, 64)
+  const accepted = {
+    ...first,
+    status: 'answered' as const,
+    revision: first.revision + 1,
+    answer: { optionId: null, text: '好', by: 'user' as const, at: first.createdAt },
+  }
+  f.decisions[0] = accepted
+  reply({
+    accepted: [accepted],
+    rejected: [],
+    acceptedRequests: [],
+    rejectedRequests: [],
+    acceptedQuestions: [],
+    rejectedQuestions: [],
+    delivery: 'queued',
+  })
+  await submitting
+  const after = board.view()?.board?.decisions.find((one) => one.id === 'D-1')
+  assert.equal(after?.status, 'answered')
+  assert.equal(after?.revision, accepted.revision)
+  assert.equal(board.view()?.paging?.summary.counts.decision.open, 64)
+  board.close()
+})
+
+test('答复失败或被拒时撤回到写入前的样子', async () => {
+  const f = fixture()
+  let fail = (_error: unknown) => {}
+  f.extra['litch/manager/feedback/submit'] = () =>
+    new Promise((_resolve, reject) => {
+      fail = reject
+    })
+  const board = boardOf(f)
+  board.service.resync()
+  await settle()
+  await board.service.detail(f.manager.id, 'D-1')
+  const first = f.decisions[0]
+  assert.ok(first)
+  const submitting = board.service.feedback({
+    managerId: f.manager.id,
+    answers: [{ decisionId: 'D-1', revision: first.revision, optionId: null, text: '好' }],
+    questions: [],
+  })
+  assert.equal(board.view()?.board?.decisions.find((one) => one.id === 'D-1')?.status, 'answered')
+  fail(new Error('设备拒绝'))
+  await assert.rejects(submitting)
+  assert.equal(board.view()?.board?.decisions.find((one) => one.id === 'D-1')?.status, 'open')
+  assert.equal(board.view()?.paging?.summary.counts.decision.open, 65)
+  // 被拒：回包里没有这一项，同样撤回
+  f.extra['litch/manager/feedback/submit'] = async () => ({
+    accepted: [],
+    rejected: [
+      { decisionId: 'D-1', code: 'decisionConflict', message: '版本已变', decision: null },
+    ],
+    acceptedRequests: [],
+    rejectedRequests: [],
+    acceptedQuestions: [],
+    rejectedQuestions: [],
+    delivery: 'none',
+  })
+  await board.service.feedback({
+    managerId: f.manager.id,
+    answers: [{ decisionId: 'D-1', revision: first.revision, optionId: null, text: '好' }],
+    questions: [],
+  })
+  assert.equal(board.view()?.board?.decisions.find((one) => one.id === 'D-1')?.status, 'open')
+  board.close()
+})
+
+test('忽略在途时立刻显示已忽略，失败时恢复待定', async () => {
+  const f = fixture()
+  let fail = (_error: unknown) => {}
+  f.extra['litch/manager/decision/ignore'] = () =>
+    new Promise((_resolve, reject) => {
+      fail = reject
+    })
+  const board = boardOf(f)
+  board.service.resync()
+  await settle()
+  await board.service.detail(f.manager.id, 'D-1')
+  const first = f.decisions[0]
+  assert.ok(first)
+  const ignoring = board.service.ignore({
+    managerId: f.manager.id,
+    decisionId: 'D-1',
+    revision: first.revision,
+  })
+  assert.equal(board.view()?.board?.decisions.find((one) => one.id === 'D-1')?.status, 'ignored')
+  fail(new Error('断开'))
+  await assert.rejects(ignoring)
+  assert.equal(board.view()?.board?.decisions.find((one) => one.id === 'D-1')?.status, 'open')
+  board.close()
 })

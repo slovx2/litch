@@ -343,7 +343,8 @@ export function Issue({
         : null
   const answerConflict =
     answerState === 'conflict' && !resetSelection && confirmedRevision !== revision
-  const replyEnded = answerState === 'ended' && Boolean(choice || reply.trim())
+  // 答复在途时核心已把议题画成答复后的样子：草稿不算已结束，回包后清掉或失败时照旧
+  const replyEnded = !busy && answerState === 'ended' && Boolean(choice || reply.trim())
   const questionEnded = Boolean(
     board && question.trim() && postDraftState(board, post.id, base).state === 'ended',
   )

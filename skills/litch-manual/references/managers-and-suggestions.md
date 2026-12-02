@@ -155,11 +155,18 @@ ends following that reference.
 「请你做」卡片的响应按钮直接提交该卡：完成按钮提交完成状态与已填写的备注；
 「提交给经理」只提交文字回复。提交成功后清除该卡的响应草稿，其他卡片和讨论草稿保留；
 失败时保留原文并显示原因。桌面与手机行为一致，底部提交条仍可批量提交尚未提交的草稿。
+分页看板上答复决策、选择选项、忽略、重新打开和回复「请你做」点下即显示结果（状态和计数），等设备确认期间按钮不可再点；
+设备拒绝或连接失败时恢复原状并显示原因。答复送进经理会话在后台进行，经理正忙时也不影响看板更新。
 
 For you cards submit their response immediately: the completion button sends completion plus any
 note, while Submit to manager sends a written reply. Success clears that response draft only;
 failure keeps it and explains the error. Other cards and discussion drafts remain available for
 batch submission on desktop and phone.
+On paged boards, answering or choosing an option, ignoring, reopening and replying to For you cards
+show the result (status and counts) as soon as you click, and the buttons stay disabled until the
+device confirms. If the device rejects the change or the connection fails, the card returns to its
+previous state with the reason. Delivery to the manager happens in the background, so a busy manager
+does not delay the board.
 
 决策、建议、请你做、报告和 issue 的长卡片操作栏会吸附在当前可视区域底部，下方有批量提交栏时贴在它的上沿；
 滑到卡尾时回归原位；操作栏随所属卡片离开，不遮挡正文末行。手机按可用视口避让安全区和键盘。

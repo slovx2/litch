@@ -44,6 +44,8 @@ import { submitQuestionOnEnter } from './post-presentation.ts'
 import { Relations } from './Relations.tsx'
 import { useRequestDrafts } from './request-drafts.ts'
 
+const NO_IDS: ReadonlySet<string> = new Set()
+
 export function Decisions({
   manager,
   posts,
@@ -145,6 +147,8 @@ export function Decisions({
     onBusy(value)
   }
   const [error, setError] = useState('')
+  /** 答复在途的决策：核心已把它们画成答复后的样子，草稿先不显示、不算已结束，失败时原样回来 */
+  const [sending, setSending] = useState<ReadonlySet<string>>(NO_IDS)
   /** 刚交出去的项数：提交条留一会儿报“已提交”，再收起 */
   const [sent, setSent] = useState(0)
   useEffect(() => {
@@ -228,7 +232,10 @@ export function Decisions({
       },
     })
   }
-  const endedCount = live.ended.decisions.size + live.ended.requests.size + live.ended.posts.size
+  const endedCount =
+    [...live.ended.decisions].filter((id) => !sending.has(id)).length +
+    live.ended.requests.size +
+    live.ended.posts.size
   const unsent =
     new Set(pending.map((entry) => entry.decisionId)).size +
     requestReplies.length +
@@ -246,6 +253,7 @@ export function Decisions({
       return
     inFlight.current = true
     setBusy(true)
+    setSending(new Set(answers.map((answer) => answer.decisionId)))
     setError('')
     try {
       const result =
@@ -319,6 +327,7 @@ export function Decisions({
       setError(reasonOf(cause, t))
     } finally {
       inFlight.current = false
+      setSending(NO_IDS)
       setBusy(false)
     }
   }
@@ -420,9 +429,9 @@ export function Decisions({
         <div className="mg-stack" ref={cards}>
           {displayed.length === 0 ? <p className="mg-empty">{t('manager.none')}</p> : null}
           {displayed.map((decision) => {
-            const draft = drafts[decision.id]
+            const draft = sending.has(decision.id) ? undefined : drafts[decision.id]
             const post = posts.find((post) => post.id === decision.id)
-            const ended = live.ended.decisions.has(decision.id)
+            const ended = live.ended.decisions.has(decision.id) && !sending.has(decision.id)
             const stale =
               draft &&
               decisionDraftState(board, decision.id, draft.revision, draft.editingRevision)
@@ -514,7 +523,7 @@ export function Decisions({
                 <Relations id={decision.id} />
                 <div>
                   {decision.status === 'open' ||
-                  editing.has(decision.id) ||
+                  (editing.has(decision.id) && !sending.has(decision.id)) ||
                   (!ended && (draft?.optionId || draft?.text.trim())) ? (
                     <>
                       {stale ? (
