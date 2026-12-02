@@ -398,20 +398,20 @@ open. Every message explicitly marked as a final answer stays outside the folded
 a conclusion followed by a short reply to a message received in the same turn. The detailed view
 keeps its usual behavior.
 
-Consecutive finished turns that you did not start fold together with the messages that triggered
-them into one row, for example "Worked for 1 m 52 s · 16 steps · 4 reports · 1 board update". This
-covers anything that is not you speaking in the conversation: sub-session reports, messages from
-other sessions, board answers and rule updates, issue activity, finished background tasks,
-scheduled tasks, goal continuations and briefings. Only the closing text of the last turn stays
-visible; the messages, activity, mid-turn text and earlier closing texts are inside the row. Expand
-it to see each turn in order. Only your own words in the conversation split the row, including a
-message you send with a report attached and anything you add during a turn. A running turn stays
-live and joins the row when it finishes. Phone and desktop behave the same, and unread marks and
-notifications are unchanged.
-连续的、不是你发起的回合连同触发它们的消息收成一行，如“已处理 1 分 52 秒 · 16 步 · 4 条回报 · 1 条看板动态”。
+A finished turn that you did not start folds into one row together with the messages that triggered
+it, for example "Worked for 1 m 52 s · 16 steps · 2 reports · 1 board update". This covers anything
+that is not you speaking in the conversation: sub-session reports, messages from other sessions,
+board answers and rule updates, issue activity, finished background tasks, scheduled tasks, goal
+continuations and briefings. Every turn gets its own row followed by its own closing text, even when
+several such turns come one after another. Inside a turn, messages that arrive while it runs do not
+split the row; the activity and mid-turn text are inside it. Expand it to see them in order. A turn
+with your own words in it, including a message you send with a report attached and anything you add
+during a turn, is shown as usual. A running turn stays live and folds when it finishes. Phone and
+desktop behave the same, and unread marks and notifications are unchanged.
+不是你发起的回合结束后，连同触发它的消息收成一行，如“已处理 1 分 52 秒 · 16 步 · 2 条回报 · 1 条看板动态”。
 不是你本人在对话里说的话都算：子会话回报、会话间消息、看板答复与规矩、议题动态、后台任务结束、定时任务、目标续做、简报。
-整串只露最后一个回合的结尾文字，消息、过程、中途文字和前面各回合的结尾文字都收在里面，展开按时间看。
-只有你本人在对话里说话（含附着回报发出的、回合中途插的话）才把它切开。正在跑的回合照常实时显示，结束后并入。
+每个回合各一行、下面露它自己的结尾文字，几个这样的回合连着也不合并。回合跑着时插进来的消息不切开这一行，消息、过程和中途文字都收在里面，展开按时间看。
+回合里有你本人说的话（含附着回报发出的、回合中途插的话）就照常显示。正在跑的回合照常实时显示，结束后收起。
 
 Native subagents appear as compact rows with a description, status and elapsed time when available
 on desktop and phone. Click a row to open the subagent's conversation. Codex activity markers and

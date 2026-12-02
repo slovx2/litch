@@ -111,6 +111,10 @@ export interface TreeSeen {
   agentsHidden: boolean
   /** 脱离：确认之后不再挂在父会话下面，最上面那一行也没了 */
   detached: boolean
+  /** 示例会话 d7：每个系统回合各一个收起块、各露自己的结尾文字，没有被并走藏起来的回合 */
+  systemRunsPerTurn: boolean
+  /** 定时任务那一回合展开后：开场消息、插进来的后台任务结束、两段文字都在同一块里，没有另起的“已处理” */
+  systemRunsInTurn: boolean
   /** 看到的原样。判不过的时候靠它知道差在哪 */
   seen: Record<string, string>
 }
@@ -142,7 +146,7 @@ export async function treeProbe(): Promise<TreeSeen> {
     box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await sleep(200)
   }
-  /** 唤醒提示条。最后一个系统回合块收着时先展开它（展开过的不再点，免得又收起来） */
+  /** 唤醒提示条。最后一个系统回合的块（一个回合一块）收着时先展开它（展开过的不再点，免得又收起来） */
   const wakes = () => {
     const run = $$('.main button.proc-head[data-run]').at(-1)
     if (run?.getAttribute('aria-expanded') === 'false') run.click()
@@ -191,7 +195,7 @@ export async function treeProbe(): Promise<TreeSeen> {
   await sleep(150)
   const unfolded = kids().length === 2 && node?.querySelector('.tree-sum') === null
 
-  // 唤醒：两个子会话都停下之后父会话被唤醒。唤醒回合跑完后收进“已处理 … · N 条回报”的块里（RunHead），
+  // 唤醒：两个子会话都停下之后父会话被唤醒。唤醒回合跑完后收进它自己的“已处理 … · N 条回报”块里（RunHead），
   // 先等它跑完，再展开最后那个块看唤醒提示条（跑着时看到的那一条，回合结束就收起来了）
   await until(() => wakes().length > 0, 15000)
   await idle()
@@ -772,7 +776,50 @@ export async function treeProbe(): Promise<TreeSeen> {
     .join(' | ')
   await idle()
 
+  // —— 系统回合各自收起（示例会话 d7）：回报、消息、看板答复、后台任务结束、定时任务开的回合一个回合一块，
+  // 各露自己的结尾文字；定时任务那一回合跑着时插进来的后台任务结束不切块 ——
+  // d7 在 docs 项目里排第七，收在“显示更多”后面
+  const d7Row = () => $('.row-line[data-session="d7"]:not(.projection-group *)')
+  for (let round = 0; round < 4 && !d7Row(); round++) {
+    for (const more of $$('.ss-more button.more')) more.click()
+    await sleep(200)
+  }
+  await select('d7')
+  const systemTurns = ['d7-r1', 'd7-r2', 'd7-p1', 'd7-a1', 'd7-b1', 'd7-r3', 'd7-b2', 'd7-s1']
+  const turnOf = (id: string) => $(`.main .turn[data-search-turn="${id}"]`)
+  await until(() => turnOf('d7-s1') !== null, 10000)
+  const ownRuns = systemTurns.every((id) => {
+    const turn = turnOf(id)
+    return (
+      turn !== null &&
+      !turn.hidden &&
+      turn.querySelectorAll('button.proc-head[data-run]').length === 1 &&
+      turn.querySelectorAll('.agent-message').length === 1
+    )
+  })
+  const noneHidden = $$('.main .turn[data-run-hidden]').length === 0
+  seen.d7 = `row=${d7Row() !== null} turns=${$$('.main .turn').length} heads=${$$('.main button.proc-head[data-run]').length}`
+  seen.systemRuns = systemTurns
+    .map((id) => turnOf(id)?.querySelector('button.proc-head[data-run]')?.textContent ?? '没有')
+    .join(' | ')
+  turnOf('d7-s1')?.querySelector<HTMLElement>('button.proc-head[data-run]')?.click()
+  const expanded = await until(
+    () => turnOf('d7-s1')?.querySelector('[data-event="background-completed"]') != null,
+  )
+  const scheduledTurn = turnOf('d7-s1')
+  const inOneFold =
+    expanded &&
+    scheduledTurn !== null &&
+    scheduledTurn.querySelector('.sysm[data-sys="scheduledTask"]') !== null &&
+    scheduledTurn.querySelectorAll('.proc-head').length === 1 &&
+    scheduledTurn.querySelectorAll('.agent-message').length === 2
+  // 回到带着未答问题的会话：后面量待答区的样子要用它
+  await select(target)
+  await until(() => pending().length === 2)
+
   return {
+    systemRunsPerTurn: ownRuns && noneHidden,
+    systemRunsInTurn: inOneFold,
     nested: nested && inside,
     bareRows,
     folded,
@@ -942,6 +989,8 @@ const LABELS: Record<Exclude<keyof TreeSeen, 'seen'>, string> = {
   agentOpen: '接受直接输入的子代理有输入框',
   agentsHidden: '子代理线程不进侧栏',
   detached: '脱离之后不再挂在父会话下面',
+  systemRunsPerTurn: '连着的系统回合各自一块、各露自己的结尾文字，不跨回合合并',
+  systemRunsInTurn: '回合里插进来的系统消息不切块：定时任务回合展开后只有一个“已处理”',
 }
 
 export function judgeTree(seen: TreeSeen, looks: TreeLooks): string[] {

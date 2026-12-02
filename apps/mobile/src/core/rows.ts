@@ -413,7 +413,7 @@ export class RowBuilder {
       all.push(this.keep({ type: 'forked', key: 'forked', from: view.forkedFrom }))
     const alive = new Set<string>()
     const dirty = (id: string) => dirtyTurns === 'all' || dirtyTurns.has(id)
-    // 连续的系统回合并成跨回合的收起块（规矩在核心的 systemRuns，和桌面端同一份）
+    // 系统回合各收成一个收起块，回合之间不合并（规矩在核心的 systemRuns，和桌面端同一份）
     const roles = systemRuns(this.foldShapes(view, dirtyTurns))
     const opens = new Map<string, boolean>()
     this.runMembers.clear()
