@@ -838,7 +838,7 @@ export function sampleSession(
   const id = summary.id
 
   if (id === SYSTEM_RUNS_SESSION.sessionId && deviceId === SYSTEM_RUNS_SESSION.deviceId) {
-    // 一次次被系统消息叫醒的会话：看跨回合收起块
+    // 一次次被系统消息叫醒的会话：看系统回合的收起块
     for (const [turn, list] of systemRunsHistory(lang, summary.cwd, now)) add(turn, list)
   } else if (id === STREAM_SESSION.sessionId && deviceId === STREAM_SESSION.deviceId) {
     // 更早的几轮问答，只为了让这个会话够长，能滚起来

@@ -1,15 +1,14 @@
-// 跨回合收起：连续几个不是用户发起的回合（子会话回报、会话间消息、后台任务结束、定时任务、外部事件提醒……），
-// 连同触发它们的系统消息，在对话区收成一个块（“已处理 1 分 52 秒 · 16 步 · 4 条回报”），点开按时间看每条消息和过程。
-// 纯函数，桌面和手机共用。
+// 系统回合的收起块：不是用户发起的回合（子会话回报、会话间消息、后台任务结束、定时任务、外部事件提醒……），
+// 连同触发它和中途插进来的系统消息，在对话区收成一个块（“已处理 1 分 52 秒 · 16 步 · 4 条回报”），
+// 下面露这个回合的结尾文字，点开按时间看每条消息和过程。纯函数，桌面和手机共用。
 //
 // 切法：
+// - 回合是最强的切分点：一个块只装一个回合，前后连着的系统回合也各是各的块，各露各的结尾文字。
 // - 只收已完成的系统回合。正在跑的照常实时画；出错、被打断的照旧单独画（错误和写了一半的东西要看得见）；
-//   还有子代理没做完的也先不收。回合结束后并进前面的收起块。
-// - 连续的系统回合（中间没有用户的话等切分点）合成一块：块里所有回合的系统消息、过程、中途的文字，
-//   以及除最后一段之外各回合的结尾文字都收进去，整串只露最后一段结尾文字（Claude 这类经理每个事件回合
-//   结尾都写一句，逐个露出来就又碎成一长串）。计划、待办、压缩、露在外面的卡片、收尾区照旧在原位露着，不切块。
-// - 对用户透明的提醒收尾回合不打断。
-// - 只有用户本人在对话里说话才切开：用户打的字（含附着回报的）、回合中途插的话、答题的话，这样的回合照旧单独画。
+//   还有子代理没做完的也先不收。
+// - 回合里的系统消息不切块：开场消息、中途插进来的系统消息、过程、中途的文字都收进同一块，只露最后一段结尾文字。
+//   计划、待办、压缩、露在外面的卡片、收尾区照旧在原位露着。
+// - 回合里有用户本人在对话里说的话（用户打的字，含附着回报的；回合中途插的话；答题的话）就不是系统回合，照旧画。
 //   不是用户本人在对话里说的（回报、别的会话的消息、看板答复与规矩、议题动态、经理开始与结束、子会话简报、
 //   “在这里做”、确认后继续、目标续做、定时任务、后台任务结束……）一律算系统消息。
 
@@ -148,74 +147,46 @@ export function foldTurnOf(
   }
 }
 
-/** 一个收起块：并进来的回合、管着的条目、各种系统消息几条、总用时 */
+/** 一个收起块：它的回合、管着的条目、各种系统消息几条、用时 */
 export interface SystemRun {
-  /** 第一个回合的标识 */
+  /** 回合的标识 */
   key: string
+  /** 块里的回合：只有一个（回合是最强的切分点） */
   turnIds: string[]
   /** 标题行统计的条目：系统消息、过程，和收进去的正文 */
   itemIds: string[]
-  /**
-   * 收着时露在外面的正文：块里最后一个写了字的回合的结尾文字（一般是最后一个回合的）。
-   * 最后几个回合一句话都没写时，露的是之前最近说的那一段，免得整串只剩一行
-   */
+  /** 收着时露在外面的正文：回合的结尾文字。一句话都没写就是空的，只有标题行 */
   shown: string[]
   messages: SystemMessageCount[]
-  /** 各回合用时之和；都没报用时是 null */
+  /** 回合用时；没报是 null */
   durationMs: number | null
 }
 
 /** 一个回合在收起块里的位置 */
 export interface RunRole {
   run: SystemRun
-  /** 收起块的标题行画在这个回合（第一个回合）的开头 */
+  /** 收起块的标题行画在这个回合的开头（块只有一个回合，总是 true） */
   head: boolean
 }
 
 /**
- * 按先后把回合分进收起块。null 表示中间隔着没画出来的回合（查找时的跳行）：前后不并。
- * 只返回在收起块里的回合
+ * 各回合的收起块：回合是最强的切分点，一个收起块只装一个回合，不管前后是不是也是系统回合。
+ * null 是没画出来的回合（查找时的跳行），跳过。只返回在收起块里的回合
  */
 export function systemRuns(turns: readonly (FoldTurn | null)[]): Map<string, RunRole> {
-  const runs: FoldTurn[][] = []
-  let open: FoldTurn[] | null = null
-  for (const turn of turns) {
-    if (turn?.hidden) continue
-    const joinable =
-      turn !== null && turn.messages !== null && turn.status === 'completed' && !turn.agentsRunning
-    if (!joinable) {
-      open = null
-      continue
-    }
-    if (!open) {
-      open = []
-      runs.push(open)
-    }
-    open.push(turn)
-  }
   const roles = new Map<string, RunRole>()
-  for (const members of runs) {
-    const messages: SystemMessageCount[] = []
-    for (const member of members)
-      for (const count of member.messages ?? []) addCount(messages, count)
-    const timed = members.filter((member) => member.durationMs !== null)
-    const shown = members.findLast((member) => member.ending.length > 0)?.ending ?? []
+  for (const turn of turns) {
+    if (!turn || turn.hidden || turn.messages === null) continue
+    if (turn.status !== 'completed' || turn.agentsRunning) continue
     const run: SystemRun = {
-      key: members[0]?.id ?? '',
-      turnIds: members.map((member) => member.id),
-      itemIds: members.flatMap((member) => [
-        ...member.itemIds,
-        ...member.texts.filter((id) => !shown.includes(id)),
-      ]),
-      shown,
-      messages,
-      durationMs: timed.length
-        ? timed.reduce((sum, member) => sum + (member.durationMs ?? 0), 0)
-        : null,
+      key: turn.id,
+      turnIds: [turn.id],
+      itemIds: [...turn.itemIds, ...turn.texts.filter((id) => !turn.ending.includes(id))],
+      shown: turn.ending,
+      messages: turn.messages.map((count) => ({ ...count })),
+      durationMs: turn.durationMs,
     }
-    members.forEach((member, index) => {
-      roles.set(member.id, { run, head: index === 0 })
-    })
+    roles.set(turn.id, { run, head: true })
   }
   return roles
 }
