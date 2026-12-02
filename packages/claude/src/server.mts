@@ -696,6 +696,9 @@ export class CodexClaudeAppServer {
     this.nativeTimer = null
     if (this.followTimer) clearInterval(this.followTimer)
     this.followTimer = null
+    // 先当场打断进行中的回合，再作废等人回答的请求：作废的审批交回 CLI 是拒绝，
+    // 打断要先到，CLI 才不会带着拒绝结果接着请求模型
+    this.runtime.beginStop?.()
     // 先同步通知仍连接的客户端审批已失效，再抑制退出过程中的其他事件。
     this.pendingInteractions.close()
     this.stopped = true

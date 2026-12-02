@@ -692,5 +692,7 @@ export interface ClaudeRuntime {
    */
   steer(threadId: string, prompt: string, uuid?: string, images?: ImageInput[]): Promise<void>
   interrupt(threadId: string): Promise<void>
+  // 停机开始，入口作废等人回答的请求之前同步调用：当场打断进行中的回合，之后不再让模型续写
+  beginStop?(): void
   stop(): Promise<void>
 }

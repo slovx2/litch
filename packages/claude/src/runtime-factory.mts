@@ -208,6 +208,10 @@ class SelectableRuntime implements ClaudeRuntime {
     await Promise.allSettled([...this.runtimes.values()].map((entry) => entry.interrupt(threadId)))
   }
 
+  beginStop(): void {
+    for (const runtime of this.runtimes.values()) runtime.beginStop?.()
+  }
+
   async stop(): Promise<void> {
     await Promise.allSettled([...this.runtimes.values()].map((runtime) => runtime.stop()))
   }
