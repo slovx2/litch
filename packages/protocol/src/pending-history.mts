@@ -41,8 +41,10 @@ export function wrapQuestionFields(
             .map((v: string) => v.trim()),
         }
       : {}),
-    ...(ask ? { ask } : {}),
-    ...(ask && actions.length ? { actions } : {}),
+    // 被拒的收尾（同一回合已收过尾又调一次、参数不对）没有向用户提问：不留问题卡，
+    // 否则同一道题会多出一张永远“未回答”的卡
+    ...(ask && !failed ? { ask } : {}),
+    ...(ask && !failed && actions.length ? { actions } : {}),
   }
 }
 

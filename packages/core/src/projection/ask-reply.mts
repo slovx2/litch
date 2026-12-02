@@ -11,6 +11,20 @@ export function questionIds(item: ItemView): string[] {
   return []
 }
 
+/**
+ * 同一回合收尾区里题目和按钮都一样的问题只画第一张：待答集合按题目合并（pending-asks），
+ * 后面那张的状态总和第一张一样，再画一张只是重复。seen 由调用方按回合新建
+ */
+export function firstWrapAsk(
+  seen: Set<string>,
+  wrapUp: { ask?: string; actions?: readonly { label: string }[] },
+): boolean {
+  const key = JSON.stringify([wrapUp.ask?.trim() ?? '', (wrapUp.actions ?? []).map((a) => a.label)])
+  if (seen.has(key)) return false
+  seen.add(key)
+  return true
+}
+
 /** 按实际显示的块判断相邻：过程、会话消息和回合边界都会隔开问答。 */
 export function adjacentAskReply(
   item: ItemView,

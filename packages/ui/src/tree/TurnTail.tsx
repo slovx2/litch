@@ -1,5 +1,5 @@
 // 回合末尾的收尾区：收尾留的问题画成问题卡（答案并在卡里），后面是建议任务卡片。作答在输入框上方的待答区。
-import { type ItemView, keys, wrapQuestionId } from '@litch/core'
+import { firstWrapAsk, type ItemView, keys, wrapQuestionId } from '@litch/core'
 import { memo, useMemo } from 'react'
 import { useT } from '../app/appearance.ts'
 import { useKeys } from '../app/services.tsx'
@@ -31,6 +31,7 @@ export const TurnTail = memo(function TurnTail({
       !(item.kind === 'toolCall' && item.wrapUp?.suggestions.length === 0 && !item.wrapUp.ask),
   )
   if (shown.length === 0) return null
+  const asked = new Set<string>()
   return (
     <section
       className="turn-tail"
@@ -42,7 +43,7 @@ export const TurnTail = memo(function TurnTail({
         const wrap = item.kind === 'toolCall' ? item.wrapUp : undefined
         return (
           <div key={item.id} data-search-item={item.id}>
-            {wrap?.ask ? (
+            {wrap?.ask && firstWrapAsk(asked, wrap) ? (
               <AskSheet
                 deviceId={deviceId}
                 sessionId={sessionId}
