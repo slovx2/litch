@@ -1,5 +1,6 @@
 import {
   MANAGER_POST_METHOD,
+  type ManagerPost,
   type ManagerPostQuestionParams,
   type ManagerReportReadParams,
 } from '../../../protocol/src/manager-posts.mjs'
@@ -14,7 +15,9 @@ import {
   type ManagerDecision,
   type ManagerDecisionIgnoreParams,
   type ManagerDecisionReopenParams,
+  type ManagerDiscussion,
   type ManagerFeedbackSubmitParams,
+  type ManagerQuestion,
   type ManagerQuestionParams,
   type ManagerRequest,
   type ManagerSubmittedAnswer,
@@ -26,6 +29,8 @@ import {
 } from '../../../protocol/src/manager-issues.mjs'
 import {
   MANAGER_PAGING_METHOD,
+  type ManagerObjectDetail,
+  type ManagerPageKind,
   type ManagerPageQuery,
 } from '../../../protocol/src/manager-paging.mjs'
 import { managerInputIssue } from '../../../protocol/src/manager-validation.mjs'
@@ -393,6 +398,54 @@ export function createManagers(host: ManagersHost) {
     } finally {
       undo()
       invalidate(managerId)
+    }
+  }
+  /** 追问、旁问先显示为“在等回答”的一条，转交先显示为已转交；回包里设备保存的内容落下后再撤 */
+  let sendSerial = 0
+  const sending = (question: string, mode: 'manager' | 'temporary'): ManagerQuestion => ({
+    id: `sending:${++sendSerial}`,
+    mode,
+    question: question.trim(),
+    answer: null,
+    status: 'running',
+    refreshed: false,
+    at: at(),
+  })
+  const withMessage = (
+    discussion: ManagerDiscussion | undefined,
+    message: ManagerQuestion,
+  ): ManagerDiscussion => ({
+    ...(discussion ?? { messages: [], light: false, summary: null, forwarded: 0 }),
+    messages: [...(discussion?.messages ?? []), message],
+  })
+  const postKind = (id: string): ManagerPageKind =>
+    id.startsWith('D-')
+      ? 'decision'
+      : id.startsWith('R-')
+        ? 'request'
+        : id.startsWith('S-')
+          ? 'suggestion'
+          : 'report'
+  const forwardedPost = (post: ManagerPost): ManagerPost => ({
+    ...post,
+    discussion: { ...post.discussion, forwarded: post.discussion.messages.length },
+  })
+  const discuss = async <T,>(
+    managerId: string,
+    change: ManagerExpectation,
+    send: () => Promise<T>,
+    settle: (result: T) => (detail: ManagerObjectDetail) => ManagerObjectDetail,
+  ): Promise<T> => {
+    const undo = expect(managerId, [change])
+    try {
+      const result = await guarded(send)
+      boards.get(managerId)?.paged?.patch(change.id, settle(result))
+      undo()
+      invalidate(managerId)
+      return result
+    } catch (error) {
+      undo()
+      throw error
     }
   }
   const refreshAnswers = (managerId: string, decisions: ManagerDecision[], complete: boolean) => {
@@ -898,6 +951,21 @@ export function createManagers(host: ManagersHost) {
       )
       return { decision: projectManagerDecision(result.decision) }
     },
+    /** 建议的开始、忽略：各分页看板上的卡头先换状态。返回撤销，keep 留到下一次重读落下 */
+    expectSuggestion(proposalId: string, status: 'started' | 'dismissed') {
+      const undos = [...boards.values()].flatMap((entry) =>
+        entry.paged
+          ? [
+              entry.paged.expect([
+                { id: `S-${proposalId}` as `S-${string}`, kind: 'suggestion', status },
+              ]),
+            ]
+          : [],
+      )
+      return (keep = false) => {
+        for (const undo of undos) undo(keep)
+      }
+    },
     async reference(params: { managerId: string; reference: string }) {
       requires('posts', MANAGER_POST_METHOD.reference)
       return guarded(() => host.request(MANAGER_POST_METHOD.reference, params))
@@ -907,14 +975,26 @@ export function createManagers(host: ManagersHost) {
       id: import('../../../protocol/src/manager-posts.mjs').ManagerPostId
     }) {
       requires('posts', MANAGER_POST_METHOD.forward)
-      const result = await guarded(() => host.request(MANAGER_POST_METHOD.forward, params))
-      invalidate(params.managerId)
-      return result
+      return discuss(
+        params.managerId,
+        { id: params.id, kind: postKind(params.id), post: (post) => forwardedPost(post) },
+        () => host.request(MANAGER_POST_METHOD.forward, params),
+        () => (detail) => ({ ...detail, post: detail.post && forwardedPost(detail.post) }),
+      )
     },
     async postQuestion(params: ManagerPostQuestionParams) {
       requires('posts', MANAGER_POST_METHOD.question)
-      const result = await guarded(() => host.request(MANAGER_POST_METHOD.question, params))
-      invalidate(params.managerId)
+      const message = sending(params.question, params.mode)
+      const result = await discuss(
+        params.managerId,
+        {
+          id: params.id,
+          kind: postKind(params.id),
+          post: (post) => ({ ...post, discussion: withMessage(post.discussion, message) }),
+        },
+        () => host.request(MANAGER_POST_METHOD.question, params),
+        (result) => (detail) => ({ ...detail, post: result.post }),
+      )
       return { post: projectManagerPost(result.post) }
     },
     async reportRead(params: ManagerReportReadParams) {
@@ -925,15 +1005,53 @@ export function createManagers(host: ManagersHost) {
     },
     async ask(params: ManagerQuestionParams) {
       requires('posts', MANAGER_METHOD.questionAsk)
-      await guarded(() => host.request(MANAGER_METHOD.questionAsk, params))
-      invalidate(params.managerId)
+      const message = sending(params.question, 'temporary')
+      await discuss(
+        params.managerId,
+        {
+          id: params.decisionId,
+          kind: 'decision',
+          object: (decision) => ({
+            ...(decision as ManagerDecision),
+            discussion: withMessage((decision as ManagerDecision).discussion, message),
+          }),
+        },
+        () => host.request(MANAGER_METHOD.questionAsk, params),
+        (result) => (detail) =>
+          detail.object
+            ? {
+                ...detail,
+                object: { ...(detail.object as ManagerDecision), discussion: result.discussion },
+              }
+            : detail,
+      )
       return {}
     },
     async forward(params: ManagerDecisionReopenParams) {
       requires('posts', MANAGER_METHOD.questionForward)
-      const result = await guarded(() => host.request(MANAGER_METHOD.questionForward, params))
-      invalidate(params.managerId)
-      return result
+      const forwarded = (decision: ManagerDecision): ManagerDecision =>
+        decision.discussion
+          ? {
+              ...decision,
+              discussion: {
+                ...decision.discussion,
+                forwarded: decision.discussion.messages.length,
+              },
+            }
+          : decision
+      return discuss(
+        params.managerId,
+        {
+          id: params.decisionId,
+          kind: 'decision',
+          object: (decision) => forwarded(decision as ManagerDecision),
+        },
+        () => host.request(MANAGER_METHOD.questionForward, params),
+        () => (detail) =>
+          detail.object
+            ? { ...detail, object: forwarded(detail.object as ManagerDecision) }
+            : detail,
+      )
     },
   }
 }

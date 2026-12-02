@@ -613,15 +613,22 @@ export function Issue({
           disabled={locked || !question.trim() || (mode === 'manager' && questionEnded)}
           onPress={() =>
             void run(async () => {
-              await channel.command('managers.post.question', {
-                deviceId: manager.deviceId,
-                managerId: manager.id,
-                id: post.id,
-                revision: post.revision,
-                question,
-                mode,
-              })
+              // 发出的话由核心先显示在讨论里（等回答）；输入框先清空，没发出去时放回
+              const sent = question
               writeQuestion('')
+              try {
+                await channel.command('managers.post.question', {
+                  deviceId: manager.deviceId,
+                  managerId: manager.id,
+                  id: post.id,
+                  revision: post.revision,
+                  question: sent,
+                  mode,
+                })
+              } catch (e) {
+                writeQuestion(sent)
+                throw e
+              }
             })
           }
         />

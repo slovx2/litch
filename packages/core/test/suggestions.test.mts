@@ -244,3 +244,37 @@ test('建议数量只计普通卡和已审核经理卡，未审核卡仍保留�
   assert.equal(group?.kind === 'manager' && group.rows.length, 2)
   assert.equal(filterSuggestions(rows, { deviceId: 'local', managerId: 'm1' }).length, 2)
 })
+
+test('忽略在途先画成已忽略，失败恢复；做成后留到设备移出列表', async () => {
+  let latest: SuggestionsView | null = null
+  const client = createSuggestions({
+    deviceId: 'one',
+    online: () => true,
+    supported: () => true,
+    request: async () => ({ suggestions: [row('a'), row('b')] }),
+    log() {},
+  })
+  client.open({
+    snapshot: (v) => {
+      latest = v as SuggestionsView
+    },
+    delta: (ops) => {
+      latest = (ops[0] as { view: SuggestionsView }).view
+    },
+    error: () => assert.fail(),
+  })
+  client.resync()
+  await settle()
+  const status = (id: string) =>
+    (latest as SuggestionsView | null)?.suggestions.find((r) => r.proposal.id === id)?.proposal
+      .status
+  const failed = client.expect('a', 'dismissed')
+  assert.equal(status('a'), 'dismissed')
+  failed(false)
+  assert.equal(status('a'), 'pending')
+  const done = client.expect('b', 'dismissed')
+  done(true)
+  assert.equal(status('b'), 'dismissed', '回包后到通知前不闪回待处理')
+  client.notification(SUGGESTIONS_CHANGED, { upserts: [], removed: ['b'] })
+  assert.equal(status('b'), undefined)
+})

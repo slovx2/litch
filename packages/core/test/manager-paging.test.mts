@@ -524,3 +524,112 @@ test('忽略在途时立刻显示已忽略，失败时恢复待定', async () =>
   assert.equal(board.view()?.board?.decisions.find((one) => one.id === 'D-1')?.status, 'open')
   board.close()
 })
+
+test('旁问在途先显示为等回答的一条，回包落下设备的讨论；失败撤回', async () => {
+  const f = fixture()
+  let answer = (_value: unknown) => {}
+  let fail = (_error: unknown) => {}
+  f.extra['litch/manager/question/ask'] = () =>
+    new Promise((resolve, reject) => {
+      answer = resolve
+      fail = reject
+    })
+  const board = boardOf(f)
+  board.service.resync()
+  await settle()
+  await board.service.detail(f.manager.id, 'D-1')
+  const first = f.decisions[0]
+  assert.ok(first)
+  const messages = () =>
+    board.view()?.board?.decisions.find((one) => one.id === 'D-1')?.discussion?.messages ?? []
+  const asking = board.service.ask({
+    managerId: f.manager.id,
+    decisionId: 'D-1',
+    revision: first.revision,
+    question: ' 为什么？ ',
+  })
+  assert.deepEqual(
+    messages().map((one) => [one.question, one.status]),
+    [['为什么？', 'running']],
+  )
+  const saved = {
+    messages: [
+      { id: 'q-1', question: '为什么？', answer: null, status: 'running', refreshed: false, at: 1 },
+    ],
+    light: true,
+    summary: null,
+    forwarded: 0,
+  }
+  f.decisions[0] = { ...first, discussion: saved as NonNullable<ManagerDecision['discussion']> }
+  answer({ discussion: saved })
+  await asking
+  assert.deepEqual(
+    messages().map((one) => one.id),
+    ['q-1'],
+  )
+  const again = board.service.ask({
+    managerId: f.manager.id,
+    decisionId: 'D-1',
+    revision: first.revision,
+    question: '再问',
+  })
+  assert.equal(messages().length, 2)
+  fail(new Error('断开'))
+  await assert.rejects(again)
+  assert.deepEqual(
+    messages().map((one) => one.id),
+    ['q-1'],
+  )
+  board.close()
+})
+
+test('转交讨论在途先显示为已转交，失败撤回', async () => {
+  const f = fixture()
+  const first = f.decisions[0]
+  assert.ok(first)
+  f.decisions[0] = {
+    ...first,
+    discussion: {
+      messages: [
+        { id: 'q-1', question: '问', answer: '答', status: 'completed', refreshed: false, at: 1 },
+      ],
+      light: true,
+      summary: null,
+      forwarded: 0,
+    },
+  }
+  let fail = (_error: unknown) => {}
+  f.extra['litch/manager/question/forward'] = () =>
+    new Promise((_resolve, reject) => {
+      fail = reject
+    })
+  const board = boardOf(f)
+  board.service.resync()
+  await settle()
+  await board.service.detail(f.manager.id, 'D-1')
+  const forwarded = () =>
+    board.view()?.board?.decisions.find((one) => one.id === 'D-1')?.discussion?.forwarded
+  const forwarding = board.service.forward({ managerId: f.manager.id, decisionId: 'D-1' })
+  assert.equal(forwarded(), 1)
+  fail(new Error('断开'))
+  await assert.rejects(forwarding)
+  assert.equal(forwarded(), 0)
+  board.close()
+})
+
+test('建议开始、忽略做成后卡头先换状态，留到之后开始的那次重读再撤', async () => {
+  const f = fixture()
+  let view: Pick<ManagerBoardTopicView, 'board' | 'paging'> = { board: null }
+  const service = new PagedManagerBoard(f.host, f.manager.id, (next) => {
+    view = next
+  })
+  await service.refresh()
+  const undo = service.expect([{ id: 'D-1', kind: 'decision', status: 'withdrawn' }])
+  const head = () =>
+    view.paging?.pages['decision/open/newest']?.entries.find((one) => one.id === 'D-1')?.status
+  assert.equal(head(), 'withdrawn')
+  undo(true)
+  assert.equal(head(), 'withdrawn', '确认后不立刻撤')
+  await service.refresh()
+  assert.equal(head(), 'open', '确认之后开始的重读落下后撤掉')
+})

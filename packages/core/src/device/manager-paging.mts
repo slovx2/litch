@@ -14,6 +14,7 @@ import {
   type ManagerPageQuery,
   MANAGER_PAGING_METHOD as METHOD,
 } from '../../../protocol/src/manager-paging.mjs'
+import type { ManagerPost } from '../../../protocol/src/manager-posts.mjs'
 import type { ManagerBoardTopicView, ManagerPagingView } from '../model-manager.mjs'
 import { projectManager, projectManagerBoard } from '../projection/manager.mjs'
 import { managerPageKey } from '../projection/manager-paging.mjs'
@@ -67,13 +68,17 @@ const headMark = (head: { revision: number; status: string }) => `${head.revisio
 /** 每次重读都补读的最近打开过的对象数：旁问、关联这类不改版本的变化只在它们身上补齐 */
 const RECENT = 6
 
-/** 写入发出时先按写完的样子画：对象的状态、所在列表的卡头和计数。回包确认或失败时撤掉 */
+/**
+ * 写入发出时先按写完的样子画：卡头状态与计数（给了 status 时）、对象或帖子的内容（旁问、转交）。
+ * 回包确认或失败时撤掉
+ */
 export interface ManagerExpectation {
   id: ManagerObjectId
-  kind: 'decision' | 'request'
-  /** 卡头上的状态：请你做被忽略写 ignored */
-  status: string
-  object(current: BoardObject): BoardObject
+  kind: ManagerPageKind
+  /** 卡头上的状态：请你做被忽略写 ignored。不给就不动卡头和计数 */
+  status?: string
+  object?(current: BoardObject): BoardObject
+  post?(current: ManagerPost): ManagerPost
 }
 
 const projectLines = (lines: ManagerBoardSummary['lines']) => ({
@@ -106,6 +111,9 @@ export class PagedManagerBoard {
   /** 最近打开过的对象，新的在后 */
   private recent: ManagerObjectId[] = []
   private expected = new Map<number, ManagerExpectation>()
+  /** 设备已确认、等下一次重读带上结果再撤的在途写入：值是确认时已开始过几次重读 */
+  private lingering = new Map<number, number>()
+  private reads = 0
   private token = 0
   constructor(host: ManagersHost, managerId: string, publish: PagedManagerBoard['publish']) {
     this.host = host
@@ -115,18 +123,34 @@ export class PagedManagerBoard {
   stop() {
     this.stopped = true
   }
-  /** 写入在途：先画成写完的样子，返回撤销。回包的确认结果先用 accepted 落下再撤，失败直接撤 */
-  expect(changes: ManagerExpectation[]): () => void {
+  /**
+   * 写入在途：先画成写完的样子，返回撤销。回包的确认结果先用 accepted 落下再撤，失败直接撤；
+   * 回包不带对象的（建议的开始、忽略）传 keep，留到确认之后开始的那次重读落下再撤
+   */
+  expect(changes: ManagerExpectation[]): (keep?: boolean) => void {
     const tokens = changes.map((change) => {
       this.expected.set(++this.token, change)
       return this.token
     })
     if (tokens.length) this.emit()
-    return () => {
+    return (keep = false) => {
+      if (keep) {
+        for (const token of tokens)
+          if (this.expected.has(token)) this.lingering.set(token, this.reads)
+        return
+      }
+      for (const token of tokens) this.lingering.delete(token)
       if (!tokens.some((token) => this.expected.delete(token))) return
       for (const token of tokens) this.expected.delete(token)
       this.emit()
     }
+  }
+  /** 回包里设备已保存的内容（旁问、转交的讨论）直接落进缓存的详情 */
+  patch(id: ManagerObjectId, change: (detail: ManagerObjectDetail) => ManagerObjectDetail) {
+    const detail = this.details.get(id)
+    if (!detail) return
+    this.details.set(id, change(detail))
+    this.emit()
   }
   private touch(id: ManagerObjectId) {
     this.recent = [...this.recent.filter((one) => one !== id), id].slice(-RECENT)
@@ -139,11 +163,17 @@ export class PagedManagerBoard {
     if (!this.expected.size) return { details: this.details, pages: this.pages, counts }
     const details = new Map(this.details)
     const pages = new Map(this.pages)
-    for (const { id, kind, status, object } of this.expected.values()) {
+    for (const { id, kind, status, object, post } of this.expected.values()) {
       const cached = details.get(id)
-      let before: string | null = cached?.object ? objectStatus(cached.object as BoardObject) : null
-      if (cached?.object)
-        details.set(id, { ...cached, object: object(cached.object as BoardObject) })
+      let before: string | null =
+        cached?.object && status !== undefined ? objectStatus(cached.object as BoardObject) : null
+      if (cached)
+        details.set(id, {
+          ...cached,
+          object: cached.object && object ? object(cached.object as BoardObject) : cached.object,
+          post: cached.post && post ? post(cached.post) : cached.post,
+        })
+      if (status === undefined) continue
       for (const [key, page] of pages) {
         const head = page.entries.find((one) => one.id === id)
         if (!head) continue
@@ -259,6 +289,7 @@ export class PagedManagerBoard {
       let revision: number
       do {
         revision = this.mutation
+        const reading = ++this.reads
         const { summary } = await this.host.request(METHOD.summary, { managerId: this.managerId })
         const initialKey = managerPageKey(summary.initial.query)
         const nextPages = new Map(this.pages)
@@ -331,6 +362,11 @@ export class PagedManagerBoard {
           this.pages = nextPages
           revision = this.mutation
           this.acceptedDuringRead = []
+          for (const [token, kept] of this.lingering)
+            if (kept < reading) {
+              this.lingering.delete(token)
+              this.expected.delete(token)
+            }
         }
       } while (revision !== this.mutation && !this.stopped)
     })
