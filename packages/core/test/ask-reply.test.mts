@@ -83,12 +83,17 @@ test('插入会话消息与答复的两种顺序都独立保留，重新投影�
       const itemOf = (id: string): ItemView | undefined => values.find((item) => item.id === id)
       assert.equal(adjacentAskReply(reply, turn, itemOf), false)
       assert.deepEqual(gatherAnswers({}, values), { [askQuestionId('q', 0)]: answer })
+      // 答复是用户本人的话（user 块）；别的会话发来的消息是系统消息，按时间排在过程里
       const users = bucketItems(
         values.map((item) => blockInput(item.id, item)),
         { turnRunning: true },
+      ).flatMap((block) =>
+        block.type === 'user'
+          ? [block.itemId]
+          : block.type === 'process'
+            ? block.parts.flatMap((part) => (part.type === 'message' ? [part.itemId] : []))
+            : [],
       )
-        .filter((block) => block.type === 'user')
-        .map((block) => block.itemId)
       assert.deepEqual(
         users,
         inserts.map((item) => item.id),

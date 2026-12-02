@@ -61,6 +61,7 @@ import {
   runOpen,
   spanFrom,
   spanOf,
+  systemMessageCounts,
   systemRuns,
   thoughtShown,
   turnAddition,
@@ -220,8 +221,8 @@ export type Row =
       /** 整段过程里各条目的标识（空格隔开）：回合结束后单元格拿它对着后台集合数还有几个在跑 */
       ids: string
       /**
-       * 跨回合收起块（核心的 systemRuns）的标题行才有：块里几种系统消息各几条（“· 4 条回报”）。
-       * 这时 durationMs 是块里各回合用时之和，键是 `第一个回合:run`
+       * 收着的系统消息各几条（“· 1 条回报”）：系统回合收起块（核心的 systemRuns）的标题行，键是 `回合:run`；
+       * 用户发起的回合里过程收着回合中途插进来的系统消息时也有
        */
       messages?: SystemMessageCount[]
     }
@@ -539,7 +540,10 @@ export class RowBuilder {
     const answerIds = blocks.filter((block) => block.type === 'answer').map((block) => block.itemId)
     const segments = processSegments(blocks)
     const firstSegment = segments.values().next().value
-    const divided = items.some((item) => item.kind === 'userMessage' && turnAddition(turn, item.id))
+    // 用户本人插的话才分段（回合中途的系统消息在过程里，不算）
+    const divided = blocks.some(
+      (block) => block.type === 'user' && turnAddition(turn, block.itemId),
+    )
     const touched = this.touchedIn(turn, items)
     const unfinished = agentsUnfinished(items, view.agents)
     /** 收着时这个回合露出整串最后那段结尾文字 */
@@ -852,16 +856,17 @@ export class RowBuilder {
     divided: boolean,
   ): Row {
     const images = imagesOf(view, ids)
-    const tally = processTally(
-      ids.flatMap((id) => {
-        const item = view.items[id]
-        return item ? [item] : []
-      }),
-      view.agents,
-    )
+    const values = ids.flatMap((id) => {
+      const item = view.items[id]
+      return item ? [item] : []
+    })
+    const tally = processTally(values, view.agents)
+    // 回合中途插进来的系统消息收在过程里：末尾写“· 1 条回报”这些
+    const messages = systemMessageCounts(values)
     return this.keep({
       type: 'process',
       ...(images.length ? { images } : {}),
+      ...(messages.length ? { messages } : {}),
       key,
       turnId: turn.id,
       expanded: open,
@@ -883,7 +888,7 @@ export class RowBuilder {
     })
   }
 
-  /** 过程里的一段：说明按正文画，启动子代理那一行，步骤组 */
+  /** 过程里的一段：说明按正文画，启动子代理那一行，回合中途插进来的系统消息，步骤组 */
   private part(
     out: Row[],
     view: SessionView,
@@ -895,6 +900,10 @@ export class RowBuilder {
       const item = view.items[part.itemId]
       if (item?.kind === 'agentMessage')
         out.push(...this.markdown(turn.id, item.id, item.text, item.status === 'inProgress', false))
+      return
+    }
+    if (part.type === 'message') {
+      this.userRows(out, turn, view, view.items[part.itemId])
       return
     }
     if (part.type === 'card') {

@@ -201,6 +201,7 @@ Claude、Pi、OpenCode、ACP、DSH 等入口推断的阶段不用于隐藏文字
 
 桌面和手机的运行中回合始终展开最后一段过程，新说明和工具步骤按顺序显示在上下文压缩分隔线之后。
 中途插入消息之前的过程，须本段最终回答与工具均已结束才自动收起；最后一段等回合真正结束后按原规则收起。
+只有你本人中途插的话才分段；回合中途到的系统消息（回报、后台任务结束、别的会话发来的消息）按时间收在过程里，不分段，摘要行末尾写“· 1 条回报”这类条数。
 上下文压缩不会结束过程段。手动展开过过程或仍有运行中的子代理时，不自动收起。
 
 ## 复制消息
@@ -421,6 +422,9 @@ subagent identity remain tool steps.
 
 A user message delivered during a turn appears as a regular message bubble. It stays in
 that turn and divides its activity into independently expandable segments on desktop and phone.
+A system message that arrives during a turn (a report, a finished background task, a message from
+another session) does not divide it: it sits inside the folded activity at its place in time, and
+the row adds its count, for example "· 1 report".
 Segment time appears only when every entry has timestamps. The turn's source appears once at its
 start, and completion/total time once at its end. With no mid-turn input there is one activity row.
 System events (reports, schedules, messages and manager updates) fold to their source and summary;

@@ -135,7 +135,7 @@ const MESSAGE_KEYS = {
 /**
  * 回合结束后整段过程收成的那一行：前半是“已处理 X · N 段说明 · N 步 · N 个子代理”，后半是标红的几项。
  * 失败的步骤不在这里数（每条命令自己的退出码照写）：被拒、失败的子代理、回合出错或中断才标红。
- * 跨回合收起块（核心的 systemRuns）另带 messages，末尾写“· 4 条回报”这样的几种系统消息各几条
+ * 另带 messages（系统回合的收起块、收着回合中途系统消息的过程），末尾写“· 1 条回报”这样的几种系统消息各几条
  */
 export function processSummary(
   tally: ProcessTally,

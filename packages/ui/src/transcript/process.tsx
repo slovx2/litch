@@ -1,8 +1,8 @@
 // 过程区：用户消息和最终回答之间的那一段。说明段按正文画（和最终回答同一个样子），
-// 步骤组收成一行汇总（activity.tsx 的 Steps），启动子代理那一行排在它所在的位置（tree/TreeCards.tsx）。
-// 回合结束后按用户补充的位置分段，各段收成一行“已处理 X · N 段说明 · N 步 · N 个子代理”，点开恢复；
+// 步骤组收成一行汇总（activity.tsx 的 Steps），启动子代理那一行、回合中途插进来的系统消息排在它所在的位置。
+// 回合结束后按用户本人补充的位置分段，各段收成一行“已处理 X · N 段说明 · N 步 · N 个子代理”，点开恢复；
 // 这一轮起的后台任务还在跑的，末尾再加“· N 个在后台运行”。
-// 连续的系统回合（回报、会话间消息、后台任务结束……）收成一个跨回合的块，标题行是 RunHead。
+// 系统回合（回报、会话间消息、后台任务结束、定时任务……）各收成一个块，标题行是 RunHead。
 import {
   type ItemView,
   keys,
@@ -10,6 +10,7 @@ import {
   processDuration,
   processTally,
   type SystemRun,
+  systemMessageCounts,
   type TurnView,
   taskOfItem,
 } from '@litch/core'
@@ -23,7 +24,7 @@ import { useAgents } from '../tree/agent-view.tsx'
 import { TreeCard } from '../tree/TreeCards.tsx'
 import { Steps } from './activity.tsx'
 import { ToolImageGroup, ToolImageStrip, ToolImageSummary } from './media/ToolImages.tsx'
-import { AgentAnswer } from './messages.tsx'
+import { AgentAnswer, UserMessage } from './messages.tsx'
 import { usePin } from './scroll.ts'
 import { processSummary } from './steps-text.ts'
 
@@ -41,6 +42,8 @@ export const ProcessParts = memo(function ProcessParts({
   return parts.map((part) => {
     if (part.type === 'note') return <AgentAnswer key={part.itemId} {...ref} itemId={part.itemId} />
     if (part.type === 'card') return <TreeCard key={part.itemId} {...ref} itemId={part.itemId} />
+    if (part.type === 'message')
+      return <UserMessage key={part.itemId} {...ref} itemId={part.itemId} steered />
     return <Steps key={part.key} {...ref} groupKey={part.key} itemIds={part.itemIds} live={live} />
   })
 })
@@ -91,7 +94,9 @@ export const ProcessHead = memo(function ProcessHead({
     divided,
   )
   const time = turn.status !== 'running' && ms ? duration(ms, t) : null
-  const { plain, bad } = processSummary(tally, time, t, ended)
+  // 回合中途插进来的系统消息收在过程里：末尾写“· 1 条回报”这些
+  const messages = useMemo(() => systemMessageCounts(values), [values])
+  const { plain, bad } = processSummary(tally, time, t, ended, messages)
   const background = useSessionBackground(deviceId, sessionId)
   const inBackground =
     turn.status === 'running' || !background

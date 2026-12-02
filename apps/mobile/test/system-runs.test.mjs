@@ -227,3 +227,47 @@ test('后台任务结束、定时任务一个接一个开的回合：每个回�
   assert.equal(open.filter((entry) => entry === 'run:s2').length, 1)
   assert.equal(open.filter((entry) => entry.startsWith('process:')).length, 0)
 })
+
+test('用户发起的回合中途插进来的系统消息：不切开过程，只有一行“已处理”，展开后按时间排在过程里', () => {
+  const view = viewOf([
+    [
+      'u1',
+      [
+        user('u1-u'),
+        read('u1-c1'),
+        report('u1-r'),
+        finished('u1-bg'),
+        read('u1-c2'),
+        answer('u1-a'),
+      ],
+    ],
+  ])
+  const builder = new RowBuilder()
+  const rows = builder.build(view, 'all')
+  // 收着：一行“已处理”，插进来的消息跟着收起（Claude 分不清阶段的回答下，步骤组仍各自一行汇总）
+  assert.deepEqual(
+    shape(rows).filter((entry) => entry !== 'group:u1'),
+    ['user:u1', 'process:u1', 'md:u1', 'status:u1'],
+  )
+  assert.equal(rows[1].expanded, false)
+  assert.deepEqual(rows[1].messages, [
+    { kind: 'report', n: 1 },
+    { kind: 'background', n: 1 },
+  ])
+  builder.toggle('u1:process', 'u1')
+  const open = shape(builder.build(view, new Set(['u1'])))
+  assert.equal(open.filter((entry) => entry === 'process:u1').length, 1)
+  assert.deepEqual(open.slice(0, 2), ['user:u1', 'process:u1'])
+  // 回报和后台任务结束排在两组步骤之间，回答在过程后面
+  const first = open.indexOf('event:u1')
+  assert.ok(first > open.indexOf('group:u1'))
+  assert.equal(open.filter((entry) => entry === 'event:u1').length, 2)
+  assert.ok(open.lastIndexOf('group:u1') > first)
+  assert.ok(open.indexOf('md:u1') > open.lastIndexOf('group:u1'))
+  // 用户本人插的话照旧切开
+  const steered = viewOf([
+    ['u2', [user('u2-u'), read('u2-c1'), user('u2-add', '补充'), read('u2-c2'), answer('u2-a')]],
+  ])
+  const split = shape(new RowBuilder().build(steered, 'all'))
+  assert.equal(split.filter((entry) => entry === 'process:u2').length, 2)
+})

@@ -330,13 +330,11 @@ test('问答与过程分段一起工作：较早两段分别折叠，答复保�
       { questionItemId: askQuestionId('q', 0), question: '下一步做什么？', answer: '先做其他事情' },
     ]),
   )
-  const peer = {
-    ...user('peer', '补齐证据'),
-    peer: { name: '基建', session: 'other', bypass: false },
-  }
+  // 用户本人插的话才分段（别的会话发来的消息这类系统消息收在过程里，不分段）
+  const extra = user('extra', '补齐证据')
   for (const messages of [
-    [reply, peer],
-    [peer, reply],
+    [reply, extra],
+    [extra, reply],
   ]) {
     const items = [
       q,

@@ -115,6 +115,8 @@ export interface TreeSeen {
   systemRunsPerTurn: boolean
   /** 定时任务那一回合展开后：开场消息、插进来的后台任务结束、两段文字都在同一块里，没有另起的“已处理” */
   systemRunsInTurn: boolean
+  /** 用户发起的回合中途插进来的回报：只有一行“已处理”，收着时看不到，展开后排在过程里 */
+  steeredInFold: boolean
   /** 看到的原样。判不过的时候靠它知道差在哪 */
   seen: Record<string, string>
 }
@@ -813,6 +815,19 @@ export async function treeProbe(): Promise<TreeSeen> {
     scheduledTurn.querySelector('.sysm[data-sys="scheduledTask"]') !== null &&
     scheduledTurn.querySelectorAll('.proc-head').length === 1 &&
     scheduledTurn.querySelectorAll('.agent-message').length === 2
+  // 用户发起的回合中途插进来的回报：只有一行“已处理”（写着 1 条回报），收着时看不到回报；展开后回报排在过程里
+  const userTurn = turnOf('d7-u2')
+  const userHeads = () => userTurn?.querySelectorAll('button.proc-head') ?? []
+  const steeredFolded =
+    userHeads().length === 1 &&
+    (userHeads()[0]?.textContent ?? '').includes('回报') &&
+    userTurn?.querySelector('.sev[data-event]') === null
+  ;(userHeads()[0] as HTMLElement | undefined)?.click()
+  const steeredOpen = await until(
+    () =>
+      userTurn?.querySelector('.proc .sev[data-event="notes"]') != null && userHeads().length === 1,
+  )
+  seen.steered = userHeads()[0]?.textContent ?? '没有'
   // 回到带着未答问题的会话：后面量待答区的样子要用它
   await select(target)
   await until(() => pending().length === 2)
@@ -820,6 +835,7 @@ export async function treeProbe(): Promise<TreeSeen> {
   return {
     systemRunsPerTurn: ownRuns && noneHidden,
     systemRunsInTurn: inOneFold,
+    steeredInFold: steeredFolded && steeredOpen,
     nested: nested && inside,
     bareRows,
     folded,
@@ -991,6 +1007,8 @@ const LABELS: Record<Exclude<keyof TreeSeen, 'seen'>, string> = {
   detached: '脱离之后不再挂在父会话下面',
   systemRunsPerTurn: '连着的系统回合各自一块、各露自己的结尾文字，不跨回合合并',
   systemRunsInTurn: '回合里插进来的系统消息不切块：定时任务回合展开后只有一个“已处理”',
+  steeredInFold:
+    '用户发起的回合中途插进来的回报不切开过程：一行“已处理 · 1 条回报”，展开后排在过程里',
 }
 
 export function judgeTree(seen: TreeSeen, looks: TreeLooks): string[] {
