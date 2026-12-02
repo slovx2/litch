@@ -286,6 +286,8 @@ interface PendingTurn {
   abort: AbortController
   input: NativeTurnInput
   resolved: boolean
+  // 停机开始时当场发出的那次打断；收场时等它的结果，不再另发一次
+  stopInterrupt?: Promise<boolean>
   resolve: () => void
   reject: (error: Error) => void
   outcome: Promise<void>
@@ -393,6 +395,8 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
   // 同一会话同一入口/版本只提示一次，CLI 进程退出后仍保留，避免每回合刷屏。
   private modelSettingsNotices = new Map<string, string>()
   private sessions = new Map<string, NativeSession>()
+  // 入口开始停机（beginStop）：之后不再让任何回合续写模型
+  private stopping = false
   private sessionHandlers: RuntimeSessionHandlers | null = null
   private turnSettingsReady = new Map<
     string,
@@ -1578,7 +1582,8 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
     // SDK 的 abort 先关闭 stdin，CLI 仍有退出宽限期；此时释放 MCP
     // 会把错误工具结果送回尚未中断的模型循环。先等待 CLI 确认中断。
     if (pending) {
-      if (await this.interruptRound(pending)) nativeProcess.allowGracefulClose()
+      if (await (pending.stopInterrupt ?? this.interruptRound(pending)))
+        nativeProcess.allowGracefulClose()
       else await nativeProcess.terminate()
     }
     session.input.close()
@@ -1589,7 +1594,21 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
     if (pending) await this.uncertainInputs(pending)
   }
 
+  /**
+   * 停机开始（入口作废等人回答的请求之前同步调用）：进行中的回合当场发打断，之后交回 CLI 的审批、
+   * 提问一律是“拒绝并停下”。不然作废的审批先以普通拒绝送到，CLI 当即带着拒绝结果续写模型，
+   * 抢在随后才发出的打断之前把请求发了出去
+   */
+  beginStop(): void {
+    this.stopping = true
+    for (const session of this.sessions.values()) {
+      const pending = session.turn
+      if (pending && !pending.resolved) pending.stopInterrupt ??= this.interruptRound(pending)
+    }
+  }
+
   async stop(): Promise<void> {
+    this.stopping = true
     const sessions = [...this.sessions.values()]
     const others = [...new Set([...this.cleanup.keys(), ...this.processes.keys()])].filter(
       (key) => !this.sessions.has(key),
@@ -2027,7 +2046,14 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
       }
     }
 
-    opts.canUseTool = this.makeCanUseTool(context, originalBashInputs, toolTurn)
+    const decide = this.makeCanUseTool(context, originalBashInputs, toolTurn)
+    // 停机开始后（含等答案期间开始的）交回 CLI 的一律是“拒绝并停下”：普通拒绝会让 CLI 接着请求模型
+    opts.canUseTool = async (...args: Parameters<typeof decide>) => {
+      const stopped = { behavior: 'deny' as const, message: '适配器正在停止', interrupt: true }
+      if (this.stopping) return stopped
+      const answer = await decide(...args)
+      return this.stopping ? stopped : answer
+    }
     const hooks = opts.hooks as Record<string, unknown>
     hooks.PostToolUse = [
       {
