@@ -35,15 +35,16 @@ import { ServerRequests } from '../../shared/src/server-requests.mjs'
 import type { RpcPeer, WireMessage } from '../../shared/src/types.mjs'
 import { sleep } from '../../shared/src/util.mjs'
 import { type AcpAgentId, agentId, BACKGROUND_SHELL_AGENTS } from './agent.mjs'
-import { AGY_MAX_REPLAY_BYTES, AgyBackgroundWatch } from './agy-background.mjs'
+import { AGY_MAX_REPLAY_BYTES, AgyBackgroundWatch, agyNeedsReadback } from './agy-background.mjs'
 import { AgyCatalog } from './agy-catalog.mjs'
-import { requestPermission } from './approvals.mjs'
+import { AGY_AUTO_MODE, requestPermission } from './approvals.mjs'
 import {
   type Catalog,
   currentEffort,
   currentMode,
   currentModel,
   efforts,
+  hasMode,
   models,
   modes,
   planMode,
@@ -82,8 +83,11 @@ const INTERRUPT_WAIT_MS = 10_000
 
 export interface LiveThread {
   projection: Projection
-  /** 仅 agy：用户显式选择完全访问后，本会话的工具请求只批准本次。 */
-  agyAutoApprove?: boolean
+  /**
+   * 仅 agy：用户选了完全访问。agy 报了原生 Auto 模式就切到 Auto，审批由 agy 自己定；
+   * 没有 Auto（旧版本、API key、企业账号、没有终端沙箱）时由 Litch 对每次请求只批准本次。
+   */
+  agyFullAccess?: boolean
   /** 会话在第几个 agent 进程里接上了（runtime.mts 的 generation）；0 是还没接上 */
   generation: number
   /** 换了、还没交给 agent 的设置：下一回合开始前交 */
@@ -109,6 +113,11 @@ interface Running {
   sent: boolean
   stopped: boolean
   done: Promise<void>
+  /** 提示词交给 agent 之后兑现 true；没交出去就收尾的兑现 false。插话要等它 */
+  accepted: Promise<boolean>
+  /** 接上的 agent 进程和最近交出的一条 session/prompt：回合按最后这一条的应答收尾（插话见 steer） */
+  agent: AgentHandle | null
+  prompt: Promise<any> | null
 }
 
 /** 适配器库里记的会话摘要（经这个入口建过、打开过的会话） */
@@ -445,7 +454,11 @@ export class AcpServer {
         ].includes(message.method)
       )
         this.agyBackground?.stop(threadId)
-      const result = threadId ? await this.serial(threadId, work) : await work()
+      // 插话要等回合的提示词先交出去（AcpServer.steer），不占会话锁，免得挡住同时到的打断
+      const result =
+        threadId && message.method !== 'turn/steer'
+          ? await this.serial(threadId, work)
+          : await work()
       peer.send({ id: message.id, result: this.shape(peer.id, result) } as any)
     } catch (error) {
       const code = error instanceof ProtocolError ? error.code : -32603
@@ -880,7 +893,7 @@ export class AcpServer {
     projection.dynamicTool = (toolCall) => this.clientTools.detect(thread.id, toolCall)
     projection.toolAdded = () => this.clientTools.wake()
     return {
-      agyAutoApprove:
+      agyFullAccess:
         this.agentId === 'agy' && this.store.getMeta('agyApproval', thread.id) === true,
       projection,
       generation: 0,
@@ -1384,7 +1397,19 @@ export class AcpServer {
       threadId,
       turnId: turn.id,
     })
-    const running: Running = { turn, timing, sent: false, stopped: false, done: Promise.resolve() }
+    let accept: (sent: boolean) => void = () => {}
+    const running: Running = {
+      turn,
+      timing,
+      sent: false,
+      stopped: false,
+      done: Promise.resolve(),
+      accepted: new Promise<boolean>((resolve) => {
+        accept = resolve
+      }),
+      agent: null,
+      prompt: null,
+    }
     live.running = running
     running.done = (async () => {
       let endedNormally = false
@@ -1399,12 +1424,26 @@ export class AcpServer {
         // 接上会话的这会儿被打断了：提示词不交
         if (running.stopped || projection.active !== turn) return
         running.sent = true
-        const response = await this.ask(
+        running.agent = agent
+        running.prompt = this.ask(
           agent,
           'session/prompt',
           { sessionId: threadId, prompt: blocks },
           timing.prompt(agent.generation),
         )
+        accept(true)
+        // 插话又交了一条：前一条的应答（agy 回 end_turn）不算回合结束，等最后一条
+        let response: any
+        for (;;) {
+          const current: Promise<any> | null = running.prompt
+          try {
+            response = await current
+          } catch (error) {
+            if (running.prompt === current) throw error
+            continue
+          }
+          if (running.prompt === current) break
+        }
         endedNormally = response?.stopReason === 'end_turn'
         if (projection.active === turn)
           projection.finish(
@@ -1420,16 +1459,66 @@ export class AcpServer {
             notify,
           )
       } finally {
+        accept(false)
         timing.finish(running.stopped ? 'interrupted' : turn.status)
         if (live.running === running) live.running = null
         this.save(live, true)
         this.saveTurns(live)
-        if (endedNormally && turn.status === 'completed' && !running.stopped)
+        if (
+          endedNormally &&
+          turn.status === 'completed' &&
+          !running.stopped &&
+          agyNeedsReadback(running.agent?.caps.agentInfo?.version)
+        )
           this.agyBackground?.start(threadId, turn.id)
         else this.agyBackground?.stop(threadId)
         if (!this.closed) void this.serial(threadId, () => this.release(threadId)).catch(() => {})
       }
     })()
+  }
+
+  /**
+   * turn/steer，仅 agy（declaration.mts 只给它声明）：回合进行中再交一条 session/prompt。agy 在当前步骤之后
+   * 把这句话并进同一轮，前一条 prompt 随即回 end_turn，剩下的输出和最终应答都归新这条（drive 等最后一条）。
+   * 用户的话先进本回合，不等 agent；同一个 clientUserMessageId 再发回原回合。
+   */
+  async steer(live: LiveThread, params: any): Promise<{ turnId: string }> {
+    if (this.agentId !== 'agy')
+      throw new ProtocolError(-32601, `${this.agentName()} 不支持往进行中的回合里插话`)
+    const { projection } = live
+    const clientId: string | null = params.clientUserMessageId ?? params.clientMessageId ?? null
+    const submitted = clientId ? live.submitted.get(clientId) : undefined
+    if (submitted) return { turnId: submitted.id }
+    const input = checkedInput(params.input)
+    const known = this.runtime.known
+    if (known && !known.image && input.some((item) => /^(image|localImage)$/.test(item?.type)))
+      throw new ProtocolError(-32602, `${this.agentName()} 不收图片`)
+    const running = live.running
+    const stale = () =>
+      !running ||
+      running.stopped ||
+      projection.active !== running.turn ||
+      running.turn.id !== params.expectedTurnId
+    if (stale()) throw new ProtocolError(-32009, '指定回合与活动回合不一致')
+    const current = running as Running
+    // 回合刚开、提示词还没交给 agent：等它交出去再插，交不出去就是回合已经收尾
+    if (!(await current.accepted) || stale() || !current.agent)
+      throw new ProtocolError(-32009, '指定回合与活动回合不一致')
+    const agent = current.agent
+    const threadId = projection.thread.id
+    const notify = (method: string, value: any) => this.notify(threadId, method, value)
+    const { blocks, text } = await promptContent(input, agent.caps)
+    if (stale()) throw new ProtocolError(-32009, '指定回合与活动回合不一致')
+    projection.steerMessage(echoContent(input), clientId, notify)
+    if (clientId) live.submitted.set(clientId, current.turn)
+    this.remember(threadId, text, input, clientId)
+    this.save(live, true)
+    const prompt = this.ask(agent, 'session/prompt', { sessionId: threadId, prompt: blocks })
+    // 前面那条还在等时这条先失败：由 drive 的循环取到，这里只防未处理的拒绝
+    prompt.catch(() => {})
+    current.prompt = prompt
+    current.timing.mark('steer.sent', { generation: agent.generation })
+    return { turnId: current.turn.id }
   }
 
   /**
@@ -1509,9 +1598,10 @@ export class AcpServer {
     } else if (params.permissions && params.permissions !== ':danger-full-access') {
       throw new ProtocolError(-32602, 'ACP 入口不提供此沙箱权限档')
     } else if (this.agentId === 'agy' && params.permissions === ':danger-full-access') {
-      // 完全访问不应继续停在原生 Plan；只改变这条会话，不改进程参数或 agy 配置。
-      if (modes(catalog).some((entry) => entry.value === 'default'))
-        live.pending.agentMode = 'default'
+      // 完全访问：有原生 Auto 就切过去；没有的退回 Default 由 Litch 代答（approvals.mts）。
+      // 不停在原生 Plan；只改变这条会话，不改进程参数或 agy 配置。
+      const target = [AGY_AUTO_MODE, 'default'].find((mode) => hasMode(catalog, mode))
+      if (target) live.pending.agentMode = target
       live.pending.mode = null
     }
     const mode = params.collaborationMode?.mode
@@ -1536,9 +1626,9 @@ export class AcpServer {
       else live.pending.mode = mode
     }
     if (this.agentId === 'agy' && typeof params.permissions === 'string') {
-      live.agyAutoApprove = params.permissions === ':danger-full-access'
+      live.agyFullAccess = params.permissions === ':danger-full-access'
       if (!live.projection.thread.ephemeral)
-        this.store.setMeta('agyApproval', live.projection.thread.id, live.agyAutoApprove)
+        this.store.setMeta('agyApproval', live.projection.thread.id, live.agyFullAccess)
     }
   }
 
@@ -1553,8 +1643,24 @@ export class AcpServer {
     const send = (method: string, params: unknown) => this.ask(agent, method, params)
     const { model, effort, mode } = pending
     pending.model = pending.effort = pending.mode = null
+    // 早先选了完全访问（或 agy 升级后才有 Auto）的会话：接上时切到原生 Auto，不再由 Litch 代答
+    if (
+      this.agentId === 'agy' &&
+      live.agyFullAccess &&
+      !pending.agentMode &&
+      hasMode(projection, AGY_AUTO_MODE) &&
+      currentMode(projection) !== AGY_AUTO_MODE
+    )
+      pending.agentMode = AGY_AUTO_MODE
     if (pending.agentMode) {
-      await setMode(send, id, projection, pending.agentMode)
+      try {
+        await setMode(send, id, projection, pending.agentMode)
+      } catch (error) {
+        // 报了 Auto 却切不过去（agy 回 -32602，例如终端沙箱此刻不可用）：完全访问退回 Litch 代答，回合照跑
+        if (pending.agentMode !== AGY_AUTO_MODE || !live.agyFullAccess) throw error
+        if (currentMode(projection) === planMode(projection) && hasMode(projection, 'default'))
+          await setMode(send, id, projection, 'default')
+      }
       delete pending.agentMode
     }
     if (model && model !== currentModel(projection)) await setModel(send, id, projection, model)

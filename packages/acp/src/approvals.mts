@@ -4,9 +4,20 @@
 // 记在 agent 那边），reject_once / reject_always ↔ decline，取消 ↔ cancel（回 agent“取消”，并打断回合）。
 // agent 没给的那一种不列在 availableDecisions 里；改文件的审批协议里没有这一项，客户端照固定的四个按钮，
 // 只允许缩小放行范围（总是允许可以降为一次），不得把一次接受扩大成永久放行。
+import { currentMode } from './catalog.mjs'
 import type { LiveThread } from './server.mjs'
 
 const CANCELLED = { outcome: { outcome: 'cancelled' } }
+
+/** agy 原生 Auto 模式：完全访问优先交给它（agy 1.5.4 起，账号和终端沙箱可用时才报这个模式） */
+export const AGY_AUTO_MODE = 'auto'
+
+/**
+ * agy 完全访问由 Litch 代答（每次选 allow_once）：只在会话没有真正处于原生 Auto 时。
+ * 处于 Auto 时 agy 自己审，仍来问的请求照常交给用户。
+ */
+export const agyEmulatesApproval = (live: LiveThread): boolean =>
+  live.agyFullAccess === true && currentMode(live.projection) !== AGY_AUTO_MODE
 
 export interface ApprovalHost {
   notify(threadId: string, method: string, params: any): void
@@ -26,7 +37,11 @@ export async function requestPermission(
   const options: any[] = Array.isArray(params?.options) ? params.options : []
   // 用户授权只限当前请求；不选 allow_always，避免修改 agent 的持久规则。
   // 缺少一次性允许选项时仍请用户决定，不把更宽的授权冒充成本次允许。
-  if (live.agyAutoApprove && !signal.aborted && typeof params?.toolCall?.toolCallId === 'string') {
+  if (
+    agyEmulatesApproval(live) &&
+    !signal.aborted &&
+    typeof params?.toolCall?.toolCallId === 'string'
+  ) {
     const once = options.find(
       (entry) =>
         entry?.kind === 'allow_once' &&

@@ -285,3 +285,29 @@ test('订阅额度按需走独立只读 CLI；API key 不查，退出登录撤�
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test('插话按会话前缀交给 ACP 后端，回合号与输入原样', async () => {
+  const f = await setup()
+  try {
+    const input = [{ type: 'text', text: 'agy:acp:same 原样', text_elements: [] }]
+    await f.call('turn/steer', {
+      threadId: 'agy:acp:same',
+      expectedTurnId: 'turn-1',
+      clientUserMessageId: 'steer-1',
+      input,
+    })
+    const steer = f.acp.calls.find((call) => call.method === 'turn/steer')
+    assert.deepEqual(steer?.params, {
+      threadId: 'same',
+      expectedTurnId: 'turn-1',
+      clientUserMessageId: 'steer-1',
+      input,
+    })
+    assert.equal(
+      f.sdk.calls.some((call) => call.method === 'turn/steer'),
+      false,
+    )
+  } finally {
+    await f.close()
+  }
+})

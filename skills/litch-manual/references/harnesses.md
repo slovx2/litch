@@ -265,37 +265,48 @@ ACP agent 声明的模式会出现在权限选项中，显示 agent 提供的名
 agy CLI 的具体能力以当前握手为准，不能套用独立 ACP 包的能力。文件引用在 agent 接受内嵌
 资源且文件较小、可读为 UTF-8 时附正文，否则作为文件链接。
 
-Antigravity 的 ACP 入口默认按 agy 配置审批。选择“完全访问”后，Litch 只为这个会话自动批准
-每次工具请求，不弹审批卡或留下自动批准提示；不改 agy 配置，不开启进程级免审参数。
+Antigravity 的 ACP 入口默认按 agy 配置审批。agy 为当前账号提供 Auto 模式时（agy 1.5.4 起，
+需个人 Google 账号等且终端沙箱可用），“完全访问”就是把会话切到 agy 的 Auto：工作区内的改动免审，
+命令在 agy 的终端沙箱里运行；要出沙箱的命令先由 agy 审查，没放行的仍显示审批卡。此时权限列表
+不再单列 Auto。agy 没有 Auto 时（较旧版本、API key、Gemini Enterprise、没有终端沙箱，或切换被
+agy 拒绝），Litch 只为这个会话自动批准每次工具请求，不弹审批卡或留下自动批准提示；不改 agy 配置，
+不开启进程级免审参数，没有一次性允许选项的请求仍显示审批卡，避免扩大为永久授权。
 完全访问和原生模式均可在回合中切换，下一个审批请求立即按新选择处理；切回 Default 等原生
-模式后恢复 agy 的审批规则。没有一次性允许选项的请求仍显示审批卡，避免扩大为永久授权。
-不提供只读或工作区沙箱。命令审批的理由与命令相同时只显示一次。
+模式后恢复 agy 的审批规则。不提供只读或工作区沙箱。命令审批的理由与命令相同时只显示一次。
 
 Antigravity 订阅会话可在用户回合里调用收尾工具。模型没调用时，Litch 不再追加“提醒收尾”回合，
 避免模型为了查找收尾工具而额外运行工具、请求审批。
 
-ACP 在回合外推来的正文会显示为“后台续跑”，不再等下一条用户消息。Antigravity 1.5.x 的
-ACP 入口可能在父回合结束后停止推送子智能体结果；Litch 只在观察到 `invoke_subagent`
-且父回合正常结束后，显示“子智能体可能仍在运行”，并在空闲期间回读历史。回读间隔从
+ACP 在回合外推来的正文会显示为“后台续跑”，不再等下一条用户消息。agy 1.5.15 起，回合会等
+子智能体跑完、结果在回合内显示，Litch 不再回读。更早的 agy 可能在父回合结束后停止推送子智能体
+结果；对这些版本，Litch 只在观察到 `invoke_subagent` 且父回合正常结束后，显示“子智能体可能仍在
+运行”，并在空闲期间回读历史。回读间隔从
 3 秒逐步退避至 30 秒，最长 10 分钟；新内容立即显示，后半句在原条目更新，不重复追加。
 已有内容一分钟未变化后，每 60 秒检查一次，不据此推断完成。十分钟最多检查 22 次；
 这是结果检查，不是子智能体的精确状态或进度。用户发消息、停止、关闭或归档会话、修改
 会话设置、连接断开时取消；回放出现下一条用户消息或超过 8 MiB 时也停止。预算结束时
 撤掉检查行，只有一直没收到内容才提示“未收到后台结果，可发消息询问”。
 
-Antigravity ACP uses agy's permission settings by default. Full access makes Litch allow each tool
-request once in that session, without an approval card or approval message. It changes neither agy
-configuration nor process flags. Switching between Full access and native modes takes effect for
-the next request, even during a turn. Requests without an allow-once option still ask; Litch never
-silently chooses a persistent grant. No read-only or workspace sandbox is provided. Duplicate
+Antigravity ACP uses agy's permission settings by default. When agy offers its Auto mode to the
+account (agy 1.5.4 and later, e.g. personal Google accounts with the terminal sandbox available),
+Full access switches the session to Auto: workspace edits go ahead and commands run in agy's
+terminal sandbox; agy reviews commands that would leave the sandbox and the ones it does not clear
+still show an approval card. Auto is then not listed separately. Without Auto (older agy, API key,
+Gemini Enterprise, no terminal sandbox, or agy refusing the switch), Full access makes Litch allow
+each tool request once in that session, without an approval card or approval message; requests
+without an allow-once option still ask, and Litch never silently chooses a persistent grant. Neither
+path changes agy configuration or process flags. Switching between Full access and native modes
+takes effect for the next request, even during a turn. No read-only or workspace sandbox is provided. Duplicate
 command titles are omitted from approval reasons on desktop and mobile.
 
 Antigravity subscription sessions can use the wrap-up tool during the user turn. If the model skips
 it, Litch does not start a reminder turn that could trigger extra tool approvals.
 
-ACP output received between turns appears as a background continuation. Antigravity 1.5.x may
-stop forwarding subagent output after the parent turn ends. After an observed `invoke_subagent`
-and normal completion, Litch shows an uncertainty notice and checks history while idle. New text
+ACP output received between turns appears as a background continuation. From agy 1.5.15 the turn
+waits for subagents and their results appear inside it, so Litch does not check history. Older agy
+may stop forwarding subagent output after the parent turn ends; for those versions, after an
+observed `invoke_subagent` and normal completion, Litch shows an uncertainty notice and checks
+history while idle. New text
 appears immediately; later chunks update the same item. Checks back off from 3 to 30 seconds and
 then to 60 seconds after received content stays unchanged for a minute. Unchanged content does
 not prove completion. The budget is 10 minutes, at most 22 checks. Sending a message, stopping,
@@ -308,7 +319,8 @@ Litch only suggests asking about the result if no content arrived.
 消息，只有 agent 明确授予取消能力时才能单独中断。
 
 会话删除仅在 agent 声明支持时显示；最后一个订阅关闭且没有回合运行时可释放 ACP 会话，
-历史仍保留。中途插话、回退和主动压缩没有通用 ACP v1 方法，相关入口保持关闭。
+历史仍保留。回退和主动压缩没有通用 ACP v1 方法，相关入口保持关闭。中途插话只对 Antigravity
+开放：agy 在当前步骤之后把插进来的话并入同一回合；其他 ACP agent 收到新消息会排队到回合结束。
 `acpControls` 集成接口支持按声明列登录方式、显式 authenticate/logout、通用 select/boolean
 配置、MCP 服务和附加目录；不会自动登录、自动执行终端鉴权命令或扩大权限。URL 征询和音频
 附件目前未开放。

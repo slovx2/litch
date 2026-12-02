@@ -4,8 +4,16 @@ import { setImmediate } from 'node:timers/promises'
 import {
   AGY_BACKGROUND_LIMIT_MS,
   AgyBackgroundWatch,
+  agyNeedsReadback,
   newAgyBackgroundUpdates,
 } from '../src/agy-background.mjs'
+
+test('只有 1.5.15 之前的 agy 回读：新版在 prompt 内送达子结果，报不出版本按新版', () => {
+  for (const version of ['1.5.2', '1.5.14', '1.4.12', '0.9.0'])
+    assert.equal(agyNeedsReadback(version), true)
+  for (const version of ['1.5.15', '1.5.22', '1.6.0', '2.0.0', null, undefined, '', 'dev'])
+    assert.equal(agyNeedsReadback(version), false)
+})
 
 const invoke = {
   sessionUpdate: 'tool_call',

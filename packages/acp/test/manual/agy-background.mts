@@ -1,4 +1,4 @@
-// 真实 agy 子智能体 + 回环假 Gemini：后台不推送时，Litch 有界回读并追加结果。
+// 真实 agy 子智能体 + 回环假 Gemini：后台不推送时，Litch 有界回读并追加结果。只适用于 agy 1.5.15 之前（之后子结果在 prompt 内送达，见 agy-litch-subagent.mts）。
 import assert from 'node:assert/strict'
 import { createServer, type ServerResponse } from 'node:http'
 import { test } from 'node:test'

@@ -84,7 +84,8 @@ test('真实 agy 同一回合完全访问 → Default → 完全访问，仅中�
     await desktop.call('initialize', {
       capabilities: { litchExtensions: ['acpControls', 'threadCapabilities'] },
     })
-    await desktop.call('litch/acp/auth/authenticate', { methodId: 'gemini-api-key' })
+    // Litch 的登录入口只放行 Google 账号流程；这里直接让隔离进程用假 API key
+    await server.ask(await server.runtime.agent(), 'authenticate', { methodId: 'gemini-api-key' })
     const started = await desktop.call('thread/start', {
       cwd: s.cwd,
       permissions: ':danger-full-access',
