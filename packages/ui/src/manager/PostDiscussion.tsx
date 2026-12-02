@@ -161,6 +161,9 @@ export function PostDiscussion({
     inFlight.current = true
     setBusy(true)
     setError('')
+    // 发出的话由核心先显示在讨论里（等回答）；输入框先清空，没发出去时放回
+    const sent = value
+    change('')
     try {
       await channel.command('managers.post.question', {
         deviceId: manager.deviceId,
@@ -168,11 +171,11 @@ export function PostDiscussion({
         id: post.id,
         // 追问不提交决策答案；旧草稿提示原帖已更新，发送时始终针对当前版本。
         revision: post.revision,
-        question: value.trim(),
+        question: sent.trim(),
         mode,
       })
-      change('')
     } catch (e) {
+      change(sent)
       setError(reasonOf(e, t))
     } finally {
       inFlight.current = false

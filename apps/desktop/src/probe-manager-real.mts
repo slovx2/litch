@@ -18,6 +18,8 @@ interface PageState {
   managerThreadId: string
   lineId: string
   pending: number
+  /** 提交答复后看板的反应时间（毫秒） */
+  timing?: { sentMs: number; settledMs: number; answeredMs: number }
 }
 const steps = [
   '01-open',
@@ -91,9 +93,10 @@ async function managerRealStep(step: string, harness: string, cwd: string): Prom
     if (!card) one('[data-board-tab="overview"]')?.click()
     return text(card)
   }
-  // 已完成的系统回合默认收起，按界面操作展开后再检查事件卡。
-  const revealSystemRun = () =>
-    one<HTMLButtonElement>('.mg-chat button[data-run][aria-expanded="false"]')?.click()
+  // 已完成的系统回合默认收起；回合中途送进来的事件收在那个回合的过程里。按界面操作展开后再检查事件卡。
+  const revealSystemRun = () => {
+    for (const head of all('.mg-chat button.proc-head[aria-expanded="false"]')) head.click()
+  }
   const findEvent = (kind: string) => {
     const card = one(`.mg-chat [data-event="${kind}"]`)
     if (!card) revealSystemRun()
@@ -201,7 +204,19 @@ async function managerRealStep(step: string, harness: string, cwd: string): Prom
         one('.mg-decision[data-draft="true"] input:checked') &&
         one<HTMLTextAreaElement>('.mg-decision textarea')?.value === '按此方案执行，只验隔离目录。',
     )
+    // 经理正忙（回合在跑）时提交：看板要立刻反应，不等答复送进经理回合
+    await kit.send('中断耗时文字')
+    await wait('经理回合在跑', () => one('.mg-chat .running-line'))
+    const clicked = performance.now()
     await click('[data-act="manager-submit"]')
+    await wait('已发送', () => one('.mg-send[data-sent]'))
+    const sentMs = Math.round(performance.now() - clicked)
+    await wait('决策不再可编辑', () => !one('.mg-decision textarea'))
+    const settledMs = Math.round(performance.now() - clicked)
+    await wait('决策离开待处理', () => !one(decisionCard))
+    const answeredMs = Math.round(performance.now() - clicked)
+    state.timing = { sentMs, settledMs, answeredMs }
+    assert(answeredMs < 500, `经理忙时答复后看板 ${answeredMs}ms 才更新（应在 500ms 内）`)
     await reply('收到答复：', 'manager-answers')
     assert(one('[data-issue-filter-status="todo"][aria-checked="true"]'), '提交后切走了待处理')
     await click('[data-issue-filter-status="done"]')
@@ -215,7 +230,12 @@ async function managerRealStep(step: string, harness: string, cwd: string): Prom
     )
     assert(!one('.mg-decision textarea') && !one('.mg-send:not([data-sent])'), '答复未提交')
     await wait('待定数恢复', () => pending() === state.pending)
-    return { answer: text(one('.mg-decision')), reply: kit.lastAnswer(), pending: pending() }
+    return {
+      answer: text(one('.mg-decision')),
+      reply: kit.lastAnswer(),
+      pending: pending(),
+      timing: state.timing,
+    }
   }
   if (step === '04-line') {
     const title = `${harness} 验收工作线`

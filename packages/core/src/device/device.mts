@@ -3819,16 +3819,31 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
           ...(Object.keys(changed).length > 0 ? { overrides: changed } : {}),
         }),
       )
+      // 开始要等会话真的起来：在途时卡片自己显示“正在开始”；做成后建议列表和看板先画成已开始，等设备通知对上
       live.settleProposal(sessionId, proposalId, 'started', threadId)
+      suggestions.expect(proposalId, 'started', threadId)(true)
+      managers.expectSuggestion(proposalId, 'started')(true)
       await adoptChild(threadId)
       return threadId
     },
     async dismissProposal(sessionId, proposalId) {
       treeOnly()
-      await guarded(() =>
-        link.request(SESSION_TREE_METHOD.proposalDismiss, { proposalId, threadId: sessionId }),
-      )
-      live.settleProposal(sessionId, proposalId, 'dismissed', null)
+      // 忽略点下即生效：对话里的卡片、建议列表、看板先画成已忽略，设备没做成时恢复
+      const undo = live.settleProposal(sessionId, proposalId, 'dismissed', null)
+      const settled = suggestions.expect(proposalId, 'dismissed')
+      const boards = managers.expectSuggestion(proposalId, 'dismissed')
+      try {
+        await guarded(() =>
+          link.request(SESSION_TREE_METHOD.proposalDismiss, { proposalId, threadId: sessionId }),
+        )
+      } catch (error) {
+        undo()
+        settled(false)
+        boards()
+        throw error
+      }
+      settled(true)
+      boards(true)
     },
     async answerProposal(sessionId, proposalId, choice, worktree) {
       treeOnly()

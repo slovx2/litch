@@ -343,7 +343,8 @@ export function Issue({
         : null
   const answerConflict =
     answerState === 'conflict' && !resetSelection && confirmedRevision !== revision
-  const replyEnded = answerState === 'ended' && Boolean(choice || reply.trim())
+  // 答复在途时核心已把议题画成答复后的样子：草稿不算已结束，回包后清掉或失败时照旧
+  const replyEnded = !busy && answerState === 'ended' && Boolean(choice || reply.trim())
   const questionEnded = Boolean(
     board && question.trim() && postDraftState(board, post.id, base).state === 'ended',
   )
@@ -612,15 +613,22 @@ export function Issue({
           disabled={locked || !question.trim() || (mode === 'manager' && questionEnded)}
           onPress={() =>
             void run(async () => {
-              await channel.command('managers.post.question', {
-                deviceId: manager.deviceId,
-                managerId: manager.id,
-                id: post.id,
-                revision: post.revision,
-                question,
-                mode,
-              })
+              // 发出的话由核心先显示在讨论里（等回答）；输入框先清空，没发出去时放回
+              const sent = question
               writeQuestion('')
+              try {
+                await channel.command('managers.post.question', {
+                  deviceId: manager.deviceId,
+                  managerId: manager.id,
+                  id: post.id,
+                  revision: post.revision,
+                  question: sent,
+                  mode,
+                })
+              } catch (e) {
+                writeQuestion(sent)
+                throw e
+              }
             })
           }
         />

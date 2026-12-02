@@ -37,19 +37,22 @@ export function DecisionQuestions({
   const params = { deviceId: manager.deviceId, managerId: manager.id, decisionId: decision.id }
   const send = async (forward: boolean) => {
     if (locked) return
+    const sent = temporary
     setBusy(true)
     setError('')
     try {
       if (forward) await channel.command('managers.question.forward', params)
       else {
+        // 发出的话由核心先显示在讨论里（等回答）；输入框先清空，没发出去时放回
+        setTemporary('')
         await channel.command('managers.question.ask', {
           ...params,
           revision: decision.revision,
-          question: temporary.trim(),
+          question: sent.trim(),
         })
-        setTemporary('')
       }
     } catch (cause) {
+      if (!forward) setTemporary(sent)
       setError(reasonOf(cause, t))
     } finally {
       setBusy(false)

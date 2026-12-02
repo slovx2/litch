@@ -1,5 +1,6 @@
 import {
   MANAGER_POST_METHOD,
+  type ManagerPost,
   type ManagerPostQuestionParams,
   type ManagerReportReadParams,
 } from '../../../protocol/src/manager-posts.mjs'
@@ -14,9 +15,13 @@ import {
   type ManagerDecision,
   type ManagerDecisionIgnoreParams,
   type ManagerDecisionReopenParams,
+  type ManagerDiscussion,
   type ManagerFeedbackSubmitParams,
+  type ManagerQuestion,
   type ManagerQuestionParams,
+  type ManagerRequest,
   type ManagerSubmittedAnswer,
+  type ManagerSubmittedRequest,
 } from '../../../protocol/src/manager.mjs'
 import {
   MANAGER_ISSUE_NOTIFICATION,
@@ -24,6 +29,8 @@ import {
 } from '../../../protocol/src/manager-issues.mjs'
 import {
   MANAGER_PAGING_METHOD,
+  type ManagerObjectDetail,
+  type ManagerPageKind,
   type ManagerPageQuery,
 } from '../../../protocol/src/manager-paging.mjs'
 import { managerInputIssue } from '../../../protocol/src/manager-validation.mjs'
@@ -51,7 +58,7 @@ import {
 import { projectManagerIssue } from '../projection/manager-public-issues.mjs'
 import { openedManagerDecisions } from './manager-decisions.mjs'
 import { ManagerIssueCache, type ManagerIssueCallOptions } from './manager-issues.mjs'
-import { PagedManagerBoard } from './manager-paging.mjs'
+import { type ManagerExpectation, PagedManagerBoard } from './manager-paging.mjs'
 import { managerValidationError } from './manager-validation.mjs'
 
 export interface ManagersHost {
@@ -328,6 +335,117 @@ export function createManagers(host: ManagersHost) {
       const updated = { ...manager, pendingDecisions }
       managers.set(managerId, updated)
       for (const sink of sinks) sink.delta([{ op: 'manager.upsert', manager: updated }])
+    }
+  }
+  /**
+   * 看板写入在途：分页看板先画成写完的样子（状态、卡头、计数），按钮由界面在等回包时禁用。
+   * 回包后先落下设备确认的对象再撤掉，失败或被拒的项随撤销原样恢复。整板看板不叠，等回包。
+   */
+  const expect = (managerId: string, changes: ManagerExpectation[]) =>
+    boards.get(managerId)?.paged?.expect(changes) ?? (() => {})
+  const at = () => Math.floor(host.clock.now() / 1000)
+  const expectAnswers = (answers: ManagerSubmittedAnswer[]): ManagerExpectation[] =>
+    answers.map((answer) => ({
+      id: answer.decisionId,
+      kind: 'decision',
+      status: 'answered',
+      object: (current) => ({
+        ...(current as ManagerDecision),
+        status: 'answered',
+        answer: { optionId: answer.optionId, text: answer.text, by: 'user', at: at() },
+      }),
+    }))
+  const expectRequests = (requests: ManagerSubmittedRequest[]): ManagerExpectation[] =>
+    requests.map((request) => ({
+      id: request.requestId,
+      kind: 'request',
+      status: request.ignored ? 'ignored' : 'replied',
+      object: (current) => ({
+        ...(current as ManagerRequest),
+        status: 'replied',
+        response: {
+          delivered: request.delivered,
+          text: request.text,
+          at: at(),
+          ...(request.ignored ? { ignored: true } : {}),
+        },
+      }),
+    }))
+  /** 忽略、重开：先画成写完的样子，回包里的决策当场落下，再重读补齐历史和动态 */
+  const settleDecision = async (
+    managerId: string,
+    decisionId: ManagerDecision['id'],
+    status: 'ignored' | 'open',
+    send: () => Promise<{ decision: ManagerDecision }>,
+    reason = '',
+  ) => {
+    const undo = expect(managerId, [
+      {
+        id: decisionId,
+        kind: 'decision',
+        status,
+        object: (current) => ({
+          ...(current as ManagerDecision),
+          status,
+          closed: status === 'open' ? null : { reason, by: 'user', at: at() },
+        }),
+      },
+    ])
+    try {
+      const result = await guarded(send)
+      applyDecisions(managerId, [result.decision])
+      return result
+    } finally {
+      undo()
+      invalidate(managerId)
+    }
+  }
+  /** 追问、旁问先显示为“在等回答”的一条，转交先显示为已转交；回包里设备保存的内容落下后再撤 */
+  let sendSerial = 0
+  const sending = (question: string, mode: 'manager' | 'temporary'): ManagerQuestion => ({
+    id: `sending:${++sendSerial}`,
+    mode,
+    question: question.trim(),
+    answer: null,
+    status: 'running',
+    refreshed: false,
+    at: at(),
+  })
+  const withMessage = (
+    discussion: ManagerDiscussion | undefined,
+    message: ManagerQuestion,
+  ): ManagerDiscussion => ({
+    ...(discussion ?? { messages: [], light: false, summary: null, forwarded: 0 }),
+    messages: [...(discussion?.messages ?? []), message],
+  })
+  const postKind = (id: string): ManagerPageKind =>
+    id.startsWith('D-')
+      ? 'decision'
+      : id.startsWith('R-')
+        ? 'request'
+        : id.startsWith('S-')
+          ? 'suggestion'
+          : 'report'
+  const forwardedPost = (post: ManagerPost): ManagerPost => ({
+    ...post,
+    discussion: { ...post.discussion, forwarded: post.discussion.messages.length },
+  })
+  const discuss = async <T,>(
+    managerId: string,
+    change: ManagerExpectation,
+    send: () => Promise<T>,
+    settle: (result: T) => (detail: ManagerObjectDetail) => ManagerObjectDetail,
+  ): Promise<T> => {
+    const undo = expect(managerId, [change])
+    try {
+      const result = await guarded(send)
+      boards.get(managerId)?.paged?.patch(change.id, settle(result))
+      undo()
+      invalidate(managerId)
+      return result
+    } catch (error) {
+      undo()
+      throw error
     }
   }
   const refreshAnswers = (managerId: string, decisions: ManagerDecision[], complete: boolean) => {
@@ -753,13 +871,19 @@ export function createManagers(host: ManagersHost) {
           throw oldDevice(
             `${MANAGER_METHOD.feedbackSubmit} is not supported by this device service.`,
           )
-        const answered = await guarded(() =>
-          host.request(MANAGER_METHOD.answersSubmit, {
-            managerId: params.managerId,
-            answers: params.answers,
-          }),
-        )
-        refreshAnswers(params.managerId, answered.accepted, !answered.rejected.length)
+        const undo = expect(params.managerId, expectAnswers(params.answers))
+        let answered: Awaited<ReturnType<typeof host.request<typeof MANAGER_METHOD.answersSubmit>>>
+        try {
+          answered = await guarded(() =>
+            host.request(MANAGER_METHOD.answersSubmit, {
+              managerId: params.managerId,
+              answers: params.answers,
+            }),
+          )
+          refreshAnswers(params.managerId, answered.accepted, !answered.rejected.length)
+        } finally {
+          undo()
+        }
         return {
           ...projectManagerAnswers(answered),
           acceptedRequests: [],
@@ -768,12 +892,23 @@ export function createManagers(host: ManagersHost) {
           rejectedQuestions: [],
         }
       }
-      const result = await guarded(() => host.request(MANAGER_METHOD.feedbackSubmit, params))
-      refreshAnswers(
-        params.managerId,
-        result.accepted,
-        !result.rejected.length && !params.questions.length && !params.requests?.length,
-      )
+      const undo = expect(params.managerId, [
+        ...expectAnswers(params.answers),
+        ...expectRequests(params.requests ?? []),
+      ])
+      let result: Awaited<ReturnType<typeof host.request<typeof MANAGER_METHOD.feedbackSubmit>>>
+      try {
+        result = await guarded(() => host.request(MANAGER_METHOD.feedbackSubmit, params))
+        if (result.acceptedRequests.length)
+          boards.get(params.managerId)?.paged?.accepted(result.acceptedRequests)
+        refreshAnswers(
+          params.managerId,
+          result.accepted,
+          !result.rejected.length && !params.questions.length && !params.requests?.length,
+        )
+      } finally {
+        undo()
+      }
       return {
         ...projectManagerAnswers(result),
         acceptedRequests: result.acceptedRequests.map(projectManagerRequest),
@@ -787,22 +922,49 @@ export function createManagers(host: ManagersHost) {
       }
     },
     async submit(managerId: string, answers: ManagerSubmittedAnswer[]) {
-      const result = await guarded(() =>
-        host.request(MANAGER_METHOD.answersSubmit, { managerId, answers }),
-      )
-      refreshAnswers(managerId, result.accepted, !result.rejected.length)
+      const undo = expect(managerId, expectAnswers(answers))
+      let result: Awaited<ReturnType<typeof host.request<typeof MANAGER_METHOD.answersSubmit>>>
+      try {
+        result = await guarded(() =>
+          host.request(MANAGER_METHOD.answersSubmit, { managerId, answers }),
+        )
+        refreshAnswers(managerId, result.accepted, !result.rejected.length)
+      } finally {
+        undo()
+      }
       return projectManagerAnswers(result)
     },
     async ignore(params: ManagerDecisionIgnoreParams) {
       requires('ignore', MANAGER_METHOD.decisionIgnore)
-      const result = await guarded(() => host.request(MANAGER_METHOD.decisionIgnore, params))
-      invalidate(params.managerId)
+      const result = await settleDecision(
+        params.managerId,
+        params.decisionId,
+        'ignored',
+        () => host.request(MANAGER_METHOD.decisionIgnore, params),
+        params.reason,
+      )
       return { decision: projectManagerDecision(result.decision) }
     },
     async reopen(params: ManagerDecisionReopenParams) {
-      const result = await guarded(() => host.request(MANAGER_METHOD.decisionReopen, params))
-      invalidate(params.managerId)
+      const result = await settleDecision(params.managerId, params.decisionId, 'open', () =>
+        host.request(MANAGER_METHOD.decisionReopen, params),
+      )
       return { decision: projectManagerDecision(result.decision) }
+    },
+    /** 建议的开始、忽略：各分页看板上的卡头先换状态。返回撤销，keep 留到下一次重读落下 */
+    expectSuggestion(proposalId: string, status: 'started' | 'dismissed') {
+      const undos = [...boards.values()].flatMap((entry) =>
+        entry.paged
+          ? [
+              entry.paged.expect([
+                { id: `S-${proposalId}` as `S-${string}`, kind: 'suggestion', status },
+              ]),
+            ]
+          : [],
+      )
+      return (keep = false) => {
+        for (const undo of undos) undo(keep)
+      }
     },
     async reference(params: { managerId: string; reference: string }) {
       requires('posts', MANAGER_POST_METHOD.reference)
@@ -813,14 +975,26 @@ export function createManagers(host: ManagersHost) {
       id: import('../../../protocol/src/manager-posts.mjs').ManagerPostId
     }) {
       requires('posts', MANAGER_POST_METHOD.forward)
-      const result = await guarded(() => host.request(MANAGER_POST_METHOD.forward, params))
-      invalidate(params.managerId)
-      return result
+      return discuss(
+        params.managerId,
+        { id: params.id, kind: postKind(params.id), post: (post) => forwardedPost(post) },
+        () => host.request(MANAGER_POST_METHOD.forward, params),
+        () => (detail) => ({ ...detail, post: detail.post && forwardedPost(detail.post) }),
+      )
     },
     async postQuestion(params: ManagerPostQuestionParams) {
       requires('posts', MANAGER_POST_METHOD.question)
-      const result = await guarded(() => host.request(MANAGER_POST_METHOD.question, params))
-      invalidate(params.managerId)
+      const message = sending(params.question, params.mode)
+      const result = await discuss(
+        params.managerId,
+        {
+          id: params.id,
+          kind: postKind(params.id),
+          post: (post) => ({ ...post, discussion: withMessage(post.discussion, message) }),
+        },
+        () => host.request(MANAGER_POST_METHOD.question, params),
+        (result) => (detail) => ({ ...detail, post: result.post }),
+      )
       return { post: projectManagerPost(result.post) }
     },
     async reportRead(params: ManagerReportReadParams) {
@@ -831,15 +1005,53 @@ export function createManagers(host: ManagersHost) {
     },
     async ask(params: ManagerQuestionParams) {
       requires('posts', MANAGER_METHOD.questionAsk)
-      await guarded(() => host.request(MANAGER_METHOD.questionAsk, params))
-      invalidate(params.managerId)
+      const message = sending(params.question, 'temporary')
+      await discuss(
+        params.managerId,
+        {
+          id: params.decisionId,
+          kind: 'decision',
+          object: (decision) => ({
+            ...(decision as ManagerDecision),
+            discussion: withMessage((decision as ManagerDecision).discussion, message),
+          }),
+        },
+        () => host.request(MANAGER_METHOD.questionAsk, params),
+        (result) => (detail) =>
+          detail.object
+            ? {
+                ...detail,
+                object: { ...(detail.object as ManagerDecision), discussion: result.discussion },
+              }
+            : detail,
+      )
       return {}
     },
     async forward(params: ManagerDecisionReopenParams) {
       requires('posts', MANAGER_METHOD.questionForward)
-      const result = await guarded(() => host.request(MANAGER_METHOD.questionForward, params))
-      invalidate(params.managerId)
-      return result
+      const forwarded = (decision: ManagerDecision): ManagerDecision =>
+        decision.discussion
+          ? {
+              ...decision,
+              discussion: {
+                ...decision.discussion,
+                forwarded: decision.discussion.messages.length,
+              },
+            }
+          : decision
+      return discuss(
+        params.managerId,
+        {
+          id: params.decisionId,
+          kind: 'decision',
+          object: (decision) => forwarded(decision as ManagerDecision),
+        },
+        () => host.request(MANAGER_METHOD.questionForward, params),
+        () => (detail) =>
+          detail.object
+            ? { ...detail, object: forwarded(detail.object as ManagerDecision) }
+            : detail,
+      )
     },
   }
 }

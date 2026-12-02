@@ -46,7 +46,7 @@ import type {
 } from '../model.mjs'
 import type { ToolAnswer } from '../model-client-tools.mjs'
 import type { GoalChange, SessionGoalView } from '../model-goal.mjs'
-import type { AgentThreadView } from '../model-tree.mjs'
+import type { AgentThreadView, SessionProposalView } from '../model-tree.mjs'
 import { phrase } from '../phrase.mjs'
 import { looksLikeGoalTurn, projectGoal } from '../projection/goal.mjs'
 import { projectFileChange, projectItem, settledItem } from '../projection/items.mjs'
@@ -277,7 +277,7 @@ export interface LiveSessions {
     proposalId: string,
     status: 'started' | 'dismissed' | 'chosen' | 'here',
     startedId: string | null,
-  ): void
+  ): () => void
   /** 这个会话的子代理列表变了（设备记着的子线程和它们的回合）：开着的话交给界面 */
   setAgents(sessionId: string, agents: AgentThreadView[]): void
 }
@@ -2442,16 +2442,35 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
 
     settleProposal(sessionId, proposalId, status, startedId) {
       const live = sessions.get(sessionId)
-      if (!live?.view?.proposals.some((proposal) => proposal.id === proposalId)) return
+      const before = live?.view?.proposals.find((proposal) => proposal.id === proposalId)
+      if (!live?.view || !before) return () => {}
       const settledAt = status === 'chosen' ? null : host.clock.now()
+      const after = { ...before, status, settledAt, startedId }
       emit(live, [
         {
           op: 'session.proposals',
           proposals: live.view.proposals.map((proposal) =>
-            proposal.id === proposalId ? { ...proposal, status, settledAt, startedId } : proposal,
+            proposal.id === proposalId ? after : proposal,
           ),
         },
       ])
+      // 先画了结果、设备没做成：期间没有别的变化时换回原来的那张
+      const unchanged = (proposal: SessionProposalView) =>
+        proposal.id === proposalId &&
+        proposal.status === after.status &&
+        proposal.settledAt === after.settledAt &&
+        proposal.startedId === after.startedId
+      return () => {
+        if (!live.view?.proposals.some(unchanged)) return
+        emit(live, [
+          {
+            op: 'session.proposals',
+            proposals: live.view.proposals.map((proposal) =>
+              unchanged(proposal) ? before : proposal,
+            ),
+          },
+        ])
+      }
     },
 
     notification(method, params) {
