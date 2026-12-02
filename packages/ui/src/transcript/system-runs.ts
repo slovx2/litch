@@ -10,7 +10,7 @@ import {
   foldTurnOf,
   type ItemView,
   keys,
-  type RunRole,
+  type SystemRun,
   sameRun,
   systemRuns,
   type TurnView,
@@ -24,21 +24,18 @@ interface Cached {
   shape: FoldTurn
 }
 
-const NO_RUNS: ReadonlyMap<string, RunRole> = new Map()
+const NO_RUNS: ReadonlyMap<string, SystemRun> = new Map()
 
-/**
- * 画出来的回合（按先后）里，各自在哪个收起块里。gaps 是查找时跳过了几个回合的位置（那个回合前面有跳行）：前后不并
- */
+/** 画出来的回合里，收成系统回合收起块的那些（键是回合标识） */
 export function useSystemRuns(
   deviceId: string,
   sessionId: string,
   turnIds: readonly string[] | undefined,
-  gaps: ReadonlyMap<string, number>,
-): ReadonlyMap<string, RunRole> {
+): ReadonlyMap<string, SystemRun> {
   const { store } = useServices().replica
   const cache = useRef({
     shapes: new Map<string, Cached>(),
-    roles: NO_RUNS as ReadonlyMap<string, RunRole>,
+    runs: NO_RUNS,
   })
   const joined = turnIds?.join('\n') ?? ''
   const subscribe = useCallback(
@@ -58,15 +55,11 @@ export function useSystemRuns(
     const ids = joined ? joined.split('\n') : []
     const agents = store.get<AgentThreadView[]>(keys.agents(deviceId, sessionId))
     const read = (id: string) => store.get<ItemView>(keys.item(deviceId, sessionId, id))
-    const shapes: (FoldTurn | null)[] = []
+    const shapes: FoldTurn[] = []
     const next = new Map<string, Cached>()
     for (const id of ids) {
-      if (gaps.has(id)) shapes.push(null)
       const turn = store.get<TurnView>(keys.turn(deviceId, sessionId, id))
-      if (!turn) {
-        shapes.push(null)
-        continue
-      }
+      if (!turn) continue
       const old = cache.current.shapes.get(id)
       if (old && old.turn === turn && old.agents === agents) {
         next.set(id, old)
@@ -86,30 +79,20 @@ export function useSystemRuns(
     }
     cache.current.shapes = next
     const fresh = systemRuns(shapes)
-    const previous = cache.current.roles
-    // 没变的块沿用上一次的对象：成员、标题行、领头都一样时 Turn 拿到的 run 也是同一个
+    const previous = cache.current.runs
+    // 没变的块沿用上一次的对象：Turn 拿到的 run 是同一个，不跟着重画
     let changed = fresh.size !== previous.size
-    const roles = new Map<string, RunRole>()
-    for (const [id, role] of fresh) {
+    const runs = new Map<string, SystemRun>()
+    for (const [id, run] of fresh) {
       const old = previous.get(id)
-      if (old && old.head === role.head) {
-        if (sameRun(old.run, role.run)) {
-          roles.set(id, old)
-          continue
-        }
+      if (old && sameRun(old, run)) runs.set(id, old)
+      else {
+        changed = true
+        runs.set(id, run)
       }
-      changed = true
-      roles.set(id, role)
     }
     if (!changed) return previous
-    // 同一块的成员共用同一个 run 对象
-    const shared = new Map<string, RunRole['run']>()
-    for (const [id, role] of roles) {
-      const run = shared.get(role.run.key) ?? role.run
-      shared.set(role.run.key, run)
-      if (run !== role.run) roles.set(id, { ...role, run })
-    }
-    cache.current.roles = roles
-    return roles
+    cache.current.runs = runs
+    return runs
   })
 }

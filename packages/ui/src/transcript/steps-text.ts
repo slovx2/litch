@@ -121,7 +121,7 @@ export function suggestTitles(item: ItemView): string {
   return item.spawned?.title ?? ''
 }
 
-/** 跨回合收起块里各种系统消息的写法 */
+/** 收起行末尾各种系统消息的写法 */
 const MESSAGE_KEYS = {
   report: 'activity.messages.report',
   message: 'activity.messages.message',

@@ -111,7 +111,7 @@ export interface TreeSeen {
   agentsHidden: boolean
   /** 脱离：确认之后不再挂在父会话下面，最上面那一行也没了 */
   detached: boolean
-  /** 示例会话 d7：每个系统回合各一个收起块、各露自己的结尾文字，没有被并走藏起来的回合 */
+  /** 示例会话 d7：每个系统回合各一个收起块、各露自己的结尾文字 */
   systemRunsPerTurn: boolean
   /** 定时任务那一回合展开后：开场消息、插进来的后台任务结束、两段文字都在同一块里，没有另起的“已处理” */
   systemRunsInTurn: boolean
@@ -799,7 +799,6 @@ export async function treeProbe(): Promise<TreeSeen> {
       turn.querySelectorAll('.agent-message').length === 1
     )
   })
-  const noneHidden = $$('.main .turn[data-run-hidden]').length === 0
   seen.d7 = `row=${d7Row() !== null} turns=${$$('.main .turn').length} heads=${$$('.main button.proc-head[data-run]').length}`
   seen.systemRuns = systemTurns
     .map((id) => turnOf(id)?.querySelector('button.proc-head[data-run]')?.textContent ?? '没有')
@@ -833,7 +832,7 @@ export async function treeProbe(): Promise<TreeSeen> {
   await until(() => pending().length === 2)
 
   return {
-    systemRunsPerTurn: ownRuns && noneHidden,
+    systemRunsPerTurn: ownRuns,
     systemRunsInTurn: inOneFold,
     steeredInFold: steeredFolded && steeredOpen,
     nested: nested && inside,

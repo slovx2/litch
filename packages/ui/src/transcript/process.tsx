@@ -150,8 +150,8 @@ interface RunHeadProps extends SessionRef {
 }
 
 /**
- * 跨回合收起块的标题行（核心的 systemRuns）：“已处理 1 分 52 秒 · 16 步 · 4 条回报”。
- * 用时是各回合用时之和，步数、说明、子代理按块里管着的条目算，末尾是几种系统消息各几条
+ * 系统回合收起块的标题行（核心的 systemRuns）：“已处理 1 分 52 秒 · 16 步 · 4 条回报”。
+ * 用时是回合用时，步数、说明、子代理按块里管着的条目算，末尾是几种系统消息各几条
  */
 export const RunHead = memo(function RunHead({
   deviceId,
@@ -189,7 +189,7 @@ export const RunHead = memo(function RunHead({
           type="button"
           className="proc-head"
           data-anchor={`run:${run.key}`}
-          data-run={run.turnIds.length}
+          data-run=""
           ref={head}
           aria-expanded={open}
           aria-label={[

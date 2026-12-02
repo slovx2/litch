@@ -693,8 +693,6 @@ export { spanFrom, spanned, spanOf, spanOp } from './projection/span.mjs'
 export {
   type FoldTurn,
   foldTurnOf,
-  type RunRole,
-  runOpen,
   type SystemRun,
   sameRun,
   systemRuns,

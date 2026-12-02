@@ -114,7 +114,7 @@ export async function revealOrigin(store: Store, target: CommentTarget): Promise
   let root = itemRoot(scope, origin.itemId)
   if (!root) {
     setToggle(`${target.deviceId}:${target.sessionId}`, `p:${origin.turnId}`, true)
-    // 原文在跨回合收起块里（系统回合的过程说明）：块也打开
+    // 原文在系统回合收起块里（系统回合的过程说明）：块也打开
     setToggle(`${target.deviceId}:${target.sessionId}`, runFoldId(origin.turnId), true)
     for (let tries = 0; tries < 10 && !root; tries++) {
       await frame()
