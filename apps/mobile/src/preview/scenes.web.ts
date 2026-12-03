@@ -70,6 +70,22 @@ export const SCENES: Scene[] = [
     steps: [nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'decision' })],
   },
   {
+    id: 'manager-lines-v2',
+    group: '经理',
+    name: '工作线按 issue 分组（第二版）',
+    note: '工作线页按所属 issue 分组，组头带状态点、点了收起、右侧箭头进详情；一行“全部 issue ▾”只看某个 issue（含相关）或不属于任何 issue',
+    issueV2: true,
+    steps: [nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'lines' })],
+  },
+  {
+    id: 'manager-chat-v2',
+    group: '经理',
+    name: '对话里的 X-n（第二版）',
+    note: '经理开场回答里的 X-12、X-14、X-20 可点，点了拉起 issue 半屏卡，卡里能进详情',
+    issueV2: true,
+    steps: [nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'chat' })],
+  },
+  {
     id: 'manager-reset',
     group: '经理',
     name: '经理接班设置',

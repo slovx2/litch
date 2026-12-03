@@ -68,10 +68,17 @@ test('打开列表：三个未结束分组各读一页，已结束不读，计�
   assert.equal(view.list.counts?.untriaged, 1)
   // 需要你按对象去重：D-15、D-16、R-1、D-17（未归类）、不挂 issue 的线带出的建议和审批
   assert.equal(view.list.counts?.needsYou, 6)
-  assert.equal(view.list.none.loaded, true)
+  // “不属于任何 issue”没展开：条数与需要你取自计数，不读条目
+  assert.equal(calls(f, M.unassigned).length, 0)
+  assert.equal(view.list.none.loaded, false)
+  assert.equal(view.list.none.total, 6)
   assert.equal(view.list.none.needs, 3)
+  await f.run('managers.issues.more', { group: 'none' })
+  await f.settle()
+  assert.equal(calls(f, M.unassigned).length, 1)
+  assert.equal(f.view().list.none.needs, 3)
   assert.deepEqual(
-    view.list.none.entries.map((one) => one.kind),
+    f.view().list.none.entries.map((one) => one.kind),
     ['object', 'object', 'todo', 'line', 'line', 'lineRequest'],
   )
   // 时间投影成毫秒
@@ -285,8 +292,18 @@ test('详情：在看的读一次并随通知重读；时间线往更早翻；�
 })
 
 test('改归属：未归类的决策挂到 issue 后，未归类组和目标 issue 的需要你都变', async () => {
+  // 没展开时：计数跟着变
+  const g = fixture()
+  await g.run('managers.issues.query')
+  await g.settle()
+  await g.run('managers.issue.move', { object: 'D-17', to: 'X-14' })
+  await g.settle()
+  assert.deepEqual([g.view().list.none.total, g.view().list.none.needs], [5, 2])
+  assert.equal(calls(g, M.unassigned).length, 0)
+  // 展开过：条目照原样重读
   const f = fixture()
   await f.run('managers.issues.query')
+  await f.run('managers.issues.more', { group: 'none' })
   await f.settle()
   assert.ok(
     f.view().list.none.entries.some((one) => one.kind === 'object' && one.head.id === 'D-17'),
@@ -299,4 +316,37 @@ test('改归属：未归类的决策挂到 issue 后，未归类组和目标 iss
   const x14 = f.view().list.groups.waiting.entries.find((one) => one.id === 'X-14')
   assert.equal(x14?.needs.count, 1)
   assert.equal(f.mock.membership('local', 'm1', 'D-17').issueTitle, '设备离线重连')
+})
+
+test('组头编号：没见过的一拍内按 ids 一次取，超过上限分批；没有的刷新前不重读', async () => {
+  const f = fixture()
+  f.mock.refs('local', 'm1', ['X-8', 'X-12'])
+  f.mock.refs('local', 'm1', ['X-999', 'X-12'])
+  await f.settle()
+  // 两个调用合进一次请求
+  assert.deepEqual(
+    calls(f, M.query).map((one) => (one.params as { ids?: string[] }).ids),
+    [['X-8', 'X-12', 'X-999']],
+  )
+  assert.equal(f.view().refs['X-8']?.state, 'ended')
+  assert.equal(f.view().refs['X-12']?.title, '登录后跳回首页')
+  assert.equal(f.view().refs['X-999'], undefined)
+  // 已经问过的编号不再读；刷新时没读到的再试一次
+  f.mock.refs('local', 'm1', ['X-999', 'X-8'])
+  await f.settle()
+  assert.equal(calls(f, M.query).length, 1)
+  // 一次超过 50 个分批取
+  const many = Array.from({ length: 60 }, (_, i) => `X-${1000 + i}`)
+  f.mock.refs('local', 'm1', many)
+  await f.settle()
+  assert.deepEqual(
+    calls(f, M.query)
+      .slice(1)
+      .map((one) => (one.params as { ids?: string[] }).ids?.length),
+    [50, 10],
+  )
+  // 列表头随通知变：重开 X-8 后 refs 跟着变成未结束
+  await f.run('managers.issue.reopen', { id: 'X-8', idempotencyKey: 'r1' })
+  await f.settle()
+  assert.notEqual(f.view().refs['X-8']?.state, 'ended')
 })

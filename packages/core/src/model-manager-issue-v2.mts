@@ -133,6 +133,14 @@ export interface ManagerIssueV2View {
   /** 写入在途的 X-n（结束、重开、合并……），界面据此禁用对应按钮 */
   writing: string[]
   error: string | null
+  /**
+   * 条目页、工作线页上出现的 issue（归属与相关）的标题和状态：组头的状态点、“属于/相关于”标记用。
+   * 核心从看板数据里收集编号，列表、详情、通知里见过的直接给，没见过的批量补读；读不到的不在里面。
+   */
+  refs: Record<string, ManagerIssueRef>
+}
+export type ManagerIssueRef = Pick<ManagerIssueHeadV2, 'id' | 'title' | 'state' | 'stateWhy'> & {
+  outcome?: ManagerIssueHeadV2['outcome']
 }
 
 export const emptyIssueGroup = (): ManagerIssueGroupView => ({
@@ -166,6 +174,7 @@ export function emptyIssueV2View(filter: ManagerIssueFilter): ManagerIssueV2View
     loading: [],
     writing: [],
     error: null,
+    refs: {},
   }
 }
 

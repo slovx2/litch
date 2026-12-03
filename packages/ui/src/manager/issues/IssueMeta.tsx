@@ -1,6 +1,7 @@
-// issue 卡头下面的一行小字：（类型记号）· 状态 · 创建者 · 跟进（只在暂停时写） · 更新时间 · 评论数。状态不另占一行。
+// issue 卡头下面的一行小字：（类型记号）· 状态 · 创建者 · 跟进（只在暂停时写） · 更新时间 · 评论数（· 第二版的归属标记）。状态不另占一行。
 // 列表按类型分页签，卡上不再写类型；抽屉和完整讨论页离开了页签，带上类型记号。
 // 受阻的等待原因不挤进这一行，由 IssueWaitReason 单独一行画在下面。
+import type { ReactNode } from 'react'
 import type {
   ManagerIssueHead,
   ManagerIssueWaiting,
@@ -24,10 +25,13 @@ export function IssueMeta({
   head,
   comments,
   withKind = false,
+  extra,
 }: {
   head: ManagerIssueHead
   comments?: number | undefined
   withKind?: boolean
+  /** 行末追加的内容（第二版的“属于 X-n / 相关于 X-k”），和前面一样用点隔开 */
+  extra?: ReactNode
 }) {
   const t = useT()
   return (
@@ -46,6 +50,7 @@ export function IssueMeta({
       {head.missingResultReply ? <MissingResultReply reply={head.missingResultReply} /> : null}
       <Stamp at={head.updatedAt} />
       {comments ? <span>{t('issue.commentCount', { n: comments })}</span> : null}
+      {extra}
     </p>
   )
 }

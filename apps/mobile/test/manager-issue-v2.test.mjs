@@ -5,6 +5,7 @@ import {
   badgeText,
   closeBlock,
   eventLine,
+  feishuLink,
   foldText,
   noteText,
   stateTint,
@@ -174,4 +175,15 @@ test('issue 四态取皮肤颜色：等你等待色、进行中蓝、卡住黄�
   }
   assert.equal(whyText('external_ci', t), '等 CI')
   assert.equal(whyText('external_ci', t, true), '已过复查时间')
+})
+
+test('issue 外部一节的飞书线程：只放行飞书、Lark 域名的 https 链接', () => {
+  const app = 'https://applink.feishu.cn/client/chat/open?openChatId=oc_1'
+  assert.equal(feishuLink(app), app)
+  assert.equal(feishuLink('https://example.larksuite.com/x'), 'https://example.larksuite.com/x')
+  assert.equal(feishuLink('http://applink.feishu.cn/x'), null)
+  assert.equal(feishuLink('https://feishu.cn.evil.com/x'), null)
+  assert.equal(feishuLink('javascript:alert(1)'), null)
+  assert.equal(feishuLink('not a url'), null)
+  assert.equal(feishuLink(null), null)
 })

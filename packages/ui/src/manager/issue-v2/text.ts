@@ -4,6 +4,7 @@ import type {
   ManagerIssueRowBadge,
   ManagerIssueRowNote,
 } from '../../../../core/src/projection/manager-issue-v2-list.mts'
+import { managerIssueExternalPhrase } from '../../../../core/src/projection/manager-issue-v2-rows.mts'
 import type {
   ManagerIssueEvent,
   ManagerIssueEventActor,
@@ -160,13 +161,14 @@ export function eventText(t: Translator, event: ManagerIssueEvent): string {
       return t('iv2.ev.line_archived', { title: event.body.title })
     case 'line_ack':
       return t('iv2.ev.line_ack', { title: event.body.title })
-    case 'external':
-      // 行首已经是外部账号（GitHub @alice）时不再写一遍来源
-      return (
-        (event.actor.kind === 'external' ? '' : `${t(`iv2.source.${event.body.provider}`)} `) +
-        t('iv2.ev.external', { type: t(`iv2.ext.${event.body.type}`), ref: event.body.ref }) +
-        (event.body.conclusion ? ` · ${event.body.conclusion}` : '')
-      )
+    case 'external': {
+      // 原始引用（飞书的 chatId:线程键）不写进句子，悬停（eventTip）里给
+      const phrase = managerIssueExternalPhrase(event)
+      return t(`iv2.ext.${phrase.key}`, {
+        subject: phrase.subject ?? '',
+        conclusion: phrase.conclusion ?? '',
+      })
+    }
     case 'external_reply':
       return t(`iv2.ev.reply.${event.body.state}`, { ref: event.body.ref })
     case 'wait':
@@ -211,4 +213,10 @@ export function noteText(
     }),
     latest: true,
   }
+}
+
+/** 时间线一行的悬停：外部事件给原始引用和链接 */
+export function eventTip(event: ManagerIssueEvent): string | undefined {
+  if (event.kind !== 'external' && event.kind !== 'external_reply') return undefined
+  return [event.body.ref, event.body.url].filter(Boolean).join('\n')
 }

@@ -4,6 +4,7 @@
 // 写入（结束、重开、合并）先按写完的样子画，回包后落下设备给的列表头，失败原样恢复。
 import {
   isManagerIssueNumber,
+  MANAGER_ISSUE_IDS_MAX,
   type ManagerIssueCaptureParams,
   type ManagerIssueCloseParams,
   type ManagerIssueHeadV2,
@@ -31,6 +32,7 @@ import {
   type ManagerIssueFilter,
   type ManagerIssueGroupView,
   type ManagerIssueListView,
+  type ManagerIssueRef,
   type ManagerIssueTimelineView,
   type ManagerIssueV2View,
 } from '../model-manager-issue-v2.mjs'
@@ -57,6 +59,8 @@ export const LIST_CACHE = 8
 export const IDLE_DETAILS = 64
 /** 记住多少条见过的列表头 */
 const KNOWN_HEADS = 2000
+/** view.refs 至多给多少个编号 */
+const REF_IDS = 500
 
 type GroupKey = ManagerIssueOpenState | 'ended'
 interface ListEntry {
@@ -98,6 +102,10 @@ export class ManagerIssueV2Cache {
   private dirty = { list: false, counts: false, none: false, ids: new Set<string>() }
   /** 见过的每条最近的列表头：不在已加载行里的 issue 变了，靠它从旧分组扣计数 */
   private known = new Map<string, ManagerIssueHeadV2>()
+  /** 条目页、工作线页上出现过的编号（view.refs 给哪些）；补读过仍没有的记在 absent，重连或刷新前不再读 */
+  private refIds = new Set<string>()
+  private absent = new Set<string>()
+  private refQueue = new Set<string>()
   private timer: (() => void) | null = null
   private running: Promise<void> | null = null
 
@@ -159,7 +167,42 @@ export class ManagerIssueV2Cache {
       loading: [...this.loading.keys()],
       writing: [...this.writing.keys()],
       error: this.error,
+      refs: this.refsView(list),
     }
+  }
+  private refsView(list: ManagerIssueListView): Record<string, ManagerIssueRef> {
+    const refs: Record<string, ManagerIssueRef> = {}
+    if (!this.refIds.size) return refs
+    const loaded = new Map(
+      Object.values(list.groups).flatMap((group) => group.entries.map((one) => [one.id, one])),
+    )
+    for (const id of this.refIds) {
+      const head = loaded.get(id as ManagerIssueNumber) ?? this.headOf(id)
+      if (head)
+        refs[id] = {
+          id: head.id,
+          title: head.title,
+          state: head.state,
+          stateWhy: head.stateWhy,
+          ...(head.outcome ? { outcome: head.outcome } : {}),
+        }
+    }
+    return refs
+  }
+  /** 见过的列表头；没有时用读过的详情（详情的 issue 上也有第二版字段） */
+  private headOf(id: string): ManagerIssueRef | null {
+    const known = this.known.get(id)
+    if (known) return known
+    const issue = this.details[id]?.issue
+    return issue?.state && issue.stateWhy
+      ? {
+          id: id as ManagerIssueNumber,
+          title: issue.title,
+          state: issue.state,
+          stateWhy: issue.stateWhy,
+          ...(issue.outcome ? { outcome: issue.outcome } : {}),
+        }
+      : null
   }
   private emit() {
     this.publish(this.view())
@@ -241,8 +284,10 @@ export class ManagerIssueV2Cache {
         now: latest ? latest.now * 1000 : list.now,
         stale: false,
       }
+      if (latest) this.noneCounts(latest.counts)
       this.emit()
-      if (latest && (latest.counts.none > 0 || this.none.loaded)) await this.loadNone(false, mine)
+      // 没展开过的“不属于任何 issue”只要计数里的条数和需要你；展开过的照原样重读
+      if (this.none.loaded) await this.loadNone(false, mine)
     })()
     return this.track(token, run, mine)
   }
@@ -303,9 +348,16 @@ export class ManagerIssueV2Cache {
         counts: result.counts,
         now: result.now * 1000,
       }
+      this.noneCounts(result.counts)
       this.emit()
     })()
     return this.track(token, run, mine)
+  }
+
+  /** 计数带来的“不属于任何 issue”条数与需要你：组还没展开（没读条目）时就用它 */
+  private noneCounts(counts: ManagerIssueListResult['counts']) {
+    if (this.none.loaded) return
+    this.none = { ...this.none, total: counts.none, needs: counts.noneNeeds ?? 0 }
   }
 
   private loadNone(more: boolean, mine = this.epoch): Promise<void> {
@@ -353,6 +405,66 @@ export class ManagerIssueV2Cache {
       total: result.total,
       nextCursor: result.nextCursor,
     }
+  }
+
+  // ---------- 条目页、工作线页上的编号 ----------
+
+  /**
+   * 看板数据里出现的编号（managerIssueRefIds）：新出现的进 view.refs；没见过列表头的攒在同一拍里批量补读。
+   * 补读按编号一次取（issues/query 的 ids，每批至多 MANAGER_ISSUE_IDS_MAX 个），设备没有的记作没有，
+   * 重连或刷新前不再读。只在有新编号时发布。
+   */
+  refs(ids: readonly string[]) {
+    let added = false
+    for (const id of ids)
+      if (isManagerIssueNumber(id) && !this.refIds.has(id)) {
+        this.refIds.add(id)
+        added = true
+        if (!this.headOf(id) && !this.absent.has(id)) this.refQueue.add(id)
+      }
+    while (this.refIds.size > REF_IDS) this.refIds.delete(this.refIds.values().next().value!)
+    if (added) this.flushRefs(true)
+  }
+
+  /** 同一拍里收集到的编号一起读；发布也放到这一拍之后，不在调用方发布的途中再发一次 */
+  private flushRefs(publish: boolean) {
+    const mine = this.epoch
+    void Promise.resolve().then(() => {
+      if (mine !== this.epoch) return
+      if (!this.refQueue.size || !this.host.online()) {
+        if (publish) this.emit()
+        return
+      }
+      const wanted = [...this.refQueue]
+      this.refQueue.clear()
+      // 组头的状态点是附带的：读失败只记日志、留到下次刷新，不进列表的错误
+      void this.readRefs(wanted, mine).then(
+        () => mine === this.epoch && this.emit(),
+        (error) => {
+          for (const id of wanted) this.refQueue.add(id)
+          this.host.log(`补读 issue 列表头失败：${String(error)}`)
+        },
+      )
+    })
+  }
+
+  private async readRefs(wanted: string[], mine: number) {
+    const batches: ManagerIssueNumber[][] = []
+    for (let at = 0; at < wanted.length; at += MANAGER_ISSUE_IDS_MAX)
+      batches.push(wanted.slice(at, at + MANAGER_ISSUE_IDS_MAX) as ManagerIssueNumber[])
+    const results = await Promise.all(
+      batches.map((ids) =>
+        this.host.request(METHOD.query, {
+          managerId: this.managerId,
+          scope: 'open',
+          order: 'updated',
+          ids,
+        }),
+      ),
+    )
+    if (mine !== this.epoch) return
+    for (const result of results) this.remember(result.entries.map(projectIssueHeadV2))
+    for (const id of wanted) if (!this.headOf(id)) this.absent.add(id)
   }
 
   // ---------- 详情与时间线 ----------
@@ -569,12 +681,17 @@ export class ManagerIssueV2Cache {
     if (mine !== this.epoch) return
     const entry = this.current()
     entry.list = { ...entry.list, counts: result.counts, now: result.now * 1000 }
+    this.noneCounts(result.counts)
     this.emit()
   }
 
   /** 重连、手动刷新：当前列表（照原样的深度）、在看的详情、展开过的未归类组都重读；别的筛选记成过期 */
   refresh(manual = false): Promise<void> {
     if (!this.host.online()) return Promise.resolve()
+    // 上次没读到的、断线时攒下的编号再读一次
+    for (const id of this.absent) if (this.refIds.has(id)) this.refQueue.add(id)
+    this.absent.clear()
+    this.flushRefs(false)
     const key = issueFilterKey(this.memory.filter)
     for (const [cacheKey, entry] of this.lists)
       if (cacheKey !== key) entry.list = { ...entry.list, stale: true }

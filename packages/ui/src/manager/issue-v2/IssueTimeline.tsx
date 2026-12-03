@@ -14,7 +14,7 @@ import { ago } from '../../app/format.ts'
 import type { IssueCommands } from '../issues/data.ts'
 import { IssueDiscussion } from '../issues/IssueDiscussion.tsx'
 import { useIssueV2 } from './data.ts'
-import { eventText, eventWho } from './text.ts'
+import { eventText, eventTip, eventWho } from './text.ts'
 
 /** 事件里能点开的条目编号（D/R/P/S） */
 function itemOf(event: ManagerIssueEvent): string | null {
@@ -42,7 +42,9 @@ function EventRow({
       <i className="iv2-tl-dot" aria-hidden="true" />
       <span className="grow">
         {eventWho(t, event) ? <b>{eventWho(t, event)} </b> : null}
-        <span className={talk ? undefined : 'dim'}>{eventText(t, event)}</span>
+        <span className={talk ? undefined : 'dim'} title={eventTip(event)}>
+          {eventText(t, event)}
+        </span>
         {event.via && 'related' in event.via ? (
           <span className="dim"> · {t('iv2.owned.by', { id: event.via.related })}</span>
         ) : null}

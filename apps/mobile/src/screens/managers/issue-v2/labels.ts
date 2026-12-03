@@ -10,7 +10,10 @@ import type {
   ManagerIssueRowBadge,
   ManagerIssueRowNote,
 } from '../../../../../../packages/core/src/projection/manager-issue-v2-list.mts'
-import type { ManagerIssueTimelineRow } from '../../../../../../packages/core/src/projection/manager-issue-v2-rows.mts'
+import {
+  type ManagerIssueTimelineRow,
+  managerIssueExternalPhrase,
+} from '../../../../../../packages/core/src/projection/manager-issue-v2-rows.mts'
 import { ago } from '../../../../../../packages/ui/src/app/format.ts'
 import type { Translator } from '../../../ui/i18n'
 import type { Palette } from '../../../ui/palettes'
@@ -168,9 +171,12 @@ function eventText(event: ManagerIssueEvent, t: Translator): string {
     case 'line_ack':
       return t('mgr.x.ev.lineAck', { title: event.body.title })
     case 'external': {
-      const type = t(`mgr.x.ext.${event.body.type}`)
-      const text = t('mgr.x.ev.external', { type, ref: event.body.ref })
-      return event.body.conclusion ? `${text} · ${event.body.conclusion}` : text
+      // 原始引用（飞书的 chatId:线程键）不写进句子
+      const phrase = managerIssueExternalPhrase(event)
+      return t(`mgr.x.ext.${phrase.key}`, {
+        subject: phrase.subject ?? '',
+        conclusion: phrase.conclusion ?? '',
+      })
     }
     case 'external_reply':
       return t('mgr.x.ev.reply', {
@@ -217,4 +223,20 @@ export function closeBlock(
   if (head.lines.running > 0) return 'lines'
   if (head.replyOwed) return 'reply'
   return null
+}
+
+const FEISHU_HOSTS = ['feishu.cn', 'larksuite.com', 'larkoffice.com']
+
+/** 飞书线程绑定的跳转地址：只放行飞书、Lark 自家域名的 https 链接，别的当作没有 */
+export function feishuLink(url: string | null): string | null {
+  if (!url) return null
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return null
+  }
+  if (parsed.protocol !== 'https:') return null
+  const host = parsed.hostname.toLowerCase()
+  return FEISHU_HOSTS.some((one) => host === one || host.endsWith(`.${one}`)) ? parsed.href : null
 }

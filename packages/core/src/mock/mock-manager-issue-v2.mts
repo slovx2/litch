@@ -148,6 +148,31 @@ export class MockIssueV2 {
       : { issue: null, relatedIssues: [], issueTitle: null }
   }
 
+  /** 条目页、工作线页上出现的编号：交给真缓存补读（view.refs） */
+  refs(deviceId: string, managerId: string, ids: string[]) {
+    if (ids.length) this.entry(deviceId, managerId).cache.refs(ids)
+  }
+
+  /** 这个经理有没有这条 issue（对话里的编号核对） */
+  has(deviceId: string, managerId: string, id: string) {
+    return this.entry(deviceId, managerId).device.issues.has(id as ManagerIssueNumber)
+  }
+
+  /** 示例里的工作线（看板开场时与它对齐：标题、分支、示例里有而看板没有的线） */
+  lines(deviceId: string, managerId: string) {
+    return this.entry(deviceId, managerId).device.allLines()
+  }
+
+  /** 看板工作线页的归属，与详情里列的线同源；示例里没有的线（新派出的）不属于任何 issue */
+  lineMembership(deviceId: string, managerId: string, threadId: string) {
+    return (
+      this.entry(deviceId, managerId).device.lineMembership(threadId) ?? {
+        issue: null,
+        relatedIssues: [],
+      }
+    )
+  }
+
   /** 看板对象变了（作答、忽略、建议开始）：重算列表头，变了的发 state 通知 */
   boardChanged(deviceId: string, managerId: string) {
     const entry = this.entries.get(JSON.stringify([deviceId, managerId]))
@@ -500,6 +525,10 @@ export class MockIssueV2 {
       if (owner) owner.todos = owner.todos.filter((one) => one.id !== p.object)
       if (loose) device.seed.looseTodos.splice(device.seed.looseTodos.indexOf(loose), 1)
       to.todos = [...to.todos, { ...todo, issue: to.id }]
+    } else if (kind === 'line') {
+      const threadId = p.object.slice('thread:'.length)
+      title = device.allLines().find((one) => one.threadId === threadId)?.title ?? threadId
+      from = device.moveLine(threadId, to)
     } else {
       const member = device.members.get(p.object)
       from = member?.issue ?? null
@@ -543,7 +572,11 @@ export class MockIssueV2 {
         (id) => !remove.includes(id) && id !== member.issue,
       )
       device.members.set(p.object, { ...member, related })
-      owner = member.issue
+      const line = managerIssueMemberKind(p.object) === 'line'
+      const issue = line
+        ? device.lineMembership(p.object.slice('thread:'.length))?.issue
+        : member.issue
+      owner = issue && issue !== 'none' ? issue : null
     }
     if (owner)
       device.record(

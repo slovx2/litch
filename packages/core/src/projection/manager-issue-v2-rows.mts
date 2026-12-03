@@ -4,6 +4,8 @@ import type {
   ManagerIssueMembership,
   ManagerIssueNumber,
 } from '../../../protocol/src/manager-issue-v2.mjs'
+import type { ManagerBoardTopicView } from '../model-manager.mjs'
+import type { ManagerIssueRef } from '../model-manager-issue-v2.mjs'
 
 /**
  * 时间线的一行。lineReports：同一条线连续多次回报、中间没有别的事件（≥2 次）；
@@ -82,27 +84,38 @@ export type ManagerItemRow<T> =
       /** 这一段已加载的条目数 */
       count: number
       collapsed: boolean
+      /** 组头状态点：refs 里有这条 issue 才有（核心补读到之前为 null） */
+      state: ManagerIssueRef['state'] | null
+      outcome: ManagerIssueRef['outcome'] | null
     }
   | { kind: 'item'; head: T; issue: ManagerItemGroupKey }
 
 /**
  * 设备按 groupBy=issue 排好的条目：相邻两条归属不同就插一个组头（跨页时同一组的组头可能再出现一次）；
  * 收起的组只留组头。collapsed 由界面按设备 + 经理 + 页签记住（managerBoardMemory）。
+ * refs 是 ManagerIssueV2View.refs：组头的状态与结果从这里取，条目没带标题时也用它的标题。
  */
 export function groupManagerItemsByIssue<
   T extends Partial<ManagerIssueMembership> & { issueTitle?: string | null },
->(entries: readonly T[], collapsed: ReadonlySet<string> = new Set()): ManagerItemRow<T>[] {
+>(
+  entries: readonly T[],
+  collapsed: ReadonlySet<string> = new Set(),
+  refs: Readonly<Record<string, ManagerIssueRef>> = {},
+): ManagerItemRow<T>[] {
   const rows: ManagerItemRow<T>[] = []
   let header: Extract<ManagerItemRow<T>, { kind: 'group' }> | null = null
   for (const head of entries) {
     const issue = managerItemGroupKey(head)
     if (!header || header.issue !== issue) {
+      const ref: ManagerIssueRef | undefined = issue === 'none' ? undefined : refs[issue]
       header = {
         kind: 'group',
         issue,
-        title: issue === 'none' ? null : (head.issueTitle ?? null),
+        title: issue === 'none' ? null : (head.issueTitle ?? ref?.title ?? null),
         count: 0,
         collapsed: collapsed.has(issue),
+        state: ref?.state ?? null,
+        outcome: ref?.outcome ?? null,
       }
       rows.push(header)
     }
@@ -123,4 +136,100 @@ export function managerItemIssueMark(
   const owner = !grouped && head.issue && head.issue !== 'none' ? head.issue : null
   const related = head.relatedIssues ?? []
   return owner || related.length ? { owner, related } : null
+}
+
+/**
+ * 看板数据里出现的 issue 编号（条目与线的归属、相关）：核心据此补读组头要的列表头（ManagerIssueV2View.refs）。
+ */
+export function managerIssueRefIds(
+  heads: Iterable<Partial<ManagerIssueMembership> | null | undefined>,
+): ManagerIssueNumber[] {
+  const ids = new Set<ManagerIssueNumber>()
+  for (const head of heads) {
+    if (!head) continue
+    if (head.issue && head.issue !== 'none') ids.add(head.issue)
+    for (const id of head.relatedIssues ?? []) ids.add(id)
+  }
+  return [...ids]
+}
+
+/** 看板话题里所有带归属的数据（工作线、分页的条目、条目页）上的编号 */
+export function managerBoardIssueRefIds(
+  view: { board: ManagerBoardTopicView['board'] } & {
+    paging?: ManagerBoardTopicView['paging'] | undefined
+    issues?: ManagerBoardTopicView['issues'] | undefined
+  },
+): ManagerIssueNumber[] {
+  const pages = <T,>(record: Record<string, { entries: T[] }> | undefined) =>
+    Object.values(record ?? {}).flatMap((page) => page.entries)
+  return managerIssueRefIds([
+    ...(view.board?.lines ?? []),
+    ...(view.paging?.summary.lines.lines ?? []),
+    ...(view.paging?.summary.initial.entries ?? []),
+    ...pages(view.paging?.pages),
+    ...(pages(view.issues?.pages) as Partial<ManagerIssueMembership>[]),
+  ])
+}
+
+/**
+ * 时间线里外部事件的可读说法（核心不带语言，界面按 key 取文案）。原始引用（飞书的 chatId:线程键）不给人读，
+ * 只放在 ref/url 里留给链接或悬停；GitHub 的 owner/repo#n 本身可读，作 subject 写进句子。
+ * byActor：行首已经写着外部账号（GitHub @alice、飞书 @王磊），句子用“评论了 …”这类以人为主语的说法。
+ */
+type GithubPhrase = 'comment' | 'review' | 'merged' | 'closed' | 'reopened' | 'message'
+export interface ManagerIssueExternalPhrase {
+  /** 文案键的后半段；byActor 时带 .by 后缀（CI 没有以人为主语的说法） */
+  key:
+    | `github.${GithubPhrase}`
+    | `github.${GithubPhrase}.by`
+    | `github.ci.${'success' | 'failure' | 'pending' | 'other'}`
+    | 'feishu.message'
+    | 'feishu.message.by'
+  byActor: boolean
+  /** 句子里的位置；飞书为 null */
+  subject: string | null
+  /** CI 结论原文（key 为 github.ci.other 时写进句子） */
+  conclusion: string | null
+  ref: string
+  url: string | null
+}
+const CI_PASSED = new Set(['success', 'neutral', 'skipped'])
+const CI_FAILED = new Set([
+  'failure',
+  'cancelled',
+  'timed_out',
+  'action_required',
+  'startup_failure',
+])
+const CI_RUNNING = new Set(['pending', 'queued', 'in_progress', 'requested', 'waiting'])
+export function managerIssueExternalPhrase(
+  event: Extract<ManagerIssueEvent, { kind: 'external' }>,
+): ManagerIssueExternalPhrase {
+  const { body, actor } = event
+  const named = actor.kind === 'external' && !!actor.login
+  const base = { ref: body.ref, url: body.url, conclusion: body.conclusion ?? null }
+  if (body.provider === 'feishu')
+    return {
+      ...base,
+      key: named ? 'feishu.message.by' : 'feishu.message',
+      byActor: named,
+      subject: null,
+    }
+  if (body.type === 'ci') {
+    const value = body.conclusion?.toLowerCase() ?? 'pending'
+    const ci = CI_PASSED.has(value)
+      ? 'success'
+      : CI_FAILED.has(value)
+        ? 'failure'
+        : CI_RUNNING.has(value)
+          ? 'pending'
+          : 'other'
+    return { ...base, key: `github.ci.${ci}`, byActor: false, subject: body.ref }
+  }
+  return {
+    ...base,
+    key: named ? `github.${body.type}.by` : `github.${body.type}`,
+    byActor: named,
+    subject: body.ref,
+  }
 }

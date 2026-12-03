@@ -9,21 +9,21 @@ import {
 } from '@litch/core'
 import { type ReactNode, useState } from 'react'
 import type { ManagerView } from '../../../../core/src/model-manager.mts'
-import type {
-  ManagerIssueItemHead,
-  ManagerIssueNumber,
-} from '../../../../core/src/model-manager-issue-v2.mts'
+import type { ManagerIssueNumber } from '../../../../core/src/model-manager-issue-v2.mts'
 import {
   groupManagerItemsByIssue,
-  type ManagerItemGroupKey,
+  type ManagerItemRow,
 } from '../../../../core/src/projection/manager-issue-v2-rows.mts'
-import type { ManagerIssueKind } from '../../../../protocol/src/manager-issues.mts'
+import type {
+  ManagerIssueHead,
+  ManagerIssueKind,
+} from '../../../../protocol/src/manager-issues.mts'
 import { useT } from '../../app/appearance.ts'
 import { Icon } from '../../app/icons.tsx'
 import { LineCard } from '../BoardPanels.tsx'
 import type { IssueCommands } from '../issues/data.ts'
 import type { IssueConsoleV2 } from '../issues/IssueConsole.tsx'
-import { groupKeys, type IssuePick, knownIssue, rememberIssueView, useIssueV2 } from './data.ts'
+import { groupKeys, type IssuePick, useIssueV2 } from './data.ts'
 import { IssueDetail } from './IssueDetail.tsx'
 import { IssueList } from './IssueList.tsx'
 import { ItemToolbar } from './ItemToolbar.tsx'
@@ -120,24 +120,15 @@ export function IssueTabs({
   )
 }
 
-/** 条目页与工作线页的组头：折叠三角、颜色点、编号、标题、条数；右侧单独的 ↗ 进详情 */
-export function GroupHead({
-  issue,
-  title,
-  count,
-  collapsed,
-  onToggle,
-}: {
-  issue: ManagerItemGroupKey
-  title: string | null
-  count: number
-  collapsed: boolean
-  onToggle(): void
-}) {
+type ManagerItemGroupRow = Extract<ManagerItemRow<unknown>, { kind: 'group' }>
+
+/** 条目页与工作线页的组头：折叠三角、颜色点、编号、标题、条数；右侧单独的 ↗ 进详情。
+ * 标题与状态取核心分组时从 refs 补上的；核心读不到的 issue 不画状态点 */
+export function GroupHead({ row, onToggle }: { row: ManagerItemGroupRow; onToggle(): void }) {
   const t = useT()
   const { open } = useIssueV2()
-  const known = issue === 'none' ? null : knownIssue(issue)
-  const name = issue === 'none' ? t('iv2.none.group') : (title ?? known?.title ?? '')
+  const { issue, count, collapsed, state, outcome } = row
+  const name = issue === 'none' ? t('iv2.none.group') : (row.title ?? '')
   return (
     <div className="iv2-group-head" data-iv2-group={issue}>
       <button
@@ -150,7 +141,7 @@ export function GroupHead({
         <span className="iv2-fold" aria-hidden="true">
           {collapsed ? '▸' : '▾'}
         </span>
-        {known ? <StateDot state={known.state} outcome={known.outcome} /> : null}
+        {state ? <StateDot state={state} outcome={outcome ?? undefined} /> : null}
         {issue === 'none' ? null : <span className="mono dim">{issue}</span>}
         <b className="ell grow" title={issue === 'none' ? t('iv2.none.tip') : undefined}>
           {name}
@@ -205,7 +196,7 @@ function ItemTab({
   kind: ManagerIssueKind
   renderConsole(kind: ManagerIssueKind, v2: IssueConsoleV2): ReactNode
 }) {
-  const { open } = useIssueV2()
+  const { open, view } = useIssueV2()
   const { only, setOnly, collapsed, toggle } = useTabState(tab)
   const grouped = only === null
   return (
@@ -214,19 +205,12 @@ function ItemTab({
         issue: only,
         grouped,
         collapsed,
-        groupHead: (row) => (
-          <GroupHead
-            issue={row.issue}
-            title={row.title}
-            count={row.count}
-            collapsed={row.collapsed}
-            onToggle={() => toggle(row.issue)}
-          />
-        ),
+        refs: view?.refs ?? {},
+        groupHead: (row) => <GroupHead row={row} onToggle={() => toggle(row.issue)} />,
         toolbar: (filter, onFilter) => (
           <ItemToolbar only={only} onOnly={setOnly} filter={filter} onFilter={onFilter} />
         ),
-        mark: (head: ManagerIssueItemHead) => (
+        mark: (head: ManagerIssueHead) => (
           <ItemIssueMark
             head={head}
             grouped={grouped}
@@ -242,7 +226,7 @@ function ItemTab({
 /** 工作线页：每条线标所属 issue；全部时按 issue 分组，可用 issue 选择器筛选 */
 function LinesTab({ pages }: { pages: ManagerBoardPages }) {
   const t = useT()
-  const { manager, open } = useIssueV2()
+  const { manager, open, view } = useIssueV2()
   const { only, setOnly, collapsed, toggle } = useTabState('lines')
   const lines = pages.lines
     .filter((line) => !line.archived)
@@ -269,6 +253,7 @@ function LinesTab({ pages }: { pages: ManagerBoardPages }) {
       ? groupManagerItemsByIssue(
           sorted.map((line) => ({ ...line, issueTitle: null })),
           collapsed,
+          view?.refs ?? {},
         )
       : sorted.map((line) => ({ kind: 'item' as const, head: { ...line, issueTitle: null } }))
   const groupKey = groupKeys()
@@ -277,28 +262,19 @@ function LinesTab({ pages }: { pages: ManagerBoardPages }) {
       <ItemToolbar only={only} onOnly={setOnly} />
       {rows.map((row) =>
         row.kind === 'group' ? (
-          <GroupHead
-            key={groupKey(row.issue)}
-            issue={row.issue}
-            title={null}
-            count={row.count}
-            collapsed={row.collapsed}
-            onToggle={() => toggle(row.issue)}
-          />
+          <GroupHead key={groupKey(row.issue)} row={row} onToggle={() => toggle(row.issue)} />
         ) : (
           <LineCard
             key={row.head.threadId}
             line={row.head}
             deviceId={manager.deviceId}
             mark={
-              only === null ? null : (
-                <ItemIssueMark
-                  head={row.head}
-                  grouped={false}
-                  here={only !== 'none' ? only : null}
-                  onOpen={open}
-                />
-              )
+              <ItemIssueMark
+                head={row.head}
+                grouped={only === null}
+                here={only && only !== 'none' ? only : null}
+                onOpen={open}
+              />
             }
           />
         ),
@@ -330,9 +306,7 @@ export function IssueBoardBody({
   onItem(id: string): void
   renderConsole(kind: ManagerIssueKind, v2: IssueConsoleV2): ReactNode
 }) {
-  const { open, view } = useIssueV2()
-  // 组头、选择器、标签要用编号对应的标题和状态：列表和详情读到的都记一份
-  rememberIssueView(view)
+  const { open } = useIssueV2()
   const kind = TAB_KIND[tab]
   if (kind) return <ItemTab key={tab} tab={tab} kind={kind} renderConsole={renderConsole} />
   if (tab === 'lines') return <LinesTab pages={pages} />

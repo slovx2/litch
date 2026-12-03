@@ -16,6 +16,7 @@ import {
 import {
   foldManagerIssueTimeline,
   groupManagerItemsByIssue,
+  managerIssueExternalPhrase,
   managerItemIssueMark,
 } from '../src/projection/manager-issue-v2-rows.mjs'
 import { managerPageKey } from '../src/projection/manager-paging.mjs'
@@ -290,4 +291,54 @@ test('条目页的 issue 筛选与分组各成一页；不带时键与原来相�
   assert.equal(managerIssueQueryKey(query), managerIssueQueryKey({ ...query }))
   assert.notEqual(managerIssueQueryKey(query), managerIssueQueryKey({ ...query, groupBy: 'issue' }))
   assert.ok(managerIssueQueryKey(query).startsWith('[["decision"]'))
+})
+
+test('外部事件的说法：飞书不把原始引用写进句子，GitHub 用 owner/repo#n，CI 按结论归类', () => {
+  const external = (
+    body: Record<string, unknown>,
+    actor: Record<string, unknown> = { kind: 'device' },
+  ) =>
+    ({
+      seq: 1,
+      kind: 'external',
+      issueId: 'X-1',
+      objectId: null,
+      at: 1,
+      actor,
+      body,
+    }) as unknown as Extract<ManagerIssueEvent, { kind: 'external' }>
+  const feishu = managerIssueExternalPhrase(
+    external(
+      { provider: 'feishu', type: 'message', ref: 'oc_feishu:om_root', url: null },
+      { kind: 'external', provider: 'feishu', login: '王磊' },
+    ),
+  )
+  assert.deepEqual(
+    [feishu.key, feishu.byActor, feishu.subject, feishu.ref],
+    ['feishu.message.by', true, null, 'oc_feishu:om_root'],
+  )
+  const comment = managerIssueExternalPhrase(
+    external(
+      { provider: 'github', type: 'comment', ref: 'org/repo#108', url: 'u' },
+      { kind: 'external', provider: 'github', login: null },
+    ),
+  )
+  assert.deepEqual(
+    [comment.key, comment.byActor, comment.subject],
+    ['github.comment', false, 'org/repo#108'],
+  )
+  const ci = (conclusion?: string) =>
+    managerIssueExternalPhrase(
+      external({ provider: 'github', type: 'ci', ref: 'org/repo#640', url: null, conclusion }),
+    ).key
+  assert.deepEqual(
+    [ci('success'), ci('failure'), ci('pending'), ci(undefined), ci('stale')],
+    [
+      'github.ci.success',
+      'github.ci.failure',
+      'github.ci.pending',
+      'github.ci.pending',
+      'github.ci.other',
+    ],
+  )
 })

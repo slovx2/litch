@@ -54,6 +54,7 @@ import {
   projectManagerPost,
   projectManagerRequest,
 } from '../projection/manager.mjs'
+import { managerBoardIssueRefIds } from '../projection/manager-issue-v2-rows.mjs'
 import { projectManagerIssue } from '../projection/manager-public-issues.mjs'
 import { openedManagerDecisions } from './manager-decisions.mjs'
 import { ManagerIssueV2Cache, type ManagerIssueV2Memory } from './manager-issue-v2.mjs'
@@ -120,6 +121,11 @@ export function createManagers(host: ManagersHost) {
   }
   const publishBoard = (entry: BoardEntry) => {
     for (const sink of entry.sinks) sink.delta([{ op: 'managerBoard.set', view: entry.view }])
+    // 第二版：条目页、工作线页上出现的 issue 要组头状态，新出现的编号交给 issue 缓存补读
+    if (entry.sinks.size && host.features().issueV2 && host.online()) {
+      const ids = managerBoardIssueRefIds(entry.view)
+      if (ids.length) issuesV2(entry.view.managerId).refs(ids)
+    }
   }
   const loadBoard = async (managerId: string, entry: BoardEntry) => {
     if (!host.online() || !host.supported() || (!entry.sinks.size && !watching(managerId))) return

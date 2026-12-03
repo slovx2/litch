@@ -24,7 +24,7 @@ import {
   boardPageMemory,
   managerBoardMemory,
 } from '../../../../../../packages/core/src/manager-board-memory.mts'
-import type { ManagerIssueItemHead } from '../../../../../../packages/core/src/model-manager-issue-v2.mts'
+import type { ManagerIssueRef } from '../../../../../../packages/core/src/model-manager-issue-v2.mts'
 import {
   MANAGER_ISSUE_ATTENTION_FILTERS,
   type ManagerIssueFilter,
@@ -60,6 +60,7 @@ import { Issue } from '../Issue'
 import { IssueContext } from '../IssueRelations'
 import type { IssueV2Commands } from '../issue-v2/data'
 import { type PickedIssue, PickerSheet } from '../issue-v2/PickerSheet'
+import { IssueGroupHead } from '../issue-v2/parts'
 import {
   type IssueCommands,
   type ItemScope,
@@ -109,6 +110,8 @@ export interface ItemsV2 {
   commands: IssueV2Commands
   /** 组头右侧的箭头、卡上的“属于 X-n”：进 issue 详情 */
   onOpenIssue(id: string): void
+  /** 组头状态点：核心收集的条目页上出现的 issue（ManagerIssueV2View.refs） */
+  refs?: Record<string, ManagerIssueRef>
 }
 
 /** 概览摘要点进来时带的过滤；version 变了才套用 */
@@ -506,18 +509,21 @@ export function useIssueConsole({
         {failure}
         {grouped
           ? groupManagerItemsByIssue(
-              visible as ManagerIssueItemHead[],
+              visible as ManagerIssueHead[],
               new Set(itemView.collapsed),
+              v2?.refs,
             ).map((row) =>
               row.kind === 'item' ? (
                 card(row.head)
               ) : (
-                <ItemGroupHead
+                <IssueGroupHead
                   key={`group:${row.issue}:${(seen[row.issue] = (seen[row.issue] ?? 0) + 1)}`}
                   issue={row.issue}
                   title={row.title}
                   count={row.count}
                   collapsed={row.collapsed}
+                  state={row.state}
+                  outcome={row.outcome}
                   onToggle={() =>
                     setItemView({
                       collapsed: row.collapsed
@@ -883,61 +889,6 @@ function NewIssueDrawer({
   )
 }
 
-/** 条目页的组头：三角加编号标题，点了收起或展开；右侧“n 项”和单独的箭头进 issue 详情 */
-function ItemGroupHead({
-  issue,
-  title,
-  count,
-  collapsed,
-  onToggle,
-  onOpen,
-}: {
-  issue: string
-  title: string | null
-  count: number
-  collapsed: boolean
-  onToggle(): void
-  onOpen(id: string): void
-}) {
-  const t = useT()
-  const { c, font, hit } = useTheme()
-  const none = issue === 'none'
-  return (
-    <View style={[styles.groupHead, { minHeight: hit }]} testID={`items-group:${issue}`}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: !collapsed }}
-        testID={`items-group-toggle:${issue}`}
-        onPress={onToggle}
-        style={styles.groupToggle}
-      >
-        <Icon name={collapsed ? 'forward' : 'caret'} size={12} color={c.ink3} />
-        {none ? null : (
-          <Text style={{ color: c.ink3, fontFamily: font.mono, fontSize: 12 }}>{issue}</Text>
-        )}
-        <Text
-          numberOfLines={1}
-          style={{ flexShrink: 1, color: c.ink, fontSize: font.size.meta + 2, fontWeight: '600' }}
-        >
-          {none ? t('mgr.x.none') : (title ?? issue)}
-        </Text>
-      </Pressable>
-      <Text style={{ color: c.ink3, fontSize: font.size.meta }}>
-        {t('mgr.x.group.count', { n: count })}
-      </Text>
-      {none ? null : (
-        <IconButton
-          icon="forward"
-          size={16}
-          label={t('mgr.x.group.open', { id: issue })}
-          testID={`items-group-open:${issue}`}
-          onPress={() => onOpen(issue)}
-        />
-      )}
-    </View>
-  )
-}
-
 /** 卡头下的小标记：分组时只标“相关于 X-k”，平铺或按 issue 筛时标“属于 X-n”；点了进那个 issue */
 function ItemIssueMark({
   head,
@@ -950,7 +901,7 @@ function ItemIssueMark({
 }) {
   const t = useT()
   const { c, font } = useTheme()
-  const mark = managerItemIssueMark(head as ManagerIssueItemHead, grouped)
+  const mark = managerItemIssueMark(head as ManagerIssueHead, grouped)
   if (!mark) return null
   const link = (id: string, label: string) => (
     <Pressable
@@ -1011,8 +962,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderWidth: 1,
   },
-  groupHead: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
-  groupToggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
   markRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   card: { borderWidth: 1, padding: 12, gap: 4 },
   cardHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },

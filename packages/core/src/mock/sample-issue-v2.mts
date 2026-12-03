@@ -1,9 +1,11 @@
 // 模拟核心的 issue 第二版示例（桌面预览、手机预览、验收共用一份）。时间是秒，协议形状。
-// 本机经理 m1 的看板对象（D-15/16/17、R-1、P-1、I-n、工作线 manager-k1..k4）归属到这里的 X-n，
+// 本机经理 m1 的看板对象（D-15/16/17、R-1、P-1、I-n、工作线 manager-k1..k4，第二版另加 k8、k9）归属到这里的 X-n，
 // 覆盖 71 号第八节线框的全部状态：四态与各种原因、需要你（含只有相关的）、现状过时显示“最近”、
 // 待整理的快速记录、外部来源与待在原帖回复、issue 之间的相关、已结束三种结果、不属于任何 issue
 // （迁移遗留的条目、待办、线，不挂 issue 的线带出的建议和请求），以及 60 个以上 issue 的分页与搜索。
+import type { ExternalMandate, ExternalRef } from '../../../protocol/src/external-sources.mjs'
 import type {
+  ManagerFeishuThreadBinding,
   ManagerIssueEvent,
   ManagerIssueEventActor,
   ManagerIssueEventBodies,
@@ -54,6 +56,11 @@ export interface IssueV2SeedIssue {
   todos: ManagerTodo[]
   /** issue 之间的相关（双向，写一边即可） */
   related: ManagerIssueNumber[]
+  /** 绑定的 GitHub 线程与接单授权（详情“外部”一节） */
+  externalRefs?: ExternalRef[]
+  intakeMandates?: ExternalMandate[]
+  /** 绑定的飞书线程 */
+  feishuThreads?: ManagerFeishuThreadBinding[]
   events: IssueV2SeedEvent[]
 }
 export interface IssueV2Seed {
@@ -72,6 +79,14 @@ export interface IssueV2Seed {
 
 /** 场景名：完整示例给 m1；其余经理是空列表（只有快速记录）。 */
 export const ISSUE_V2_SAMPLE_MANAGER = 'm1'
+/** 经理对话里提到 issue 的一段（编号可点） */
+export function sampleIssueV2Chat(lang: SampleLang): string {
+  return lang === 'zh-CN'
+    ? 'issue 进展：X-12 等你选回跳策略，X-14 两条线在跑，X-20 的线测试超时卡住了。'
+    : 'Issue status: X-12 needs your redirect choice, X-14 has two lines running, and the X-20 line is stuck on a test timeout.'
+}
+/** 示例 GitHub 仓库 org/repo 的数字 ID */
+const REPO_ID = '20394867'
 
 export function sampleIssueV2(now: number, lang: SampleLang): IssueV2Seed {
   const t = (zh: string, en: string) => (lang === 'zh-CN' ? zh : en)
@@ -148,6 +163,23 @@ export function sampleIssueV2(now: number, lang: SampleLang): IssueV2Seed {
     events: [ev('created', minutes, manager, { title, via: 'manager' })],
     ...extra,
   })
+  const githubRef = (
+    issueId: ManagerIssueNumber,
+    number: string,
+    kind: ExternalRef['kind'],
+    origin: ExternalRef['origin'],
+    minutes: number,
+  ): ExternalRef => ({
+    provider: 'github',
+    repoId: REPO_ID,
+    number,
+    kind,
+    url: `https://github.com/org/repo/${kind === 'issue' ? 'issues' : 'pull'}/${number}`,
+    managerId: ISSUE_V2_SAMPLE_MANAGER,
+    issueId,
+    origin,
+    createdAt: ago(minutes),
+  })
   const k1 = t('复现登录跳转', 'Reproduce login redirect')
   const k3 = t('桌面端重试', 'Desktop retry')
   const k2 = t('搜索高亮', 'Search highlight')
@@ -168,6 +200,30 @@ export function sampleIssueV2(now: number, lang: SampleLang): IssueV2Seed {
       sources: ['github'],
       replyOwed: true,
       related: ['X-15'],
+      externalRefs: [githubRef('X-12', '108', 'issue', 'intake', 178)],
+      intakeMandates: [
+        {
+          mandateId: 'mandate-x12',
+          managerId: ISSUE_V2_SAMPLE_MANAGER,
+          issueId: 'X-12',
+          subjectKey: `github/${REPO_ID}/108`,
+          decision: 'accept',
+          requesterUserId: '41623758',
+          observedRole: 'owner',
+          eventKeys: ['github:108'],
+          ruleId: 'owner_comment',
+          rulesVersion: 1,
+          routeId: 'default',
+          acceptedBy: 'desktop',
+          acceptedAt: ago(178),
+          policyRevision: 1,
+          authorizedScope: {
+            repoId: REPO_ID,
+            subjectKey: `github/${REPO_ID}/108`,
+            actions: ['comment', 'draft_pr'],
+          },
+        },
+      ],
       lines: [
         line('manager-k1', k1, {
           branch: 'feat/login-redirect',
@@ -295,6 +351,15 @@ export function sampleIssueV2(now: number, lang: SampleLang): IssueV2Seed {
         at: ago(1400),
       },
       sources: ['feishu'],
+      feishuThreads: [
+        {
+          appId: 'cli_sample',
+          chatId: 'oc_feishu',
+          threadKey: 'om_root',
+          url: 'https://applink.feishu.cn/client/chat/open?openChatId=oc_feishu',
+          at: ago(1500),
+        },
+      ],
       events: [
         ev(
           'created',
@@ -336,6 +401,7 @@ export function sampleIssueV2(now: number, lang: SampleLang): IssueV2Seed {
       },
       sources: ['github'],
       facts: { externalCi: true },
+      externalRefs: [githubRef('X-9', '640', 'pull_request', 'write_receipt', 40)],
       events: [
         ev('created', 2000, manager, { title: t('发版 0.54', 'Release 0.54'), via: 'manager' }),
         ev(
@@ -462,7 +528,7 @@ export function sampleIssueV2(now: number, lang: SampleLang): IssueV2Seed {
       facts: { lineRunning: true },
       lines: [
         line('manager-k3', k3, { status: 'running', running: true, branch: 'fix/desktop-retry' }),
-        line('manager-k5', t('SSH 重连', 'SSH reconnect'), {
+        line('manager-k8', t('SSH 重连', 'SSH reconnect'), {
           status: 'running',
           running: true,
           branch: 'fix/ssh-reconnect',
@@ -565,6 +631,8 @@ export function sampleIssueV2(now: number, lang: SampleLang): IssueV2Seed {
       // 未归类、还没答的：进“不属于任何 issue”且带“需要你 1”
       'D-17': { issue: null },
       'S-preview-discussed': { issue: 'X-18' },
+      // 线的归属看它在哪个 issue 的 lines 里；这里只记相关（工作线页“相关于”）
+      'thread:manager-k3': { issue: 'X-14', related: ['X-16'] },
     },
     looseObjects: [
       {
@@ -591,7 +659,7 @@ export function sampleIssueV2(now: number, lang: SampleLang): IssueV2Seed {
         origin: 'migrated',
       },
       {
-        line: line('manager-k6', t('整理仓库标签', 'Tidy repository tags'), {
+        line: line('manager-k9', t('整理仓库标签', 'Tidy repository tags'), {
           status: 'waiting',
           running: true,
         }),
@@ -600,7 +668,7 @@ export function sampleIssueV2(now: number, lang: SampleLang): IssueV2Seed {
     ],
     lineRequests: [
       {
-        threadId: 'manager-k6',
+        threadId: 'manager-k9',
         title: t('整理仓库标签', 'Tidy repository tags'),
         request: 'approval',
       },

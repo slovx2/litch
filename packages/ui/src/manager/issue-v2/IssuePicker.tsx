@@ -11,7 +11,7 @@ import { useT } from '../../app/appearance.ts'
 import { reasonOf } from '../../app/errors.ts'
 import { ago } from '../../app/format.ts'
 import { Caret } from '../../app/icons.tsx'
-import { type IssuePick, knownIssue, rememberIssueHeads, useIssueV2 } from './data.ts'
+import { type IssuePick, issueTitleIn, useIssueV2 } from './data.ts'
 import { StateDot } from './parts.tsx'
 
 /** 输入停多久再搜 */
@@ -36,7 +36,8 @@ export function IssuePickerPanel({
   /** 不列出的编号（合并到时排除自己） */
   exclude?: ManagerIssueNumber | undefined
   label: string
-  onPick(value: IssuePick): void
+  /** title：选中的是搜到的 issue 时带上它的标题 */
+  onPick(value: IssuePick, title?: string): void
   onClose(): void
 }) {
   const t = useT()
@@ -58,7 +59,6 @@ export function IssuePickerPanel({
     commands.search(text, after ?? undefined).then(
       (page) => {
         if (mine !== seq.current) return
-        rememberIssueHeads(page.entries)
         setEntries((was) => (after ? [...was, ...page.entries] : page.entries))
         setCursor(page.nextCursor)
         setLoading(false)
@@ -94,7 +94,7 @@ export function IssuePickerPanel({
     const special = fixed[at]
     if (special) return onPick(special.key)
     const head = shown[at - fixed.length]
-    if (head) onPick(head.id)
+    if (head) onPick(head.id, head.title)
   }
   useLayoutEffect(() => {
     list.current
@@ -187,7 +187,7 @@ export function IssuePickerPanel({
               aria-label={`${head.id} ${head.title}`}
               title={`${head.id} ${head.title}`}
               onMouseEnter={() => setActive(at)}
-              onClick={() => onPick(head.id)}
+              onClick={() => onPick(head.id, head.title)}
             >
               <StateDot state={head.state} outcome={head.outcome} />
               <span className="mono iv2-pick-id">{head.id}</span>
@@ -225,13 +225,14 @@ export function pickText(
   value: IssuePick,
   allText: string,
   prefix: string,
+  /** 选中的 issue 的标题（悬停显示）；不知道为 null */
+  issueTitle: string | null,
 ): { text: string; title: string } {
   if (value === null) return { text: allText, title: '' }
   if (value === 'none') return { text: t('iv2.none.group'), title: '' }
-  const known = knownIssue(value)
   return {
     text: `${prefix}${t('iv2.colon')}${value}`,
-    title: known ? `${value} ${known.title}` : value,
+    title: issueTitle ? `${value} ${issueTitle}` : value,
   }
 }
 
@@ -272,7 +273,20 @@ export function IssuePicker({
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLSpanElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const shown = pickText(t, value, allText ?? t('iv2.filter.all'), prefix ?? t('iv2.issue'))
+  const { view } = useIssueV2()
+  /** 刚从搜索结果里选的那条的标题；之后以核心给的为准 */
+  const [picked, setPicked] = useState<{ id: string; title: string } | null>(null)
+  const issueTitle =
+    value && value !== 'none'
+      ? (issueTitleIn(view, value) ?? (picked?.id === value ? picked.title : null))
+      : null
+  const shown = pickText(
+    t,
+    value,
+    allText ?? t('iv2.filter.all'),
+    prefix ?? t('iv2.issue'),
+    issueTitle,
+  )
   useEffect(() => {
     if (!open) return
     const onDown = (event: PointerEvent) => {
@@ -329,7 +343,8 @@ export function IssuePicker({
           specials={specials}
           exclude={exclude}
           label={label}
-          onPick={(next) => {
+          onPick={(next, title) => {
+            if (next && next !== 'none' && title) setPicked({ id: next, title })
             onChange(next)
             close()
           }}

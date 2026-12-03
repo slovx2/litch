@@ -102,3 +102,67 @@ test('条目页：第二版设备上决策卡头带归属，按 issue 分组时�
     f.stop()
   }
 })
+
+test('工作线页：看板上的线带归属，与 issue 详情里列的线一致；示例里的线都在看板上', async () => {
+  const f = open(true)
+  try {
+    const lines = f.board()?.board?.lines ?? []
+    const of = (id: string) => lines.find((one) => one.threadId === id)
+    assert.equal(of('manager-k1')?.issue, 'X-12')
+    assert.deepEqual(of('manager-k3')?.relatedIssues, ['X-16'])
+    assert.equal(of('manager-k4')?.issue, null)
+    assert.equal(of('manager-k9')?.issue, 'none')
+    await f.run('managers.issue.watch', { watcher: 'w', ids: ['X-14'] })
+    await flush()
+    const detail = f.board()?.issuesV2?.details['X-14']?.contents?.lines ?? []
+    assert.deepEqual(
+      detail.map((one) => one.threadId),
+      lines.filter((one) => one.issue === 'X-14').map((one) => one.threadId),
+    )
+    assert.equal(detail[0]?.title, of(detail[0]!.threadId)?.title)
+    // 改归属后工作线页跟着变
+    await f.run('managers.issue.move', { object: 'thread:manager-k4', to: 'X-12' })
+    await flush()
+    assert.equal(
+      f.board()?.board?.lines.find((one) => one.threadId === 'manager-k4')?.issue,
+      'X-12',
+    )
+  } finally {
+    f.stop()
+  }
+})
+
+test('条目页组头：列表里没有的 issue（已结束没展开）由核心补读，refs 给出状态与结果', async () => {
+  const f = open(true)
+  try {
+    await f.run('managers.issues.query')
+    await f.run('managers.issues.list', { kinds: ['decision'], order: 'newest', groupBy: 'issue' })
+    for (let i = 0; i < 5; i++) await flush()
+    const refs = f.board()?.issuesV2?.refs ?? {}
+    assert.equal(refs['X-8']?.state, 'ended')
+    assert.ok(refs['X-8']?.outcome)
+    assert.equal(refs['X-12']?.state, 'waiting')
+    // 工作线的相关也在里面
+    assert.ok(refs['X-16'])
+  } finally {
+    f.stop()
+  }
+})
+
+test('详情的外部一节与对话里的编号：X-12 带 GitHub 引用与接单授权，X-15 绑定飞书线程，X-n 可核对', async () => {
+  const f = open(true)
+  try {
+    await f.run('managers.issue.watch', { watcher: 'w', ids: ['X-12', 'X-15'] })
+    await flush()
+    const x12 = f.board()?.issuesV2?.details['X-12']?.issue
+    assert.equal(x12?.externalRefs?.[0]?.url, 'https://github.com/org/repo/issues/108')
+    assert.equal(x12?.intakeMandates?.length, 1)
+    assert.equal(f.board()?.issuesV2?.details['X-15']?.contents?.feishuThreads.length, 1)
+    const resolved = (await f.run('managers.references.resolve', {
+      ids: ['X-12', 'X-999', 'D-15'],
+    })) as { ids: string[] }
+    assert.deepEqual(resolved.ids, ['X-12', 'D-15'])
+  } finally {
+    f.stop()
+  }
+})

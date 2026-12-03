@@ -86,9 +86,8 @@ export function IssueCard({
               ) : null}
             </span>
           </button>
-          {/* 归属标记里有可点的链接，不能放进卡头按钮：单独一行紧贴在标题下 */}
-          {marker ? <div className="iv2-card-mark">{marker}</div> : null}
-          <IssueMeta head={head} comments={comments} />
+          {/* 归属标记里有可点的链接，不能放进卡头按钮：接在元信息行末尾 */}
+          <IssueMeta head={head} comments={comments} extra={marker} />
           <IssueWaitReason head={head} full={open && special} />
           {!open || !special ? (
             head.preview ? (

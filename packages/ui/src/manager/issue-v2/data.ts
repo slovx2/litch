@@ -157,35 +157,12 @@ export function useIssueV2(): IssueV2Context {
  * 编号 → 标题与状态：列表各组、详情、选择器搜到的都记一份（本窗口内），
  * 条目页组头、“相关”筛选标签、触发按钮的悬停都从这里取；没见过的只显示编号。
  */
-export interface KnownIssue {
-  id: ManagerIssueNumber
-  title: string
-  state: ManagerIssueHeadV2['state']
-  outcome?: ManagerIssueHeadV2['outcome'] | undefined
-}
-const known = new Map<string, KnownIssue>()
-export function rememberIssueHeads(heads: readonly KnownIssue[]) {
-  for (const head of heads)
-    known.set(head.id, { id: head.id, title: head.title, state: head.state, outcome: head.outcome })
-}
-export const knownIssue = (id: string) => known.get(id) ?? null
-
-/** 把视图里读到的列表头记进编号表 */
-export function rememberIssueView(view: ManagerIssueV2View | null | undefined) {
-  if (!view) return
-  for (const group of Object.values(view.list.groups)) rememberIssueHeads(group.entries)
-  for (const detail of Object.values(view.details)) {
-    const issue = detail.issue
-    if (issue.id.startsWith('X-') && issue.state)
-      rememberIssueHeads([
-        {
-          id: issue.id as ManagerIssueNumber,
-          title: issue.title,
-          state: issue.state,
-          outcome: issue.outcome,
-        },
-      ])
-  }
+/** 编号对应的标题：核心收集的 refs（条目页、工作线页出现过的），其次是读过的详情；都没有为 null */
+export function issueTitleIn(
+  view: ManagerIssueV2View | null | undefined,
+  id: string,
+): string | null {
+  return view?.refs[id]?.title ?? view?.details[id]?.issue.title ?? null
 }
 
 /** 列表头里的“需要你”中归属本 issue 的数量（结束被拦的原因之一） */

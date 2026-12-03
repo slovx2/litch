@@ -289,7 +289,7 @@ function Chips({
   if (filter.relatedTo)
     chips.push({
       key: 'related',
-      text: pickText(t, filter.relatedTo, '', t('iv2.filter.related')).text,
+      text: pickText(t, filter.relatedTo, '', t('iv2.filter.related'), null).text,
       clear: { relatedTo: undefined },
     })
   if (!chips.length) return null
