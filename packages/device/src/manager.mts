@@ -1383,10 +1383,12 @@ export class DeviceManagers {
           manager: { ...parsed.event.manager, ignored },
         })
       }
-      // 现状过时、未整理快速记录的提示搭在事件末尾（结束请求不带）
+      // 提示留在事件内，避免在客户端被解析成用户正文；保留外部来源已写好的模型说明。
       if (parsed.event && parsed.event.kind !== 'manager-end') {
         const hints = issueDeliveryHints(this, id, event.id)
-        if (hints.length) text = `${text}\n\n${hints.join('\n')}`
+        const payload = text.lastIndexOf('\n<!-- {')
+        if (hints.length && payload !== -1)
+          text = `${text.slice(0, payload)}\n\n${hints.join('\n')}${text.slice(payload)}`
       }
       let sent: boolean
       try {

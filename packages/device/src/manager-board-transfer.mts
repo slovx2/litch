@@ -12,6 +12,7 @@ import {
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { migrateManagerIssueV2 } from './manager-issue-migrate.mjs'
 import type { ManagerStore } from './manager-store.mjs'
 import { ManagerError } from './manager-validate.mjs'
 import type { SessionStore } from './session-store.mjs'
@@ -119,7 +120,7 @@ const privateFields = new Set([
   'parentThreadId',
 ])
 
-function readRows(store: ManagerStore, managerId: string, table: Table) {
+function readRows(store: Pick<ManagerStore, 'db'>, managerId: string, table: Table) {
   if (table === 'issue_members')
     return store.db
       .prepare(
@@ -272,7 +273,11 @@ export function boardSuggestions(
   return [...result.values()]
 }
 
-function validRow(table: Table, e: Record<string, unknown>): e is Record<string, unknown> & Entry {
+function validRow(
+  table: Table,
+  e: Record<string, unknown>,
+  legacy: boolean,
+): e is Record<string, unknown> & Entry {
   if (
     !Array.isArray(e.keys) ||
     e.keys.length !== categories[table].length ||
@@ -298,7 +303,7 @@ function validRow(table: Table, e: Record<string, unknown>): e is Record<string,
         (id.startsWith('D-')
           ? typeof d.status === 'string' && Array.isArray(d.basis) && Array.isArray(d.options)
           : id.startsWith('I-')
-            ? typeof d.state === 'string' && isObject(d.owner)
+            ? typeof (legacy ? d.status : d.state) === 'string' && isObject(d.owner)
             : typeof d.status === 'string' && typeof d.description === 'string')
       )
     case 'manager_reports':
@@ -387,11 +392,11 @@ function validRow(table: Table, e: Record<string, unknown>): e is Record<string,
   }
 }
 
-function parse(value: unknown): Archive {
+function parse(value: unknown): { archive: Archive; legacy: boolean } {
   if (
     !isObject(value) ||
     value.format !== 'litch-manager-board' ||
-    value.version !== 2 ||
+    (value.version !== 1 && value.version !== 2) ||
     typeof value.exportId !== 'string' ||
     !uuid.test(value.exportId) ||
     !isObject(value.source) ||
@@ -409,14 +414,15 @@ function parse(value: unknown): Archive {
     source.name.length > 1024
   )
     return fail('Invalid board archive origin.')
+  const legacy = value.version === 1
   let total = 0
   const result = {} as BoardRows
   for (const table of tables) {
-    const rows = value.tables[table]
+    const rows = legacy && columnar.has(table) ? [] : value.tables[table]
     if (
       !Array.isArray(rows) ||
       (total += rows.length) > 80_000 ||
-      !rows.every((row) => isObject(row) && validRow(table, row))
+      !rows.every((row) => isObject(row) && validRow(table, row, legacy))
     )
       return fail(`Invalid board records in ${table}.`)
     if (table === 'situations' && rows.length > 1)
@@ -440,11 +446,63 @@ function parse(value: unknown): Archive {
   )
     return fail('Board issue membership or timeline has no target.')
   return {
-    format: 'litch-manager-board',
-    version: 2,
-    exportId: value.exportId,
-    source: { device: source.device, managerId: source.managerId, name: source.name },
-    tables: result,
+    legacy,
+    archive: {
+      format: 'litch-manager-board',
+      version: 2,
+      exportId: value.exportId,
+      source: { device: source.device, managerId: source.managerId, name: source.name },
+      tables: result,
+    },
+  }
+}
+
+/** 旧包按源编号迁移，再沿正常的导入路径分配目标编号。暂存库只含已校验的看板表。 */
+function upgradeArchivedIssues(archive: Archive): void {
+  const id = archive.source.managerId
+  const db = new DatabaseSync(':memory:')
+  try {
+    db.exec(`
+      CREATE TABLE managers(id TEXT PRIMARY KEY, body TEXT NOT NULL);
+      CREATE TABLE external_refs(manager_id TEXT, issue_id TEXT, provider TEXT);
+    `)
+    // 导入历史不会叫醒源经理，也不会为它创建一个投递。
+    db.prepare('INSERT INTO managers VALUES(?,?)').run(id, JSON.stringify({ status: 'ended' }))
+    for (const table of [
+      'issues',
+      'issue_meta',
+      'issue_history',
+      'objects',
+      'manager_reports',
+      'manager_board_archived_suggestions',
+      'manager_relations',
+      'changes',
+    ] as const) {
+      const columns: readonly string[] = categories[table]
+      db.exec(`CREATE TABLE ${table} (
+        seq INTEGER PRIMARY KEY, manager_id TEXT NOT NULL,
+        ${columns.map((key) => `${key} TEXT NOT NULL,`).join(' ')}
+        body TEXT NOT NULL
+        ${columns.length ? `, UNIQUE(manager_id,${columns.join(',')})` : ''}
+      )`)
+      const add = db.prepare(`INSERT INTO ${table}(manager_id,${[...columns, 'body'].join(',')})
+        VALUES(${columns.map(() => '?,').join('')}?,?)`)
+      for (const row of archive.tables[table]) add.run(id, ...row.keys, JSON.stringify(row.value))
+    }
+    migrateManagerIssueV2(db, Math.floor(Date.now() / 1000))
+    for (const table of [
+      'issues',
+      'issue_meta',
+      'objects',
+      'issue_members',
+      'issue_events',
+    ] as const)
+      archive.tables[table] = readRows({ db }, id, table).map(({ keys, value }) => ({
+        keys,
+        value,
+      }))
+  } finally {
+    db.close()
   }
 }
 
@@ -677,11 +735,13 @@ export function importManagerBoard(
   const encoded = JSON.stringify(payload)
   if (!encoded || Buffer.byteLength(encoded) > 24 * 1024 * 1024)
     return fail('Board archive exceeds 24 MiB or is missing.')
-  const archive = parse(payload)
+  const { archive, legacy } = parse(payload)
   if (!store.manager(managerId)) return fail('Manager does not exist.')
   if (archive.source.managerId === managerId)
     return fail('Cannot import a board into the same manager.')
-  const digest = createHash('sha256').update(JSON.stringify(archive)).digest('hex')
+  const digest = createHash('sha256')
+    .update(JSON.stringify(legacy ? { ...archive, version: 1 } : archive))
+    .digest('hex')
   const receipt = () =>
     store.db
       .prepare('SELECT digest,body FROM manager_board_transfers WHERE manager_id=? AND export_id=?')
@@ -692,6 +752,7 @@ export function importManagerBoard(
       return fail('The archive ID was already imported with different contents.')
     return { ...JSON.parse(String(previous.body)), alreadyImported: true }
   }
+  if (legacy) upgradeArchivedIssues(archive)
   const counts = {
     decisions: archive.tables.objects.filter((row) => objectId(row).startsWith('D-')).length,
     items: archive.tables.objects.filter((row) => objectId(row).startsWith('I-')).length,

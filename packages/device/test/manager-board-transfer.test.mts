@@ -224,6 +224,54 @@ function rig(t: TestContext) {
   }
 }
 
+test('旧导出包按旧状态迁移、保留条目归属与时间线，再映射到目标编号', (t) => {
+  const { dest, backupDir, archive } = rig(t)
+  const legacy: Record<string, unknown> = { ...archive, version: 1 }
+  const { issue_members: _members, issue_events: _events, ...tables } = archive.tables
+  const issue = tables.issues[0]
+  assert.ok(issue)
+  issue.value.status = 'blocked'
+  issue.value.blockedReason = '等外部确认'
+  const item = tables.objects.find((row) => row.keys[0] === 'I-1')
+  assert.ok(item)
+  delete item.value.state
+  item.value.status = 'review'
+  tables.manager_relations.push({
+    keys: ['legacy-issue-todo'],
+    value: {
+      id: 'legacy-issue-todo',
+      kind: 'related',
+      at: 2,
+      by: 'manager',
+      from: { kind: 'issue', target: 'I-1' },
+      to: { kind: 'issue', target: issue.keys[0] },
+    },
+  })
+  legacy.tables = tables
+  const preview = importManagerBoard(dest, target, legacy, { backupDir, preview: true })
+  assert.equal(preview.counts.items, 1)
+  const imported = importManagerBoard(dest, target, legacy, { backupDir })
+  const importedIssue = imported.importedRenumbered[String(issue.keys[0])] ?? String(issue.keys[0])
+  const importedTodo = imported.importedRenumbered['I-1'] ?? 'I-1'
+  const { wait } = dest.issue(target, importedIssue) as { wait: { what: string } }
+  assert.equal(wait.what, '等外部确认')
+  assert.equal((dest.object(target, importedTodo) as { state: string }).state, 'open')
+  const member = dest.db
+    .prepare(
+      "SELECT issue_id FROM issue_members WHERE manager_id=? AND object_id=? AND role='owner'",
+    )
+    .get(target, importedTodo)
+  assert.equal(member?.issue_id, importedIssue)
+  assert.ok(
+    dest.db
+      .prepare(
+        "SELECT 1 FROM issue_events WHERE manager_id=? AND issue_id=? AND kind='created' AND migrated=1",
+      )
+      .get(target, importedIssue),
+  )
+  assert.equal(importManagerBoard(dest, target, legacy, { backupDir }).alreadyImported, true)
+})
+
 test('导出导入正文、关系、历史和讨论；目标备份可读，重复执行不新增内容', (t) => {
   const { origin, dest, backupDir, archive } = rig(t)
   const preview = importManagerBoard(dest, target, archive, { backupDir, preview: true })

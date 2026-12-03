@@ -989,8 +989,7 @@ export function legacyClientIssueStatus(
     return ended ? { action: 'none' } : { action: 'close', outcome: 'done' }
   if (status === 'closed')
     return ended ? { action: 'none' } : { action: 'close', outcome: 'dropped' }
-  if (ended && (status === 'open' || status === 'in_progress' || status === 'blocked'))
-    return { action: 'reopen' }
+  if (ended && status === 'open') return { action: 'reopen' }
   return { action: 'none' }
 }
 export function legacyToolIssueStatus(

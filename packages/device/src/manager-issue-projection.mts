@@ -6,6 +6,7 @@ const ISSUE_V2_FIELDS = new Set([
   'stateSince',
   'summary',
   'latest',
+  'latest',
   'needs',
   'lines',
   'wait',

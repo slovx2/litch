@@ -142,6 +142,16 @@ function seed(db: DatabaseSync) {
   }
   for (const object of [...before.board.decisions, ...before.board.items, ...before.board.requests])
     insert('objects', m, object.id, JSON.stringify(object))
+  audit('issue_history', {
+    id: 'c-X-1',
+    objectId: 'X-1',
+    at: 100,
+    by: 'user',
+    fields: ['commentId', 'body', 'revision'],
+    before: null,
+    after: { commentId: 'comment-1', body: '旧库里的用户评论', revision: 1 },
+    why: 'Comment added',
+  })
   // 推迟的旧事项：推迟理由在修改记录里
   audit('changes', {
     id: 'c-I-59',

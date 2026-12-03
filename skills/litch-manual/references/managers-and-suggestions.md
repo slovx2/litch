@@ -22,6 +22,8 @@ On desktop, Enlarge opens the same viewer as in conversations: fit the whole dia
 - **快速记录**：看板顶栏的“新建 issue”或 Cmd+I（Windows/Linux 为 Ctrl+I）打开弹窗，只新建，不挑已有 issue；Enter 或 Cmd+Enter 提交，Shift+Enter 换行，输入法选词时的回车不提交，Esc 关闭。草稿保存在本机，提交成功才清空；失败时弹窗里显示原因，内容保留。新建的 issue 在列表里短暂高亮。
 - **发成 issue**：经理对话的输入框里，“发成 issue”（Cmd+Enter，Windows/Linux 为 Ctrl+Enter）把输入的文字建成 issue，不发给经理；带图片或附件时不能用。
 
+旧版看板导出包仍可导入。导入时原事项转成经理待办，原议题状态和条目关系一同迁移。
+
 手机上的不同之处：
 
 - 进入经理页默认落在 issue 列表；对话在页签最后。
@@ -33,7 +35,7 @@ On desktop, Enlarge opens the same viewer as in conversations: fit the whole dia
 - 经理对话里点 X-n 拉起半屏卡，只显示状态和现状、需要你、最近 5 条时间线；标题行的图标打开完整详情。
 - “发成 issue”在对话输入框的更多菜单（＋）里，没有快捷键；输入框为空或带图片、附件时不能点，菜单项写明原因。
 
-When the device service supports issue v2, the manager board centers on issues. Tabs are Issues, Decisions, Suggestions, For you, Reports and Lines, followed by GitHub, Feishu and Reviews as before; the status card is gone. The Issues count is the number of items waiting for you. Older device services keep the v1 board described below.
+When the device service supports issue v2, the manager board centers on issues. Tabs are Issues, Decisions, Suggestions, For you, Reports and Lines, followed by GitHub, Feishu and Reviews as before; the status card is gone. The Issues count is the number of items waiting for you. Older device services keep the v1 board described below. You can import older board exports; their items become manager to-dos, and their issue states and item links carry over.
 
 - **List**: grouped by state — Needs you, Stuck, In progress — then **Not in any issue** (legacy or unassigned items, to-dos and worklines; each can be moved to an issue) and **Closed** (done, dropped, merged) at the bottom, loaded when expanded. Rows show state, number, title, source tags such as **Reply owed**, the reason and time, with the manager's summary underneath (or the latest activity when the summary is stale). Untriaged issues from external sources sit under **External to triage** at the top.
 - **Filter bar**: one sticky row with search (number, title, summary), Status (single choice), Needs you, Source and Related. Active filters become removable chips with **Clear all**. On a narrow board they collapse into one **Filters** button.

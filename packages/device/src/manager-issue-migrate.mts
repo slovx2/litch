@@ -8,6 +8,7 @@ import type {
   ManagerIssueEventBodies,
   ManagerIssueEventKind,
   ManagerIssueItemResult,
+  ManagerIssueMemberId,
   ManagerIssueNumber,
   ManagerTodo,
 } from '../../protocol/src/manager-issue-v2.mjs'
@@ -20,6 +21,7 @@ interface Relation {
   to: { kind: string; target: string }
   kind: 'derived' | 'related'
   at: number
+  by?: 'user' | 'manager' | 'projection'
 }
 interface PendingEvent {
   issueId: string
@@ -210,31 +212,24 @@ function migrateManager(db: DatabaseSync, managerId: string, manager: Json, now:
       id,
     )
     db.prepare(
-      'INSERT INTO issue_meta VALUES(?,?,?) ON CONFLICT(manager_id,issue_id) DO UPDATE SET body=excluded.body',
+      'INSERT INTO issue_meta(manager_id,issue_id,body) VALUES(?,?,?) ON CONFLICT(manager_id,issue_id) DO UPDATE SET body=excluded.body',
     ).run(managerId, id, JSON.stringify(meta))
+    const created = (entry: Json) => !entry.before && (entry.after as Json | null)?.id === id
     for (const entry of own) {
       const at = Number(entry.at)
       const actor = actorOf(entry.by)
       const after = (entry.after as Json | null) ?? {}
       const fields = Array.isArray(entry.fields) ? (entry.fields as string[]) : []
-      if (!entry.before) {
-        push(id, null, at, 'created', actor, {
-          title: String(after.title ?? issue.title),
-          via: actor.kind === 'user' ? 'user' : 'manager',
-        })
-      } else if (typeof after.commentId === 'string') {
+      // 旧评论新建与 issue 新建的 before 都是 null；按评论编号与议题编号区分。
+      if (typeof after.commentId === 'string') {
         push(id, null, at, 'comment', actor, {
           commentId: after.commentId,
           preview: preview(after.body),
         })
-      } else if (
-        fields.includes('status') &&
-        ['resolved', 'closed'].includes(String(after.status))
-      ) {
-        push(id, null, at, 'ended', actor, {
-          outcome: after.status === 'resolved' ? 'done' : 'dropped',
-          reason: null,
-          droppedTodos: [],
+      } else if (created(entry)) {
+        push(id, null, at, 'created', actor, {
+          title: String(after.title ?? issue.title),
+          via: actor.kind === 'user' ? 'user' : 'manager',
         })
       } else {
         const changed = (['title', 'body', 'status'] as const).filter((field) =>
@@ -243,7 +238,7 @@ function migrateManager(db: DatabaseSync, managerId: string, manager: Json, now:
         if (changed.length) push(id, null, at, 'edited', actor, { fields: changed })
       }
     }
-    if (!own.some((entry) => !entry.before))
+    if (!own.some(created))
       push(id, null, Number(issue.createdAt), 'created', actorOf(issue.author), {
         title: String(issue.title),
         via: (issue.author as Json | undefined)?.kind === 'user' ? 'user' : 'manager',
@@ -373,6 +368,34 @@ function migrateManager(db: DatabaseSync, managerId: string, manager: Json, now:
       String(item.why ?? '').trim() !== '' ||
       (Array.isArray(item.unverified) && item.unverified.length > 0)
     if (state === 'open' && lost) input.todosLostNotes.push(id)
+  }
+
+  // 旧图上的关联曾显示在议题时间线。回填能识别的看板对象，外部链接仍留在原记录里。
+  for (const relation of relations) {
+    for (const [side, peer] of [
+      [relation.from, relation.to],
+      [relation.to, relation.from],
+    ]) {
+      if (!side || !peer || !issueIds.has(side.target)) continue
+      const issue = side.target as ManagerIssueNumber
+      const object = (
+        peer.kind === 'thread' ? `thread:${peer.target}` : peer.target
+      ) as ManagerIssueMemberId
+      if (!isIssue(object) && !isPost(object) && !isTodo(object) && !object.startsWith('thread:'))
+        continue
+      push(
+        issue,
+        isIssue(object) ? null : object,
+        relation.at,
+        'related_changed',
+        actorOf(relation.by === 'projection' ? 'device' : relation.by),
+        {
+          object,
+          added: [issue],
+          removed: [],
+        },
+      )
+    }
   }
 
   // 7 时间线：按时间先后写入，seq 与时间同序

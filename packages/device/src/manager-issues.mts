@@ -45,6 +45,7 @@ import { addRelations, projectedRelations } from './manager-relations.mjs'
 import { isRequest } from './manager-requests.mjs'
 import { managerNow } from './manager-store.mjs'
 import { fields, invalid, keys, ManagerError, text } from './manager-validate.mjs'
+import { isObject } from './wire.mjs'
 
 interface Meta {
   discussionOpened?: boolean
@@ -1084,6 +1085,28 @@ export class ManagerIssues {
         invalid(
           'Follow-up was removed: comments on open issues always wake you; closed issues never do.',
         )
+      return { issue: before }
+    }
+    const legacyPatch = p.patch
+    if (
+      method === METHOD.update &&
+      actor === 'user' &&
+      before.kind === 'ordinary' &&
+      isObject(legacyPatch) &&
+      Object.keys(legacyPatch).length > 0 &&
+      Object.keys(legacyPatch).every((key) => key === 'status' || key === 'followUp') &&
+      (legacyPatch.followUp === undefined ||
+        legacyPatch.followUp === 'on' ||
+        legacyPatch.followUp === 'off') &&
+      (legacyPatch.status === undefined ||
+        (['open', 'in_progress', 'blocked', 'resolved', 'closed'].includes(
+          String(legacyPatch.status),
+        ) &&
+          legacyClientIssueStatus(String(legacyPatch.status), !!before.outcome).action === 'none'))
+    ) {
+      keys(p, ['managerId', 'id', 'revision', 'patch', 'why'])
+      if (p.why !== undefined) text(p.why, 'why')
+      // 老客户端的无效状态写入也不能改版本、已读位置或审计。
       return { issue: before }
     }
     let event: ManagerIssueActivityNotification | undefined
