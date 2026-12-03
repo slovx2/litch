@@ -241,6 +241,10 @@ func (m *harnessManager) run(ctx context.Context, id string) error {
 			}
 		}
 		cancel()
+		var stopFailure *runtimeStopFailure
+		if errors.As(err, &stopFailure) {
+			return err
+		}
 		if ctx.Err() != nil {
 			return nil
 		}

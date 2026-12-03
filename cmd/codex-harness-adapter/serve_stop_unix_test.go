@@ -30,8 +30,8 @@ func TestStopRuntimeProcessWaitsForGraceBeforeKilling(t *testing.T) {
 
 	polite, done := start("trap 'exit 0' TERM; while :; do sleep 0.05; done")
 	var log bytes.Buffer
-	if stopRuntimeProcess(polite, done, 5*time.Second, &log) {
-		t.Fatal("收到 SIGTERM 就退出的进程不该被强杀")
+	if err := stopRuntimeProcess(polite, done, func() {}, true, 5*time.Second, &log); err != nil {
+		t.Fatalf("优雅停机失败: %v", err)
 	}
 	if log.Len() != 0 {
 		t.Fatalf("没强杀不该记日志：%q", log.String())
@@ -39,8 +39,8 @@ func TestStopRuntimeProcessWaitsForGraceBeforeKilling(t *testing.T) {
 
 	stubborn, done := start("trap '' TERM; while :; do sleep 0.05; done")
 	began := time.Now()
-	if !stopRuntimeProcess(stubborn, done, 300*time.Millisecond, &log) {
-		t.Fatal("不理 SIGTERM 的进程到点应被强杀")
+	if err := stopRuntimeProcess(stubborn, done, func() {}, true, 300*time.Millisecond, &log); err != nil {
+		t.Fatalf("不理 SIGTERM 的进程应在宽限后被强杀: %v", err)
 	}
 	if waited := time.Since(began); waited < 300*time.Millisecond {
 		t.Fatalf("宽限没等满就强杀：%s", waited)

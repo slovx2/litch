@@ -4,14 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/slovx2/litch/internal/hostplatform"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
+
+	"github.com/slovx2/litch/internal/hostplatform"
 )
 
 func serve(ctx context.Context, c configuration) error {
@@ -63,7 +65,7 @@ func dialRuntime(c configuration) (net.Conn, error) {
 
 // 一个入口分两段：先是运行时（只用本机套接字），然后才是给 Codex 桌面端的 SSH 入口。
 // 后一段是可选件，关着或者起不来都不影响前一段。stage 是 start 用来排次序的，单独 serve 时为 nil。
-func serveRuntime(ctx context.Context, c configuration, autoInit bool, stage *startStage, hooks *runtimeHooks) error {
+func serveRuntime(ctx context.Context, c configuration, autoInit bool, stage *startStage, hooks *runtimeHooks) (resultErr error) {
 	runtimeUp := false
 	defer func() {
 		if !runtimeUp {
@@ -127,19 +129,32 @@ func serveRuntime(ctx context.Context, c configuration, autoInit bool, stage *st
 	if c.native() {
 		// 记下它的进程号，正常收掉之后再抹掉；抹不掉（本进程被强杀）的，下次起之前按它去收
 		recordCodexProcess(c, process.Process.Pid)
-		defer forgetCodexProcess(c)
+		defer func() {
+			var failed *runtimeStopFailure
+			if !errors.As(resultErr, &failed) {
+				forgetCodexProcess(c)
+			}
+		}()
 	}
-	cleanup, err := hostplatform.Track(process)
-	if err != nil {
-		_ = hostplatform.Kill(process)
-		_ = process.Wait()
-		return runtimeFailure(stateStartFailed, both("无法管理引擎进程", "Cannot manage the engine process"), err)
+	cleanup, trackErr := hostplatform.Track(process)
+	if trackErr != nil {
+		cleanup = func() {}
 	}
-	defer cleanup()
+	closeGroup := sync.OnceFunc(cleanup)
+	defer closeGroup()
 	done := make(chan struct{})
 	var waitErr error
 	go func() { waitErr = process.Wait(); close(done) }()
-	defer stopRuntimeProcess(process, done, runtimeStopGrace, log)
+	defer func() {
+		if err := stopRuntimeProcess(process, done, closeGroup, trackErr == nil, runtimeStopGrace, log); err != nil {
+			failure := fmt.Errorf(tr("未能确认引擎进程 %d 已退出: %w", "could not confirm that engine process %d exited: %w"), process.Process.Pid, err)
+			fmt.Fprintln(log, failure)
+			resultErr = &runtimeStopFailure{failure}
+		}
+	}()
+	if trackErr != nil {
+		return runtimeFailure(stateStartFailed, both("无法管理引擎进程", "Cannot manage the engine process"), trackErr)
+	}
 	deadline := time.NewTimer(30 * time.Second)
 	defer deadline.Stop()
 	ticker := time.NewTicker(50 * time.Millisecond)
@@ -200,19 +215,16 @@ func serveRuntime(ctx context.Context, c configuration, autoInit bool, stage *st
 // 强杀落在写库中途会留下热日志，下次启动就得靠回滚收拾。
 var runtimeStopGrace = 15 * time.Second
 
-// 停掉运行时进程并等它退出；宽限到点才强杀，并在运行时日志里记一行。返回是不是强杀的
-func stopRuntimeProcess(process *exec.Cmd, done <-chan struct{}, grace time.Duration, log io.Writer) bool {
-	_ = hostplatform.Terminate(process)
-	select {
-	case <-done:
-		return false
-	case <-time.After(grace):
+// 未能确认旧运行时已退出时，不能把它和普通崩溃一样自动重试或重启。
+type runtimeStopFailure struct{ error }
+
+func (e *runtimeStopFailure) Unwrap() error { return e.error }
+
+func stopRuntimeProcess(process *exec.Cmd, done <-chan struct{}, closeGroup func(), tracked bool, grace time.Duration, log io.Writer) error {
+	return stopTrackedProcess(process, done, closeGroup, tracked, grace, func() {
 		fmt.Fprintf(log, "\n%s\n", tr(
-			fmt.Sprintf("引擎收到停止信号 %s 后仍未退出，已强制结束", grace),
-			fmt.Sprintf("The engine did not exit within %s of the stop signal; it was killed", grace),
+			fmt.Sprintf("正在强制结束引擎进程（正常停机宽限 %s）", grace),
+			fmt.Sprintf("Forcing the engine process to stop (grace period: %s)", grace),
 		))
-		_ = hostplatform.Kill(process)
-		<-done
-		return true
-	}
+	})
 }

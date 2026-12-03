@@ -9,9 +9,15 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/slovx2/litch/internal/hostplatform"
+)
+
+const (
+	deviceProcessStopGrace  = 5 * time.Second
+	deviceProcessStopFailed = "stop-failed"
 )
 
 // 设备进程的启动命令行是定死的接口，packages/device/src/args.mts 照同一份解析：
@@ -40,7 +46,7 @@ func (d *deviceService) command(upstreams []configuration) *exec.Cmd {
 	return process
 }
 
-// runOnce 跑一次设备进程，直到它退出或者 ctx 结束，返回前保证进程已经收掉。
+// runOnce 跑一次设备进程，直到它退出或者 ctx 结束。无法确认退出时返回 stop-failed，不能再拉起一份。
 // wasReady 表示它到过就绪；reason 是没能一直跑下去的原因分类。
 func (d *deviceService) runOnce(ctx context.Context, upstreams []configuration, onReady func()) (wasReady bool, reason string, err error) {
 	c := d.c
@@ -80,27 +86,35 @@ func (d *deviceService) runOnce(ctx context.Context, upstreams []configuration, 
 		watchDeviceOutput(reader, log, ready)
 	}()
 	// 日志要等读输出的那一头停了才能关。
-	defer func() { _ = reader.Close(); <-drained }()
-	cleanup, err := hostplatform.Track(process)
-	if err != nil {
-		_ = hostplatform.Kill(process)
-		_ = process.Wait()
-		fmt.Fprintf(log, "无法管理设备进程: %v\n", err)
-		return false, "start-failed", err
+	defer func() {
+		if reason == deviceProcessStopFailed {
+			// 仍活着的进程可能持有写端，不能再同步等日志读取和管道关闭。
+			go func() { _ = reader.Close() }()
+			return
+		}
+		_ = reader.Close()
+		<-drained
+	}()
+	cleanup, trackErr := hostplatform.Track(process)
+	if trackErr != nil {
+		cleanup = func() {}
 	}
-	defer cleanup()
+	closeGroup := sync.OnceFunc(cleanup)
+	defer closeGroup()
 	done := make(chan struct{})
 	var waitErr error
 	go func() { waitErr = process.Wait(); close(done) }()
 	defer func() {
-		_ = hostplatform.Terminate(process)
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			_ = hostplatform.Kill(process)
-			<-done
+		if stopErr := stopTrackedProcess(process, done, closeGroup, trackErr == nil, deviceProcessStopGrace, nil); stopErr != nil {
+			reason = deviceProcessStopFailed
+			err = fmt.Errorf(tr("未能确认设备进程 %d 已退出: %w", "could not confirm that device process %d exited: %w"), process.Process.Pid, stopErr)
+			fmt.Fprintln(log, err)
 		}
 	}()
+	if trackErr != nil {
+		fmt.Fprintf(log, "无法管理设备进程: %v\n", trackErr)
+		return false, "start-failed", trackErr
+	}
 	exited := func() error {
 		if waitErr != nil {
 			return waitErr
