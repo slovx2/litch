@@ -203,4 +203,7 @@ async function main(): Promise<void> {
 main().catch((error) => {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
   process.exitCode = 1
+  // 启动失败就要退出：哪个模块留下的句柄都不能让进程挂着，拉起它的一方在等它就绪或退出。
+  // 先留一点时间让上面那行报错写出去（Windows 上管道是异步写）
+  setTimeout(() => process.exit(1), 1000).unref()
 })

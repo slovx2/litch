@@ -37,11 +37,11 @@ class StoreLink {
     this.worker = new Worker(new URL('./tool-image-store.mjs', import.meta.url), {
       workerData: { toolImageStore: path },
     })
-    this.worker.unref()
     this.worker.on('message', (reply: StoreReply) => {
       const call = this.waiting.get(reply.id)
       if (!call) return
       this.waiting.delete(reply.id)
+      if (this.waiting.size === 0) this.worker.unref()
       if (reply.ms > SLOW_MS) log(`工具图片库 ${call.op} 用时 ${Math.round(reply.ms)}ms`)
       if (reply.ok) call.resolve(reply.value)
       else call.reject(new Error(reply.error))
@@ -51,6 +51,7 @@ class StoreLink {
       this.broken = true
       for (const call of this.waiting.values()) call.reject(new Error(why))
       this.waiting.clear()
+      this.worker.unref()
     }
     this.worker.on('error', (error: unknown) =>
       fail(error instanceof Error ? error.message : String(error)),
@@ -61,18 +62,33 @@ class StoreLink {
         resolve()
       }),
     )
+    // 只在有请求等着应答时 ref：闲着的图片库不能拦着进程退出（设备进程启动失败时主流程已经报错，
+    // 进程不退的话拉起它的 start 一直等就绪），等着应答时又不能让进程提前退出、把应答丢了。
+    // 给 Worker 挂 message 监听会把它 ref 上，所以挂完监听再 unref
+    this.worker.unref()
   }
   call<T>(request: Request): Promise<T> {
     if (this.broken) return Promise.reject(new Error('tool image store is unavailable'))
     const id = ++this.sequence
     return new Promise<T>((resolve, reject) => {
+      if (this.waiting.size === 0) this.worker.ref()
       this.waiting.set(id, { resolve: resolve as (value: unknown) => void, reject, op: request.op })
       this.worker.postMessage({ ...request, id })
     })
   }
   async close(): Promise<void> {
+    // 关闭期间一直 ref 着、等它真的退出（最多 5 秒）：调用方在 await 这一步，不能让进程半路自己退了
+    this.worker.ref()
     if (!this.broken) await this.call({ op: 'close' }).catch(() => {})
-    await Promise.race([this.exited, new Promise((resolve) => setTimeout(resolve, 5000).unref())])
+    this.worker.ref()
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([
+      this.exited,
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, 5000)
+      }),
+    ])
+    clearTimeout(timer)
     if (!this.broken) await this.worker.terminate()
   }
 }
