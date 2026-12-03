@@ -236,23 +236,14 @@ export async function managerProbe(captureQuestions = false): Promise<ManagerSee
   await click('[data-sidebar-mode="manager"]')
   await click('.mg-sidebar-group header .ibtn')
   const list = Boolean(await until('全部经理页', () => one('[data-manager="list"]')))
-  // 列表页先出来，经理那几行是随后到的：等已结束的那一行和它的总结按钮都在了再量
+  // 列表页先出来，经理行随后到；已结束的经理仍可打开，但没有运行中状态。
   const ended = await until('已结束的经理那一行', () =>
-    one('[data-manager-row="e1"] .mg-list-open'),
+    one<HTMLButtonElement>('[data-manager-row="e1"] .mg-list-open'),
   )
-  const summary = await until('已结束经理的总结按钮', () =>
-    one('[data-manager-row="e1"] > button.btn'),
-  )
-  const rowBox = ended?.getBoundingClientRect()
-  const summaryBox = summary?.getBoundingClientRect()
-  const endedRow = Boolean(
-    ended &&
-      !/0 条线在跑|—/.test(ended.textContent ?? '') &&
-      rowBox &&
-      summaryBox &&
-      summaryBox.top >= rowBox.top &&
-      summaryBox.bottom <= rowBox.bottom,
-  )
+  const endedRow =
+    !ended.disabled &&
+    ended.closest('.mng-sec')?.querySelector('h2')?.textContent === '已结束' &&
+    !/0 条线在跑|—/.test(ended.textContent ?? '')
   await click('[data-manager-id="m1"] .mg-pick')
   await until(
     '经理的 Claude Code 徽标',
@@ -1743,7 +1734,7 @@ export async function managerProbe(captureQuestions = false): Promise<ManagerSee
     '经理设定英文标签',
     () =>
       Boolean(field('Manager settings')) &&
-      input('Manager settings').getAttribute('placeholder')?.includes('Optional'),
+      /\boptional\b/i.test(input('Manager settings').placeholder),
   )
   look.set({ lang: 'zh-CN' })
   await until('恢复中文', () => document.documentElement.lang === 'zh-CN')
@@ -2404,7 +2395,7 @@ export function judgeManager(seen: ManagerSeen): string[] {
     overviewClean: '概览应只有控制台四类计数（可跳转）和 Markdown 现状，不含经理事项和时间线',
     opening: '经理对话仍使用 id 或占位回答开场',
     promptLocalized: '经理设定标签和占位提示没有跟随界面语言',
-    endedRow: '已结束经理有无效占位或总结按钮错位',
+    endedRow: '已结束经理未正确分组、不可打开或显示了无效占位',
     branchFacts: '工作线仍显示孤立的未知',
     settingsSaved: '设置保存后名称、经理设定或事件未更新',
     settingsKept: '编辑经理时原有设定被选项覆盖',
