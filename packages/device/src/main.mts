@@ -160,6 +160,10 @@ async function main(): Promise<void> {
   })
   let listeners: Listener[] = []
   try {
+    // 在首个回合可以执行命令前放好 shim；凭据和发件目录各自在后台准备。
+    await device.external?.agent
+      ?.start()
+      .catch((error: unknown) => log(`GitHub 凭据注入入口不可用：${String(error)}`))
     if (control) {
       control.start()
       if (!(await control.ready(CONTROL_READY_MS)))
@@ -197,9 +201,6 @@ async function main(): Promise<void> {
   // 到这里套接字已经在接受连接了：监听之前所有东西都已经备好，能连上就是能用。
   // Go 层和测试认这一行算就绪
   process.stdout.write(`${READY_LINE}\n`)
-  void device.external?.agent
-    ?.start()
-    .catch((error: unknown) => log(`GitHub 凭据注入入口不可用：${String(error)}`))
 }
 
 main().catch((error) => {

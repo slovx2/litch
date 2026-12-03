@@ -299,6 +299,7 @@ test('设备码登录推送结构化等待态，再核验 scopes/数字身份并
     now: f.now,
     assignmentForManager: () => ({ identityId: oauthUser, repoIds: [subject.repoId] }),
   })
+  await outbox.prepareStorage()
   const queued = outbox.enqueue(actor, {
     ...f.request,
     idempotencyKey: 'oauth-as-writer',
