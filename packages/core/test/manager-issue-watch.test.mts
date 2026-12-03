@@ -97,12 +97,14 @@ test('变动后只重读在看的页和详情，其余记成过期、不发请�
   )
   assert.equal(f.calls[0]!.key, `${managerIssueQueryKey(open)}:`)
   assert.equal(f.calls[1]!.key, 'X-1')
-  // 过期的仍在视图里（看板认编号用），但重新看上时先拿掉旧数据再读
-  assert.ok(f.view().pages[managerIssueQueryKey(done)])
+  // 过期的仍在视图里；重新看上时先照旧显示，后台重读
+  const old = f.view().pages[managerIssueQueryKey(done)]
+  assert.ok(old)
+  const oldDetail = f.view().details['X-2']
   f.calls.length = 0
   f.cache.watch('console', [done], ['X-2'])
-  assert.equal(f.view().pages[managerIssueQueryKey(done)], undefined, '打开时不先显示旧页')
-  assert.equal(f.view().details['X-2'], undefined, '打开时不先显示旧详情')
+  assert.equal(f.view().pages[managerIssueQueryKey(done)], old, '换回来先显示上次的页')
+  assert.equal(f.view().details['X-2'], oldDetail, '换回来先显示上次的详情')
   await settle()
   assert.deepEqual(f.calls.map((c) => c.method).sort(), [M.list, M.read].sort())
   assert.ok(f.view().pages[managerIssueQueryKey(done)])
@@ -153,6 +155,22 @@ test('在看的页连同加载更多的后页按顺序重读', async () => {
   )
 })
 
+test('过期的页重新看上：连同当时加载更多的后页按顺序重读', async () => {
+  const f = fixture()
+  const open = f.query('open')
+  await f.list(open)
+  await f.list({ ...open, cursor: '1' })
+  await f.cache.refresh({ manual: true })
+  f.calls.length = 0
+  f.cache.watch('console', [open], [])
+  assert.ok(f.view().pages[managerIssueQueryKey(open)])
+  await settle()
+  assert.deepEqual(
+    f.calls.map((c) => c.key),
+    [`${managerIssueQueryKey(open)}:`, `${managerIssueQueryKey(open)}:1`],
+  )
+})
+
 test('看上的详情还没读过或已被扔掉：观察时就读', async () => {
   const f = fixture()
   f.cache.watch('page', [], ['X-1'])
@@ -164,13 +182,23 @@ test('看上的详情还没读过或已被扔掉：观察时就读', async () =>
   assert.ok(f.view().details['X-1'])
 })
 
-test('新读到的列表行比没人在看的详情新：旧详情扔掉', async () => {
+test('新读到的列表行比没人在看的详情新：旧详情记成过期，再看时先显示后重读', async () => {
   const f = fixture()
   const open = f.query('open')
   await f.read('X-2')
   f.issues.get('X-2')!.revision += 1
   await f.list(open)
-  assert.equal(f.view().details['X-2'], undefined)
+  assert.equal(f.view().details['X-2']?.revision, 1)
+  f.calls.length = 0
+  f.cache.watch('page', [], ['X-2'])
+  assert.equal(f.view().details['X-2']?.revision, 1)
+  await settle()
+  assert.deepEqual(
+    f.calls.map((c) => c.key),
+    ['X-2'],
+  )
+  assert.equal(f.view().details['X-2']?.revision, 2)
+  f.cache.watch('page', [], [])
   // 在看的详情不扔（它自己会被重读）
   await f.read('X-1')
   f.cache.watch('page', [], ['X-1'])

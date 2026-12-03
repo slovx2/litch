@@ -89,6 +89,9 @@ interface BoardEntry {
 }
 export type Managers = ReturnType<typeof createManagers>
 
+/** 没人在看时还留着的看板数（各带已读的页和详情） */
+export const IDLE_BOARDS = 8
+
 export function createManagers(host: ManagersHost) {
   const { deviceId } = host
   const sinks = new Set<HostSink>()
@@ -281,9 +284,32 @@ export function createManagers(host: ManagersHost) {
     }
     return entry
   }
+  /**
+   * 没人看、也不用盯通知的看板留作缓存：再打开（换页签、换经理再回来）先给上次的内容，
+   * 再在后台重读。留最近 IDLE_BOARDS 个，多了按最久没看的先扔。
+   */
+  const idle: string[] = []
+  const rest = (id: string) => {
+    const entry = boards.get(id)
+    if (!entry || entry.sinks.size || watching(id)) return
+    if (!idle.includes(id)) idle.push(id)
+    while (idle.length > IDLE_BOARDS) {
+      const gone = idle.shift()!
+      const dropped = boards.get(gone)
+      if (!dropped || dropped.sinks.size || watching(gone)) continue
+      dropped.paged?.stop()
+      dropped.issues?.stop()
+      boards.delete(gone)
+    }
+  }
+  const wake = (id: string) => {
+    const at = idle.indexOf(id)
+    if (at >= 0) idle.splice(at, 1)
+  }
   const watchBoards = () => {
     for (const id of managers.keys()) {
       if (!watching(id)) continue
+      wake(id)
       const entry = boardEntry(id)
       if (!entry.observed && !entry.observedHeads && !entry.loading) void loadBoard(id, entry)
     }
@@ -291,7 +317,7 @@ export function createManagers(host: ManagersHost) {
       if (watching(id)) continue
       entry.observed = null
       delete entry.observedHeads
-      if (!entry.sinks.size) boards.delete(id)
+      if (!entry.sinks.size) rest(id)
     }
   }
   const invalidate = (managerId: string) => {
@@ -723,6 +749,7 @@ export function createManagers(host: ManagersHost) {
     openBoard(managerId: string, sink: HostSink) {
       const entry = boardEntry(managerId)
       const first = entry.sinks.size === 0
+      wake(managerId)
       entry.sinks.add(sink)
       sink.snapshot(entry.view)
       // 通知观察器正在读取或已有持续订阅的快照时可以复用；新增读者不代表快照失效。
@@ -731,7 +758,7 @@ export function createManagers(host: ManagersHost) {
       const watched = entry
       return () => {
         watched.sinks.delete(sink)
-        if (!watched.sinks.size && !watching(managerId)) boards.delete(managerId)
+        if (boards.get(managerId) === watched) rest(managerId)
       }
     },
     resync() {
