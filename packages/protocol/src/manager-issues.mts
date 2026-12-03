@@ -5,6 +5,7 @@ import type { ManagerDecisionOption, ManagerDiscussion, ManagerQuestion } from '
 import type {
   ManagerIssueContents,
   ManagerIssueHeadV2,
+  ManagerIssueMembership,
   ManagerIssueNumber,
   ManagerIssueV2Fields,
   ManagerIssueWaitInput,
@@ -178,9 +179,16 @@ export interface ManagerIssue extends ExternalIssueFields, Partial<ManagerIssueV
   unread: boolean
 }
 
+/**
+ * 第二版（只发给声明 litchManagerIssueV2 的连接）：D/R/P/S 行带归属 issue、relatedIssues 与组头用的 issueTitle，
+ * 规则同 objects/list 的 ManagerObjectHead。
+ */
 export interface ManagerIssueHead
   extends Pick<ExternalIssueFields, 'missingResultReply'>,
-    Partial<ManagerIssueV2Fields> {
+    Partial<ManagerIssueV2Fields>,
+    Partial<ManagerIssueMembership> {
+  /** 归属 issue 的标题；无归属为 null（第二版） */
+  issueTitle?: string | null
   id: ManagerIssueId
   kind: ManagerIssueKind
   title: string
@@ -210,6 +218,10 @@ export interface ManagerIssueQuery {
   unread?: boolean
   /** 有它时 X-n 改按“未结束且 waiting.on 在其中”过滤，不看 statuses；其他类型照旧。需 litchManagerIssueWaiting。 */
   waiting?: ManagerIssueWaitingOn[]
+  /** 第二版：归属或相关到它的条目（相关的行带“属于 X-n”）；none 为无归属。需 litchManagerIssueV2 */
+  issue?: ManagerIssueNumber | 'none'
+  /** 第二版：按归属 issue 分组，组序取组内第一条在当前排序下的位置，跨页一致。需 litchManagerIssueV2 */
+  groupBy?: 'issue'
   order: ManagerIssueOrder
   cursor?: string
   limit?: number

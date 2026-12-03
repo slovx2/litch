@@ -599,7 +599,16 @@ const bareLine = ({
   relatedIssues: _related,
   ...line
 }: ManagerIssueLine & ManagerIssueMembership): ManagerIssueLine => line
-const counts = { waiting: 2, stuck: 2, active: 1, ended: 2, none: 4, untriaged: 0, needsYou: 5 }
+const counts = {
+  waiting: 2,
+  stuck: 2,
+  active: 1,
+  ended: 2,
+  none: 4,
+  noneNeeds: 2,
+  untriaged: 0,
+  needsYou: 5,
+}
 const byId = (id: string) => {
   const found = objects.find((one) => one.id === id)
   if (!found) throw new Error(id)

@@ -28,10 +28,10 @@
     "结束 close：outcome 为 done 或 dropped（dropped 要原因）。仍有归属本 issue 的等你条目、本 issue 的线在跑、或有接单义务的外部线程没有已确认或已排队的结果回复（且未给 noReply）时拒绝。未完成的待办在同一事务里标为 dropped（原因“issue 已结束”）。重开清除 outcome，不恢复被连带放弃的待办。已结束的 X-n 不接新条目；评论照常保存、不叫醒经理。",
     "合并 merge {from, into}：一个事务里把 from 的归属行全部改到 into，相关行去重合并，外部绑定、接单依据、回复义务、飞书线程绑定改指 into；from 设 outcome=merged、mergedInto=into。之后写 from 的调用自动改写到 into，结果带 note。不支持拆分。",
     "移动 move {object, to}：改条目、待办或线的归属，新旧两个 issue 各记一条 item_moved；对象已有的时间线事件不搬家。线挂上 issue 后它的建议卡和待答请求跟着走。to='none' 只用于线。",
-    "列表 issues/query：scope=open 按 order（attention：等你 → 卡住 → 进行中，组内 stateSince 新的在前；updated；newest）、scope=ended 按结束时间倒序、scope=none 只给计数（条目用 unassigned）。游标是带查询指纹的键集合，查询变了即拒绝；游标带第一页的 now，同一次翻页闲置判定不跳动。counts 不受 states 影响、受其余筛选影响；needsYou 不受筛选影响，按对象去重，与侧栏待处理同源。",
+    "列表 issues/query：scope=open 按 order（attention：等你 → 卡住 → 进行中，组内 stateSince 新的在前；updated；newest）、scope=ended 按结束时间倒序、scope=none 只给计数（条目用 unassigned）。游标是带查询指纹的键集合，查询变了即拒绝；游标带第一页的 now，同一次翻页闲置判定不跳动。counts 不受 states 影响、受其余筛选影响；none 与 noneNeeds 是不属于任何 issue 分组的条目数与其中需要你处理的数（同 unassigned 的 total、needs）；needsYou 不受筛选影响，按对象去重，与侧栏待处理同源。",
     "推导结果在写事实的同一事务里存进 issue_state 索引行，列表不逐条重算；只有闲置随时间变，读时按 last_activity 与 now 当场判。设备启动、迁移、导入后全量重建一次。",
     "issue/changed：change=state 为推导结果变了，change=membership 为归属或相关变了；V2 连接的通知带这条 X-n 的新列表头 head，客户端就地更新已加载的行。推导依赖的事实变化时设备对受影响的 X-n 各发一次 state，不推正文；闲置不定时推。",
-    "objects/list 新参数 issue（归属或相关到它；none 为无归属）与 groupBy=issue；ManagerObjectHead 带 issue、issueTitle、relatedIssues。不传这两个参数得到的是原来的列表。",
+    "objects/list 新参数 issue（归属或相关到它；none 为无归属）与 groupBy=issue；ManagerObjectHead 带 issue、issueTitle、relatedIssues。不传这两个参数得到的是原来的列表。第一版 issues/list 同样接受 issue 与 groupBy（只对声明本扩展的连接生效），D/R/P/S 行带 issue、relatedIssues、issueTitle；分组时组序取组内第一条在当前排序下的位置，跨页一致；按 issue 筛选取全集。",
     "快速记录 capture：标题取首行（超过 120 字符截断、整行进正文），其余行进正文，capture.raw 存原文；作者用户；同一 idempotencyKey 返回同一个 X-n。经理之后对它做了 issue_update、issue_merge、issue_close 或挂了条目，设备置 capture.triaged=true。",
     "未结束 X-n 上的用户评论、改标题或正文总是排进投递并叫醒经理；已结束 X-n 上的不叫醒，重开会叫醒。",
     "升级迁移后每个未结束的经理收到一次 issue-v2-migrated 事件（正文见 managerIssueMigratedText）。"
@@ -63,7 +63,7 @@
         "litch/manager/board/read",
         "litch/manager/lines/read"
       ],
-      "description": "仅新增可选字段：issue/read 的 contents 与第二版 X-n 字段；issue/create 的 summary、relatedIssues、wait；issue/update 的 patch.summary、wait、ackFailure；objects/list 的 issue、groupBy 与列表头的归属；board/summary 的 issueOverview；board/read 的 todos；条目、线上的 issue、relatedIssues。"
+      "description": "仅新增可选字段：issue/read 的 contents 与第二版 X-n 字段；issue/create 的 summary、relatedIssues、wait；issue/update 的 patch.summary、wait、ackFailure；objects/list 与 issues/list 的 issue、groupBy 与列表头的归属；issues/query counts 的 noneNeeds；board/summary 的 issueOverview；board/read 的 todos；条目、线上的 issue、relatedIssues。"
     },
     {
       "kind": "ServerNotification",

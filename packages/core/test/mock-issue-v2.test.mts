@@ -1,9 +1,9 @@
 // 模拟核心的 issue 第二版：经通道的命令与看板话题，桌面、手机预览看到的就是这一份。
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { ManagerIssueHead } from '../../protocol/src/manager-issues.mjs'
 import { createMockCore } from '../src/mock/mock-core.mjs'
 import type { ManagerBoardTopicView } from '../src/model-manager.mjs'
-import type { ManagerIssueItemHead } from '../src/model-manager-issue-v2.mjs'
 import { fakeClock } from './helpers.mjs'
 
 const flush = async () => {
@@ -78,7 +78,7 @@ test('条目页：第二版设备上决策卡头带归属，按 issue 分组时�
           kinds: ['decision'],
           order: 'newest',
           ...extra,
-        })) as { page: { entries: ManagerIssueItemHead[] } }
+        })) as { page: { entries: ManagerIssueHead[] } }
       ).page.entries
     const grouped = await page({ groupBy: 'issue' })
     const owners = grouped.map((one) => one.issue ?? 'none')
