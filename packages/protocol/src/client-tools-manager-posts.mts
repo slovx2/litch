@@ -28,14 +28,15 @@ export const RELATION_INPUTS = {
   source: { type: 'array', items: RELATION_TARGET, description: 'Origin links.' },
   related: { type: 'array', items: RELATION_TARGET, description: 'Other related links.' },
 }
-export const ISSUE_NUMBER = { type: 'string', pattern: '^X-[1-9][0-9]*$' }
+/** issue 编号。Codex 交给模型时丢掉 pattern，格式只写在说明里，由设备校验并给出改法。 */
+export const ISSUE_NUMBER = { type: 'string', description: 'Issue number X-n, such as X-12.' }
 export const SUMMARY = {
   type: 'string',
   description: 'One plain-text line, at most 140 characters, no Markdown.',
 }
 /** 归属参数：决策、请你做、报告、待办、经理提的建议卡都要 issue 或 newIssue 之一（设备校验互斥）。 */
 export const ISSUE_OWNER_INPUTS = {
-  issue: { ...ISSUE_NUMBER, description: 'The open issue this belongs to.' },
+  issue: { ...ISSUE_NUMBER, description: 'The open issue this belongs to (X-n, such as X-12).' },
   newIssue: {
     ...object({ title: text, summary: SUMMARY }, ['title']),
     description: 'Create the owning issue in the same call instead of passing issue.',

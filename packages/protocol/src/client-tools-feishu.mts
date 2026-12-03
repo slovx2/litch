@@ -213,7 +213,7 @@ export const FEISHU_TOOLS: ClientToolNamespaceSpec = {
         'Bind the thread of a Feishu message (topic, reply chain or direct chat) to an issue: pass issue or newIssue. A thread belongs to at most one issue; its later messages appear on that issue’s timeline.',
       inputSchema: object(
         {
-          messageId: { type: 'string', pattern: '^om_' },
+          messageId: { type: 'string', description: 'Feishu message ID (om_...).' },
           issue: ISSUE_OWNER_INPUTS.issue,
           newIssue: ISSUE_OWNER_INPUTS.newIssue,
         },

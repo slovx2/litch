@@ -729,8 +729,11 @@ export const managerIssueErrorText = {
     `issue is required. Pass issue (an open X-n) or newIssue {title}. ${candidates(recent)}`,
   lineIssueRequired: (recent: readonly ManagerIssueCandidate[]) =>
     `Pass issue (an open X-n), newIssue {title}, or noIssue: true when this line serves no user issue. ${candidates(recent)}`,
+  // 工具 schema 不带 pattern（Codex 会丢掉），格式错也走这条，提示写法
   notAnIssue: (id: string, recent: readonly ManagerIssueCandidate[]) =>
-    `${id} is not an issue of this manager. ${candidates(recent)}`,
+    isManagerIssueNumber(id)
+      ? `${id} is not an issue of this manager. ${candidates(recent)}`
+      : `${JSON.stringify(id)} is not an issue number; issue numbers look like X-12. ${candidates(recent)}`,
   issueEnded: (id: ManagerIssueNumber, outcome: ManagerIssueOutcome, at: number) =>
     `${id} ended as ${outcome} on ${utcDate(at)}. Reopen it with issue_reopen, or pass another issue or newIssue.`,
   onlyOneOwnership: (line: boolean) =>
