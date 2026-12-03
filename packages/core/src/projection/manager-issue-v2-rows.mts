@@ -170,3 +170,66 @@ export function managerBoardIssueRefIds(
     ...(pages(view.issues?.pages) as Partial<ManagerIssueMembership>[]),
   ])
 }
+
+/**
+ * 时间线里外部事件的可读说法（核心不带语言，界面按 key 取文案）。原始引用（飞书的 chatId:线程键）不给人读，
+ * 只放在 ref/url 里留给链接或悬停；GitHub 的 owner/repo#n 本身可读，作 subject 写进句子。
+ * byActor：行首已经写着外部账号（GitHub @alice、飞书 @王磊），句子用“评论了 …”这类以人为主语的说法。
+ */
+type GithubPhrase = 'comment' | 'review' | 'merged' | 'closed' | 'reopened' | 'message'
+export interface ManagerIssueExternalPhrase {
+  /** 文案键的后半段；byActor 时带 .by 后缀（CI 没有以人为主语的说法） */
+  key:
+    | `github.${GithubPhrase}`
+    | `github.${GithubPhrase}.by`
+    | `github.ci.${'success' | 'failure' | 'pending' | 'other'}`
+    | 'feishu.message'
+    | 'feishu.message.by'
+  byActor: boolean
+  /** 句子里的位置；飞书为 null */
+  subject: string | null
+  /** CI 结论原文（key 为 github.ci.other 时写进句子） */
+  conclusion: string | null
+  ref: string
+  url: string | null
+}
+const CI_PASSED = new Set(['success', 'neutral', 'skipped'])
+const CI_FAILED = new Set([
+  'failure',
+  'cancelled',
+  'timed_out',
+  'action_required',
+  'startup_failure',
+])
+const CI_RUNNING = new Set(['pending', 'queued', 'in_progress', 'requested', 'waiting'])
+export function managerIssueExternalPhrase(
+  event: Extract<ManagerIssueEvent, { kind: 'external' }>,
+): ManagerIssueExternalPhrase {
+  const { body, actor } = event
+  const named = actor.kind === 'external' && !!actor.login
+  const base = { ref: body.ref, url: body.url, conclusion: body.conclusion ?? null }
+  if (body.provider === 'feishu')
+    return {
+      ...base,
+      key: named ? 'feishu.message.by' : 'feishu.message',
+      byActor: named,
+      subject: null,
+    }
+  if (body.type === 'ci') {
+    const value = body.conclusion?.toLowerCase() ?? 'pending'
+    const ci = CI_PASSED.has(value)
+      ? 'success'
+      : CI_FAILED.has(value)
+        ? 'failure'
+        : CI_RUNNING.has(value)
+          ? 'pending'
+          : 'other'
+    return { ...base, key: `github.ci.${ci}`, byActor: false, subject: body.ref }
+  }
+  return {
+    ...base,
+    key: named ? `github.${body.type}.by` : `github.${body.type}`,
+    byActor: named,
+    subject: body.ref,
+  }
+}

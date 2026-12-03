@@ -10,7 +10,10 @@ import type {
   ManagerIssueRowBadge,
   ManagerIssueRowNote,
 } from '../../../../../../packages/core/src/projection/manager-issue-v2-list.mts'
-import type { ManagerIssueTimelineRow } from '../../../../../../packages/core/src/projection/manager-issue-v2-rows.mts'
+import {
+  type ManagerIssueTimelineRow,
+  managerIssueExternalPhrase,
+} from '../../../../../../packages/core/src/projection/manager-issue-v2-rows.mts'
 import { ago } from '../../../../../../packages/ui/src/app/format.ts'
 import type { Translator } from '../../../ui/i18n'
 import type { Palette } from '../../../ui/palettes'
@@ -168,9 +171,12 @@ function eventText(event: ManagerIssueEvent, t: Translator): string {
     case 'line_ack':
       return t('mgr.x.ev.lineAck', { title: event.body.title })
     case 'external': {
-      const type = t(`mgr.x.ext.${event.body.type}`)
-      const text = t('mgr.x.ev.external', { type, ref: event.body.ref })
-      return event.body.conclusion ? `${text} · ${event.body.conclusion}` : text
+      // 原始引用（飞书的 chatId:线程键）不写进句子
+      const phrase = managerIssueExternalPhrase(event)
+      return t(`mgr.x.ext.${phrase.key}`, {
+        subject: phrase.subject ?? '',
+        conclusion: phrase.conclusion ?? '',
+      })
     }
     case 'external_reply':
       return t('mgr.x.ev.reply', {
