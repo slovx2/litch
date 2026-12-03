@@ -5,6 +5,10 @@ import { type DeviceView, keys } from '@litch/core'
 import type { NativeStackScreenProps } from '@react-navigation/native-stack'
 import { useCallback, useState } from 'react'
 import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native'
+import {
+  FEISHU_ACK_REACTIONS,
+  type FeishuAckReaction,
+} from '../../../../../../packages/protocol/src/feishu.mts'
 import { stamp } from '../../../../../../packages/ui/src/app/format.ts'
 import { operationId } from '../../../../../../packages/ui/src/external/model.ts'
 import { feishuFailure } from '../../../../../../packages/ui/src/feishu/failure.ts'
@@ -53,6 +57,7 @@ export function FeishuAppScreen({ route, navigation }: Props) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [picking, setPicking] = useState(false)
+  const [pickingAck, setPickingAck] = useState(false)
   const [removing, setRemoving] = useState(false)
 
   const refetch = useCallback(() => {
@@ -75,7 +80,11 @@ export function FeishuAppScreen({ route, navigation }: Props) {
       setBusy(null)
     }
   }
-  const update = async (patch: { managerId?: string | null; enabled?: boolean }) => {
+  const update = async (patch: {
+    managerId?: string | null
+    enabled?: boolean
+    ackReaction?: FeishuAckReaction
+  }) => {
     if (!app) return
     const result = await run('update', () =>
       channel.command('feishu.app.update', {
@@ -187,6 +196,15 @@ export function FeishuAppScreen({ route, navigation }: Props) {
           onPress={() => (writable ? setPicking(true) : undefined)}
         />
         {options.length === 0 ? <Text style={note}>{t('feishu.app.noManagers')}</Text> : null}
+        {/* 旧设备服务不带这一项：不显示，免得改了被拒 */}
+        {app.ackReaction ? (
+          <ValueRow
+            title={t('feishu.app.ackReaction')}
+            value={t(`feishu.ack.${app.ackReaction}`)}
+            testID="feishu:ack-reaction"
+            onPress={() => (writable ? setPickingAck(true) : undefined)}
+          />
+        ) : null}
 
         <SectionLabel
           help={
@@ -306,6 +324,18 @@ export function FeishuAppScreen({ route, navigation }: Props) {
             onPress: () => void update({ managerId: one.id }),
           })),
         ]}
+      />
+      <Sheet
+        visible={pickingAck}
+        title={t('feishu.app.ackReaction')}
+        note={t('feishu.app.ackReactionNote')}
+        onClose={() => setPickingAck(false)}
+        actions={FEISHU_ACK_REACTIONS.map((one) => ({
+          label: t(`feishu.ack.${one}`),
+          selected: app.ackReaction === one,
+          testID: `feishu:ack-reaction:${one}`,
+          onPress: () => void update({ ackReaction: one }),
+        }))}
       />
       <Confirm
         visible={removing}

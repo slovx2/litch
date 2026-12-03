@@ -1,6 +1,6 @@
 // manager.sqlite 里的飞书表：应用配置、幂等记录、审计。键列加 body JSON，照经理库的写法。
 // 连接状态是运行时的，只在内存里（service.mts），不进库。
-import type { FeishuCapability } from '../../../protocol/src/feishu.mjs'
+import type { FeishuAckReaction, FeishuCapability } from '../../../protocol/src/feishu.mjs'
 import type { ManagerStore } from '../manager-store.mjs'
 
 export const FEISHU_APPS_MIGRATION = `
@@ -25,6 +25,8 @@ export interface FeishuAppRecord {
   capability: FeishuCapability | null
   creatorOpenId?: string
   createdAt: number
+  /** 收到消息时加的表情；没设过（含升级前的应用）按默认敲键盘 */
+  ackReaction?: FeishuAckReaction
 }
 
 export type FeishuAuditAction =

@@ -2,6 +2,7 @@
 import { join } from 'node:path'
 import {
   FEISHU_APP_ID,
+  FEISHU_DEFAULT_ACK_REACTION,
   FEISHU_NOTIFICATION,
   type FeishuApp,
   type FeishuAppUpdateParams,
@@ -209,7 +210,8 @@ export class DeviceFeishuService {
           entry.chatKind === 'p2p'
             ? this.inbox.bound(entry.appId, entry.senderOpenId) !== null
             : this.chats.active(entry.appId, entry.chatId)
-        return allowed ? this.api(entry.appId) : null
+        const api = allowed ? this.api(entry.appId) : null
+        return api ? { api, emoji: app.ackReaction ?? FEISHU_DEFAULT_ACK_REACTION } : null
       },
       options.log,
     )
@@ -561,7 +563,12 @@ export class DeviceFeishuService {
       reconnects: 0,
     }
     const pendingPairings = this.bindings.pendingCount(app.appId)
-    return { ...app, connection, ...(pendingPairings > 0 ? { pendingPairings } : {}) }
+    return {
+      ...app,
+      connection,
+      ...(pendingPairings > 0 ? { pendingPairings } : {}),
+      ackReaction: app.ackReaction ?? FEISHU_DEFAULT_ACK_REACTION,
+    }
   }
 
   private changed(appId?: string): void {
@@ -723,6 +730,7 @@ export class DeviceFeishuService {
         updated.managerId = params.managerId
       }
       if (params.enabled !== undefined) updated.enabled = params.enabled
+      if (params.ackReaction !== undefined) updated.ackReaction = params.ackReaction
       this.store.saveApp(updated)
       this.store.audit(app.appId, now, {
         action: 'app_updated',
@@ -730,6 +738,7 @@ export class DeviceFeishuService {
         detail: {
           ...(params.managerId === undefined ? {} : { managerId: params.managerId }),
           ...(params.enabled === undefined ? {} : { enabled: params.enabled }),
+          ...(params.ackReaction === undefined ? {} : { ackReaction: params.ackReaction }),
         },
       })
       return updated
