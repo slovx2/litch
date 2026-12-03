@@ -168,6 +168,8 @@ export interface ManagerIssueV2Fields {
   mergedInto?: ManagerIssueNumber
   /** 结束时间与原因（已结束才有） */
   ended?: { at: number; by: 'user' | 'manager'; reason: string | null }
+  /** 同列表头的 replyOwed：详情据此解释为什么还不能结束；第二版设备在详情里总是给出 */
+  replyOwed?: boolean
 }
 
 /**
