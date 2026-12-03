@@ -94,6 +94,7 @@ for (const harness of ['claude-code', 'pi', 'opencode']) {
       env.device.managers.writer.tool(manager.id, 'add', {
         kind: 'decision',
         decision: { title: '选择', background: `引用其他会话 ${unrelated}` },
+        newIssue: { title: '选择' },
       })
       await client.call(MANAGER_METHOD.questionAsk, {
         managerId: manager.id,

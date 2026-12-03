@@ -86,13 +86,10 @@ function rig(t: TestContext) {
   origin.saveManager(record(source))
   dest.saveManager(record(target))
   const writer = new ManagerBoardWriter(origin, (_, id) => id === 'source-workline')
-  writer.tool(source, 'add', {
-    kind: 'item',
-    item: {
-      title: '整理',
-      owner: { kind: 'line', threadId: 'source-workline' },
-      links: [{ kind: 'file', target: 'docs/notes.md', label: null }],
-    },
+  writer.todoTool(source, 'todo_add', {
+    title: '整理',
+    owner: { kind: 'line', threadId: 'source-workline' },
+    links: [{ kind: 'file', target: 'docs/notes.md', label: null }],
   })
   writer.tool(source, 'add', {
     kind: 'decision',
@@ -100,7 +97,6 @@ function rig(t: TestContext) {
       title: '选择',
       background: '见 I-1',
       options: [{ id: 'yes', label: '可以', description: '' }],
-      blocks: ['I-1'],
     },
   })
   origin.saveQuestion({
@@ -184,6 +180,24 @@ function rig(t: TestContext) {
     }),
   )
   origin.db.prepare('INSERT INTO situations VALUES(?,?)').run(source, '{"text":"见 D-1","at":123}')
+  // 归属与时间线：D-1、I-1 属于 X-1；线的成员行只在源设备成立，不导出
+  const member = origin.db.prepare('INSERT INTO issue_members VALUES(?,?,?,?,?,?)')
+  member.run(source, 'D-1', 'X-1', 'owner', 1, 'manager')
+  member.run(source, 'I-1', 'X-1', 'owner', 1, 'manager')
+  member.run(source, 'thread:source-workline', 'X-1', 'owner', 1, 'manager')
+  origin.db
+    .prepare(
+      'INSERT INTO issue_events(manager_id,issue_id,object_id,at,kind,actor,body) VALUES(?,?,?,?,?,?,?)',
+    )
+    .run(
+      source,
+      'X-1',
+      'D-1',
+      2,
+      'item_created',
+      '{"kind":"manager"}',
+      '{"id":"D-1","kind":"decision","title":"选择"}',
+    )
   const archive = exportManagerBoard(
     origin,
     source,
@@ -233,6 +247,20 @@ test('导出导入正文、关系、历史和讨论；目标备份可读，重�
   assert.equal(dest.changes(target).length, origin.changes(source).length)
   assert.equal(dest.db.prepare('SELECT count(*) n FROM manager_relations').get()?.n, 1)
   assert.equal(dest.db.prepare('SELECT count(*) n FROM issue_comments').get()?.n, 1)
+  assert.deepEqual(
+    dest.db
+      .prepare('SELECT object_id,issue_id,role FROM issue_members ORDER BY object_id')
+      .all()
+      .map((r) => ({ ...r })),
+    [
+      { object_id: 'D-1', issue_id: 'X-1', role: 'owner' },
+      { object_id: 'I-1', issue_id: 'X-1', role: 'owner' },
+    ],
+  )
+  assert.equal(
+    dest.db.prepare("SELECT count(*) n FROM issue_events WHERE kind='item_created'").get()?.n,
+    1,
+  )
   assert.equal(dest.nextIssueId(target), 'X-2')
   assert.equal(dest.nextId(target, 'D'), 'D-2')
   if (process.platform !== 'win32') assert.equal(statSync(result.backupPath).mode & 0o777, 0o600)
@@ -267,13 +295,12 @@ test('对外引用保留目标编号；核证无引用时移动目标并重写�
     .prepare('INSERT INTO external_refs VALUES(?,?,?,?,?,?)')
     .run('github', 'repo', '27', target, 'X-1', '{}')
   const writer = new ManagerBoardWriter(dest, () => false)
-  writer.tool(target, 'add', { kind: 'item', item: { title: '目标自己的事项' } })
+  writer.todoTool(target, 'todo_add', { title: '目标自己的待办' })
   writer.tool(target, 'add', {
     kind: 'decision',
     decision: {
       title: '目标自己的决策',
       background: '依据 I-1',
-      blocks: ['I-1'],
       options: [{ id: 'yes', label: '可以', description: '' }],
     },
   })
@@ -289,6 +316,17 @@ test('对外引用保留目标编号；核证无引用时移动目标并重写�
   assert.match(JSON.stringify(dest.question(target, 'D-2')), /已完成 I-1/)
   const comment = dest.db.prepare('SELECT issue_id,body FROM issue_comments').get()
   assert.equal(comment?.issue_id, 'X-2')
+  // 导入的归属与时间线跟着改号
+  assert.equal(
+    dest.db.prepare("SELECT issue_id FROM issue_members WHERE object_id='D-2'").get()?.issue_id,
+    'X-2',
+  )
+  const event = dest.db
+    .prepare("SELECT issue_id,object_id,body FROM issue_events WHERE kind='item_created'")
+    .get()
+  assert.equal(event?.issue_id, 'X-2')
+  assert.equal(event?.object_id, 'D-2')
+  assert.match(String(event?.body), /"id":"D-2"/)
   assert.match(String(comment?.body), /见 D-2/)
   const report = dest.publishedReport(target, result.reportId)
   assert.match(report?.body ?? '', /X-1 → X-2/)

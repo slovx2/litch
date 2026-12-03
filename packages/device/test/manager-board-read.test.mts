@@ -36,6 +36,7 @@ test('列表和看板各只读一次全历史；帖子版本与单独读取一�
       const result = owner.writer.tool('bench', 'add', {
         kind: 'decision',
         decision: { title: `决策 ${i}`, background: '背景' },
+        newIssue: { title: `issue ${i}` },
       })
       const id = (result as { id: `D-${number}` }).id
       const before = owner.store.object('bench', id)

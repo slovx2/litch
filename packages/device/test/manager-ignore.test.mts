@@ -52,7 +52,13 @@ test('用户忽略决策：不计待处理、不唤醒，随下一回合告诉�
       return result.answer.result
     }
     for (const title of ['甲？', '乙？', '丙？'])
-      value(await tool('add', { kind: 'decision', decision: { title, background: '' } }))
+      value(
+        await tool('add', {
+          kind: 'decision',
+          decision: { title, background: '' },
+          newIssue: { title: `跟 ${title}` },
+        }),
+      )
     env.pi.end(threadId, 'completed', '开场完')
     await until(() => !env.device.sessionTree.isActive(threadId), '经理空闲')
     const turns = env.pi.turns.get(threadId)?.length

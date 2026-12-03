@@ -161,7 +161,8 @@ function oldDatabase(dir: string): { store: ManagerStore; path: string } {
     links: [],
     basis: [],
     unverified: [],
-  })
+    // 旧库里的事项形状，升级时迁成待办
+  } as never)
   store.enqueue('old', '尚未投递')
   return { store, path }
 }

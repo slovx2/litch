@@ -137,6 +137,7 @@ test('经理归档别的会话：看板答复回合放行，wake 与其他事件
       await tool(env, threadId, 'add', {
         kind: 'decision',
         decision: { title: '归档普通会话？', background: '会话已停下' },
+        newIssue: { title: '归档普通会话' },
       }),
     )
     env.pi.end(threadId, 'completed', '等用户决定')
@@ -254,19 +255,21 @@ test('经理在 wake 回合自行归档整棵线子树，不能归档别的经�
   }
 })
 
-test('新增事项返回记录本提示；决策保留依据提醒，请你做不带事项提示', async () => {
+test('新增待办返回记录本提示；决策保留依据提醒，请你做不带待办提示', async () => {
   const env = treeRig()
   try {
     const connection = await client(env)
     const { manager, threadId } = await create(env, connection)
     const basis = [{ kind: 'file', target: 'README.md', label: null }]
-    for (const fields of [{}, { basis: [] }, { basis }]) {
+    for (const [index, fields] of [{}, { basis: [] }, { basis }].entries()) {
       const added = value(
         await tool(env, threadId, 'add', {
           kind: 'decision',
           decision: { title: '选择方案？', background: '依据仓库', ...fields },
+          ...(index === 0 ? { newIssue: { title: '选择方案' } } : { issue: 'X-1' }),
         }),
       )
+      assert.equal(added.issue, 'X-1')
       assert.deepEqual(env.device.managers.store.object(manager.id, added.id), added.object)
       assert.notEqual(added.note, MANAGER_TODO_NOTE)
       if (added.object.basis.length === 0) {
@@ -282,16 +285,20 @@ test('新增事项返回记录本提示；决策保留依据提醒，请你做�
         assert.deepEqual(updated.object.basis, basis)
       } else assert.equal(added.note, undefined)
     }
-    const item = value(await tool(env, threadId, 'add', { kind: 'item', item: { title: '待办' } }))
-    assert.equal(item.note, MANAGER_TODO_NOTE)
-    assert.deepEqual(env.device.managers.store.object(manager.id, item.id), item.object)
-    assert.equal(Object.hasOwn(item.object, 'note'), false, '提示仅在回执，不写进事项正文')
+    // 第二版：经理事项变成 issue 里的待办，回执提示它只是经理自己的步骤
+    const added = value(await tool(env, threadId, 'todo_add', { issue: 'X-1', title: '待办' }))
+    assert.equal(added.note, MANAGER_TODO_NOTE)
+    const { issue: _issue, ...stored } = added.todo
+    assert.equal(_issue, 'X-1')
+    assert.deepEqual(env.device.managers.store.object(manager.id, added.todo.id), stored)
+    assert.equal(Object.hasOwn(added.todo, 'note'), false, '提示仅在回执，不写进待办正文')
     const request = value(
       await tool(env, threadId, 'add', {
         kind: 'request',
         request: { title: '请验证', description: '手机上检查显示' },
         revision: 0,
         why: '需要用户操作',
+        issue: 'X-1',
       }),
     )
     assert.equal(request.note, undefined)
@@ -300,7 +307,7 @@ test('新增事项返回记录本提示；决策保留依据提醒，请你做�
   }
 })
 
-test('经理工具：设备拒绝 kind 错配与缺失参数，错误返回模型且看板不变', async () => {
+test('经理工具：设备拒绝 kind 错配、缺失参数与旧事项写法，错误返回模型且看板不变', async () => {
   const env = treeRig()
   try {
     const connection = await client(env)
@@ -309,83 +316,84 @@ test('经理工具：设备拒绝 kind 错配与缺失参数，错误返回模�
       await tool(env, threadId, 'add', {
         kind: 'decision',
         decision: { title: '待定', background: '' },
+        newIssue: { title: '待定' },
       }),
     )
-    value(await tool(env, threadId, 'add', { kind: 'item', item: { title: '待办' } }))
+    value(await tool(env, threadId, 'todo_add', { issue: 'X-1', title: '待办' }))
     const board = () => connection.call(MANAGER_METHOD.boardRead, { managerId: manager.id })
     const before = await board()
+    const owned = { issue: 'X-1' }
     const cases: [string, Record<string, unknown>, RegExp][] = [
       ['add', {}, /kind/],
       ['add', { kind: 'line' }, /kind/],
-      ['add', { kind: 'decision' }, /decision is required/],
-      ['add', { kind: 'item' }, /item is required/],
-      ['add', { kind: 'decision', item: { title: '错配' } }, /decision is required/],
-      ['add', { kind: 'item', decision: { title: '错配', background: '' } }, /item is required/],
+      ['add', { kind: 'decision', ...owned }, /decision is required/],
       [
         'add',
-        { kind: 'decision', decision: { title: '双传', background: '' }, item: { title: '双传' } },
-        /omit item/,
+        { kind: 'decision', request: { title: '错配', description: '' }, ...owned },
+        /decision is required/,
       ],
       [
         'add',
-        { kind: 'item', item: { title: '双传' }, decision: { title: '双传', background: '' } },
-        /omit decision/,
+        {
+          kind: 'decision',
+          decision: { title: '双传', background: '' },
+          request: { title: '双传', description: '' },
+          ...owned,
+        },
+        /omit request/,
       ],
-      ['add', { kind: 'decision', decision: { title: '缺背景' } }, /background/],
-      ['add', { kind: 'decision', decision: { background: '' } }, /title/],
-      ['add', { kind: 'item', item: {} }, /title/],
+      ['add', { kind: 'decision', decision: { title: '缺背景' }, ...owned }, /background/],
+      ['add', { kind: 'decision', decision: { background: '' }, ...owned }, /title/],
+      // 第二版：新建决策必须归属一个 issue
+      [
+        'add',
+        { kind: 'decision', decision: { title: '无归属', background: '' } },
+        /issue is required/,
+      ],
+      // 旧会话的事项写法在 schema 之前拦下，给出改法
+      ['add', { kind: 'item', item: { title: '旧事项' } }, /Items became issue todos/],
+      ['update', { kind: 'item', id: 'I-1', patch: { title: '改' }, why: '旧' }, /todo_update/],
+      ['close', { kind: 'item', id: 'I-1', status: 'done', reason: '旧' }, /todo_update/],
       [
         'update',
-        { kind: 'decision', id: 'D-1', patch: { status: 'done' }, why: '错配' },
-        /patch.status.*kind=decision/,
+        { kind: 'decision', id: 'D-1', patch: { buttonLabel: '错配' }, why: '错配' },
+        /patch.buttonLabel.*kind=decision/,
       ],
       [
         'update',
-        { kind: 'item', id: 'I-1', patch: { background: '错配' }, why: '错配' },
-        /patch.background.*kind=item/,
+        { kind: 'decision', id: 'D-1', patch: {}, why: '空修改' },
+        /patch must not be empty/,
       ],
       [
         'update',
-        { kind: 'decision', id: 'I-1', patch: { title: '错配' }, why: '错配' },
-        /kind does not match/,
-      ],
-      ['update', { kind: 'item', id: 'I-1', patch: {}, why: '空修改' }, /patch must not be empty/],
-      [
-        'update',
-        { kind: 'item', id: 'I-1', patch: { title: '改' }, why: ' ' },
+        { kind: 'decision', id: 'D-1', patch: { title: '改' }, why: ' ' },
         /why must be nonempty/,
       ],
       [
         'close',
-        { kind: 'decision', id: 'D-1', status: 'done', reason: '错配' },
+        { kind: 'decision', id: 'D-1', status: 'cancelled', reason: '错配' },
         /status must be expired or withdrawn/,
       ],
       [
         'close',
-        { kind: 'decision', id: 'D-1', status: 'deferred', reason: '错配' },
-        /status must be expired or withdrawn/,
-      ],
-      [
-        'close',
-        { kind: 'item', id: 'I-1', status: 'expired', reason: '错配' },
-        /status must be done or deferred/,
-      ],
-      [
-        'close',
-        { kind: 'item', id: 'I-1', status: 'withdrawn', reason: '错配' },
-        /status must be done or deferred/,
-      ],
-      ['close', { kind: 'item', id: 'D-1', status: 'done', reason: '错配' }, /kind does not match/],
-      [
-        'close',
-        { kind: 'item', id: 'I-1', status: 'done', reason: ' ' },
+        { kind: 'decision', id: 'D-1', status: 'expired', reason: ' ' },
         /reason must be nonempty/,
+      ],
+      ['todo_add', { title: '无归属' }, /issue is required/],
+      ['todo_add', { title: '两行\n标题', ...owned }, /one plain-text line/],
+      ['todo_update', { id: 'I-1', revision: 1, patch: {} }, /patch must not be empty/],
+      ['todo_update', { id: 'I-1', revision: 9, patch: { title: '改' } }, /revision/],
+      [
+        'todo_update',
+        { id: 'I-1', revision: 1, patch: { state: 'dropped' } },
+        /reason is required when dropping/,
       ],
     ]
     // 通用 schema 仍校验每个必填字段，不能因展平分支而放松执行入口。
     for (const [name, args] of [
-      ['update', { kind: 'item', id: 'I-1', patch: { title: '改' }, why: '更新' }],
-      ['close', { kind: 'item', id: 'I-1', status: 'done', reason: '完成' }],
+      ['update', { kind: 'decision', id: 'D-1', patch: { title: '改' }, why: '更新' }],
+      ['close', { kind: 'decision', id: 'D-1', status: 'expired', reason: '完成' }],
+      ['todo_update', { id: 'I-1', revision: 1, patch: { title: '改' } }],
     ] as const) {
       for (const key of Object.keys(args)) {
         const incomplete: Record<string, unknown> = { ...args }
@@ -399,29 +407,47 @@ test('经理工具：设备拒绝 kind 错配与缺失参数，错误返回模�
       assert.match(result.contentItems[0].text, message)
       assert.deepEqual(await board(), before, '拒绝后不能改对象、修订号或历史')
     }
-    for (const [kind, id, patch] of [
-      ['decision', 'D-1', { background: '已核对' }],
-      ['item', 'I-1', { status: 'review' }],
-    ] as const) {
-      const updated = value(await tool(env, threadId, 'update', { kind, id, patch, why: '进展' }))
-      for (const [key, expected] of Object.entries(patch))
-        assert.equal(updated.object[key], expected)
-    }
-    for (const [kind, status] of [
-      ['decision', 'expired'],
-      ['decision', 'withdrawn'],
-      ['item', 'done'],
-      ['item', 'deferred'],
-    ] as const) {
-      const args =
-        kind === 'decision'
-          ? { kind, decision: { title: status, background: '' } }
-          : { kind, item: { title: status } }
-      const { id } = value(await tool(env, threadId, 'add', args))
+    const updated = value(
+      await tool(env, threadId, 'update', {
+        kind: 'decision',
+        id: 'D-1',
+        patch: { background: '已核对' },
+        why: '进展',
+      }),
+    )
+    assert.equal(updated.object.background, '已核对')
+    const renamed = value(
+      await tool(env, threadId, 'todo_update', {
+        id: 'I-1',
+        revision: 1,
+        patch: { title: '改名' },
+      }),
+    )
+    assert.equal(renamed.todo.title, '改名')
+    for (const status of ['expired', 'withdrawn'] as const) {
+      const { id } = value(
+        await tool(env, threadId, 'add', {
+          kind: 'decision',
+          decision: { title: status, background: '' },
+          ...owned,
+        }),
+      )
       const closed = value(
-        await tool(env, threadId, 'close', { kind, id, status, reason: '已核对' }),
+        await tool(env, threadId, 'close', { kind: 'decision', id, status, reason: '已核对' }),
       )
       assert.equal(closed.object.status, status)
+    }
+    for (const state of ['done', 'dropped'] as const) {
+      const { todo } = value(await tool(env, threadId, 'todo_add', { title: state, ...owned }))
+      const closed = value(
+        await tool(env, threadId, 'todo_update', {
+          id: todo.id,
+          revision: todo.revision,
+          patch: { state },
+          ...(state === 'dropped' ? { reason: '已核对' } : {}),
+        }),
+      )
+      assert.equal(closed.todo.state, state)
     }
   } finally {
     await env.close()
@@ -464,7 +490,7 @@ test('经理扩展：声明、路由、创建工具/规则、每条投递连接�
     assert.match(startDescription, /initiation propose with a complete brief/)
     assert.match(
       startDescription,
-      /close any corresponding open item as deferred and reference the card/,
+      /drop any corresponding todo with a reason that references the card/,
     )
     assert.match(startDescription, /Out-of-scope work requires a board decision first/)
     assert.match(startDescription, /Do not use cards for already-authorized work/)
@@ -555,7 +581,12 @@ test('经理：事件回合直接派线、子树标记、默认 harness、并发
         env,
         threadId,
         'start',
-        { initiation: 'user_asked', title: '线一', ...brief('完成一项') },
+        {
+          initiation: 'user_asked',
+          title: '线一',
+          ...brief('完成一项'),
+          newIssue: { title: '线一' },
+        },
         'litch_sessions',
       ),
     )
@@ -635,12 +666,14 @@ test('经理答复：忙时插入、闲时开回合、收尾后只读，不自�
       await tool(env, threadId, 'add', {
         kind: 'decision',
         decision: { title: '甲？', background: '' },
+        newIssue: { title: '甲乙' },
       }),
     )
     value(
       await tool(env, threadId, 'add', {
         kind: 'decision',
         decision: { title: '乙？', background: '' },
+        issue: 'X-1',
       }),
     )
     const turnId = env.pi.current(threadId)?.id
@@ -798,16 +831,24 @@ test('经理提案：点击前不派线，点击后从完整简报建立本经�
           ...brief('完整工作简报'),
           initiation: 'propose',
           worktree: false,
+          newIssue: { title: '待用户发起的工作' },
         },
         'litch_sessions',
       ),
     )
+    // 第二版：经理提的卡归属 issue；卡开成的线跟卡走
+    assert.equal(proposed.issue, 'X-1')
     assert.equal(env.device.managers.board(manager.id).lines.length, 0)
     const started = await connection.call('litch/sessionProposal/accept', {
       proposalId: proposed.proposal_id,
     })
     assert.equal(env.device.managers.lines.managerFor(started.threadId)?.id, manager.id)
     assert.equal(env.device.sessionTree.store.parentOf(started.threadId)?.parentThreadId, threadId)
+    await until(
+      () =>
+        env.device.managers.issueMembers.owner(manager.id, `thread:${started.threadId}`) === 'X-1',
+      '线继承卡的归属',
+    )
   } finally {
     await env.close()
   }

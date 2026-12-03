@@ -30,7 +30,12 @@ test('请你做：版本校验、混合提交、文字回复与修改交付、�
     const writer = env.device.managers.writer
     const call = (tool: string, args: unknown): any => writer.tool(manager.id, tool, args)
     assert.throws(
-      () => call('add', { kind: 'request', request: { title: '检查', description: '真机验证' } }),
+      () =>
+        call('add', {
+          kind: 'request',
+          request: { title: '检查', description: '真机验证' },
+          newIssue: { title: '真机验证' },
+        }),
       /revision/,
     )
     const added = call('add', {
@@ -38,7 +43,10 @@ test('请你做：版本校验、混合提交、文字回复与修改交付、�
       request: { title: '检查', description: '**真机**验证' },
       revision: 0,
       why: '需要真机',
+      newIssue: { title: '真机验证' },
     })
+    // 归属 issue 第二版：新建条目必须挂在一个 X-n 下
+    assert.equal(added.issue, 'X-1')
     assert.equal(added.id, 'R-1')
     assert.equal(env.device.managers.manager(manager.id).pendingRequests, 1)
     assert.equal(added.object.buttonLabel, null)
@@ -70,7 +78,7 @@ test('请你做：版本校验、混合提交、文字回复与修改交付、�
         why: '冒充用户',
       }),
     )
-    call('add', { kind: 'decision', decision: { title: '选择', background: '' } })
+    call('add', { kind: 'decision', decision: { title: '选择', background: '' }, issue: 'X-1' })
     const feedback = (requests: unknown[], answers: unknown[] = [], questions: unknown[] = []) =>
       client.call(MANAGER_METHOD.feedbackSubmit, {
         managerId: manager.id,
@@ -184,6 +192,7 @@ test('忽略请求：理由选填、事件明确、分页计数独立，不能�
         revision: 0,
         why: '用户操作',
         request: { title: `请求${i}`, description: '检查设备' },
+        ...(i === 1 ? { newIssue: { title: '检查设备' } } : { issue: 'X-1' }),
       })
     tool('close', {
       kind: 'request',

@@ -62,6 +62,8 @@ for (const setting of [false, true]) {
                 ...brief('检查目录'),
                 ...(requested === undefined ? {} : { worktree: requested }),
                 wake_parent: false,
+                // 第二版：经理自己提的卡要归属 issue；线提的卡跟线走
+                ...(depth === 0 ? { newIssue: { title: `建议 ${String(requested)}` } } : {}),
               })
             )?.answer,
           )

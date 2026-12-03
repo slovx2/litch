@@ -1,0 +1,486 @@
+// issue 第二版设备行为：归属与 5.2 错误、旧参数拦截、四态与列表、增量索引与全量重建一致、规模耗时、旧连接投影。
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  MANAGER_DEFAULT_CONTACT,
+  MANAGER_DEFAULT_DISPATCH,
+  MANAGER_METHOD,
+} from '../../protocol/src/manager.mjs'
+import {
+  managerIssueErrorText,
+  MANAGER_ISSUE_V2_METHOD as V2,
+} from '../../protocol/src/manager-issue-v2.mjs'
+import { MANAGER_ISSUE_METHOD as M } from '../../protocol/src/manager-issues.mjs'
+import { treeRig, until } from './tree-kit.mjs'
+
+const BASE = ['harness', 'litchManager', 'litchManagerIssues', 'litchManagerPaging']
+
+async function setup(extensions = [...BASE, 'litchManagerIssueV2']) {
+  const env = treeRig()
+  const client = env.connect()
+  await client.initialize(extensions)
+  const { manager, threadId } = await client.call(MANAGER_METHOD.create, {
+    cwd: env.stateDir,
+    harness: 'pi',
+    model: null,
+    effort: null,
+    name: 'issue 第二版',
+    scope: '',
+    rules: '',
+    template: 'blank',
+    firstTask: '',
+    dispatch: MANAGER_DEFAULT_DISPATCH,
+    contact: MANAGER_DEFAULT_CONTACT,
+  })
+  await until(() => env.pi.running(threadId), '经理启动')
+  const managerId = manager.id as string
+  let seq = 0
+  /** 经理会话里的工具调用；返回 {ok, value|text} */
+  const tool = async (name: string, args: unknown) => {
+    const result = await env.device.managers.tool({
+      harness: 'pi',
+      threadId,
+      turnId: 'turn',
+      callId: `v2-${++seq}`,
+      namespace: 'litch_manager',
+      tool: name,
+      arguments: args,
+    })
+    const item = result.contentItems[0]
+    assert.ok(item?.type === 'inputText')
+    return result.success
+      ? { ok: true as const, value: JSON.parse(item.text) }
+      : { ok: false as const, text: item.text }
+  }
+  const ok = async (name: string, args: unknown) => {
+    const result = await tool(name, args)
+    assert.ok(result.ok, `${name} 失败：${result.ok ? '' : result.text}`)
+    return result.value
+  }
+  const fails = async (name: string, args: unknown, pattern: RegExp | string) => {
+    const result = await tool(name, args)
+    assert.equal(result.ok, false, `${name} 应被拒绝`)
+    if (!result.ok)
+      typeof pattern === 'string'
+        ? assert.ok(result.text.includes(pattern), result.text)
+        : assert.match(result.text, pattern)
+  }
+  return { env, client, managerId, threadId, tool, ok, fails }
+}
+
+const decision = (title: string) => ({
+  kind: 'decision',
+  decision: { title, background: '', options: [{ id: 'a', label: '是', description: '' }] },
+})
+
+test('归属必填：缺 issue 给候选；编号格式错、不存在、已结束都给能改对的提示', async (t) => {
+  const { env, ok, fails } = await setup()
+  t.after(() => env.close())
+  await fails('add', decision('没归属'), managerIssueErrorText.issueRequired([]))
+  const created = await ok('issue_create', { title: '登录跳转' })
+  assert.equal(created.issue.id, 'X-1')
+  await fails('add', decision('缺 issue'), /issue is required.*Recently active: X-1 登录跳转/s)
+  await fails(
+    'add',
+    { ...decision('格式错'), issue: '12' },
+    /is not an issue number; issue numbers look like X-12/,
+  )
+  await fails(
+    'add',
+    { ...decision('不存在'), issue: 'X-99' },
+    /X-99 is not an issue of this manager/,
+  )
+  await fails(
+    'add',
+    { ...decision('两种归属'), issue: 'X-1', newIssue: { title: '另一个' } },
+    'Pass only one of issue or newIssue.',
+  )
+  await fails(
+    'add',
+    { ...decision('格式错的相关'), issue: 'X-1', relatedIssues: ['x1'] },
+    /is not an issue number/,
+  )
+  const added = await ok('add', { ...decision('回跳到哪'), issue: 'X-1' })
+  assert.equal(added.issue, 'X-1')
+  const fresh = await ok('add', { ...decision('新开一个'), newIssue: { title: '日志保留' } })
+  assert.equal(fresh.issue, 'X-2')
+  // 有待答决策时不能结束；先处理掉
+  await fails('issue_close', { id: 'X-2', outcome: 'done', reason: '完成' }, /D-2/)
+})
+
+test('旧会话的旧参数在校验前拦下，给出 5.2 的改法；status 只映射结束', async (t) => {
+  const { env, ok, fails } = await setup()
+  t.after(() => env.close())
+  await ok('issue_create', { title: '首页闪烁' })
+  await fails('issue_follow', { id: 'X-1', followUp: 'off' }, managerIssueErrorText.followUpRemoved)
+  await fails(
+    'add',
+    { kind: 'item', item: { title: '旧事项' } },
+    managerIssueErrorText.itemsBecameTodos,
+  )
+  await fails(
+    'update',
+    { id: 'I-1', patch: { status: 'done' }, why: '' },
+    managerIssueErrorText.itemsBecameTodos,
+  )
+  await fails(
+    'issue_update',
+    { id: 'X-1', revision: 1, patch: { waitingOn: 'user' } },
+    managerIssueErrorText.waitingOnRemoved,
+  )
+  await fails(
+    'issue_update',
+    { id: 'X-1', revision: 1, patch: { status: 'blocked' } },
+    managerIssueErrorText.statusDerived,
+  )
+  const closed = await ok('issue_update', { id: 'X-1', revision: 1, patch: { status: 'resolved' } })
+  assert.equal(closed.issue.outcome, 'done')
+  assert.ok(String(closed.note).length > 0)
+})
+
+test('待办：todo_add 必须归属，todo_update 完成、放弃要理由；issue 结束时未完成待办一起放弃', async (t) => {
+  const { env, ok, fails } = await setup()
+  t.after(() => env.close())
+  await fails('todo_add', { title: '没归属' }, /issue is required/)
+  const added = await ok('todo_add', { title: '复现登录跳转', newIssue: { title: '登录跳转' } })
+  assert.equal(added.issue, 'X-1')
+  assert.equal(added.todo.state, 'open')
+  await fails('todo_add', { title: '第一行\n第二行', issue: 'X-1' }, /title/i)
+  await fails(
+    'todo_update',
+    { id: added.todo.id, revision: 1, patch: { state: 'dropped' } },
+    /reason/i,
+  )
+  const done = await ok('todo_update', { id: added.todo.id, revision: 1, patch: { state: 'done' } })
+  assert.equal(done.todo.state, 'done')
+  const second = await ok('todo_add', { title: '补文档', issue: 'X-1' })
+  const ended = await ok('issue_close', { id: 'X-1', outcome: 'done', reason: '已修复' })
+  assert.deepEqual(ended.droppedTodos, [second.todo.id])
+})
+
+/** 固定种子的伪随机数（可复现）。 */
+const random = (seed: number) => () => {
+  seed = (seed * 1103515245 + 12345) % 2 ** 31
+  return seed / 2 ** 31
+}
+
+test('性质：随机操作序列下，增量维护的 issue_state 与全量重建逐行一致', async (t) => {
+  const { env, managerId, client, ok, tool: call } = await setup()
+  // 记下成功过的工具，确认随机序列确实走到了各种写法
+  const succeeded = new Set<string>()
+  const tool = async (name: string, args: unknown) => {
+    const result = await call(name, args)
+    if (result.ok) succeeded.add(name)
+    else if (process.env.ISSUE_V2_DEBUG) console.log(name, JSON.stringify(args), result.text)
+    return result
+  }
+  t.after(() => env.close())
+  const managers = env.device.managers
+  const rand = random(20261204)
+  const pick = <T,>(list: readonly T[]): T => list[Math.floor(rand() * list.length)] as T
+  const snapshot = () =>
+    managers.store.db
+      .prepare(
+        'SELECT issue_id,base,why,since,rank,ended_at,outcome,needs_owned,needs_related,sources,untriaged,summary_stale,latest_seq,search_text FROM issue_state WHERE manager_id=? ORDER BY num',
+      )
+      .all(managerId)
+      .map((row) => JSON.stringify(row))
+  const issues = () =>
+    managers.store.db
+      .prepare('SELECT id FROM issues WHERE manager_id=? ORDER BY rowid')
+      .all(managerId)
+      .map((row) => String(row.id))
+  const decisions: string[] = []
+  const todos: { id: string; revision: number }[] = []
+  for (let step = 0; step < 60; step++) {
+    const known = issues()
+    const op = known.length
+      ? pick([
+          'create',
+          'decide',
+          'todo',
+          'todoDone',
+          'close',
+          'reopen',
+          'merge',
+          'move',
+          'relate',
+          'comment',
+          'capture',
+          'summary',
+        ])
+      : 'create'
+    const target = known.length ? pick(known) : 'X-1'
+    switch (op) {
+      case 'create':
+        await ok('issue_create', { title: `事项 ${step}` })
+        break
+      case 'decide': {
+        const result = await tool('add', { ...decision(`决策 ${step}`), issue: target })
+        if (result.ok) decisions.push(result.value.id)
+        break
+      }
+      case 'todo': {
+        const result = await tool('todo_add', { title: `待办 ${step}`, issue: target })
+        if (result.ok)
+          todos.push({ id: result.value.todo.id, revision: result.value.todo.revision })
+        break
+      }
+      case 'todoDone': {
+        const todo = todos.shift()
+        if (todo)
+          await tool('todo_update', {
+            id: todo.id,
+            revision: todo.revision,
+            patch: { state: 'done' },
+          })
+        break
+      }
+      case 'close':
+        await tool('issue_close', {
+          id: target,
+          outcome: pick(['done', 'dropped']),
+          reason: '性质测试',
+        })
+        break
+      case 'reopen':
+        await tool('issue_reopen', { id: target, reason: '再看看' })
+        break
+      case 'merge':
+        await tool('issue_merge', { from: target, into: pick(known), why: '重复' })
+        break
+      case 'move':
+        if (decisions.length)
+          await tool('issue_move', { object: pick(decisions), to: target, why: '改归属' })
+        break
+      case 'relate':
+        if (decisions.length)
+          await tool('issue_relate', { object: pick(decisions), add: [target], why: '也相关' })
+        break
+      case 'comment':
+        await client
+          .call(M.comment, { managerId, id: target, body: `评论 ${step}` })
+          .catch(() => null)
+        break
+      case 'capture':
+        await client.call(V2.capture, {
+          managerId,
+          text: `快速记录 ${step}\n正文`,
+          from: 'quick',
+          idempotencyKey: `cap-${step}`,
+        })
+        break
+      case 'summary': {
+        const revision =
+          (managers.store.issueMeta(managerId, target) as { revision?: number } | null)?.revision ??
+          1
+        await tool('issue_update', {
+          id: target,
+          revision,
+          patch: { summary: `现状 ${step}` },
+          why: '更新现状',
+        })
+        break
+      }
+    }
+    const incremental = snapshot()
+    managers.store.db.prepare('DELETE FROM issue_state WHERE manager_id=?').run(managerId)
+    managers.issueIndex.rebuild(managerId)
+    assert.deepEqual(snapshot(), incremental, `第 ${step} 步（${op} ${target}）后增量与重建不一致`)
+  }
+  for (const name of [
+    'add',
+    'issue_update',
+    'todo_add',
+    'todo_update',
+    'issue_close',
+    'issue_reopen',
+    'issue_merge',
+    'issue_move',
+    'issue_relate',
+  ])
+    assert.ok(succeeded.has(name), `随机序列没有成功走到 ${name}`)
+})
+
+test('规模：500 个未结束、5000 个已结束 issue，列表首屏与翻页有耗时上限', async (t) => {
+  const { env, client, managerId } = await setup()
+  t.after(() => env.close())
+  const managers = env.device.managers
+  const db = managers.store.db
+  const now = Math.floor(Date.now() / 1000)
+  const insertIssue = db.prepare('INSERT INTO issues VALUES(?,?,?)')
+  const insertEvent = db.prepare(
+    'INSERT INTO issue_events(manager_id,issue_id,object_id,at,kind,actor,body) VALUES(?,?,NULL,?,\'created\',\'{"kind":"manager"}\',?)',
+  )
+  db.exec('BEGIN')
+  for (let n = 1; n <= 5500; n++) {
+    const id = `X-${n}`
+    const ended = n > 500
+    const at = now - 86400 * 30 + n * 60
+    insertIssue.run(
+      managerId,
+      id,
+      JSON.stringify({
+        id,
+        kind: 'ordinary',
+        title: `规模 ${n}`,
+        body: '',
+        status: ended ? 'resolved' : 'open',
+        stateGroup: ended ? 'closed' : 'open',
+        author: { kind: 'manager' },
+        revision: 1,
+        createdAt: at,
+        updatedAt: at,
+        followUp: { state: 'on', changedAt: at, changedBy: 'manager' },
+        discussion: { comments: [], questions: [], summary: null },
+        relations: [],
+        timeline: [],
+        quick: {},
+        unread: false,
+        ...(ended ? { outcome: 'done', endedAt: at + 30, endedBy: 'manager' } : {}),
+      }),
+    )
+    insertEvent.run(managerId, id, at, JSON.stringify({ title: `规模 ${n}`, via: 'manager' }))
+  }
+  db.prepare(
+    "INSERT INTO counters VALUES(?, 'issue', 5500) ON CONFLICT(manager_id,kind) DO UPDATE SET value=5500",
+  ).run(managerId)
+  db.exec('COMMIT')
+  const rebuildStarted = performance.now()
+  managers.issueIndex.rebuild(managerId)
+  const rebuildMs = performance.now() - rebuildStarted
+  const timed = async <T,>(work: () => Promise<T>) => {
+    const started = performance.now()
+    const value = await work()
+    return { value, ms: performance.now() - started }
+  }
+  type Page = { entries: { id: string }[]; nextCursor: string | null; total: number }
+  const pages = async (scope: 'open' | 'ended') => {
+    const seen = new Set<string>()
+    const times: number[] = []
+    let cursor: string | undefined
+    for (let page = 0; page < 4; page++) {
+      const { value, ms } = await timed(
+        () =>
+          client.call(V2.query, {
+            managerId,
+            scope,
+            order: 'attention',
+            limit: 50,
+            ...(cursor ? { cursor } : {}),
+          }) as Promise<Page>,
+      )
+      times.push(ms)
+      for (const entry of value.entries) {
+        assert.equal(seen.has(entry.id), false, `${entry.id} 重复出现`)
+        seen.add(entry.id)
+      }
+      assert.equal(value.total, scope === 'open' ? 500 : 5000)
+      if (!value.nextCursor) break
+      cursor = value.nextCursor
+    }
+    return times
+  }
+  const open = await pages('open')
+  const ended = await pages('ended')
+  const legacy = await timed(() =>
+    client.call(M.list, { managerId, kinds: ['ordinary'], order: 'updated', limit: 50 }),
+  )
+  console.log(
+    `ISSUE-V2-SCALE rebuild=${rebuildMs.toFixed(0)}ms open=${open.map((ms) => ms.toFixed(0)).join('/')}ms ended=${ended.map((ms) => ms.toFixed(0)).join('/')}ms legacyList=${legacy.ms.toFixed(0)}ms`,
+  )
+  // 上限按慢机器留余量；本机实测远低于它
+  for (const ms of [...open, ...ended])
+    assert.ok(ms < 400, `列表一页 ${ms.toFixed(0)}ms 超过 400ms`)
+  assert.ok(legacy.ms < 2000, `第一版列表首屏 ${legacy.ms.toFixed(0)}ms 超过 2000ms`)
+  assert.ok(rebuildMs < 10_000, `全量重建 ${rebuildMs.toFixed(0)}ms 超过 10s`)
+})
+
+test('issues/list 与 objects/list：第二版连接按 issue 筛选与分组、行带归属；旧连接看不到第二版字段', async (t) => {
+  const { env, client, managerId, ok } = await setup()
+  t.after(() => env.close())
+  await ok('issue_create', { title: '登录' })
+  await ok('issue_create', { title: '日志' })
+  await ok('add', { ...decision('甲'), issue: 'X-1' })
+  await ok('add', { ...decision('乙'), issue: 'X-2', relatedIssues: ['X-1'] })
+  await ok('add', { ...decision('丙'), issue: 'X-1' })
+  const objects = (await client.call('litch/manager/objects/list', {
+    managerId,
+    kind: 'decision',
+    status: 'all',
+    order: 'newest',
+    groupBy: 'issue',
+    limit: 2,
+  })) as { entries: { id: string; issue: string; issueTitle: string }[]; nextCursor: string }
+  // newest：D-3(X-1) D-2(X-2) D-1(X-1)；按组：X-1 组在前
+  assert.deepEqual(
+    objects.entries.map((one) => one.id),
+    ['D-3', 'D-1'],
+  )
+  assert.equal(objects.entries[0]?.issueTitle, '登录')
+  const next = (await client.call('litch/manager/objects/list', {
+    managerId,
+    kind: 'decision',
+    status: 'all',
+    order: 'newest',
+    groupBy: 'issue',
+    limit: 2,
+    cursor: objects.nextCursor,
+  })) as { entries: { id: string }[] }
+  assert.deepEqual(
+    next.entries.map((one) => one.id),
+    ['D-2'],
+  )
+  const related = (await client.call('litch/manager/objects/list', {
+    managerId,
+    kind: 'decision',
+    status: 'all',
+    order: 'newest',
+    issue: 'X-1',
+  })) as { entries: { id: string }[] }
+  assert.deepEqual(related.entries.map((one) => one.id).sort(), ['D-1', 'D-2', 'D-3'])
+  const listed = (await client.call(M.list, {
+    managerId,
+    kinds: ['ordinary'],
+    order: 'newest',
+  })) as { page: { entries: { id: string; state?: string }[] } }
+  assert.ok(listed.page.entries.every((one) => typeof one.state === 'string'))
+  const query = (await client.call(V2.query, {
+    managerId,
+    scope: 'open',
+    order: 'attention',
+    ids: ['X-2', 'X-1', 'X-9'],
+  })) as {
+    entries: { id: string }[]
+  }
+  assert.deepEqual(
+    query.entries.map((one) => one.id),
+    ['X-2', 'X-1'],
+  )
+  // 旧连接：没有第二版字段，第二版参数与方法被拒
+  const old = env.connect()
+  await old.initialize(BASE)
+  const read = (await old.call(M.read, { managerId, id: 'X-1' })) as {
+    issue: Record<string, unknown>
+  }
+  assert.equal('state' in read.issue, false)
+  assert.equal('replyOwed' in read.issue, false)
+  assert.equal(read.issue.status, 'open')
+  const page = (await old.call('litch/manager/objects/list', {
+    managerId,
+    kind: 'decision',
+    status: 'all',
+    order: 'newest',
+  })) as { entries: Record<string, unknown>[] }
+  assert.ok(page.entries.every((one) => !('issue' in one) && !('relatedIssues' in one)))
+  await assert.rejects(old.call(V2.query, { managerId, scope: 'open', order: 'attention' }))
+  await assert.rejects(
+    old.call('litch/manager/objects/list', {
+      managerId,
+      kind: 'decision',
+      status: 'all',
+      order: 'newest',
+      groupBy: 'issue',
+    }),
+  )
+})

@@ -44,6 +44,7 @@ async function setup(fork = true, safe = true) {
       env.device.managers.writer.tool(manager.id, 'add', {
         kind: 'decision',
         decision: { title: '选择方案', background: '需要核对的背景' },
+        newIssue: { title: '方案' },
       }) as { id: `D-${number}` }
     ).id
   const id = add()
@@ -185,7 +186,10 @@ test('转给经理不答决策且幂等；交答复附问答；已答复和关�
       client.call(MANAGER_METHOD.questionForward, { managerId: manager.id, decisionId: id })
     assert.equal((await forward()).queued, true)
     assert.equal((await forward()).queued, false)
-    assert.equal(env.device.managers.store.object(manager.id, id)?.status, 'open')
+    assert.equal(
+      (env.device.managers.store.object(manager.id, id) as { status?: string } | null)?.status,
+      'open',
+    )
     const submit = async (decisionId: string, text: string) =>
       client.call(MANAGER_METHOD.answersSubmit, {
         managerId: manager.id,
@@ -359,6 +363,7 @@ test('Codex 旁问覆盖自治规则、禁用 MCP 和提权，不发上游未知
     env.device.managers.writer.tool(manager.id, 'add', {
       kind: 'decision',
       decision: { title: 'Codex 问题', background: '' },
+      newIssue: { title: 'Codex 问题' },
     })
     await client.call(MANAGER_METHOD.questionAsk, {
       managerId: manager.id,
@@ -488,7 +493,10 @@ test('临时追问只可改本决策指定字段，历史有来源且备注不�
     })
     assert.equal(closed?.answer.result.success, true)
     await finish('已修正背景并撤回。')
-    assert.equal(env.device.managers.store.object(manager.id, id)?.status, 'withdrawn')
+    assert.equal(
+      (env.device.managers.store.object(manager.id, id) as { status?: string } | null)?.status,
+      'withdrawn',
+    )
     assert.equal(
       env.device.managers.store
         .changes(manager.id)

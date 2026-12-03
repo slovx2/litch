@@ -45,11 +45,15 @@ async function setup() {
 test('报告发布、已阅和更新版本校验；回复可仅改原帖、仅回帖或两者同时，历史与计数保留', async () => {
   const { env, client, manager, posts } = await setup()
   try {
-    const created = posts.tool(manager.id, 'report', {
+    const published = posts.tool(manager.id, 'report', {
       title: '版本小结',
       body: '## 范围\n- **已完成**',
       why: '阶段汇报',
-    }).post
+      newIssue: { title: '版本发布' },
+    }) as any
+    // 报告归属一个 X-n，回执带上归属
+    assert.equal(published.issue, 'X-1')
+    const created = published.post
     assert.equal(created.id, 'P-1')
     assert.equal(env.device.managers.manager(manager.id).pendingReports, 1)
     await client.call(MANAGER_POST_METHOD.read, {
@@ -150,12 +154,14 @@ test('四类议题共用追问；建议修改原提案、不能越权或修改�
     const decision = writer.tool(manager.id, 'add', {
       kind: 'decision',
       decision: { title: '方向', background: '待选' },
+      newIssue: { title: '方向' },
     }) as any
     const request = writer.tool(manager.id, 'add', {
       kind: 'request',
       revision: 0,
       why: '真机',
       request: { title: '复验', description: '检查界面' },
+      issue: 'X-1',
     }) as any
     const proposal = env.device.sessionTree.propose({
       threadId,
@@ -225,12 +231,14 @@ test('临时帖子只准更新自己的原帖，报告和请求都留下追问�
       title: '报告',
       body: '原文',
       why: '汇报',
+      newIssue: { title: '报告' },
     }).post
     const request = writer.tool(manager.id, 'add', {
       kind: 'request',
       revision: 0,
       why: '真机',
       request: { title: '验证', description: '原文' },
+      issue: 'X-1',
     }) as any
     env.pi.end(threadId, 'completed', '已发布')
     await until(() => !env.device.sessionTree.isActive(threadId), '经理空闲')
@@ -304,18 +312,23 @@ test('来源和相关关系持久化、跨板拒绝，原字段投影及反向�
     const d = writer.tool(manager.id, 'add', {
       kind: 'decision',
       decision: { title: '方案', background: '说明' },
+      newIssue: { title: '方案' },
     }) as any
-    const item = writer.tool(manager.id, 'add', {
-      kind: 'item',
-      item: { title: '实现' },
+    // 事项改成 issue 里的待办：待办不带来源参数，证据链接用 relate 补
+    const item = (writer.todoTool(manager.id, 'todo_add', { title: '实现', issue: 'X-1' }) as any)
+      .todo
+    posts.tool(manager.id, 'relate', {
+      id: item.id,
       source: [{ kind: 'issue', target: d.id }],
-    }) as any
+      why: '依据方案',
+    })
     const report = posts.tool(manager.id, 'report', {
       title: '说明',
       body: '#D-1',
       why: '报告',
-      source: [{ kind: 'item', target: item.id }],
-      related: [{ kind: 'issue', target: d.id }],
+      issue: 'X-1',
+      // 工具的关系目标不再有 item 种类，待办不能作为证据目标；报告改为以决策为来源
+      source: [{ kind: 'issue', target: d.id }],
     }).post
     const relations = env.device.managers.board(manager.id).relations ?? []
     assert.ok(
@@ -323,7 +336,7 @@ test('来源和相关关系持久化、跨板拒绝，原字段投影及反向�
         (r) => r.from.target === item.id && r.to.target === d.id && r.kind === 'derived',
       ),
     )
-    assert.ok(relations.some((r) => r.from.target === report.id && r.to.target === item.id))
+    assert.ok(relations.some((r) => r.from.target === report.id && r.to.target === d.id))
     assert.throws(
       () =>
         posts.tool(manager.id, 'relate', {
@@ -336,8 +349,9 @@ test('来源和相关关系持久化、跨板拒绝，原字段投影及反向�
     const count = env.device.managers.store.objects(manager.id).length
     assert.throws(() =>
       writer.tool(manager.id, 'add', {
-        kind: 'item',
-        item: { title: '不能留下半条' },
+        kind: 'decision',
+        decision: { title: '不能留下半条', background: '' },
+        issue: 'X-1',
         source: [{ kind: 'issue', target: 'D-999' }],
       }),
     )

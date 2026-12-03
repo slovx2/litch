@@ -815,10 +815,12 @@ test('交接索引覆盖摘要遗漏、空闲待验收、已答未投递与待�
     const decision = writer.tool(env.manager.id, 'add', {
       kind: 'decision',
       decision: { title: '已答未处理', background: '摘要没有记录的约束' },
+      newIssue: { title: '交接索引' },
     }) as { id: `D-${number}`; revision: number }
     const backgroundDecision = writer.tool(env.manager.id, 'add', {
       kind: 'decision',
       decision: { title: '旁问背景', background: '需要核对' },
+      issue: 'X-1',
     }) as { id: `D-${number}`; revision: number }
     const child = await startChild(
       env.tree,
@@ -1139,19 +1141,13 @@ for (const [harness, rulesFirst] of [
         ruleSettings(installed.instructions)?.rules ?? '',
         rulesFirst ? /新文字规则/ : /保持约束/,
       )
-      assert.ok(installed.instructions.includes(EXTERNAL_ISSUE_WORKFLOW_RULES))
+      // 第二版：外部流程提示只随外部事件投递，不进经理指令
+      assert.ok(!installed.instructions.includes(EXTERNAL_ISSUE_WORKFLOW_RULES))
       const tools = env.tree.store.tools(threadId) as ClientToolNamespaceSpec[]
-      const previousInstructions = tools.map((entry) =>
-        entry.name === 'litch_manager'
-          ? {
-              ...entry,
-              instructions:
-                entry.instructions?.replace('\n\n' + EXTERNAL_ISSUE_WORKFLOW_RULES, '') ?? '',
-            }
-          : entry,
-      )
+      // 指令里不再有流程文字，已安装的这一份就是当前能力
+      const previousInstructions = structuredClone(tools)
       const capabilities = managerCapabilities(tools, previousInstructions, null)
-      assert.equal(capabilities.applied, capabilities.current, '流程文字不能挡住已安装的外部工具')
+      assert.equal(capabilities.applied, capabilities.current, '已安装的外部工具即当前能力')
       env.tree.store.setTools(threadId, previousInstructions)
       const oldEngine = harness === 'codex' ? env.codex : env.claude
       const oldThread = oldEngine.threads.find((row) => row.id === threadId)
@@ -1517,8 +1513,16 @@ for (const harness of ['claude-code', 'codex']) {
           'manager',
         )
       }
-      close('resolved')
-      close('closed')
+      // 第二版：还欠原帖结果回复时不能结束 X-n；改由 GitHub 那边结束触发提醒
+      assert.throws(
+        () => close('resolved'),
+        (error: any) => error.data?.litch === 'issueReplyOwed',
+      )
+      assert.throws(
+        () => close('closed'),
+        (error: any) => error.data?.litch === 'issueReplyOwed',
+      )
+      replies.finish(id, first.issueId)
       replies.queueReminders()
       replies.queueReminders()
       const reminders = () =>

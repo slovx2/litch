@@ -56,6 +56,8 @@ for (const managerLimit of [null, 10, 25]) {
       const toolStart = async () => {
         const result = await env.pi.callTool(threadId, 'litch_sessions', 'start', {
           initiation: 'user_asked',
+          // 经理派线要说明归属；这里只测名额
+          noIssue: true,
           title: '最后一位',
           worktree: false,
           ...brief('工作'),

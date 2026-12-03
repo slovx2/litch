@@ -30,10 +30,12 @@ function setup() {
     runningLines: 0,
     latestActivity: null,
   })
+  // 第二版：决策必须归属一个 issue；第一条顺手建出 X-1，其余挂在它下面
   for (let i = 1; i <= 65; i++)
     owner.writer.tool('paging', 'add', {
       kind: 'decision',
       decision: { title: `决策 ${i}`, background: '背景'.repeat(1000) },
+      ...(i === 1 ? { newIssue: { title: '分页夹具' } } : { issue: 'X-1' }),
     })
   return {
     env,
@@ -93,6 +95,7 @@ test('键集分页保持同秒排序；新建不挤入旧游标，筛选计数�
     owner.writer.tool('paging', 'add', {
       kind: 'decision',
       decision: { title: '新建', background: '' },
+      issue: 'X-1',
     })
     const second = owner.paging.queries.page({ ...query, cursor: first.nextCursor })
     assert.ok(second.nextCursor)
@@ -173,7 +176,7 @@ test('新增方法响应符合声明的 JSON schema，工作线失败保留核�
     owner.store.saveObject('paging', {
       ...decision,
       basis: [{ kind: 'thread', target: 'paging-line', label: null }],
-    })
+    } as typeof decision)
     assert.deepEqual(owner.paging.summary('paging').lineReferences?.['paging-line'], ['D-1'])
     const definitions = JSON.parse(readFileSync('protocol/extensions/manager.json', 'utf8'))
     const ajv = new Ajv({ strict: false })

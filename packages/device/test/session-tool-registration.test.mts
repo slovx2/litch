@@ -102,6 +102,8 @@ for (const entry of ['start', 'accept', 'manager-line'] as const) {
         ...brief('执行有限命令并登记完成接续'),
         kind: 'fresh',
         initiation: entry === 'accept' ? 'propose' : 'user_asked',
+        // 经理派线要说明归属
+        ...(entry === 'manager-line' ? { noIssue: true } : {}),
         worktree: false,
         wake_parent: false,
       })

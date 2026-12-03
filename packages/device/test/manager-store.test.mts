@@ -77,7 +77,7 @@ test('现状：1000 字符边界、拒绝时报告长度、历史不截断、提
     )
     assert.match(managerRoleRules(''), /each item on one line, about 40 characters or fewer/)
     assert.match(managerRoleRules(''), /bold its opening keyword/)
-    assert.match(managerRoleRules(''), /#D-n \/ #I-n board references instead of repeating/)
+    assert.match(managerRoleRules(''), /#X-n \/ #D-n board references instead of repeating/)
     assert.match(
       managerRoleRules(''),
       /Do not write long paragraphs, tables, code blocks, or level-1 or level-2 headings/,
@@ -146,11 +146,10 @@ test('经理库：迁移、重开、计数隔离和事务回滚，不删审计�
     assert.equal(store.object('a', 'D-1')?.revision, 3)
     assert.equal(
       (
-        new ManagerBoardWriter(store, () => false).tool('a', 'add', {
-          kind: 'item',
-          item: { title: '事项' },
+        new ManagerBoardWriter(store, () => false).todoTool('a', 'todo_add', {
+          title: '待办',
         }) as any
-      ).id,
+      ).todo.id,
       'I-1',
     )
   } finally {
@@ -183,56 +182,50 @@ test('经理工具：字段和引用校验、修订号、核对、关闭、口�
     store.saveManager(manager('a'))
     const writer = new ManagerBoardWriter(store, (_, id) => id === 'line')
     const call = (tool: string, args: unknown) => writer.tool('a', tool, args) as any
-    call('add', {
-      kind: 'item',
-      item: { title: '事项', owner: { kind: 'line', threadId: 'line' } },
-    })
+    const todo = (tool: string, args: unknown) => writer.todoTool('a', tool, args) as any
+    todo('todo_add', { title: '待办', owner: { kind: 'line', threadId: 'line' } })
     call('add', {
       kind: 'decision',
       decision: {
         title: '选择',
         background: '',
-        blocks: ['I-1'],
         options: [{ id: 'yes', label: '同意', description: '' }],
         recommend: 'yes',
       },
     })
+    // 决策不再有 blocks；待办负责线必须属于本经理、状态只有 open/done/dropped
     assert.throws(() =>
       call('add', {
-        kind: 'item',
-        item: { title: '错误归属', owner: { kind: 'line', threadId: 'other' } },
+        kind: 'decision',
+        decision: { title: '阻塞', background: '', blocks: ['I-1'] },
       }),
     )
     assert.throws(() =>
-      call('update', { kind: 'item', id: 'I-1', patch: { status: 'blocked' }, why: '阻塞' }),
+      todo('todo_add', { title: '错误归属', owner: { kind: 'line', threadId: 'other' } }),
+    )
+    assert.throws(() =>
+      todo('todo_update', { id: 'I-1', revision: 1, patch: { state: 'blocked' } }),
     )
     assert.throws(() =>
       call('update', { kind: 'decision', id: 'D-1', patch: { id: 'D-9' }, why: '伪造' }),
     )
-    call('update', {
-      kind: 'item',
-      id: 'I-1',
-      patch: { status: 'blocked', why: '等答复', blockedBy: ['D-1'] },
-      why: '等答复',
-    })
+    assert.throws(
+      () => todo('todo_update', { id: 'I-1', revision: 1, patch: { state: 'dropped' } }),
+      /reason/,
+    )
+    assert.throws(() => todo('todo_update', { id: 'I-1', revision: 9, patch: { title: '旧版本' } }))
     assert.equal(
-      call('verify', { id: 'I-1', commit: 'abc', why: '读过代码' }).object.checked.commit,
+      call('verify', { id: 'D-1', commit: 'abc', why: '读过代码' }).object.checked.commit,
       'abc',
     )
-    call('close', { kind: 'item', id: 'I-1', status: 'done', reason: '通过验收' })
-    assert.throws(
-      () => call('add', { kind: 'item', item: { title: '用户待办', owner: { kind: 'user' } } }),
-      /suggestion|initiation propose/,
+    assert.equal(
+      todo('todo_update', { id: 'I-1', revision: 1, patch: { state: 'done' } }).todo.state,
+      'done',
     )
-    assert.throws(
-      () =>
-        call('update', {
-          kind: 'item',
-          id: 'I-1',
-          patch: { owner: { kind: 'user' } },
-          why: '转交用户',
-        }),
-      /initiation propose/,
+    // 待办没有“用户”负责人：用户要做的事是请你做或建议卡
+    assert.throws(() => todo('todo_add', { title: '用户待办', owner: { kind: 'user' } }))
+    assert.throws(() =>
+      todo('todo_update', { id: 'I-1', revision: 2, patch: { owner: { kind: 'user' } } }),
     )
     const answered = call('answer', { id: 'D-1', optionId: 'yes', text: '照办' }).object
     assert.equal(answered.answer.by, 'user-conversation')
@@ -302,7 +295,7 @@ test('答复：部分成功、重复条目全拒、revision 冲突、事务内�
       throw new Error('写入失败')
     }
     assert.throws(() => writer.answers('a', [answer(4)]), /写入失败/)
-    assert.equal(store.object('a', 'D-4')?.status, 'open')
+    assert.equal((store.object('a', 'D-4') as { status?: string } | null)?.status, 'open')
     store.enqueue = enqueue
   } finally {
     store.close()
@@ -330,7 +323,7 @@ test('经理库从版本 1 升级：保留看板、历史、编号和待投递�
     store = new ManagerStore(openManagerDatabase(dir))
     assert.deepEqual(store.changes('a'), changes)
     assert.deepEqual(store.deliveries('a'), events)
-    assert.equal(store.object('a', 'D-1')?.status, 'answered')
+    assert.equal((store.object('a', 'D-1') as { status?: string } | null)?.status, 'answered')
     assert.equal(store.nextId('a', 'D'), 'D-2')
     store.beginEnding('a', 'end-event', '收尾')
     store.setEndingTurn('a', 'end-turn')

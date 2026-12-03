@@ -436,6 +436,7 @@ test('经理重置的绑定切换后，待审核通知投给新会话；自动�
     env.device.managers.writer.tool(manager.id, 'add', {
       kind: 'decision',
       decision: { title: '继续？', background: '' },
+      newIssue: { title: '继续' },
     })
     env.device.managers.writer.answers(manager.id, [
       { decisionId: 'D-1', revision: 1, optionId: null, text: '继续' },
