@@ -17,6 +17,7 @@ import {
   managerResetScheduleIssues,
   resetTarget,
 } from './manager-create-validation.mjs'
+import { issueSummary } from './manager-issue-tools.mjs'
 import {
   installedManagerBundle,
   MANAGER_HANDOVER_PROMPT,
@@ -843,9 +844,16 @@ export class ManagerResets {
             })),
             read: 'litch_sessions.list/read；litch_manager.summary',
           },
-          items: {
-            entries: board.items.filter((entry) => entry.status !== 'done').map(head),
-            read: 'litch_manager.summary/get(id)',
+          // 未结束的 X-n：状态、现状首段与待办计数；待办本身在 issue_get 里
+          issues: {
+            entries: issueSummary(this.owner, manager.id).issues.map((row) => ({
+              id: row.id,
+              title: row.title.slice(0, 40),
+              state: row.state,
+              summary: row.summary ? Array.from(row.summary).slice(0, 60).join('') : null,
+              todos: row.todos,
+            })),
+            read: 'litch_manager.summary/issue_get(id)',
           },
           decisions: {
             entries: board.decisions.filter((entry) => entry.status === 'open').map(head),

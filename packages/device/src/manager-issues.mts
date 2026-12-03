@@ -1,20 +1,33 @@
-// 公共 issue 只投影特殊对象；评论、跟进与投递在经理库的同一事务中保存。
+// issue 的设备入口：X-n 的读写、第一版的 issues/list 与特殊对象投影、第二版的新方法。
+// X-n 的状态由 issue_state 索引给出；第一版连接看到的 status/waiting 由四态映射（manager-issue-projection.mts
+// 再剥掉第二版字段）。评论与投递在经理库的同一事务中保存。
 import { randomUUID } from 'node:crypto'
 import { EXTENSION } from '../../protocol/src/device.mjs'
 import type { ExternalIssueId } from '../../protocol/src/external-sources.mjs'
 import { managerRequestStatus } from '../../protocol/src/manager.mjs'
+import {
+  isManagerIssueNumber,
+  legacyClientIssueStatus,
+  legacyIssueStatus,
+  legacyIssueWaiting,
+  type ManagerIssueHeadV2,
+  type ManagerIssueMembership,
+  type ManagerIssueNumber,
+  type ManagerTodoId,
+  managerIssueCapturedText,
+  managerIssueMemberKind,
+  managerIssueMigratedText,
+  MANAGER_ISSUE_V2_METHOD as V2,
+} from '../../protocol/src/manager-issue-v2.mjs'
 import {
   type ManagerIssue,
   type ManagerIssueActivityNotification,
   type ManagerIssueAuthorKind,
   type ManagerIssueChangedNotification,
   type ManagerIssueComment,
-  type ManagerIssueFollowUpState,
   type ManagerIssueId,
   type ManagerIssuePage,
   type ManagerIssueQuery,
-  type ManagerIssueWaiting,
-  type ManagerIssueWaitingOn,
   MANAGER_ISSUE_METHOD as METHOD,
   managerIssueRefKind,
   MANAGER_ISSUE_NOTIFICATION as NOTICE,
@@ -24,7 +37,10 @@ import { formatSessionEvent } from '../../protocol/src/session-tree.mjs'
 import { managerSuggestionIssueStatus } from '../../protocol/src/suggestion-inbox.mjs'
 import { ExternalStore } from './external-store.mjs'
 import type { DeviceManagers } from './manager.mjs'
-import { issueWaiting } from './manager-issue-waiting.mjs'
+import type { IssueBodyV2 } from './manager-issue-facts.mjs'
+import type { ManagerIssueV2PendingInput } from './manager-issue-migrate.mjs'
+import { issueQuery } from './manager-issue-query.mjs'
+import { validSummary, validWait } from './manager-issue-writes.mjs'
 import { addRelations, projectedRelations } from './manager-relations.mjs'
 import { isRequest } from './manager-requests.mjs'
 import { managerNow } from './manager-store.mjs'
@@ -32,30 +48,23 @@ import { fields, invalid, keys, ManagerError, text } from './manager-validate.mj
 
 interface Meta {
   discussionOpened?: boolean
-  followUp?: ManagerIssueFollowUpState
-  /** 经理对“下一步在谁”的显式纠正；用户动作、议题结束时清掉 */
-  waitingOn?: { on: ManagerIssueWaitingOn; at: number }
   revision: number
   updatedAt: number
 }
 const fail = (reason: string, message: string): never => {
   throw new ManagerError(reason, message)
 }
-/** 判定“下一步在谁”的一次快照：历史摘要、关联线、经理回合按经理取一次，列表逐条复用 */
-type WaitingOf = (issue: ManagerIssue, meta: Meta | null) => ManagerIssueWaiting | null
-/** 记进审计的议题不带派生的 waiting */
-const bare = (issue: ManagerIssue): Omit<ManagerIssue, 'waiting'> => {
-  const { waiting: _waiting, ...rest } = issue
-  return rest
-}
 const pending = (issue: ManagerIssue) =>
   issue.kind !== 'report' &&
   ['open', 'pending', 'endorsed', 'in_progress', 'blocked'].includes(issue.status)
+/** 第一版 issues/list 的 X-n 顺序参照：未结束在前（pending 排序用）。 */
+const ordinaryOpen = (issue: ManagerIssue) => issue.kind === 'ordinary' && !issue.outcome
+/** 用户在这上面的动作要送给经理：未结束的 X-n，或按类型推导跟进开着的 D/R/P/S（开关已去掉，推导照旧）。 */
+const reachesManager = (issue: ManagerIssue) =>
+  issue.kind === 'ordinary' ? !issue.outcome : issue.followUp.state === 'on'
 
 export class ManagerIssues {
   private readonly specialVersions = new Map<string, Map<string, string>>()
-  /** 各 X-n 上次广播时的“下一步在谁”，回合起止时只对变了的发 changed */
-  private readonly waitingVersions = new Map<string, Map<string, string>>()
   private readonly seenPending = new Map<
     string,
     {
@@ -72,6 +81,9 @@ export class ManagerIssues {
   private get store() {
     return this.owner.store
   }
+  private get writes() {
+    return this.owner.issueWrites
+  }
   /** 供已授权的外部投影入口使用；旧讨论区仍读取 get。 */
   getWithExternal(managerId: string, ref: string): ManagerIssue {
     const issue = this.get(managerId, ref)
@@ -84,13 +96,24 @@ export class ManagerIssues {
   }
   /** 已处在接单事务内；沿用现有关系和用户未读索引。 */
   onExternalCreated(managerId: string, issueId: ExternalIssueId, related?: ExternalIssueId): void {
-    const issue = this.get(managerId, issueId, false)
-    if (related)
-      this.links(managerId, issueId, { related: [{ kind: 'issue', target: related }] }, 'manager')
-    this.event(managerId, issue, 'manager', 'issue-created')
+    if (related) this.writes.relate(managerId, issueId, [related], [], 'manager')
+    this.owner.issueEvents.append(
+      managerId,
+      issueId,
+      null,
+      'created',
+      { kind: 'manager' },
+      {
+        title: (this.writes.body(managerId, issueId) as IssueBodyV2).title,
+        via: 'external',
+      },
+    )
+    this.owner.issueIndex.touch(managerId, [issueId])
+    this.event(managerId, this.get(managerId, issueId, false), 'manager', 'issue-created')
   }
   /** 事务成功后才广播。 */
   onExternalChanged(managerId: string, issueId: ExternalIssueId, created: boolean): void {
+    this.owner.issueIndex.touch(managerId, [issueId])
     this.broadcast(managerId, this.get(managerId, issueId, false), created ? 'created' : 'updated')
   }
   seen(given: unknown): Promise<unknown> {
@@ -98,19 +121,19 @@ export class ManagerIssues {
     const p = fields(given)
     keys(p, ['managerId', 'id', 'revision'])
     const key = JSON.stringify([text(p.managerId, 'managerId'), text(p.id, 'id'), p.revision])
-    const pending = this.seenPending.get(key)
-    if (pending) return pending.promise
+    const waiting = this.seenPending.get(key)
+    if (waiting) return waiting.promise
     let reject!: (error: unknown) => void
     let timer!: NodeJS.Timeout
     // 固定合并窗口不因后续请求延长；只延迟已读，列表和摘要无需等待它。
-    const promise = new Promise<unknown>((resolve, fail) => {
-      reject = fail
+    const promise = new Promise<unknown>((resolve, failed) => {
+      reject = failed
       timer = setTimeout(() => {
         this.seenPending.delete(key)
         try {
           resolve(this.call(METHOD.seen, given))
         } catch (error) {
-          fail(error)
+          failed(error)
         }
       }, 25)
     })
@@ -119,64 +142,11 @@ export class ManagerIssues {
   }
   close(): void {
     this.closed = true
-    for (const pending of this.seenPending.values()) {
-      clearTimeout(pending.timer)
-      pending.reject(new ManagerError('closed', 'Manager service is closed.'))
+    for (const entry of this.seenPending.values()) {
+      clearTimeout(entry.timer)
+      entry.reject(new ManagerError('closed', 'Manager service is closed.'))
     }
     this.seenPending.clear()
-  }
-  private waitingOf(managerId: string, issueId?: string): WaitingOf {
-    const history = this.store.issueWaitingHistory(managerId, issueId)
-    const threads = new Map<string, string[]>()
-    for (const r of this.store.relations(managerId)) {
-      const pair =
-        r.from.kind === 'issue' && r.to.kind === 'thread'
-          ? [r.from.target, r.to.target]
-          : r.to.kind === 'issue' && r.from.kind === 'thread'
-            ? [r.to.target, r.from.target]
-            : null
-      if (pair)
-        threads.set(pair[0] as string, [
-          ...(threads.get(pair[0] as string) ?? []),
-          pair[1] as string,
-        ])
-    }
-    const manager = this.store.manager(managerId)
-    const managerTurnStartedAt = manager ? this.owner.lines.turnStartedAt(manager.threadId) : null
-    const now = managerNow()
-    return (issue, meta) => {
-      if (issue.kind !== 'ordinary') return null
-      const facts = history.get(issue.id)
-      return issueWaiting({
-        status: issue.status,
-        followUp: issue.followUp.state,
-        lastUserTalk: facts?.lastUserTalk ?? null,
-        lastManager: facts?.lastManager ?? null,
-        lastAny: facts?.lastAny ?? null,
-        marked: meta?.waitingOn ?? null,
-        lines: (threads.get(issue.id) ?? []).map((id) => this.owner.lines.activity(id)),
-        managerTurnStartedAt,
-        now,
-      })
-    }
-  }
-  /** 关联线或经理回合起止：判定可能变了，对变了的 X-n 发失效通知（版本不变） */
-  waitingChanged(managerId: string): void {
-    const known = this.waitingVersions.get(managerId) ?? new Map<string, string>()
-    this.waitingVersions.set(managerId, known)
-    const waitingOf = this.waitingOf(managerId)
-    for (const raw of this.store.issues(managerId) as ManagerIssue[]) {
-      const issue = this.get(managerId, raw.id, false, waitingOf)
-      const fingerprint = JSON.stringify([
-        issue.waiting?.on,
-        issue.waiting?.why,
-        issue.waiting?.stale,
-      ])
-      const before = known.get(issue.id)
-      known.set(issue.id, fingerprint)
-      if (before !== undefined && before !== fingerprint)
-        this.broadcast(managerId, issue, 'updated')
-    }
   }
   specialChanged(managerId: string): void {
     const known = this.specialVersions.get(managerId) ?? new Map<string, string>()
@@ -213,7 +183,7 @@ export class ManagerIssues {
     const rawStatus =
       object && isRequest(object)
         ? managerRequestStatus(object)
-        : (object?.status ??
+        : ((object as { status?: string } | null)?.status ??
           (post.kind === 'report' ? (post.unread ? 'unread' : 'read') : post.fields.status))
     const status = (
       post.kind === 'suggestion'
@@ -232,7 +202,6 @@ export class ManagerIssues {
       createdAt: post.createdAt,
       updatedAt: post.updatedAt,
       followUp: {
-        // 报告只有已阅标记，不能据此暂停跟进；显式开关从 issue_meta 读取。
         state: post.kind === 'report' || status === 'open' || status === 'endorsed' ? 'on' : 'off',
         changedAt: post.createdAt,
         changedBy: 'manager',
@@ -281,33 +250,58 @@ export class ManagerIssues {
       },
     }
   }
-  /** 旧版把原因写在审计里。只补本次读取的投影，不更新议题版本或历史。 */
-  private fillBlockedReasons(managerId: string, issues: readonly ManagerIssue[]): void {
-    const missing = issues.filter(
-      (issue) =>
-        issue.kind === 'ordinary' && issue.status === 'blocked' && !issue.blockedReason?.trim(),
-    )
-    if (!missing.length) return
-    const reasons = this.store.issueBlockedReasons(
-      managerId,
-      missing.map(({ id }) => id),
-    )
-    for (const issue of missing) {
-      const reason = reasons.get(issue.id)
-      if (reason) issue.blockedReason = reason
-      else delete issue.blockedReason
+  /** X-n：正文加索引里的推导结果；第一版字段由四态映射。 */
+  private ordinary(managerId: string, id: ManagerIssueNumber): ManagerIssue {
+    const raw = structuredClone(this.store.issue(managerId, id)) as ManagerIssue & IssueBodyV2
+    let head = this.owner.issueIndex.heads(managerId, [id])[0]
+    if (!head) {
+      this.owner.issueIndex.touch(managerId, [id])
+      head = this.owner.issueIndex.heads(managerId, [id])[0] as ManagerIssueHeadV2
     }
+    const {
+      outcome: _o,
+      endedAt: _e,
+      endedBy: _b,
+      endReason: _r,
+      mergedInto: _m,
+      summary: _s,
+      wait: _w,
+      capture: _c,
+      noReply: _n,
+      blockedReason: _br,
+      ...rest
+    } = raw
+    const issue: ManagerIssue = {
+      ...rest,
+      status: legacyIssueStatus(head.state, head.outcome),
+      followUp: { state: 'on', changedAt: raw.createdAt, changedBy: raw.author.kind },
+      state: head.state,
+      stateWhy: head.stateWhy,
+      stateSince: head.stateSince,
+      summary: head.summary,
+      latest: head.latest,
+      needs: head.needs,
+      lines: head.lines,
+      ...(head.wait ? { wait: head.wait } : {}),
+      ...(head.capture ? { capture: head.capture } : {}),
+      ...(head.outcome ? { outcome: head.outcome } : {}),
+      ...(head.mergedInto ? { mergedInto: head.mergedInto } : {}),
+      ...(head.ended ? { ended: head.ended } : {}),
+      replyOwed: head.replyOwed,
+    }
+    const waiting = legacyIssueWaiting(head)
+    if (waiting) issue.waiting = { ...waiting, stale: false } as never
+    else delete issue.waiting
+    return issue
   }
-  get(managerId: string, ref: string, detail = true, waitingOf?: WaitingOf): ManagerIssue {
+  get(managerId: string, ref: string, detail = true): ManagerIssue {
     const id = this.resolve(managerId, ref)
-    const raw = id.startsWith('X-')
-      ? (this.store.issue(managerId, id) as ManagerIssue)
+    const issue = isManagerIssueNumber(id)
+      ? this.ordinary(managerId, id)
       : this.special(managerId, this.owner.posts.current(managerId, id), id)
     const meta = this.store.issueMeta(managerId, id) as Meta | null
-    const issue = structuredClone(raw)
     issue.revision += meta?.revision ?? 0
     issue.updatedAt = Math.max(issue.updatedAt, meta?.updatedAt ?? 0)
-    if (meta?.followUp) issue.followUp = meta.followUp
     issue.discussion.opened =
       meta?.discussionOpened === true ||
       issue.discussion.questions.length > 0 ||
@@ -321,14 +315,8 @@ export class ManagerIssues {
             : 'pending'
           : 'closed'
     issue.unread ||= this.store.issueUnread(managerId, id, 'user')
-    delete issue.waiting
-    if (issue.kind === 'ordinary') {
-      const waiting = (waitingOf ?? this.waitingOf(managerId, id))(issue, meta)
-      if (waiting) issue.waiting = waiting
-    }
     // 列表只取头字段；不能为了分页遍历所有议题的评论和整份审计。
     if (!detail) return issue
-    this.fillBlockedReasons(managerId, [issue])
     issue.discussion.comments = this.store.issueComments(managerId, id) as ManagerIssueComment[]
     issue.relations = projectedRelations(this.store, managerId).filter(
       (r) => r.from.target === id || r.to.target === id,
@@ -430,11 +418,10 @@ export class ManagerIssues {
       ...this.store.publishedReports(managerId).map((r) => r.id),
       ...this.owner.paging.suggestions(managerId).map((p) => p.id),
     ]
-    const waitingOf = this.waitingOf(managerId)
     // waiting 只管 X-n：有它时 X-n 按“未结束且下一步在其中”过滤，不看 statuses
     const waitingFilter = query.waiting?.length ? query.waiting : null
     let issues = [...new Set(ids)]
-      .map((id) => this.get(managerId, id, false, waitingOf))
+      .map((id) => this.get(managerId, id, false))
       .filter(
         (i) =>
           kinds.includes(i.kind) &&
@@ -448,7 +435,9 @@ export class ManagerIssues {
       )
     issues.sort(
       (a, b) =>
-        (query.order === 'pending' ? Number(pending(b)) - Number(pending(a)) : 0) ||
+        (query.order === 'pending'
+          ? Number(pending(b) || ordinaryOpen(b)) - Number(pending(a) || ordinaryOpen(a))
+          : 0) ||
         (query.order === 'oldest'
           ? a.createdAt - b.createdAt
           : query.order === 'updated'
@@ -456,6 +445,37 @@ export class ManagerIssues {
             : b.createdAt - a.createdAt) ||
         b.id.localeCompare(a.id, 'en', { numeric: true }),
     )
+    // 第二版：条目带归属；按 issue 筛选拿全集，分组在分页前排好，跨页一致
+    const ctx = this.owner.issueIndex.context(managerId)
+    let decorated = this.owner.issueReads.decorate(ctx, issues)
+    if (query.issue !== undefined) {
+      const wanted = query.issue
+      decorated = decorated.filter((entry) =>
+        wanted === 'none'
+          ? entry.kind !== 'ordinary' && (entry.issue === null || entry.issue === 'none')
+          : entry.issue === wanted || entry.relatedIssues.includes(wanted) || entry.id === wanted,
+      )
+    }
+    if (query.groupBy === 'issue') {
+      const key = (entry: (typeof decorated)[number]) =>
+        entry.kind === 'ordinary'
+          ? entry.id
+          : entry.issue && entry.issue !== 'none'
+            ? entry.issue
+            : 'none'
+      const first = new Map<string, number>()
+      decorated.forEach((entry, index) => {
+        if (!first.has(key(entry))) first.set(key(entry), index)
+      })
+      decorated = decorated
+        .map((entry, index) => ({ entry, index }))
+        .sort(
+          (a, b) =>
+            (first.get(key(a.entry)) ?? 0) - (first.get(key(b.entry)) ?? 0) || a.index - b.index,
+        )
+        .map(({ entry }) => entry)
+    }
+    issues = decorated
     const offset = query.cursor ? Number(query.cursor) : 0
     const limit = query.limit ?? 30
     if (
@@ -467,19 +487,21 @@ export class ManagerIssues {
     )
       invalid('Invalid issue page cursor or limit.')
     const total = issues.length
-    issues = issues.slice(offset, offset + limit)
-    this.fillBlockedReasons(managerId, issues)
+    const page = decorated.slice(offset, offset + limit)
     return {
       query,
       total,
       nextCursor: offset + limit < total ? String(offset + limit) : null,
-      entries: issues.map((i) => ({
+      entries: page.map((i) => ({
+        // 第二版列表头（X-n 的四态等、条目的归属）在前；与第一版同名的字段以第一版为准
+        ...(i.kind === 'ordinary'
+          ? this.owner.issueIndex.heads(managerId, [i.id])[0]
+          : { issue: i.issue, relatedIssues: i.relatedIssues, issueTitle: i.issueTitle }),
         id: i.id,
         kind: i.kind,
         title: i.title,
         preview: i.body.slice(0, 300),
         status: i.status,
-        ...(i.blockedReason ? { blockedReason: i.blockedReason } : {}),
         ...(i.waiting ? { waiting: i.waiting } : {}),
         stateGroup: i.stateGroup,
         author: i.author.kind,
@@ -498,6 +520,16 @@ export class ManagerIssues {
       })),
     }
   }
+  /** 关于某个 X-n 的投递：入队并记下，排队中算“经理处理中”。 */
+  enqueue(managerId: string, issueId: string, text: string): string {
+    const id = this.store.enqueue(managerId, text)
+    if (isManagerIssueNumber(issueId))
+      this.store.db
+        .prepare('INSERT OR IGNORE INTO issue_deliveries VALUES(?,?,?,?)')
+        .run(id, managerId, issueId, managerNow())
+    this.owner.issueIndex.touch(managerId, [issueId])
+    return id
+  }
   private event(
     managerId: string,
     issue: ManagerIssue,
@@ -511,7 +543,7 @@ export class ManagerIssues {
       eventId: randomUUID(),
       kind,
       actor,
-      followUp: issue.followUp.state,
+      followUp: 'on',
       unread: actor === 'manager',
     }
     this.store.saveIssueNotification(
@@ -521,9 +553,11 @@ export class ManagerIssues {
       actor === 'manager' ? 'user' : 'manager',
       JSON.stringify(event),
     )
-    if (actor === 'user' && issue.followUp.state === 'on') {
-      this.store.enqueue(
+    // 未结束 X-n 上的用户动作总是送给经理；已结束的只保存，要经理处理先重开
+    if (actor === 'user' && reachesManager(issue))
+      this.enqueue(
         managerId,
+        issue.id,
         formatSessionEvent({
           kind: 'manager-issue',
           notes: [],
@@ -540,8 +574,19 @@ export class ManagerIssues {
           },
         }),
       )
-    }
     return event
+  }
+  /** 第二版连接带新列表头；未声明的连接由投影改成 updated、去掉 head。 */
+  announceHead(
+    managerId: string,
+    head: ManagerIssueHeadV2,
+    change: ManagerIssueChangedNotification['change'],
+  ): void {
+    this.owner.tree.host.announce(
+      NOTICE.changed,
+      { managerId, issueId: head.id, revision: head.revision, change, head },
+      EXTENSION.managerIssues,
+    )
   }
   private broadcast(
     managerId: string,
@@ -549,13 +594,30 @@ export class ManagerIssues {
     change: ManagerIssueChangedNotification['change'],
     event?: ManagerIssueActivityNotification,
   ): void {
+    const head = isManagerIssueNumber(issue.id)
+      ? this.owner.issueIndex.heads(managerId, [issue.id])[0]
+      : undefined
     this.owner.tree.host.announce(
       NOTICE.changed,
-      { managerId, issueId: issue.id, revision: issue.revision, change },
+      { managerId, issueId: issue.id, revision: issue.revision, change, ...(head ? { head } : {}) },
       EXTENSION.managerIssues,
     )
     if (event) this.owner.tree.host.announce(NOTICE.activity, event, EXTENSION.managerIssues)
-    if (event?.actor === 'user' && event.followUp === 'on') this.owner.kick(managerId)
+    if (event?.actor === 'user' && reachesManager(issue)) this.owner.kick(managerId)
+  }
+  /** 写操作后：受影响 X-n 的新列表头逐个广播（归属变化时 change=membership）。 */
+  private announceIssues(
+    managerId: string,
+    ids: Iterable<string | null | undefined>,
+    change: ManagerIssueChangedNotification['change'],
+  ): ManagerIssueHeadV2[] {
+    const wanted = [...new Set(ids)].filter(
+      (id): id is ManagerIssueNumber => typeof id === 'string' && isManagerIssueNumber(id),
+    )
+    this.owner.issueIndex.touch(managerId, wanted)
+    const heads = this.owner.issueIndex.heads(managerId, wanted)
+    for (const head of heads) this.announceHead(managerId, head, change)
+    return heads
   }
   private links(
     managerId: string,
@@ -563,113 +625,60 @@ export class ManagerIssues {
     params: Record<string, unknown>,
     actor: ManagerIssueAuthorKind,
   ): void {
+    // related 里的 X-n 等同 relatedIssues：只记成员表的相关，其余证据链接照旧
+    const relatedIssues: ManagerIssueNumber[] = []
+    const keep = (list: unknown) =>
+      Array.isArray(list)
+        ? list.filter((entry) => {
+            const target = fields(entry)
+            if (target.kind === 'issue' && isManagerIssueNumber(target.target)) {
+              relatedIssues.push(target.target)
+              return false
+            }
+            return true
+          })
+        : list
+    const evidence = { ...params, source: keep(params.source), related: keep(params.related) }
     addRelations(
       this.store,
       managerId,
       issueId,
-      params,
+      evidence,
       (id) => this.owner.lines.mark(id)?.managerId === managerId,
       (id) =>
         this.owner.lines.mark(this.owner.tree.store.proposal(id)?.threadId ?? '')?.managerId ===
         managerId,
       actor,
     )
-  }
-  call(method: string, given: unknown, actor: ManagerIssueAuthorKind = 'user'): unknown {
-    const p = fields(given)
-    const managerId = text(p.managerId, 'managerId')
-    if (!this.store.manager(managerId)) fail('unknownManager', 'This manager does not exist.')
-    if (method === METHOD.list) {
-      keys(p, [
-        'managerId',
-        'kinds',
-        'discussionsOnly',
-        'statuses',
-        'authors',
-        'followUp',
-        'unread',
-        'waiting',
-        'order',
-        'cursor',
-        'limit',
-      ])
-      for (const field of ['kinds', 'statuses', 'authors', 'waiting'])
-        if (
-          p[field] !== undefined &&
-          (!Array.isArray(p[field]) || !(p[field] as unknown[]).every((v) => typeof v === 'string'))
-        )
-          invalid(`Invalid ${field}.`)
-      const accepted: Record<string, readonly string[]> = {
-        kinds: ['ordinary', 'decision', 'suggestion', 'request', 'report'],
-        authors: ['user', 'manager'],
-        waiting: ['user', 'agent'],
-        statuses: [
-          'open',
-          'in_progress',
-          'blocked',
-          'resolved',
-          'closed',
-          'answered',
-          'expired',
-          'withdrawn',
-          'ignored',
-          'pending',
-          'endorsed',
-          'started',
-          'dismissed',
-          'delivered',
-          'replied',
-          'cancelled',
-          'unread',
-          'read',
-        ],
-      }
-      for (const [field, allowed] of Object.entries(accepted))
-        if (
-          Array.isArray(p[field]) &&
-          (p[field] as string[]).some((value) => !allowed.includes(value))
-        )
-          invalid(`Invalid ${field}.`)
-      if (p.followUp !== undefined && !['on', 'off', 'all'].includes(String(p.followUp)))
-        invalid('Invalid followUp.')
-      if (p.discussionsOnly !== undefined && typeof p.discussionsOnly !== 'boolean')
-        invalid('discussionsOnly must be a boolean.')
-      if (p.unread !== undefined && typeof p.unread !== 'boolean')
-        invalid('unread must be a boolean.')
-      if (
-        p.order !== undefined &&
-        !['newest', 'oldest', 'pending', 'updated'].includes(String(p.order))
+    if (relatedIssues.length)
+      this.writes.relate(
+        managerId,
+        issueId,
+        relatedIssues,
+        [],
+        actor === 'user' ? 'user' : 'manager',
       )
-        invalid('Invalid issue order.')
-      return {
-        page: this.list(managerId, {
-          ...p,
-          order: p.order ?? 'newest',
-        } as unknown as ManagerIssueQuery),
-      }
-    }
-    if (method === METHOD.read) {
-      keys(p, ['managerId', 'id'])
-      const id = text(p.id, 'id')
-      return {
-        issue: this.owner.external ? this.getWithExternal(managerId, id) : this.get(managerId, id),
-      }
-    }
-    // 用户评论仍可保存到已结束经理；事件保持待投递，drain 不再启动它。
-    if (actor === 'manager') this.owner.writer.active(managerId)
+  }
+  private idempotent<T>(
+    managerId: string,
+    actor: string,
+    method: string,
+    p: Record<string, unknown>,
+    work: () => T,
+  ): T {
     const key =
       p.idempotencyKey === undefined ? undefined : text(p.idempotencyKey, 'idempotencyKey')
     const signature = JSON.stringify(
       Object.fromEntries(
         Object.entries(p)
-          .filter(([key]) => key !== 'idempotencyKey')
+          .filter(([name]) => name !== 'idempotencyKey')
           .sort(([a], [b]) => a.localeCompare(b)),
       ),
     )
     if (key) {
       const saved = this.store.idempotency(managerId, `${actor}:${method}:${key}`, method) as {
         signature: string
-        response: unknown
+        response: T
       } | null
       if (saved) {
         if (saved.signature !== signature)
@@ -680,50 +689,81 @@ export class ManagerIssues {
         return saved.response
       }
     }
-    let event: ManagerIssueActivityNotification | undefined
-    let change: ManagerIssueChangedNotification['change'] = 'updated'
-    let issue: ManagerIssue
-    if (method === METHOD.create) {
-      keys(p, ['managerId', 'title', 'body', 'source', 'related', 'followUp', 'idempotencyKey'])
-      const title = text(p.title, 'title')
-      const body = text(p.body, 'body', false)
-      const follow = p.followUp ?? 'on'
-      if (follow !== 'on' && follow !== 'off') invalid('Invalid followUp.')
-      issue = this.store.transaction(() => {
-        const at = managerNow()
-        const created: ManagerIssue = {
-          id: this.store.nextIssueId(managerId),
-          kind: 'ordinary',
-          title,
-          body,
-          status: 'open',
-          stateGroup: 'open',
-          author: { kind: actor },
-          revision: 1,
-          createdAt: at,
-          updatedAt: at,
-          followUp: { state: follow, changedAt: at, changedBy: actor },
-          discussion: { comments: [], questions: [], summary: null },
-          relations: [],
-          timeline: [],
-          quick: {},
-          unread: actor === 'manager',
-        }
-        // unread 的权威是 notifications；正文不留永久 true。
-        this.store.saveIssue(managerId, created.id, { ...created, unread: false })
-        this.links(managerId, created.id, p, actor)
-        this.store.recordIssue(managerId, created.id, actor, null, created, 'Issue created')
-        event = this.event(managerId, created, actor, 'issue-created')
-        const result = this.get(managerId, created.id)
-        if (key)
-          this.store.saveIdempotency(managerId, `${actor}:${method}:${key}`, method, {
-            signature,
-            response: { issue: result },
-          })
-        return result
+    return this.store.transaction(() => {
+      const response = work()
+      if (key)
+        this.store.saveIdempotency(managerId, `${actor}:${method}:${key}`, method, {
+          signature,
+          response,
+        })
+      return response
+    })
+  }
+  /** 经理回合里动过的 X-n：进行中 · 经理处理中。 */
+  private touched(managerId: string, actor: ManagerIssueAuthorKind, ids: (string | null)[]): void {
+    if (actor !== 'manager') return
+    const manager = this.store.manager(managerId)
+    if (!manager || !this.owner.tree.occupiesSlot(manager.threadId)) return
+    const map = this.owner.issueIndex.touchedInTurn.get(managerId) ?? new Map()
+    const marked = ids.filter((id): id is ManagerIssueNumber => !!id && isManagerIssueNumber(id))
+    for (const id of marked) map.set(id, managerNow())
+    this.owner.issueIndex.touchedInTurn.set(managerId, map)
+    // 记号是推导事实之一：记下后重算
+    this.owner.issueIndex.touch(managerId, marked)
+  }
+  call(method: string, given: unknown, actor: ManagerIssueAuthorKind = 'user'): unknown {
+    const p = fields(given)
+    const managerId = text(p.managerId, 'managerId')
+    if (!this.store.manager(managerId)) fail('unknownManager', 'This manager does not exist.')
+    if (method === METHOD.list) return { page: this.listCall(managerId, p) }
+    if (method === METHOD.read) {
+      keys(p, ['managerId', 'id'])
+      const id = text(p.id, 'id')
+      const issue = this.owner.external
+        ? this.getWithExternal(managerId, id)
+        : this.get(managerId, id)
+      return isManagerIssueNumber(issue.id)
+        ? {
+            issue,
+            contents: this.owner.issueReads.contents(
+              this.owner.issueIndex.context(managerId),
+              issue.id,
+            ),
+          }
+        : { issue }
+    }
+    if (method === V2.query)
+      return issueQuery(this.owner.issueIndex, p, {
+        none: (id) => this.owner.issueReads.unassignedCounts(this.owner.issueIndex.context(id)),
+        needsYou: (id) => this.owner.issueReads.needsYou(this.owner.issueIndex.context(id)),
       })
-      change = 'created'
-    } else if (method === METHOD.seen) {
+    if (method === V2.timeline) {
+      keys(p, ['managerId', 'id', 'cursor', 'limit', 'filter'])
+      const id = text(p.id, 'id')
+      if (!isManagerIssueNumber(id) || !this.store.issue(managerId, id))
+        fail('unknownIssue', 'This issue does not belong to this manager.')
+      if (p.filter !== undefined && p.filter !== 'all' && p.filter !== 'talk')
+        invalid('Invalid filter.')
+      if (p.cursor !== undefined) text(p.cursor, 'cursor')
+      const ctx = this.owner.issueIndex.context(managerId)
+      return this.owner.issueEvents.page(
+        managerId,
+        this.owner.issueIndex.scope(ctx, id as ManagerIssueNumber),
+        p.cursor as string | undefined,
+        (p.limit as number | undefined) ?? 30,
+        (p.filter as 'all' | 'talk' | undefined) ?? 'all',
+      )
+    }
+    if (method === V2.unassigned) {
+      keys(p, ['managerId', 'cursor', 'limit'])
+      if (p.cursor !== undefined) text(p.cursor, 'cursor')
+      return this.owner.issueReads.unassigned(
+        this.owner.issueIndex.context(managerId),
+        p.cursor as string | undefined,
+        (p.limit as number | undefined) ?? 30,
+      )
+    }
+    if (method === METHOD.seen) {
       keys(p, ['managerId', 'id', 'revision'])
       // 已读不改正文版本。重复确认不写库、不广播，避免每次都让所有客户端重读整板。
       const before = this.get(managerId, text(p.id, 'id'), false)
@@ -736,215 +776,579 @@ export class ManagerIssues {
       const issue = this.get(managerId, before.id)
       if (changed) this.broadcast(managerId, issue, 'read')
       return { issue }
-    } else {
-      const before = this.get(managerId, text(p.id, 'id'))
-      if (p.revision !== before.revision)
-        fail(
-          'issueConflict',
-          'The issue changed; read issue_get and retry with its current revision.',
-        )
-      issue = this.store.transaction(() => {
-        const at = managerNow()
-        const meta = (this.store.issueMeta(managerId, before.id) as Meta | null) ?? {
-          revision: 0,
-          updatedAt: before.updatedAt,
-        }
-        // 用户一有动作，经理对“下一步在谁”的显式标记就失效
-        if (actor === 'user') delete meta.waitingOn
-        if (method === METHOD.comment) {
-          keys(p, [
-            'managerId',
-            'id',
-            'revision',
-            'body',
-            'replyTo',
-            'idempotencyKey',
-            'why',
-            'commentId',
-            'commentRevision',
-          ])
-          const body = text(p.body, 'body')
-          const previous =
-            p.commentId === undefined
-              ? undefined
-              : before.discussion.comments.find((c) => c.id === p.commentId)
-          if (p.commentId !== undefined || p.commentRevision !== undefined) {
-            if (!previous) fail('unknownComment', 'The comment does not belong to this issue.')
-            if (previous!.author.kind !== actor)
-              fail('issueForbidden', 'You may edit only your own comments.')
-            if (previous!.revision !== p.commentRevision)
-              fail('issueCommentConflict', 'The comment changed; read it again.')
-          }
-          if (
-            p.replyTo !== undefined &&
-            p.replyTo !== null &&
-            !before.discussion.comments.some((c) => c.id === p.replyTo)
-          )
-            fail('unknownComment', 'Reply comment does not belong to this issue.')
-          const comment: ManagerIssueComment = {
-            id: previous?.id ?? randomUUID(),
-            revision: (previous?.revision ?? 0) + 1,
-            author: { kind: actor },
-            body,
-            replyTo: previous?.replyTo ?? (typeof p.replyTo === 'string' ? p.replyTo : null),
-            createdAt: previous?.createdAt ?? at,
-            updatedAt: at,
-          }
-          this.store.saveIssueComment(managerId, before.id, comment.id, comment)
-          this.store.saveIssueMeta(managerId, before.id, { ...meta, updatedAt: at })
-          this.store.recordIssue(
-            managerId,
-            before.id,
-            actor,
-            previous ?? null,
-            { commentId: comment.id, body, revision: comment.revision },
-            typeof p.why === 'string' ? p.why : previous ? 'Comment edited' : 'Comment added',
-          )
-          event = this.event(managerId, before, actor, 'issue-comment', comment)
-          change = 'commented'
-        } else {
-          let patch: Record<string, unknown> = {}
-          if (method === METHOD.follow) {
-            keys(p, ['managerId', 'id', 'revision', 'state', 'why'])
-            patch = { followUp: p.state }
-          } else if (method === METHOD.update) {
-            keys(p, ['managerId', 'id', 'revision', 'patch', 'why'])
-            patch = fields(p.patch)
-            keys(patch, [
-              'title',
-              'body',
-              'status',
-              'followUp',
-              'waitingOn',
-              'source',
-              'related',
-              'discussionOpened',
-            ])
-            if (
-              before.kind !== 'ordinary' &&
-              Object.keys(patch).some((key) => key !== 'discussionOpened')
-            )
-              fail(
-                'issueTypeMismatch',
-                'Use the special issue quick actions or post_reply to edit this issue.',
-              )
-          } else fail('methodNotFound', `Unknown issue method: ${method}`)
-          const why =
-            p.why === undefined && actor === 'user' ? 'Follow-up updated' : text(p.why, 'why')
-          if (patch.followUp !== undefined && patch.followUp !== 'on' && patch.followUp !== 'off')
-            invalid('Invalid followUp.')
-          if (
-            patch.status !== undefined &&
-            !['open', 'in_progress', 'blocked', 'resolved', 'closed'].includes(String(patch.status))
-          )
-            invalid('Invalid issue status.')
-          if (patch.discussionOpened !== undefined && patch.discussionOpened !== true)
-            invalid('discussionOpened can only be true.')
-          if (patch.waitingOn !== undefined) {
-            if (actor !== 'manager')
-              fail('issueForbidden', 'Only the manager can mark whose move is next.')
-            if (patch.waitingOn !== 'user' && patch.waitingOn !== 'agent')
-              invalid('Invalid waitingOn.')
-            meta.waitingOn = { on: patch.waitingOn, at }
-          }
-          if (patch.discussionOpened === true) meta.discussionOpened = true
-          const after: ManagerIssue = {
-            ...bare(before),
-            discussion: {
-              ...before.discussion,
-              ...(meta.discussionOpened ? { opened: true } : {}),
-            },
-          }
-          if (patch.title !== undefined) after.title = text(patch.title, 'title')
-          if (patch.body !== undefined) after.body = text(patch.body, 'body', false)
-          if (patch.status !== undefined) after.status = patch.status as ManagerIssue['status']
-          if (patch.followUp !== undefined)
-            meta.followUp = {
-              state: patch.followUp as 'on' | 'off',
-              changedAt: at,
-              changedBy: actor,
-            }
-          if (before.kind === 'ordinary') {
-            const raw = this.store.issue(managerId, before.id) as ManagerIssue
-            const { blockedReason, ...rest } = raw
-            const wait =
-              after.status === 'blocked'
-                ? patch.status === 'blocked' && actor === 'manager'
-                  ? Array.from(why.trim()).slice(0, 500).join('')
-                  : blockedReason
-                : undefined
-            if (wait) after.blockedReason = wait
-            else delete after.blockedReason
-            this.store.saveIssue(managerId, before.id, {
-              ...rest,
-              title: after.title,
-              body: after.body,
-              status: after.status,
-              ...(wait ? { blockedReason: wait } : {}),
-            })
-            if (after.status !== before.status)
-              this.owner.external?.store.resultReplies.issueStatusChanged(managerId, before.id)
-          }
-          if (after.status === 'resolved' || after.status === 'closed') delete meta.waitingOn
-          this.store.saveIssueMeta(managerId, before.id, {
-            ...meta,
-            revision: meta.revision + 1,
-            updatedAt: at,
-          })
-          if (
-            before.kind === 'ordinary' &&
-            (patch.followUp === 'off' || patch.status === 'resolved' || patch.status === 'closed')
-          ) {
-            new ExternalStore(this.store).stopIssueDeliveries(
-              managerId,
-              before.id as ExternalIssueId,
-              at,
-              patch.followUp === 'off' ? 'follow_up_off' : 'terminal_issue',
-            )
-          }
-          if (patch.status === 'resolved' || patch.status === 'closed')
-            this.owner.external?.store.resultReplies.finish(managerId, before.id)
-          this.links(managerId, before.id, patch, actor)
-          this.store.recordIssue(
-            managerId,
-            before.id,
-            actor,
-            bare(before),
-            {
-              ...after,
-              ...(meta.followUp ? { followUp: meta.followUp } : {}),
-              revision: before.revision + 1,
-            },
-            why,
-          )
-          change =
-            patch.followUp !== undefined
-              ? 'followUp'
-              : patch.status !== undefined
-                ? 'status'
-                : 'updated'
-          // 用户改标题或正文和评论一样送给经理（跟进开着时叫醒），“下一步在谁”才名副其实
-          if (
-            actor === 'manager' ||
-            (before.kind === 'ordinary' && (patch.title !== undefined || patch.body !== undefined))
-          )
-            event = this.event(
-              managerId,
-              this.get(managerId, before.id, false),
-              actor,
-              'issue-updated',
-            )
-        }
-        const result = this.get(managerId, before.id)
-        if (key)
-          this.store.saveIdempotency(managerId, `${actor}:${method}:${key}`, method, {
-            signature,
-            response: { issue: result },
-          })
-        return result
-      })
     }
-    this.broadcast(managerId, issue, change, event)
-    return { issue }
+    // 用户评论仍可保存到已结束经理；事件保持待投递，drain 不再启动它。
+    if (actor === 'manager') this.owner.writer.active(managerId)
+    if (method === V2.capture) return this.capture(managerId, p)
+    if ((Object.values(V2) as string[]).includes(method))
+      return this.writeV2(method, managerId, p, actor)
+    if (method === METHOD.create) return this.create(managerId, p, actor)
+    return this.edit(method, managerId, p, actor)
+  }
+  private listCall(managerId: string, p: Record<string, unknown>): ManagerIssuePage {
+    keys(p, [
+      'managerId',
+      'kinds',
+      'discussionsOnly',
+      'statuses',
+      'authors',
+      'followUp',
+      'unread',
+      'waiting',
+      'issue',
+      'groupBy',
+      'order',
+      'cursor',
+      'limit',
+    ])
+    for (const field of ['kinds', 'statuses', 'authors', 'waiting'])
+      if (
+        p[field] !== undefined &&
+        (!Array.isArray(p[field]) || !(p[field] as unknown[]).every((v) => typeof v === 'string'))
+      )
+        invalid(`Invalid ${field}.`)
+    const accepted: Record<string, readonly string[]> = {
+      kinds: ['ordinary', 'decision', 'suggestion', 'request', 'report'],
+      authors: ['user', 'manager'],
+      waiting: ['user', 'agent'],
+      statuses: [
+        'open',
+        'in_progress',
+        'blocked',
+        'resolved',
+        'closed',
+        'answered',
+        'expired',
+        'withdrawn',
+        'ignored',
+        'pending',
+        'endorsed',
+        'started',
+        'dismissed',
+        'delivered',
+        'replied',
+        'cancelled',
+        'unread',
+        'read',
+      ],
+    }
+    for (const [field, allowed] of Object.entries(accepted))
+      if (
+        Array.isArray(p[field]) &&
+        (p[field] as string[]).some((value) => !allowed.includes(value))
+      )
+        invalid(`Invalid ${field}.`)
+    if (p.followUp !== undefined && !['on', 'off', 'all'].includes(String(p.followUp)))
+      invalid('Invalid followUp.')
+    if (p.discussionsOnly !== undefined && typeof p.discussionsOnly !== 'boolean')
+      invalid('discussionsOnly must be a boolean.')
+    if (p.unread !== undefined && typeof p.unread !== 'boolean')
+      invalid('unread must be a boolean.')
+    if (p.issue !== undefined && p.issue !== 'none' && !isManagerIssueNumber(p.issue))
+      invalid('issue must be an X-n or none.')
+    if (p.groupBy !== undefined && p.groupBy !== 'issue') invalid('groupBy must be issue.')
+    if (
+      p.order !== undefined &&
+      !['newest', 'oldest', 'pending', 'updated'].includes(String(p.order))
+    )
+      invalid('Invalid issue order.')
+    return this.list(managerId, {
+      ...p,
+      order: p.order ?? 'newest',
+    } as unknown as ManagerIssueQuery)
+  }
+  private create(managerId: string, p: Record<string, unknown>, actor: ManagerIssueAuthorKind) {
+    keys(p, [
+      'managerId',
+      'title',
+      'body',
+      'summary',
+      'relatedIssues',
+      'wait',
+      'source',
+      'related',
+      'followUp',
+      'idempotencyKey',
+    ])
+    const title = text(p.title, 'title')
+    const body = p.body === undefined ? '' : text(p.body, 'body', false)
+    // 第二版没有跟进开关：旧连接传了照收，不起作用
+    if (p.followUp !== undefined && p.followUp !== 'on' && p.followUp !== 'off')
+      invalid('Invalid followUp.')
+    const summary = p.summary === undefined ? undefined : validSummary(p.summary)
+    const wait = p.wait === undefined ? undefined : validWait(p.wait, managerNow())
+    const relatedIssues = this.writes.issueList(managerId, p.relatedIssues, 'relatedIssues')
+    let event: ManagerIssueActivityNotification | undefined
+    const result = this.idempotent(managerId, actor, METHOD.create, p, () => {
+      const id = this.writes.create(
+        managerId,
+        {
+          title,
+          body,
+          ...(summary !== undefined ? { summary } : {}),
+          ...(wait ? { wait } : {}),
+          ...(relatedIssues ? { relatedIssues: relatedIssues as ManagerIssueNumber[] } : {}),
+          via: actor === 'user' ? 'user' : 'manager',
+        },
+        actor === 'user' ? 'user' : 'manager',
+      )
+      this.links(managerId, id, p, actor)
+      event = this.event(managerId, this.get(managerId, id, false), actor, 'issue-created')
+      this.touched(managerId, actor, [id])
+      return { issue: this.get(managerId, id) }
+    })
+    this.broadcast(managerId, result.issue, 'created', event)
+    return result
+  }
+  private capture(managerId: string, p: Record<string, unknown>): unknown {
+    keys(p, ['managerId', 'text', 'from', 'idempotencyKey'])
+    const raw = text(p.text, 'text')
+    if (p.from !== 'quick' && p.from !== 'composer') invalid('from must be quick or composer.')
+    text(p.idempotencyKey, 'idempotencyKey')
+    this.owner.writer.active(managerId)
+    const key = `user:${V2.capture}:${String(p.idempotencyKey)}`
+    const replay = this.store.idempotency(managerId, key, V2.capture) as {
+      response: { id: ManagerIssueNumber }
+    } | null
+    const result = this.idempotent(managerId, 'user', V2.capture, p, () => {
+      const id = this.writes.capture(managerId, raw, p.from as 'quick' | 'composer')
+      this.store.saveIssueNotification(
+        managerId,
+        randomUUID(),
+        id,
+        'manager',
+        JSON.stringify({ managerId, issueId: id, kind: 'issue-created', actor: 'user' }),
+      )
+      this.enqueue(
+        managerId,
+        id,
+        formatSessionEvent({
+          kind: 'manager-issue',
+          notes: [],
+          manager: { managerId, text: managerIssueCapturedText(id, raw) },
+        }),
+      )
+      return { id }
+    })
+    const [head] = this.owner.issueIndex.heads(managerId, [result.id])
+    if (!replay) {
+      this.broadcast(managerId, this.get(managerId, result.id, false), 'created')
+      this.owner.kick(managerId)
+    }
+    return { head, created: !replay }
+  }
+  private writeV2(
+    method: string,
+    managerId: string,
+    p: Record<string, unknown>,
+    actor: ManagerIssueAuthorKind,
+  ): unknown {
+    const who = actor === 'user' ? 'user' : 'manager'
+    let membership: ManagerIssueMembership | undefined
+    let note: string | undefined
+    let droppedTodos: string[] | undefined
+    let change: ManagerIssueChangedNotification['change'] = 'state'
+    let affected: (string | null)[] = []
+    let kick = false
+    if (method === V2.close)
+      keys(p, ['managerId', 'id', 'outcome', 'reason', 'noReply', 'idempotencyKey'])
+    else if (method === V2.reopen) keys(p, ['managerId', 'id', 'reason', 'idempotencyKey'])
+    else if (method === V2.merge) keys(p, ['managerId', 'from', 'into', 'why', 'idempotencyKey'])
+    else if (method === V2.move) keys(p, ['managerId', 'object', 'to', 'why', 'idempotencyKey'])
+    else if (method === V2.relate)
+      keys(p, ['managerId', 'object', 'add', 'remove', 'why', 'idempotencyKey'])
+    else fail('methodNotFound', `Unknown issue method: ${method}`)
+    const optional = (value: unknown, field: string) =>
+      value === undefined || value === null ? undefined : text(value, field)
+    const result = this.idempotent(managerId, actor, method, p, () => {
+      if (method === V2.close) {
+        const id = text(p.id, 'id')
+        const done = this.writes.close(
+          managerId,
+          id,
+          p.outcome as 'done' | 'dropped',
+          optional(p.reason, 'reason'),
+          optional(p.noReply, 'noReply'),
+          who,
+        )
+        droppedTodos = done.droppedTodos
+        note = done.note
+        affected = [id]
+      } else if (method === V2.reopen) {
+        const id = text(p.id, 'id')
+        this.writes.reopen(managerId, id, optional(p.reason, 'reason'), who)
+        affected = [id]
+        if (who === 'user') {
+          const issue = this.get(managerId, id, false)
+          this.event(managerId, issue, 'user', 'issue-updated')
+          kick = true
+        }
+      } else if (method === V2.merge) {
+        const from = text(p.from, 'from')
+        const into = this.writes.merge(
+          managerId,
+          from,
+          text(p.into, 'into'),
+          optional(p.why, 'why'),
+          who,
+        )
+        affected = [from, into]
+      } else if (method === V2.move) {
+        const object = text(p.object, 'object')
+        const moved = this.writes.move(managerId, object, text(p.to, 'to'), who)
+        note = moved.note
+        affected = [
+          moved.from === 'none' ? null : moved.from,
+          moved.issue === 'none' ? null : moved.issue,
+        ]
+        membership = this.owner.issueReads.membership(
+          this.owner.issueIndex.context(managerId),
+          object,
+        )
+        change = 'membership'
+      } else {
+        const object = text(p.object, 'object')
+        const list = (value: unknown, field: string) =>
+          this.writes.issueList(managerId, value, field)
+        if (managerIssueMemberKind(object) !== 'issue')
+          this.owner.issueReads.objectTitle(managerId, object)
+        else this.writes.target(managerId, object)
+        const done = this.writes.relate(
+          managerId,
+          object,
+          list(p.add, 'add'),
+          list(p.remove, 'remove'),
+          who,
+        )
+        membership = this.owner.issueReads.membership(
+          this.owner.issueIndex.context(managerId),
+          object,
+        )
+        affected = [
+          ...done.added,
+          ...done.removed,
+          isManagerIssueNumber(object)
+            ? object
+            : membership.issue === 'none'
+              ? null
+              : membership.issue,
+        ]
+        change = 'membership'
+      }
+      this.touched(managerId, actor, affected)
+      const heads = this.owner.issueIndex.heads(
+        managerId,
+        affected.filter((id): id is ManagerIssueNumber => !!id && isManagerIssueNumber(id)),
+      )
+      return {
+        heads,
+        ...(membership ? { membership } : {}),
+        ...(note ? { note } : {}),
+        ...(droppedTodos ? { droppedTodos } : {}),
+      }
+    })
+    // change 在事务回调里改写，类型收窄看不到
+    const changed = change as ManagerIssueChangedNotification['change']
+    for (const head of result.heads) this.announceHead(managerId, head, changed)
+    if (changed === 'membership') this.owner.changed(managerId)
+    if (kick) this.owner.kick(managerId)
+    return result
+  }
+  private edit(
+    method: string,
+    managerId: string,
+    p: Record<string, unknown>,
+    actor: ManagerIssueAuthorKind,
+  ): unknown {
+    if (method !== METHOD.comment && method !== METHOD.update && method !== METHOD.follow)
+      fail('methodNotFound', `Unknown issue method: ${method}`)
+    const who = actor === 'user' ? 'user' : 'manager'
+    let target = text(p.id, 'id')
+    let note: string | undefined
+    if (isManagerIssueNumber(target) && actor === 'manager') {
+      const found = this.writes.target(managerId, target)
+      target = found.id
+      note = found.note
+    }
+    const before = this.get(managerId, target)
+    if (p.revision !== before.revision && !note)
+      fail(
+        'issueConflict',
+        'The issue changed; read issue_get and retry with its current revision.',
+      )
+    if (method === METHOD.follow) {
+      keys(p, ['managerId', 'id', 'revision', 'state', 'why'])
+      // 第二版没有跟进开关：旧连接照收，不起作用，回读总是 on
+      if (actor === 'manager')
+        invalid(
+          'Follow-up was removed: comments on open issues always wake you; closed issues never do.',
+        )
+      return { issue: before }
+    }
+    let event: ManagerIssueActivityNotification | undefined
+    let change: ManagerIssueChangedNotification['change'] = 'updated'
+    let closeAs: { outcome: 'done' | 'dropped' } | null = null
+    let reopen = false
+    const result = this.idempotent(managerId, actor, method, p, () => {
+      const at = managerNow()
+      const meta = (this.store.issueMeta(managerId, before.id) as Meta | null) ?? {
+        revision: 0,
+        updatedAt: before.updatedAt,
+      }
+      if (method === METHOD.comment) {
+        keys(p, [
+          'managerId',
+          'id',
+          'revision',
+          'body',
+          'replyTo',
+          'idempotencyKey',
+          'why',
+          'commentId',
+          'commentRevision',
+        ])
+        const body = text(p.body, 'body')
+        const previous =
+          p.commentId === undefined
+            ? undefined
+            : before.discussion.comments.find((c) => c.id === p.commentId)
+        if (p.commentId !== undefined || p.commentRevision !== undefined) {
+          if (!previous) fail('unknownComment', 'The comment does not belong to this issue.')
+          if (previous!.author.kind !== actor)
+            fail('issueForbidden', 'You may edit only your own comments.')
+          if (previous!.revision !== p.commentRevision)
+            fail('issueCommentConflict', 'The comment changed; read it again.')
+        }
+        if (
+          p.replyTo !== undefined &&
+          p.replyTo !== null &&
+          !before.discussion.comments.some((c) => c.id === p.replyTo)
+        )
+          fail('unknownComment', 'Reply comment does not belong to this issue.')
+        const comment: ManagerIssueComment = {
+          id: previous?.id ?? randomUUID(),
+          revision: (previous?.revision ?? 0) + 1,
+          author: { kind: actor },
+          body,
+          replyTo: previous?.replyTo ?? (typeof p.replyTo === 'string' ? p.replyTo : null),
+          createdAt: previous?.createdAt ?? at,
+          updatedAt: at,
+        }
+        this.store.saveIssueComment(managerId, before.id, comment.id, comment)
+        this.store.saveIssueMeta(managerId, before.id, { ...meta, updatedAt: at })
+        this.store.recordIssue(
+          managerId,
+          before.id,
+          actor,
+          previous ?? null,
+          { commentId: comment.id, body, revision: comment.revision },
+          typeof p.why === 'string' ? p.why : previous ? 'Comment edited' : 'Comment added',
+        )
+        if (!previous && isManagerIssueNumber(before.id))
+          this.owner.issueEvents.append(
+            managerId,
+            before.id,
+            null,
+            'comment',
+            { kind: actor },
+            {
+              commentId: comment.id,
+              preview: Array.from(body).slice(0, 160).join(''),
+            },
+          )
+        event = this.event(managerId, before, actor, 'issue-comment', comment)
+        change = 'commented'
+      } else {
+        keys(p, ['managerId', 'id', 'revision', 'patch', 'why'])
+        const patch = fields(p.patch)
+        keys(patch, [
+          'title',
+          'body',
+          'status',
+          'followUp',
+          'waitingOn',
+          'source',
+          'related',
+          'discussionOpened',
+          'summary',
+          'wait',
+          'ackFailure',
+        ])
+        if (
+          before.kind !== 'ordinary' &&
+          Object.keys(patch).some((key) => key !== 'discussionOpened')
+        )
+          fail(
+            'issueTypeMismatch',
+            'Use the special issue quick actions or post_reply to edit this issue.',
+          )
+        const why = p.why === undefined && actor === 'user' ? 'Issue updated' : text(p.why, 'why')
+        if (patch.followUp !== undefined && patch.followUp !== 'on' && patch.followUp !== 'off')
+          invalid('Invalid followUp.')
+        if (patch.followUp !== undefined && actor === 'manager')
+          invalid(
+            'Follow-up was removed: comments on open issues always wake you; closed issues never do.',
+          )
+        if (
+          patch.status !== undefined &&
+          !['open', 'in_progress', 'blocked', 'resolved', 'closed'].includes(String(patch.status))
+        )
+          invalid('Invalid issue status.')
+        if (patch.waitingOn !== undefined) {
+          if (actor !== 'manager')
+            fail('issueForbidden', 'Only the manager can mark whose move is next.')
+          invalid(
+            'waitingOn was removed: Litch derives who is waiting from decisions, requests and lines. Raise a decision if you need the user.',
+          )
+        }
+        if (patch.discussionOpened !== undefined && patch.discussionOpened !== true)
+          invalid('discussionOpened can only be true.')
+        if (patch.discussionOpened === true) meta.discussionOpened = true
+        if (patch.status !== undefined) {
+          const ended = !!before.outcome
+          const action = legacyClientIssueStatus(String(patch.status), ended)
+          if (actor === 'manager' && action.action !== 'close')
+            invalid(
+              'Issue state is derived by Litch. Use wait {on, what, checkAt} for external waits, or issue_close.',
+            )
+          if (action.action === 'close') closeAs = { outcome: action.outcome }
+          else if (action.action === 'reopen') reopen = true
+        }
+        if (before.kind === 'ordinary') {
+          const id = before.id as ManagerIssueNumber
+          const body = this.writes.body(managerId, id) as IssueBodyV2
+          const fieldsChanged: ('title' | 'body')[] = []
+          if (patch.title !== undefined && patch.title !== body.title) {
+            body.title = text(patch.title, 'title')
+            fieldsChanged.push('title')
+          }
+          if (patch.body !== undefined && patch.body !== body.body) {
+            body.body = text(patch.body, 'body', false)
+            fieldsChanged.push('body')
+          }
+          if (patch.wait !== undefined) {
+            if (patch.wait === null) delete body.wait
+            else body.wait = validWait(patch.wait, at)
+            this.owner.issueEvents.append(
+              managerId,
+              id,
+              null,
+              'wait',
+              { kind: who },
+              {
+                wait: body.wait ?? null,
+                ...(patch.wait === null ? { cleared: 'manager' as const } : {}),
+              },
+            )
+          }
+          if (patch.ackFailure !== undefined) {
+            const threadId = text(patch.ackFailure, 'ackFailure')
+            const line = this.owner.issueIndex.context(managerId).lines().get(threadId)
+            if (!line || line.issue !== id) invalid(`${threadId} is not a line of ${id}.`)
+            this.owner.issueEvents.append(
+              managerId,
+              id,
+              `thread:${threadId}`,
+              'line_ack',
+              { kind: who },
+              {
+                threadId,
+                title: line.title,
+              },
+            )
+          }
+          this.store.saveIssue(managerId, id, body)
+          if (fieldsChanged.length)
+            this.owner.issueEvents.append(
+              managerId,
+              id,
+              null,
+              'edited',
+              { kind: who },
+              { fields: fieldsChanged },
+            )
+          if (patch.summary !== undefined)
+            this.writes.setSummary(managerId, id, validSummary(patch.summary), who, false)
+          if (actor === 'manager' && Object.keys(patch).length)
+            this.writes.triaged(managerId, id, 'manager')
+          this.links(managerId, id, patch, actor)
+          if (actor === 'user' && fieldsChanged.length) {
+            event = this.event(managerId, this.get(managerId, id, false), actor, 'issue-updated')
+          }
+        }
+        this.store.saveIssueMeta(managerId, before.id, {
+          ...meta,
+          revision: meta.revision + 1,
+          updatedAt: at,
+        })
+        this.store.recordIssue(
+          managerId,
+          before.id,
+          actor,
+          { revision: before.revision },
+          { patch },
+          why,
+        )
+        if (actor === 'manager')
+          event = this.event(
+            managerId,
+            this.get(managerId, before.id, false),
+            actor,
+            'issue-updated',
+          )
+        if (closeAs) {
+          this.writes.close(managerId, before.id, closeAs.outcome, why, undefined, who)
+          change = 'status'
+        } else if (reopen) {
+          this.writes.reopen(managerId, before.id, why, who)
+          change = 'status'
+        }
+      }
+      this.touched(managerId, actor, [before.id])
+      if (isManagerIssueNumber(before.id)) this.owner.issueIndex.touch(managerId, [before.id])
+      const issue = this.get(managerId, before.id)
+      return {
+        issue,
+        ...(note ? { note } : {}),
+        ...(closeAs && actor === 'manager'
+          ? { note: 'status is derived now; use issue_close/issue_reopen.' }
+          : {}),
+      }
+    })
+    this.broadcast(managerId, result.issue, change, event)
+    return result
+  }
+  /** 迁移留下的一次性事件：补上会话树里的未归类线和卡，排进投递（经理被停止的下次启动时收到）。 */
+  finishMigration(managerId: string): void {
+    const row = this.store.db
+      .prepare('SELECT body FROM issue_v2_pending WHERE manager_id=?')
+      .get(managerId)
+    if (!row) return
+    const input = JSON.parse(String(row.body)) as ManagerIssueV2PendingInput
+    const entries = this.owner.issueReads.unassignedEntries(
+      this.owner.issueIndex.context(managerId),
+    )
+    const text = managerIssueMigratedText({
+      unassigned: {
+        decisions: input.decisions,
+        requests: input.requests,
+        suggestions: entries.flatMap((entry) =>
+          entry.kind === 'object' && entry.head.kind === 'suggestion' ? [entry.head.id] : [],
+        ),
+        todos: input.todos,
+        lines: entries.flatMap((entry) => (entry.kind === 'line' ? [entry.line.threadId] : [])),
+      },
+      waitingOnUser: input.waitingOnUser,
+      followUpResumed: input.followUpResumed,
+      blocked: input.blocked,
+      todosLostNotes: input.todosLostNotes as ManagerTodoId[],
+    })
+    this.store.transaction(() => {
+      this.store.enqueue(
+        managerId,
+        formatSessionEvent({ kind: 'manager-issue', notes: [], manager: { managerId, text } }),
+      )
+      this.store.db.prepare('DELETE FROM issue_v2_pending WHERE manager_id=?').run(managerId)
+    })
   }
 }

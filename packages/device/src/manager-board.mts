@@ -1,6 +1,4 @@
-import { addRelations } from './manager-relations.mjs'
-import { isRequest, requestTool } from './manager-requests.mjs'
-// 看板对象的原子修改和状态流转；不接受模型写入运行事实。
+// 看板对象的原子修改和状态流转；不接受模型写入运行事实。新建的决策、请你做和待办必须归属一个 X-n。
 
 import {
   MANAGER_ANSWERS_TEXT,
@@ -19,14 +17,50 @@ import type {
   ManagerObjectId,
   ManagerSubmittedAnswer,
 } from '../../protocol/src/manager.mjs'
+import {
+  legacyItemStatus,
+  MANAGER_ISSUE_V2_ERROR,
+  MANAGER_TODO_TITLE_LIMIT,
+  type ManagerTodo,
+  managerIssueErrorText,
+} from '../../protocol/src/manager-issue-v2.mjs'
 import { formatSessionEvent } from '../../protocol/src/session-tree.mjs'
-import { type BoardObject, type ManagerStore, managerNow } from './manager-store.mjs'
+import type { ManagerIssueWrites, OwnershipPlan } from './manager-issue-writes.mjs'
+import { addRelations } from './manager-relations.mjs'
+import { isRequest, requestTool } from './manager-requests.mjs'
+import {
+  type BoardObject,
+  type ManagerStore,
+  managerNow,
+  type StoredTodo,
+} from './manager-store.mjs'
 import { fields, invalid, ManagerError, text, validateTool } from './manager-validate.mjs'
 
 export const isDecision = (object: BoardObject): object is ManagerDecision =>
   object.id.startsWith('D-')
+export const isTodo = (object: BoardObject): object is StoredTodo => object.id.startsWith('I-')
+/** 旧连接的 board.items：待办按旧事项形状投影，状态用 legacyItemStatus。 */
+export const legacyBoardItem = (todo: StoredTodo): ManagerItem => ({
+  id: todo.id as ManagerItemId,
+  title: todo.title,
+  status: legacyItemStatus(todo),
+  owner: todo.owner,
+  blockedBy: [],
+  why: todo.closedReason ?? '',
+  links: todo.links,
+  basis: [],
+  unverified: [],
+  revision: todo.revision,
+  checked: null,
+  createdAt: todo.createdAt,
+  updatedAt: todo.updatedAt,
+})
 export class ManagerBoardWriter {
   readonly store: ManagerStore
+  /** 设备里接上：归属参数校验与落库。单独构造（只测存储时）不校验归属 */
+  issues: ManagerIssueWrites | null = null
+  /** 结束回合里允许写的经理（调用期间） */
+  readonly finalizing = new Set<string>()
   readonly suggestionBelongs: (managerId: string, id: string) => boolean
   readonly belongs: (managerId: string, threadId: string) => boolean
   constructor(
@@ -41,6 +75,7 @@ export class ManagerBoardWriter {
   active(managerId: string): void {
     const manager = this.store.manager(managerId)
     if (!manager) throw new ManagerError('unknownManager', 'This manager does not exist.')
+    if (manager.status === 'ending' && this.finalizing.has(managerId)) return
     if (manager.status !== 'active')
       throw new ManagerError(
         'managerEnded',
@@ -77,9 +112,7 @@ export class ManagerBoardWriter {
       if (object.answer?.optionId && !ids.has(object.answer.optionId))
         invalid('The answered option cannot be removed.')
       for (const id of object.blocks) reference(id, 'I-')
-    } else if (!isRequest(object)) {
-      for (const id of object.blockedBy) reference(id, 'D-')
-      if (object.status === 'blocked') text(object.why, 'why')
+    } else if (isTodo(object)) {
       if (object.owner.kind === 'line' && !this.belongs(managerId, object.owner.threadId))
         invalid('owner must be a line of this manager.')
     }
@@ -142,6 +175,11 @@ export class ManagerBoardWriter {
       )
         invalid('During finalization, decision updates may only record landed locations.')
     } else this.active(managerId)
+    // 归属参数在写之前校验（缺 issue 时给候选）；单独构造的 writer 不接 issue
+    const plan: OwnershipPlan | null =
+      tool === 'add' && this.issues ? this.issues.plan(managerId, args) : null
+    const owned = (id: string) =>
+      plan && this.issues ? this.issues.apply(managerId, id as never, plan, 'manager') : null
     return this.store.transaction(() => {
       if (tool === 'status') {
         const situation = { text: text(args.text, 'text'), at: managerNow() }
@@ -158,52 +196,45 @@ export class ManagerBoardWriter {
       }
       if ((tool === 'add' && args.kind === 'request') || String(args.id).startsWith('R-')) {
         const result = requestTool(this.store, managerId, tool, args, actor)
-        if (tool === 'add')
-          addRelations(
-            this.store,
-            managerId,
-            result.object.id,
-            args,
-            (threadId) => this.belongs(managerId, threadId),
-            (id) => this.suggestionBelongs(managerId, id),
-          )
-        return result
+        if (tool !== 'add') return result
+        addRelations(
+          this.store,
+          managerId,
+          result.object.id,
+          args,
+          (threadId) => this.belongs(managerId, threadId),
+          (id) => this.suggestionBelongs(managerId, id),
+        )
+        const owner = owned(result.object.id)
+        this.issues?.itemCreated(managerId, result.object.id, 'request', result.object.title)
+        return {
+          ...result,
+          ...(owner ? { issue: owner.issue } : {}),
+          ...(owner?.note ? { note: owner.note } : {}),
+        }
       }
       if (tool === 'add') {
         const at = managerNow()
-        const common = { revision: 1, checked: null, createdAt: at, updatedAt: at }
-        const object: BoardObject =
-          args.kind === 'decision'
-            ? ({
-                title: '',
-                background: '',
-                options: [],
-                recommend: null,
-                default: { kind: 'ask' },
-                blocks: [],
-                links: [],
-                basis: [],
-                landed: [],
-                ...fields(args.decision),
-                ...common,
-                id: this.store.nextId(managerId, 'D') as ManagerDecisionId,
-                status: 'open',
-                answer: null,
-                closed: null,
-              } as ManagerDecision)
-            : ({
-                title: '',
-                status: 'backlog',
-                owner: { kind: 'manager' },
-                blockedBy: [],
-                why: '',
-                links: [],
-                basis: [],
-                unverified: [],
-                ...fields(args.item),
-                ...common,
-                id: this.store.nextId(managerId, 'I') as ManagerItemId,
-              } as ManagerItem)
+        const object = {
+          title: '',
+          background: '',
+          options: [],
+          recommend: null,
+          default: { kind: 'ask' },
+          blocks: [],
+          links: [],
+          basis: [],
+          landed: [],
+          ...fields(args.decision),
+          revision: 1,
+          checked: null,
+          createdAt: at,
+          updatedAt: at,
+          id: this.store.nextId(managerId, 'D') as ManagerDecisionId,
+          status: 'open',
+          answer: null,
+          closed: null,
+        } as ManagerDecision
         this.save(managerId, null, object, 'manager', 'Object added')
         addRelations(
           this.store,
@@ -213,15 +244,19 @@ export class ManagerBoardWriter {
           (threadId) => this.belongs(managerId, threadId),
           (id) => this.suggestionBelongs(managerId, id),
         )
+        const owner = owned(object.id)
+        this.issues?.itemCreated(managerId, object.id, 'decision', object.title)
+        const notes = [
+          owner?.note,
+          object.basis.length === 0
+            ? 'Decision basis is empty; use update to add the files, commits, branches or sessions it relies on.'
+            : undefined,
+        ].filter(Boolean)
         return {
           id: object.id,
           object,
-          ...(args.kind === 'item' ? { note: MANAGER_TODO_NOTE } : {}),
-          ...(isDecision(object) && object.basis.length === 0
-            ? {
-                note: 'Decision basis is empty; use update to add the files, commits, branches or sessions it relies on.',
-              }
-            : {}),
+          ...(owner ? { issue: owner.issue } : {}),
+          ...(notes.length ? { note: notes.join(' ') } : {}),
         }
       }
       const before = this.object(managerId, args.id)
@@ -311,6 +346,101 @@ export class ManagerBoardWriter {
           invalid(`Unknown write operation: ${tool}.`)
       }
       return { object: this.change(managerId, before, patch, by, why) }
+    })
+  }
+  /** 经理待办：todo_add 必须归属一个 X-n；todo_update 改标题、负责者、链接或完成/放弃。 */
+  todoTool(managerId: string, tool: string, given: unknown, turnId?: string): unknown {
+    const args = validateTool(tool, given)
+    const manager = this.store.manager(managerId)
+    const finalizing =
+      manager?.status === 'ending' && !!turnId && this.store.ending(managerId)?.turnId === turnId
+    if (finalizing && tool === 'todo_add')
+      invalid('During finalization, todos can only be updated.')
+    if (!finalizing) this.active(managerId)
+    const title = (value: unknown) => {
+      const line = text(value, 'title').trim()
+      const length = Array.from(line).length
+      if (length > MANAGER_TODO_TITLE_LIMIT || /[\r\n]/.test(line))
+        throw new ManagerError(
+          MANAGER_ISSUE_V2_ERROR.invalidTodo,
+          managerIssueErrorText.todoTitle(length),
+        )
+      return line
+    }
+    const owner = (value: unknown): ManagerTodo['owner'] => {
+      const given = value === undefined ? { kind: 'manager' } : fields(value)
+      if (given.kind === 'line') {
+        const threadId = text(given.threadId, 'owner.threadId')
+        if (!this.belongs(managerId, threadId)) invalid('owner must be a line of this manager.')
+        return { kind: 'line', threadId }
+      }
+      return { kind: 'manager' }
+    }
+    if (tool === 'todo_add') {
+      const plan = this.issues?.plan(managerId, args)
+      return this.store.transaction(() => {
+        const at = managerNow()
+        const todo: StoredTodo = {
+          id: this.store.nextId(managerId, 'I') as ManagerItemId,
+          title: title(args.title),
+          state: 'open',
+          owner: owner(args.owner),
+          links: (args.links as StoredTodo['links'] | undefined) ?? [],
+          revision: 1,
+          createdAt: at,
+          updatedAt: at,
+        }
+        this.save(managerId, null, todo, 'manager', 'Todo added')
+        const placed =
+          plan && this.issues ? this.issues.apply(managerId, todo.id, plan, 'manager') : null
+        if (placed && placed.issue !== 'none') this.issues?.todoEvent(managerId, placed.issue, todo)
+        return {
+          ...(placed ? { issue: placed.issue } : {}),
+          note: [placed?.note, MANAGER_TODO_NOTE].filter(Boolean).join(' '),
+          todo: { ...todo, issue: placed && placed.issue !== 'none' ? placed.issue : null },
+        }
+      })
+    }
+    if (tool !== 'todo_update') invalid(`Unknown todo tool: ${tool}.`)
+    const before = this.object(managerId, args.id)
+    if (!isTodo(before)) invalid('todo_update only edits todos (I-n).')
+    if (before.revision !== args.revision)
+      invalid('The todo changed; read issue_get and use its current revision.')
+    const patch = fields(args.patch)
+    if (!Object.keys(patch).length) invalid('patch must not be empty.')
+    const state = patch.state as ManagerTodo['state'] | undefined
+    const reason = typeof args.reason === 'string' && args.reason.trim() ? args.reason.trim() : null
+    if (state === 'dropped' && !reason)
+      throw new ManagerError(
+        MANAGER_ISSUE_V2_ERROR.invalidTodo,
+        managerIssueErrorText.todoDropReason,
+      )
+    return this.store.transaction(() => {
+      const at = managerNow()
+      const after: StoredTodo = {
+        ...before,
+        ...(patch.title !== undefined ? { title: title(patch.title) } : {}),
+        ...(patch.owner !== undefined ? { owner: owner(patch.owner) } : {}),
+        ...(patch.links !== undefined ? { links: patch.links as StoredTodo['links'] } : {}),
+        revision: before.revision + 1,
+        updatedAt: at,
+      }
+      if (state !== undefined && state !== before.state) {
+        after.state = state
+        if (state === 'open') {
+          delete after.closedAt
+          delete after.closedReason
+        } else {
+          after.closedAt = at
+          if (reason) after.closedReason = reason
+          else delete after.closedReason
+        }
+      }
+      this.save(managerId, before, after, 'manager', reason ?? 'Todo updated')
+      const issue = this.issues?.todoIssue(managerId, after.id) ?? null
+      if (issue && state !== undefined && state !== before.state)
+        this.issues?.todoEvent(managerId, issue, after)
+      return { todo: { ...after, issue } }
     })
   }
   /** 设备外部工具先独立复取评论、校验 owner；普通工具入参不能提交来源对象。 */

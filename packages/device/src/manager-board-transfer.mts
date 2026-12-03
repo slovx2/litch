@@ -38,7 +38,12 @@ const categories = {
   changes: [],
   issue_history: [],
   situations: [],
+  // issue 第二版：归属与相关、时间线。线（thread:）的成员行只在本设备成立，不导出
+  issue_members: ['object_id', 'issue_id'],
+  issue_events: [],
 } as const
+/** 没有 body 列、按列存的表 */
+const columnar = new Set<string>(['issue_members', 'issue_events'])
 type Table = keyof typeof categories
 type Entry = { keys: string[]; value: Record<string, unknown> }
 type BoardRows = Record<Table, Entry[]>
@@ -54,7 +59,7 @@ export type ArchivedBoardSuggestion = {
 }
 type Archive = {
   format: 'litch-manager-board'
-  version: 1
+  version: 2
   exportId: string
   source: { device: string; managerId: string; name: string }
   tables: BoardRows
@@ -115,6 +120,40 @@ const privateFields = new Set([
 ])
 
 function readRows(store: ManagerStore, managerId: string, table: Table) {
+  if (table === 'issue_members')
+    return store.db
+      .prepare(
+        "SELECT rowid AS row_id,* FROM issue_members WHERE manager_id=? AND object_id NOT LIKE 'thread:%' ORDER BY rowid",
+      )
+      .all(managerId)
+      .map((row) => ({
+        rowId: Number(row.row_id),
+        keys: [String(row.object_id), String(row.issue_id)],
+        value: { role: String(row.role), at: Number(row.at), by: String(row.by) } as Record<
+          string,
+          unknown
+        >,
+      }))
+  if (table === 'issue_events')
+    return store.db
+      .prepare('SELECT rowid AS row_id,* FROM issue_events WHERE manager_id=? ORDER BY seq')
+      .all(managerId)
+      .map((row) => {
+        const object = row.object_id === null ? null : String(row.object_id)
+        return {
+          rowId: Number(row.row_id),
+          keys: [] as string[],
+          value: {
+            issueId: String(row.issue_id),
+            objectId: object?.startsWith('thread:') ? null : object,
+            at: Number(row.at),
+            kind: String(row.kind),
+            actor: JSON.parse(String(row.actor)),
+            body: JSON.parse(String(row.body)),
+            migrated: Number(row.migrated),
+          } as Record<string, unknown>,
+        }
+      })
   return store.db
     .prepare(`SELECT rowid AS row_id,* FROM ${table} WHERE manager_id=? ORDER BY rowid`)
     .all(managerId)
@@ -180,9 +219,19 @@ export function exportManagerBoard(
         keys: [suggestion.id],
         value: { ...suggestion },
       })
+  // 归属与时间线只留指向导出对象的部分（没导出的建议卡、线不跟过去）
+  const exported = new Set(top.flatMap((table) => complete[table].map(objectId)))
+  complete.issue_members = complete.issue_members.filter(
+    (row) => exported.has(objectId(row)) && exported.has(String(row.keys[1])),
+  )
+  complete.issue_events = complete.issue_events.map((row) =>
+    row.value.objectId === null || exported.has(String(row.value.objectId))
+      ? row
+      : { ...row, value: { ...row.value, objectId: null } },
+  )
   return {
     format: 'litch-manager-board',
-    version: 1,
+    version: 2,
     exportId: randomUUID(),
     source: { device, managerId, name: manager.name },
     tables: complete,
@@ -245,14 +294,12 @@ function validRow(table: Table, e: Record<string, unknown>): e is Record<string,
       return (
         base() &&
         /^[DIR]-\d+$/.test(id) &&
-        typeof d.status === 'string' &&
         Array.isArray(d.links) &&
-        Array.isArray(d.basis) &&
         (id.startsWith('D-')
-          ? Array.isArray(d.options) && Array.isArray(d.blocks)
+          ? typeof d.status === 'string' && Array.isArray(d.basis) && Array.isArray(d.options)
           : id.startsWith('I-')
-            ? Array.isArray(d.blockedBy) && isObject(d.owner)
-            : typeof d.description === 'string')
+            ? typeof d.state === 'string' && isObject(d.owner)
+            : typeof d.status === 'string' && typeof d.description === 'string')
       )
     case 'manager_reports':
       return base() && /^P-\d+$/.test(id) && typeof d.body === 'string' && time(d.readRevision)
@@ -319,6 +366,24 @@ function validRow(table: Table, e: Record<string, unknown>): e is Record<string,
       )
     case 'situations':
       return typeof d.text === 'string' && time(d.at)
+    case 'issue_members':
+      return (
+        idPattern.test(id) &&
+        /^X-\d+$/.test(String(e.keys[1])) &&
+        (d.role === 'owner' || d.role === 'related') &&
+        time(d.at) &&
+        typeof d.by === 'string'
+      )
+    case 'issue_events':
+      return (
+        /^X-\d+$/.test(String(d.issueId)) &&
+        (d.objectId === null || idPattern.test(String(d.objectId))) &&
+        time(d.at) &&
+        typeof d.kind === 'string' &&
+        isObject(d.actor) &&
+        isObject(d.body) &&
+        (d.migrated === 0 || d.migrated === 1)
+      )
   }
 }
 
@@ -326,7 +391,7 @@ function parse(value: unknown): Archive {
   if (
     !isObject(value) ||
     value.format !== 'litch-manager-board' ||
-    value.version !== 1 ||
+    value.version !== 2 ||
     typeof value.exportId !== 'string' ||
     !uuid.test(value.exportId) ||
     !isObject(value.source) ||
@@ -369,9 +434,14 @@ function parse(value: unknown): Archive {
   for (const table of ['issue_comments', 'issue_meta'] as const)
     if (result[table].some((row) => !ids.has(objectId(row))))
       return fail('Board metadata has no target.')
+  if (
+    result.issue_members.some((row) => !ids.has(objectId(row)) || !ids.has(String(row.keys[1]))) ||
+    result.issue_events.some((row) => !ids.has(String(row.value.issueId)))
+  )
+    return fail('Board issue membership or timeline has no target.')
   return {
     format: 'litch-manager-board',
-    version: 1,
+    version: 2,
     exportId: value.exportId,
     source: { device: source.device, managerId: source.managerId, name: source.name },
     tables: result,
@@ -404,6 +474,13 @@ function remap(value: unknown, ids: Mapping, uids: Mapping, field = ''): unknown
       'blocks',
       'target',
       'relatedIssueId',
+      'object',
+      'issue',
+      'into',
+      'from',
+      'added',
+      'removed',
+      'mergedInto',
     ].includes(field) &&
     Object.hasOwn(ids, value)
   )
@@ -504,12 +581,66 @@ function importedRow(
 }
 
 function insert(store: ManagerStore, managerId: string, table: Table, row: Entry) {
+  const v = row.value
+  if (table === 'issue_members') {
+    store.db
+      .prepare('INSERT OR IGNORE INTO issue_members VALUES(?,?,?,?,?,?)')
+      .run(
+        managerId,
+        String(row.keys[0]),
+        String(row.keys[1]),
+        String(v.role),
+        Number(v.at),
+        String(v.by),
+      )
+    return
+  }
+  if (table === 'issue_events') {
+    store.db
+      .prepare(
+        'INSERT INTO issue_events(manager_id,issue_id,object_id,at,kind,actor,body,migrated) VALUES(?,?,?,?,?,?,?,?)',
+      )
+      .run(
+        managerId,
+        String(v.issueId),
+        v.objectId === null ? null : String(v.objectId),
+        Number(v.at),
+        String(v.kind),
+        JSON.stringify(v.actor),
+        JSON.stringify(v.body),
+        Number(v.migrated),
+      )
+    return
+  }
   const columns = ['manager_id', ...categories[table], 'body']
   store.db
     .prepare(
       `INSERT INTO ${table}(${columns.join(',')}) VALUES(${columns.map(() => '?').join(',')})`,
     )
     .run(managerId, ...row.keys, JSON.stringify(row.value))
+}
+
+/** 目标原有对象改号时，按列存的 issue 表跟着改。 */
+function renumberColumnar(
+  store: ManagerStore,
+  table: Table,
+  rowId: number,
+  keys: string[],
+  value: Record<string, unknown>,
+) {
+  if (table === 'issue_members')
+    store.db
+      .prepare('UPDATE issue_members SET object_id=?,issue_id=? WHERE rowid=?')
+      .run(String(keys[0]), String(keys[1]), rowId)
+  else
+    store.db
+      .prepare('UPDATE issue_events SET issue_id=?,object_id=?,body=? WHERE rowid=?')
+      .run(
+        String(value.issueId),
+        value.objectId === null ? null : String(value.objectId),
+        JSON.stringify(value.body),
+        rowId,
+      )
 }
 
 export function archivedBoardSuggestions(
@@ -659,6 +790,10 @@ export function importManagerBoard(
             JSON.stringify(value) === JSON.stringify(row.value)
           )
             continue
+          if (columnar.has(table)) {
+            renumberColumnar(store, table, row.rowId, nextKeys, value as Record<string, unknown>)
+            continue
+          }
           store.db
             .prepare(
               `UPDATE ${table} SET ${categories[table].map((col) => `${col}=?,`).join('')}body=? WHERE manager_id=? AND rowid=?`,

@@ -17,13 +17,13 @@ import type {
   ManagerActor,
   ManagerChange,
   ManagerDecision,
-  ManagerItem,
   ManagerObjectId,
   ManagerRequest,
   ManagerResetOperation,
   ManagerSituation,
 } from '../../protocol/src/manager.mjs'
 import type { ManagerIdleCompactRecord } from '../../protocol/src/manager-idle-compact.mjs'
+import type { ManagerTodo } from '../../protocol/src/manager-issue-v2.mjs'
 import { assertStoreFormat, initializeStoreFormat } from '../../shared/src/store-format.mjs'
 import { ensureParent } from '../../shared/src/util.mjs'
 import {
@@ -39,6 +39,7 @@ import { SPEECH_POLICIES_MIGRATION } from './feishu/speech-policy.mjs'
 import { FEISHU_APPS_MIGRATION } from './feishu/store.mjs'
 import { FEISHU_GRANTS_MIGRATION } from './feishu/user-grants.mjs'
 import { MANAGER_BOARD_TRANSFER_MIGRATION } from './manager-board-transfer.mjs'
+import { migrateManagerIssueV2 } from './manager-issue-migrate.mjs'
 import { REVIEWS_MIGRATION } from './reviews.mjs'
 
 const MIGRATIONS = [
@@ -82,10 +83,16 @@ const MIGRATIONS = [
   FEISHU_BINDINGS_MIGRATION,
   FEISHU_GRANTS_MIGRATION,
   FEISHU_REACTION_MIGRATION,
-] as const
+  // issue 第二版：建表并在同一事务里迁移旧数据（manager-issue-migrate.mts）
+  (db: DatabaseSync) => migrateManagerIssueV2(db, managerNow()),
+] as const satisfies readonly (string | ((db: DatabaseSync) => void))[]
+const runMigration = (db: DatabaseSync, step: (typeof MIGRATIONS)[number]) =>
+  typeof step === 'string' ? db.exec(step) : step(db)
 export const MANAGER_SCHEMA_VERSION = MIGRATIONS.length
 export const managerNow = () => Math.floor(Date.now() / 1000)
-export type BoardObject = ManagerDecision | ManagerItem | ManagerRequest
+/** 经理待办（I-n）落库的样子：归属不在对象里，在 issue_members。 */
+export type StoredTodo = Omit<ManagerTodo, 'issue'>
+export type BoardObject = ManagerDecision | StoredTodo | ManagerRequest
 export interface ManagerDelivery {
   id: string
   managerId: string
@@ -192,7 +199,7 @@ export function openManagerDatabase(stateDir: string): DatabaseSync {
     for (let step = version; step < MANAGER_SCHEMA_VERSION; step++) {
       db.exec('BEGIN IMMEDIATE')
       try {
-        db.exec(MIGRATIONS[step] as string)
+        runMigration(db, MIGRATIONS[step] as (typeof MIGRATIONS)[number])
         db.exec(`PRAGMA user_version=${step + 1}`)
         db.exec('COMMIT')
       } catch (error) {
@@ -210,7 +217,7 @@ export function openManagerDatabase(stateDir: string): DatabaseSync {
 /** 只供外部来源预览；复用实际规则和索引，预览的事件和授权不会写入设备账本。 */
 export function openPreviewManagerDatabase(): DatabaseSync {
   const db = new DatabaseSync(':memory:')
-  for (const migration of MIGRATIONS) db.exec(migration)
+  for (const migration of MIGRATIONS) runMigration(db, migration)
   return db
 }
 
@@ -219,6 +226,12 @@ const body = <T,>(row: Record<string, unknown> | undefined): T | null =>
 
 export class ManagerStore {
   readonly db: DatabaseSync
+  /** 关于某些 X-n 的投递送达后（事务内）：issue 状态可能从“经理处理中”变了 */
+  onIssueDelivered: ((managerId: string, issueIds: string[]) => void) | null = null
+  /** 决策、请你做、待办落库后（事务内）：结局写时间线、重算所属 issue */
+  onObjectSaved:
+    | ((managerId: string, before: BoardObject | null, after: BoardObject) => void)
+    | null = null
   constructor(db: DatabaseSync) {
     this.db = db
   }
@@ -232,6 +245,10 @@ export class ManagerStore {
       this.db.exec('ROLLBACK')
       throw error
     }
+  }
+  /** 已在事务里就直接做，否则开一个。 */
+  atomic<T>(work: () => T): T {
+    return this.db.isTransaction ? work() : this.transaction(work)
   }
   managers(): Manager[] {
     return this.db
@@ -379,11 +396,13 @@ export class ManagerStore {
     )
   }
   saveObject(managerId: string, object: BoardObject): void {
+    const before = this.onObjectSaved ? this.object(managerId, object.id) : null
     this.db
       .prepare(
         'INSERT INTO objects VALUES(?,?,?) ON CONFLICT(manager_id,id) DO UPDATE SET body=excluded.body',
       )
       .run(managerId, object.id, JSON.stringify(object))
+    this.onObjectSaved?.(managerId, before, object)
   }
   suggestionReview(
     managerId: string,
@@ -769,6 +788,14 @@ export class ManagerStore {
       this.saveReset(record)
     }
     this.db.prepare('DELETE FROM deliveries WHERE id=?').run(id)
+    const issues = this.db
+      .prepare('DELETE FROM issue_deliveries WHERE delivery_id=? RETURNING manager_id, issue_id')
+      .all(id)
+    if (issues.length)
+      this.onIssueDelivered?.(
+        String(issues[0]?.manager_id),
+        issues.map((row) => String(row.issue_id)),
+      )
   }
   report(threadId: string): LineReport | null {
     return body(this.db.prepare('SELECT body FROM reports WHERE thread_id=?').get(threadId))

@@ -6,20 +6,26 @@ import type {
   ManagerLine,
   ManagerObjectId,
 } from '../../protocol/src/manager.mjs'
+import { isManagerIssueNumber } from '../../protocol/src/manager-issue-v2.mjs'
 import {
   MANAGER_PAGING_METHOD,
   type ManagerBoardCounts,
   type ManagerBoardSummary,
   type ManagerLinesPage,
   type ManagerObjectDetail,
+  type ManagerObjectPage,
   type ManagerPageParams,
 } from '../../protocol/src/manager-paging.mjs'
 import type { DeviceManagers } from './manager.mjs'
-import { isDecision } from './manager-board.mjs'
+import { isDecision, isTodo, legacyBoardItem } from './manager-board.mjs'
 import { archivedBoardSuggestions } from './manager-board-transfer.mjs'
-import { ManagerPageQueryStore, type ManagerPagingSuggestion } from './manager-page-query.mjs'
+import {
+  ManagerPageQueryStore,
+  type ManagerPagingSuggestion,
+  type PageNarrow,
+} from './manager-page-query.mjs'
 import { projectedLineRelations, projectedRelations } from './manager-relations.mjs'
-import { fields, keys, ManagerError, text } from './manager-validate.mjs'
+import { fields, invalid, keys, ManagerError, text } from './manager-validate.mjs'
 
 export class ManagerPaging {
   readonly owner: DeviceManagers
@@ -229,6 +235,40 @@ export class ManagerPaging {
       }),
     }
   }
+  /** 条目页；第二版连接上补归属与组头标题，并支持按 issue 筛选、分组。 */
+  page(managerId: string, params: ManagerPageParams, issueV2: boolean): ManagerObjectPage {
+    if (
+      params.issue !== undefined &&
+      params.issue !== 'none' &&
+      !isManagerIssueNumber(params.issue)
+    )
+      invalid('issue must be an X-n number or none.', 'issue')
+    if (params.groupBy !== undefined && params.groupBy !== 'issue')
+      invalid('groupBy must be issue.', 'groupBy')
+    const reads = this.owner.issueReads
+    const ctx = issueV2 ? this.owner.issueIndex.context(managerId) : null
+    const narrow: PageNarrow = {}
+    if (ctx && params.issue !== undefined) {
+      if (params.issue !== 'none') this.owner.issueWrites.target(managerId, params.issue)
+      narrow.ids = reads.pageFilter(ctx, params.kind, params.issue)
+    }
+    if (ctx && params.groupBy === 'issue')
+      narrow.group = (ids) => {
+        const owners = this.owner.issueMembers.owners(managerId, ids)
+        return new Map(
+          ids.map((id) => {
+            const issue = reads.membership(ctx, id, owners.get(id), []).issue
+            return [id, issue && issue !== 'none' ? issue : 'none']
+          }),
+        )
+      }
+    const page = this.queries.page(
+      params,
+      params.kind === 'suggestion' ? this.suggestions(managerId) : [],
+      narrow,
+    )
+    return ctx ? { ...page, entries: reads.decorate(ctx, page.entries) } : page
+  }
   detail(managerId: string, id: string): ManagerObjectDetail {
     const object =
       id.startsWith('P-') || id.startsWith('S-') ? null : this.owner.writer.object(managerId, id)
@@ -245,8 +285,18 @@ export class ManagerPaging {
         : undefined
     const change = row ? (JSON.parse(String(row.body)) as ManagerChange) : null
     const closed = change?.before?.closed as ManagerObjectDetail['previousClosed']
+    // 待办：旧连接看旧事项形状，额外带上待办字段与归属（未声明的连接投影时去掉归属）
+    const todo = object && isTodo(object) ? this.owner.issueReads.todo(managerId, object.id) : null
     return {
-      object: decision && question ? { ...decision, discussion: question.discussion } : object,
+      object: todo
+        ? ({
+            ...todo,
+            ...legacyBoardItem(todo),
+            relatedIssues: this.owner.issueMembers.related(managerId, todo.id),
+          } as ManagerObjectDetail['object'])
+        : decision && question
+          ? { ...decision, discussion: question.discussion }
+          : (object as ManagerObjectDetail['object']),
       post,
       relations: projectedRelations(this.owner.store, managerId).filter(
         (r) => r.from.target === id || r.to.target === id,
@@ -264,7 +314,7 @@ export class ManagerPaging {
           : null,
     }
   }
-  async call(method: string, given: unknown): Promise<unknown> {
+  async call(method: string, given: unknown, issueV2 = false): Promise<unknown> {
     const params = fields(given ?? {})
     if (method === MANAGER_PAGING_METHOD.catalog) {
       keys(params, [])
@@ -277,11 +327,17 @@ export class ManagerPaging {
         keys(params, ['managerId'])
         return { summary: this.summary(managerId) }
       case MANAGER_PAGING_METHOD.page:
-        keys(params, ['managerId', 'kind', 'status', 'order', 'limit', 'cursor'])
-        return this.queries.page(
-          params as unknown as ManagerPageParams,
-          params.kind === 'suggestion' ? this.suggestions(managerId) : [],
-        )
+        keys(params, [
+          'managerId',
+          'kind',
+          'status',
+          'order',
+          'limit',
+          'cursor',
+          'issue',
+          'groupBy',
+        ])
+        return this.page(managerId, params as unknown as ManagerPageParams, issueV2)
       case MANAGER_PAGING_METHOD.detail:
         keys(params, ['managerId', 'id'])
         return this.detail(managerId, text(params.id, 'id'))
