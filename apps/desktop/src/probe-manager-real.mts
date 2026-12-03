@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { app, type BrowserWindow } from 'electron'
 import { type EnginesKit, installEnginesKit } from './probe-engines-kit.mjs'
 import { type FilesKit, installFilesKit } from './probe-files-kit.mjs'
+import { installManagerWizard, type ManagerWizard } from './probe-manager-wizard.mjs'
 
 interface Fixture {
   ids: string[]
@@ -39,6 +40,7 @@ async function managerRealStep(step: string, harness: string, cwd: string): Prom
   const page = window as unknown as {
     __filesKit: FilesKit
     __enginesKit: EnginesKit
+    __managerWizard: ManagerWizard
     __managerReal?: PageState
     __litchLook: { set(patch: { lang: string }): void }
   }
@@ -123,16 +125,7 @@ async function managerRealStep(step: string, harness: string, cwd: string): Prom
     await click('.mg-form button[type="submit"]')
     await wait('运行环境步骤', () => one('[data-manager-step="runtime"]'))
     await fill('工作目录', cwd)
-    const picker = await wait('经理 harness 选择项', () => {
-      const candidate = [...document.querySelectorAll<HTMLSelectElement>('.mg-form select')].find(
-        (entry) => [...entry.options].some((option) => option.value === harness),
-      )
-      return candidate
-    })
-    picker.value = harness
-    picker.dispatchEvent(new Event('change', { bubbles: true }))
-    await frame()
-    await click('.mg-form button[type="submit"]')
+    await page.__managerWizard(harness)
     await wait('任务分配步骤', () => one('[data-manager-step="dispatch"]'))
     // 夹具只验会话回报，不创建额外工作树；通过正式任务分配选项关闭。
     for (const label of all('.mg-form label')) {
@@ -140,7 +133,7 @@ async function managerRealStep(step: string, harness: string, cwd: string): Prom
       if (checkbox?.checked && /工作树|桌面通知/.test(text(label))) checkbox.click()
     }
     await frame()
-    await click('.mg-form button[type="submit"]')
+    await click('[data-manager-step="dispatch"] button[type="submit"]:enabled')
     const manager = await wait('创建后进入经理页', () =>
       one<HTMLElement>('[data-manager="session"]'),
     )
@@ -411,6 +404,7 @@ async function run(window: BrowserWindow, fixture: Fixture): Promise<void> {
     )
   await inPage(installFilesKit)
   await inPage(installEnginesKit)
+  await inPage(installManagerWizard)
   const looks = async (step: string) => {
     for (const skin of ['standard', 'retro', 'human']) {
       for (const theme of ['light', 'dark']) {
