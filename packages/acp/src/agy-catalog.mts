@@ -106,8 +106,8 @@ export class AgyCatalog {
     this.cache = null
   }
 
-  async read(): Promise<Snapshot> {
-    if (this.closed) throw new ProtocolError(-32603, '模型目录查询不可用')
+  /** agy 的数据目录（照 CLI 参数里的路径开关） */
+  private paths() {
     const agent = resolveAgent(this.env)
     const { args } = agent.spec
     const home = resolve(
@@ -119,6 +119,31 @@ export class AgyCatalog {
       pathOption(args, ['--app-data-dir', '--app_data_dir'], 'antigravity-cli'),
     )
     const profile = resolve(data, pathOption(args, ['--cli_dir_name'], '.'))
+    return { agent, home, gemini, data, profile }
+  }
+
+  /**
+   * 登录状态的标记：登录方式与令牌文件的元数据，不读内容。在终端里另行登录、退出时会变，
+   * 常驻的 agy 进程据此换新（它只在启动时读登录状态）
+   */
+  account(): string {
+    let data: string
+    try {
+      data = this.paths().data
+    } catch {
+      // 找不到 CLI：起进程时自会报错，这里不当作换了账号
+      return ''
+    }
+    // 硬链接的增加与移除可能只改 ctime；这种变化不是换账号。
+    return JSON.stringify([
+      fileStamp(join(data, AUTH_METHOD_FILE)),
+      fileStamp(join(data, OAUTH_FILE), false),
+    ])
+  }
+
+  async read(): Promise<Snapshot> {
+    if (this.closed) throw new ProtocolError(-32603, '模型目录查询不可用')
+    const { agent, home, gemini, data, profile } = this.paths()
     if (!inside(home, gemini) || !inside(gemini, data) || !inside(gemini, profile))
       throw new ProtocolError(-32603, '无法隔离 Antigravity 模型目录查询的数据路径')
 
@@ -128,9 +153,7 @@ export class AgyCatalog {
       agent.argv,
       fileStamp(agent.cli),
       fileStamp(join(profile, 'settings.json')),
-      fileStamp(join(data, AUTH_METHOD_FILE)),
-      // 硬链接的增加与移除可能只改 ctime；这种变化不是换账号。
-      fileStamp(join(data, OAUTH_FILE), false),
+      this.account(),
     ])
     if (this.cache?.key === key && Date.now() < this.cache.until) return this.cache.value
     if (this.pending) {

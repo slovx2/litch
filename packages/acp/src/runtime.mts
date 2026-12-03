@@ -36,6 +36,10 @@ export interface RuntimeEvents {
   notification(method: string, params: any, agent: AgentHandle): void
   /** agent 进程退出了（握手成功之后的才报） */
   closed(error: Error, agent: AgentHandle): void
+  /** 作废的进程现在能不能换掉（没有在跑的回合、后台任务）；没给按能算 */
+  retirable?(agent: AgentHandle): boolean
+  /** 登录状态的标记（只看登录文件的元数据）；和进程启动时的不一样，说明在别处换过账号 */
+  account?(): string
 }
 
 /** 握手的时限：有的 agent 起来要装载一大堆东西（Gemini CLI 冷启动要好几秒） */
@@ -55,6 +59,10 @@ export class AcpRuntime {
   private readonly catalogOnly: boolean
   private starting: Promise<AgentHandle> | null = null
   private running: AgentHandle | null = null
+  /** 作废了的进程（retire）：闲下来就换 */
+  private stale: AgentHandle | null = null
+  /** 现在这个进程启动时的登录标记（events.account） */
+  private startedAccount: string | undefined
   /** 进程编号的来源：同一个入口里几个运行时共用一份，编号不重（会话按编号认自己在哪个进程里接上） */
   private readonly generations: { value: number }
   /** 最近一次握手拿到的能力。进程退了也留着：声明照它报，下一次起来多半还是这样 */
@@ -93,9 +101,31 @@ export class AcpRuntime {
     })
   }
 
+  /**
+   * 作废现在这个进程：账号换了（登录、退出）。agy 的登录状态只在进程启动时读，常驻的进程看不到新登录：
+   * 它建的会话只给旧账号的模型，回合也可能一直等不到回应。下一次要用 agent、且它闲着时换一个新的
+   */
+  retire(): void {
+    this.stale = this.running
+  }
+
   /** 要用 agent：没起就起一个，等握手完 */
   agent(resolved?: ResolvedAgent): Promise<AgentHandle> {
-    if (this.running && !this.running.connection.closed) return Promise.resolve(this.running)
+    const running = this.running
+    if (running && !running.connection.closed) {
+      const outdated =
+        running === this.stale ||
+        (this.events.account !== undefined && this.events.account() !== this.startedAccount)
+      if (!outdated || !(this.events.retirable?.(running) ?? true)) return Promise.resolve(running)
+      this.stale = null
+      this.log(`\n[${new Date().toISOString()}] 账号已变更，换一个 agent 进程\n`)
+      this.starting ??= this.close()
+        .then(() => this.start(resolved))
+        .finally(() => {
+          this.starting = null
+        })
+      return this.starting
+    }
     this.starting ??= this.start(resolved).finally(() => {
       this.starting = null
     })
@@ -121,6 +151,7 @@ export class AcpRuntime {
     const [command, ...args] = resolved.argv as [string, ...string[]]
     this.log(`\n[${new Date().toISOString()}] 启动 ${resolved.argv.join(' ')}\n`)
     this.stderrTail = ''
+    this.startedAccount = this.events.account?.()
     // 和适配器同一个进程组：适配器被强杀时，命令行给整组发的信号也送到 agent
     // Gemini、Qwen 的工具前钩子：已注入的会话的 shell 命令带上会话号（thread-hook-settings.mts）
     const env = { ...this.env, ...threadHookEnv(resolved.spec.id, this.env, this.home) }

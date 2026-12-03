@@ -96,13 +96,13 @@ export function NewSessionScreen({ navigation, route }: Props) {
   const project = useProjectPermission(useServices(), deviceId, cwd, harnessId, options)
   /** 工作区根的分支：不是 git 仓库、设备建不了工作树时是 null，不出“位置” */
   const branches = useBranches(device, workspace ? cwd : null)
-  /** 这次在页上选的位置和起点，连同是在哪个工作区选的；换了工作区就回到那里记下的 */
+  /** 这次在页上选的位置和起点。换工作区不丢（起点按新工作区的分支对一遍）；没选过的照各工作区记下的预填 */
   const [placeChosen, setPlaceChosen] = useState<{
     spot: string
     choice: { worktree: boolean; from: string }
   } | null>(null)
   const [pickingFrom, setPickingFrom] = useState(false)
-  const placeSpot = `${deviceId}/${workspaceId ?? ''}`
+  const placeSpot = deviceId
   const placeRaw =
     placeChosen?.spot === placeSpot ? placeChosen.choice : recallWhere(deviceId, workspaceId)
   const place = { ...placeRaw, from: fitFrom(placeRaw.from, branches) }

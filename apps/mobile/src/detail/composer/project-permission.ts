@@ -46,9 +46,13 @@ export function useProjectPermission(
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState<{ key: string; text: string } | null>(null)
   // 表单内的选择优先于设备记忆；无法保存的确认只允许本次发送，不共享给下一张表单。
-  const [selection, setSelection] = useState<{ key: string; permission: PermissionLevel } | null>(
-    null,
-  )
+  // 用户在这张表单上亲手选的档按设备和 harness 记，不按项目：选完再换项目，档位不被新项目记的覆盖
+  //（没选过的照新项目记的预填）。完全访问的确认仍按项目，换到没确认过的项目发送前要再确认
+  const scope = JSON.stringify([deviceId, harness])
+  const [selection, setSelection] = useState<{
+    scope: string
+    permission: PermissionLevel
+  } | null>(null)
   const confirmedOnce = useRef<{ key: string; permission: PermissionLevel } | null>(null)
   useEffect(() => {
     if (deviceId && harness) return replica.openProjectPermission(deviceId, path, harness)
@@ -107,7 +111,7 @@ export function useProjectPermission(
     setFailure(null)
     try {
       await persist(id, confirmed, false, true)
-      setSelection({ key, permission })
+      setSelection({ scope, permission })
       if (
         confirmed &&
         (options?.permissions.find((preset) => preset.id === permission)?.confirm ?? true) &&
@@ -127,7 +131,7 @@ export function useProjectPermission(
     view,
     readFailed: Boolean(readError),
     permission:
-      selection?.key === key
+      selection?.scope === scope
         ? selection.permission
         : readError
           ? null

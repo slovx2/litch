@@ -184,6 +184,32 @@ for (const platform of ['desktop', 'mobile']) {
       failure = { code: 'unsupported', text: { key: 'permission.project.unavailable' } }
       assert.equal(await render('/race').persist(':workspace'), null)
       assert.equal(render('/race').notice, null, '保存时才发现旧设备也完全静默')
+
+      // 新建页上换项目：没亲手选过的照新项目记下的预填；亲手选过的不被覆盖
+      failure = null
+      states = []
+      await render('/remembered-full').persist(':read-only')
+      await render('/remembered-workspace').persist(':workspace')
+      states = []
+      assert.equal(render('/remembered-full').permission, ':read-only')
+      assert.equal(render('/remembered-workspace').permission, ':workspace', '没选过：照新项目预填')
+      assert.equal(await render('/remembered-full').save(':workspace', false), true)
+      assert.equal(
+        render('/remembered-workspace').permission,
+        ':workspace',
+        '亲手选过：换项目仍是选的那一档',
+      )
+      assert.equal(await render('/remembered-workspace').save(':read-only', false), true)
+      assert.equal(render('/remembered-full').permission, ':read-only', '换回来也还是选的那一档')
+      assert.equal(
+        render('/remembered-full', 'remote', 'pi', false).permission,
+        null,
+        '换了 harness 不作数：各 harness 的档位不同',
+      )
+      // 亲手选了完全访问再换到没确认过的项目：档位保留，发送前仍要在这个项目确认
+      assert.equal(await render('/remembered-full').save(':danger-full-access', true, true), true)
+      assert.equal(render('/unconfirmed').permission, ':danger-full-access')
+      await assert.rejects(render('/unconfirmed').persist(':danger-full-access'), /confirmFirst/)
     } finally {
       delete globalThis.__permissionHooks
     }

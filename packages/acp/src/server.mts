@@ -109,6 +109,34 @@ export interface LiveThread {
   starter: { turnId: string; peerId: string } | null
 }
 
+/** agy 的这些请求最多等多久（毫秒）。session/load 要回放整段历史、session/prompt 要等回合结束，不在其中 */
+const AGY_REQUEST_TIMEOUT_MS = 60_000
+const AGY_BOUNDED_METHODS = new Set([
+  'session/new',
+  'session/resume',
+  'session/list',
+  'session/set_config_option',
+  'session/set_model',
+  'session/set_mode',
+])
+/**
+ * 交出提示词后多久一点动静都没有（没有更新、没有审批、没有应答），就去查 agy 的登录状态（毫秒）。
+ * agy 平时几秒内就开始回思考或工具调用；登录失效的常驻进程会一直不回，回合永远等不到结束
+ */
+const agySilenceMs = (): number => {
+  const given = Number(process.env.CHA_AGY_SILENCE_MS)
+  return Number.isFinite(given) && given > 0 ? given : 90_000
+}
+
+/** 算作 agent 在做这一回合的更新（命令清单、标题、模式这些会话层面的通知不算） */
+const PROGRESS_UPDATES = new Set([
+  'agent_message_chunk',
+  'agent_thought_chunk',
+  'tool_call',
+  'tool_call_update',
+  'plan',
+])
+
 interface Running {
   timing: TurnTiming
   turn: AcpTurn
@@ -120,6 +148,8 @@ interface Running {
   /** 接上的 agent 进程和最近交出的一条 session/prompt：回合按最后这一条的应答收尾（插话见 steer） */
   agent: AgentHandle | null
   prompt: Promise<any> | null
+  /** 交出提示词后 agent 有过动静（更新、反向请求）：agy 的静默看门狗据此不再追究 */
+  heard: boolean
 }
 
 /** 适配器库里记的会话摘要（经这个入口建过、打开过的会话） */
@@ -342,6 +372,8 @@ export class AcpServer {
       notification: (method: string, params: any, agent: AgentHandle) =>
         this.agentNotification(method, params, agent),
       closed: (error: Error, agent: AgentHandle) => this.agentClosed(error, agent, own),
+      retirable: (agent: AgentHandle) => this.idleIn(agent),
+      ...(this.agentId === 'agy' ? { account: () => this.agyCatalog?.account() ?? '' } : {}),
     })
     const generations = { value: 0 }
     this.runtime = new AcpRuntime(home, events(false), env, generations)
@@ -589,8 +621,11 @@ export class AcpServer {
     params: unknown,
     timing?: RequestTiming,
   ): Promise<any> {
+    // agy 建会话、接回会话、改设置都很快；登录状态不对时它可能一直不应答，到点按失败报，不让新建会话一直转圈
+    const limit =
+      this.agentId === 'agy' && AGY_BOUNDED_METHODS.has(method) ? AGY_REQUEST_TIMEOUT_MS : undefined
     try {
-      return await agent.connection.request(method, params, undefined, timing)
+      return await agent.connection.request(method, params, limit, timing)
     } catch (error) {
       throw this.failure(agent, error)
     }
@@ -607,9 +642,15 @@ export class AcpServer {
         .map((method: any) => method?.name ?? method?.id)
         .filter(Boolean)
         .join('、')
+      // agy 在 Litch 里有登录入口（harness 设置的“账号”页）
+      if (this.agentId === 'agy')
+        return new ProtocolError(
+          -32600,
+          `${name} 未登录或登录已失效：请在 ${name} 设置的“账号”页登录，或在终端运行 agy acp --login。原话：${error.message}`,
+        )
       return new ProtocolError(
         -32600,
-        `${name} 需要先登录：请在终端里运行${this.agentId === 'agy' ? ' agy acp --login ' : '它'}完成登录${methods ? `（它支持：${methods}）` : ''}。原话：${error.message}`,
+        `${name} 需要先登录：请在终端里运行它完成登录${methods ? `（它支持：${methods}）` : ''}。原话：${error.message}`,
       )
     }
     const code = error.code === -32602 || error.code === -32601 ? error.code : -32603
@@ -621,10 +662,17 @@ export class AcpServer {
   // 还没对上会话的更新（session/new 的应答之前就到了的那几条），会话建好后补上
   private readonly early = new Map<string, any[]>()
 
+  /** 这个会话在跑的回合收到了 agent 的动静（看门狗见 watchSilence） */
+  private heardFrom(sessionId: string, agent: AgentHandle): void {
+    const running = this.live.get(sessionId)?.running
+    if (running && running.agent === agent) running.heard = true
+  }
+
   private agentNotification(method: string, params: any, agent: AgentHandle): void {
     if (method !== 'session/update') return
     const sessionId = typeof params?.sessionId === 'string' ? params.sessionId : null
     if (!sessionId) return
+    if (PROGRESS_UPDATES.has(params.update?.sessionUpdate)) this.heardFrom(sessionId, agent)
     const capture = this.backgroundReplays.get(sessionId)
     if (capture) {
       capture.bytes += Buffer.byteLength(JSON.stringify(params.update))
@@ -790,6 +838,7 @@ export class AcpServer {
     signal: AbortSignal,
   ): Promise<unknown> {
     const sessionId = typeof params?.sessionId === 'string' ? params.sessionId : ''
+    this.heardFrom(sessionId, agent)
     const live = this.live.get(sessionId)
     const attached = live && live.generation === agent.generation ? live : null
     const notify = (name: string, value: any) => this.notify(sessionId, name, value)
@@ -858,11 +907,27 @@ export class AcpServer {
 
   async continueTerminalLogin(attemptId: string, authorizationCode: string): Promise<void> {
     await this.terminalLogin.submit(attemptId, authorizationCode)
-    this.invalidateAgyCatalog()
+    this.accountChanged()
   }
 
-  invalidateAgyCatalog(): void {
+  /**
+   * 登录、退出之后：模型目录重新探测，常驻的 agent 进程闲下来就换新的。agy 只在启动时读登录状态，
+   * 不换的话目录（新进程探测）给的是新账号的模型，会话（旧进程）却只认旧账号的，新建会话报“没有模型”
+   */
+  accountChanged(): void {
     this.agyCatalog?.invalidate()
+    this.runtime.retire()
+  }
+
+  /** 这个 agent 进程里没有在跑的回合、没有看着的后台任务：换掉它不影响谁 */
+  private idleIn(agent: AgentHandle): boolean {
+    for (const live of this.live.values()) {
+      if (live.generation !== agent.generation) continue
+      // 正在接上会话、还没交出提示词的回合不算占着：它接下来就用新进程。agy 自己开的回合（没有 running）算
+      if (live.running ? live.running.sent : live.projection.active) return false
+      if (this.agyBackground?.tasks(live.projection.thread.id).length) return false
+    }
+    return true
   }
 
   cancelTerminalLogin(attemptId: string): void {
@@ -1440,6 +1505,56 @@ export class AcpServer {
   }
 
   /**
+   * agy 交出提示词后一直没有动静：查一次登录状态（用新起的进程探测，常驻进程的看法可能是旧的）。
+   * 没登录或登录已失效：先 session/cancel，本回合报登录错误，换新进程。
+   * 登录正常（或查不出是没登录）：模型可能在长时间思考、等一个慢工具，不停回合，只在回合里提示一句，
+   * 用户可以自己停；常驻进程作废，等这个回合结束或被停下之后才换。有过任何动静就不管
+   */
+  private watchSilence(
+    threadId: string,
+    running: Running,
+    agent: AgentHandle,
+  ): { failed: Promise<never>; error: Error | null; stop(): void } {
+    let fail: (error: Error) => void = () => {}
+    const watch = {
+      failed: new Promise<never>((_, reject) => {
+        fail = reject
+      }),
+      error: null as Error | null,
+      stop: () => clearTimeout(timer),
+    }
+    watch.failed.catch(() => {})
+    const quiet = () => !running.heard && !running.stopped
+    const waited = agySilenceMs()
+    const check = async () => {
+      if (!quiet()) return
+      let signedOut: string | null = null
+      try {
+        await this.freshAgyCatalog()
+      } catch (error) {
+        // 登录问题由探测报成 -32600（failure）；探测本身出了别的错，不当作没登录
+        if (error instanceof ProtocolError && error.code === -32600) signedOut = error.message
+      }
+      if (!quiet()) return
+      // 换进程只在它闲下来以后（idleIn：没有已交出提示词的回合）
+      this.runtime.retire()
+      if (signedOut) {
+        agent.connection.notify('session/cancel', { sessionId: threadId })
+        watch.error = new Error(signedOut)
+        fail(watch.error)
+        return
+      }
+      this.notify(threadId, 'warning', {
+        threadId,
+        message: `${this.agentName()} 已 ${Math.round(waited / 1000)} 秒没有回应，可能仍在思考或等待工具；需要时可停止这个回合`,
+      })
+    }
+    const timer = setTimeout(() => void check(), waited)
+    timer.unref?.()
+    return watch
+  }
+
+  /**
    * 回合开了之后在后台做的：接上会话、交设置、交提示词（prompt 给出要交的内容），按 agent 的应答收尾；
    * 出错按失败收尾，被打断的按打断
    */
@@ -1468,10 +1583,12 @@ export class AcpServer {
       }),
       agent: null,
       prompt: null,
+      heard: false,
     }
     live.running = running
     running.done = (async () => {
       let endedNormally = false
+      let silence: ReturnType<AcpServer['watchSilence']> | null = null
       try {
         timing.mark('attach.started')
         const agent = await this.attach(live)
@@ -1491,14 +1608,15 @@ export class AcpServer {
           timing.prompt(agent.generation),
         )
         accept(true)
+        silence = this.agentId === 'agy' ? this.watchSilence(threadId, running, agent) : null
         // 插话又交了一条：前一条的应答（agy 回 end_turn）不算回合结束，等最后一条
         let response: any
         for (;;) {
           const current: Promise<any> | null = running.prompt
           try {
-            response = await current
+            response = await (silence ? Promise.race([current, silence.failed]) : current)
           } catch (error) {
-            if (running.prompt === current) throw error
+            if (running.prompt === current || error === silence?.error) throw error
             continue
           }
           if (running.prompt === current) break
@@ -1518,6 +1636,7 @@ export class AcpServer {
             notify,
           )
       } finally {
+        silence?.stop()
         accept(false)
         timing.finish(running.stopped ? 'interrupted' : turn.status)
         if (live.running === running) live.running = null
@@ -1693,6 +1812,33 @@ export class AcpServer {
       if (!live.projection.thread.ephemeral)
         this.store.setMeta('agyApproval', live.projection.thread.id, live.agyFullAccess)
     }
+  }
+
+  /**
+   * 新建会话时客户端带来的（或记着的默认）模型、强度这个会话的 agent 不给：agent 升级后改了名、
+   * 换了账号或档位。不让建会话失败，去掉这一项改用 agent 的默认，返回给用户的一句说明；都给的是 null
+   */
+  dropUnavailable(
+    live: LiveThread,
+    selection: { model?: unknown; effort?: unknown },
+  ): string | null {
+    const catalog: Catalog = live.projection
+    const notes: string[] = []
+    const model = nonEmpty(selection.model)
+    const offered = models(catalog)
+    if (model && offered.length && !offered.some((choice) => choice.value === model)) {
+      selection.model = undefined
+      const fallback = currentModel(catalog)
+      const name = offered.find((choice) => choice.value === fallback)?.name ?? fallback
+      notes.push(`没有模型 ${model}，已改用${name ? ` ${name}` : '默认模型'}`)
+    }
+    const effort = nonEmpty(selection.effort)
+    const levels = efforts(catalog)
+    if (effort && levels.length && !levels.some((choice) => choice.value === effort)) {
+      selection.effort = undefined
+      notes.push(`没有强度 ${effort}，已改用默认强度`)
+    }
+    return notes.length ? `${this.agentName()} ${notes.join('；')}` : null
   }
 
   agentName(): string {

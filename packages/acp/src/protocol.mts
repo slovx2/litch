@@ -322,6 +322,8 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
       const live = await s.create(cwd, p.dynamicTools, p.litchAcp)
       const { thread } = live.projection
       s.subscribe(peer, thread.id)
+      // 记着的模型、强度这个 agent 已经不给了（升级改名、换账号）：用它的默认建，告诉用户一声
+      const fallback = s.dropUnavailable(live, selection)
       // 桌面可能带着别的引擎的模型名新建；允许回退时不认识的值不管，用 agent 的默认
       s.applySettings(live, selection, p.allowProviderModelFallback === true)
       await s.updateSettings(live, {}).catch((error) => {
@@ -330,7 +332,10 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
       if (p.projectId) s.projects.assignThread(thread.id, p.projectId)
       const resolved = settings(s, live)
       const started = { ...resolved.thread, turns: [] }
-      setImmediate(() => s.notify(thread.id, 'thread/started', { thread: started }))
+      setImmediate(() => {
+        s.notify(thread.id, 'thread/started', { thread: started })
+        if (fallback) s.notify(thread.id, 'warning', { threadId: thread.id, message: fallback })
+      })
       return resolved
     }
     case 'thread/list': {

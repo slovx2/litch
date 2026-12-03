@@ -344,9 +344,12 @@ export function NewSession({ draft, onPlace, onCreated, onDevices, assist }: New
   const project = useProjectPermission(useServices(), deviceId, cwd, harnessId, options)
   /** 工作区根的分支：不是 git 仓库、设备建不了工作树时是 null，不出“在哪做” */
   const branches = useBranches(device, workspace ? cwd : null)
-  /** 这次在页上选的“在哪做”，连同是在哪台设备的哪个工作区选的；换了去处就回到那里记下的 */
+  /**
+   * 这次在页上选的“在哪做”，连同是在哪台设备上选的。换项目不丢（起点按新项目的分支对一遍）；
+   * 没选过的照各项目记下的预填。换了设备回到那边记下的
+   */
   const [whereChosen, setWhereChosen] = useState<{ spot: string; choice: WhereChoice } | null>(null)
-  const whereSpot = `${deviceId}/${workspaceId ?? ''}`
+  const whereSpot = deviceId
   const whereRaw =
     whereChosen?.spot === whereSpot ? whereChosen.choice : recallWhere(deviceId, workspaceId)
   const where: WhereChoice = { ...whereRaw, from: fitFrom(whereRaw.from, branches) }
