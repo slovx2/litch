@@ -1506,8 +1506,9 @@ export class AcpServer {
 
   /**
    * agy 交出提示词后一直没有动静：查一次登录状态（用新起的进程探测，常驻进程的看法可能是旧的）。
-   * 没登录或登录已失效的报登录错误；登录正常的说明这个常驻进程卡住了，换新进程，本回合报没有回应。
-   * 两种都先 session/cancel，让 agy 那头也停下。有过任何动静就不管
+   * 没登录或登录已失效：先 session/cancel，本回合报登录错误，换新进程。
+   * 登录正常（或查不出是没登录）：模型可能在长时间思考、等一个慢工具，不停回合，只在回合里提示一句，
+   * 用户可以自己停；常驻进程作废，等这个回合结束或被停下之后才换。有过任何动静就不管
    */
   private watchSilence(
     threadId: string,
@@ -1527,23 +1528,26 @@ export class AcpServer {
     const waited = agySilenceMs()
     const check = async () => {
       if (!quiet()) return
-      let reason: string
+      let signedOut: string | null = null
       try {
         await this.freshAgyCatalog()
-        reason = `${this.agentName()} ${Math.round(waited / 1000)} 秒没有回应，已停止这个回合；已改用新的 agy 进程，请重新发送`
-        this.runtime.retire()
       } catch (error) {
-        // 登录问题由探测报成 -32600（failure）；探测本身出了别的错，也停下这一回合，带上原因
-        reason =
-          error instanceof ProtocolError && error.code === -32600
-            ? error.message
-            : `${this.agentName()} ${Math.round(waited / 1000)} 秒没有回应，已停止这个回合：${error instanceof Error ? error.message : String(error)}`
-        this.runtime.retire()
+        // 登录问题由探测报成 -32600（failure）；探测本身出了别的错，不当作没登录
+        if (error instanceof ProtocolError && error.code === -32600) signedOut = error.message
       }
       if (!quiet()) return
-      agent.connection.notify('session/cancel', { sessionId: threadId })
-      watch.error = new Error(reason)
-      fail(watch.error)
+      // 换进程只在它闲下来以后（idleIn：没有已交出提示词的回合）
+      this.runtime.retire()
+      if (signedOut) {
+        agent.connection.notify('session/cancel', { sessionId: threadId })
+        watch.error = new Error(signedOut)
+        fail(watch.error)
+        return
+      }
+      this.notify(threadId, 'warning', {
+        threadId,
+        message: `${this.agentName()} 已 ${Math.round(waited / 1000)} 秒没有回应，可能仍在思考或等待工具；需要时可停止这个回合`,
+      })
     }
     const timer = setTimeout(() => void check(), waited)
     timer.unref?.()

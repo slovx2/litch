@@ -140,6 +140,46 @@ test('交出提示词后 agy 一直没动静：查出登录失效就报登录错
   }
 })
 
+test('登录正常却一直没动静：不停回合，只提示一句；回合停下后才换进程', async () => {
+  process.env.CHA_AGY_SILENCE_MS = '200'
+  const s = await agyScene()
+  try {
+    const { thread } = await s.desktop.call('thread/start', { cwd: s.cwd })
+    const original = s.server.runtime.current()
+    const { turn } = await s.desktop.call('turn/start', {
+      threadId: thread.id,
+      input: text('silent'),
+    })
+    const notice = await s.desktop.until('warning', (p) => p.threadId === thread.id)
+    assert.match(notice.message, /没有回应，可能仍在思考或等待工具/)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.equal(
+      (await s.received()).filter((m) => m.method === 'session/cancel').length,
+      0,
+      '登录正常不取消',
+    )
+    assert.ok(
+      !s.desktop.notifications.some(
+        (n) => n.method === 'turn/completed' && n.params.turn.id === turn.id,
+      ),
+      '回合还在跑',
+    )
+    // 回合中途新建会话：还在原进程里（这个回合占着它）
+    await s.desktop.call('thread/start', { cwd: s.cwd })
+    assert.equal(s.server.runtime.current(), original)
+    await s.desktop.call('turn/interrupt', { threadId: thread.id, turnId: turn.id })
+    const ended = await s.desktop.until('turn/completed', (p) => p.turn.id === turn.id)
+    assert.equal(ended.turn.status, 'interrupted')
+    const next = await s.desktop.call('turn/start', { threadId: thread.id, input: text('hello') })
+    const done = await s.desktop.until('turn/completed', (p) => p.turn.id === next.turn.id)
+    assert.equal(done.turn.status, 'completed')
+    assert.notEqual(s.server.runtime.current(), original, '回合停下后换了新进程')
+  } finally {
+    delete process.env.CHA_AGY_SILENCE_MS
+    await dispose(s)
+  }
+})
+
 test('有动静的回合不受静默看门狗影响', async () => {
   process.env.CHA_AGY_SILENCE_MS = '200'
   const s = await agyScene()
