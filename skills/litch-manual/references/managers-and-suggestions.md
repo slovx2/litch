@@ -22,6 +22,16 @@ On desktop, Enlarge opens the same viewer as in conversations: fit the whole dia
 - **快速记录**：看板顶栏的“新建 issue”或 Cmd+I（Windows/Linux 为 Ctrl+I）打开弹窗，只新建，不挑已有 issue；Enter 或 Cmd+Enter 提交，Shift+Enter 换行，输入法选词时的回车不提交，Esc 关闭。草稿保存在本机，提交成功才清空；失败时弹窗里显示原因，内容保留。新建的 issue 在列表里短暂高亮。
 - **发成 issue**：经理对话的输入框里，“发成 issue”（Cmd+Enter，Windows/Linux 为 Ctrl+Enter）把输入的文字建成 issue，不发给经理；带图片或附件时不能用。
 
+手机上的不同之处：
+
+- 进入经理页默认落在 issue 列表；对话在页签最后。
+- 列表顶上是搜索框，下面一行三个状态按钮“等你 n / 卡住 n / 进行中 n”，单选，再点一次回到全部；两行滚动时吸在顶上。需要你、来源、相关这几项筛选只在桌面有。
+- 快速记录：顶栏右侧强调色的“＋”拉起约占屏高 85% 的底部弹层（可拖到全屏），打开即弹键盘，底部只有“新建 issue”；下拉或点外侧关闭。草稿同样按设备和经理存在本机。提交后顶部提示“已记为 X-n”，点它进详情。
+- 详情整屏显示；完成、放弃、重开、合并到…在右上角 ⋯ 里，不能结束时菜单项写明原因；评论框在页底。
+- 决策、建议、请你做、报告页顶上一行两个按钮：左边“全部 issue”打开底部弹层选 issue（可搜索，也可选“无 issue”），右边“筛选”打开原有的底部抽屉（状态、排序，另有“按 issue 分组”开关）。
+- 经理对话里点 X-n 拉起半屏卡，只显示状态和现状、需要你、最近 5 条时间线；标题行的图标打开完整详情。
+- “发成 issue”在对话输入框的更多菜单（＋）里，没有快捷键；输入框为空或带图片、附件时不能点，菜单项写明原因。
+
 When the device service supports issue v2, the manager board centers on issues. Tabs are Issues, Decisions, Suggestions, For you, Reports and Lines, followed by GitHub, Feishu and Reviews as before; the status card is gone. The Issues count is the number of items waiting for you. Older device services keep the v1 board described below.
 
 - **List**: grouped by state — Needs you, Stuck, In progress — then **Not in any issue** (legacy or unassigned items, to-dos and worklines; each can be moved to an issue) and **Closed** (done, dropped, merged) at the bottom, loaded when expanded. Rows show state, number, title, source tags such as **Reply owed**, the reason and time, with the manager's summary underneath (or the latest activity when the summary is stale). Untriaged issues from external sources sit under **External to triage** at the top.
@@ -30,6 +40,16 @@ When the device service supports issue v2, the manager board centers on issues. 
 - **Decisions, Suggestions, For you, Reports, Lines**: cards and actions are unchanged, grouped by owning issue with **Not in any issue** first. Group headers collapse; the arrow opens the issue. A one-row toolbar holds the issue picker (one issue lists its items flat), Status and Sort. Cards show **In X-n** or **Related to X-k** under the title.
 - **Quick capture**: **New issue** in the board header or Cmd+I (Ctrl+I on Windows/Linux) opens a dialog that only creates new issues. Enter or Cmd+Enter submits, Shift+Enter adds a line, Enter while an input method is composing does not submit, and Esc closes. The draft is kept locally and cleared only after success; on failure the dialog shows the reason and keeps the text. The new issue is briefly highlighted in the list.
 - **Send as issue**: in the manager composer, **Send as issue** (Cmd+Enter, Ctrl+Enter on Windows/Linux) turns the text into an issue instead of sending it to the manager. It is unavailable with images or attachments.
+
+On the phone:
+
+- Opening a manager lands on the issue list; Chat is the last tab.
+- The list has a search box with three state buttons below it — Waiting on you n, Stuck n, In progress n. Pick one to show only that state; tap it again for all. Both rows stay pinned while scrolling. Needs you, Source and Related filters are desktop only.
+- **Quick capture**: the accent **+** in the header opens a bottom sheet about 85% of the screen tall (drag up for full screen) with the keyboard up and a single **New issue** button. Swipe down or tap outside to close. The draft is kept per device and manager. After submitting, a "Saved as X-n" banner appears at the top; tap it to open the issue.
+- Issue details open full screen. Done, Drop, Reopen and Merge into… are in the ⋯ menu, which states why ending is unavailable; the comment box is at the bottom.
+- Decisions, Suggestions, For you and Reports have two buttons on top: **All issues** opens a searchable bottom sheet to pick an issue (or **No issue**), and **Filters** opens the existing drawer with Status, Sort and a **Group by issue** switch.
+- Tapping X-n in the manager chat opens a half-height card with the state and summary, Needs you and the last 5 timeline entries; the icon in its title row opens the full issue.
+- **Send as issue** is in the composer's more menu (+) with no shortcut. It is disabled, with the reason shown, when the box is empty or has images or attachments.
 
 ### issue 与评论 / Issues and comments
 
