@@ -42,6 +42,33 @@ type stopReply struct {
 	PID     int           `json:"pid"`
 	Service *serviceFacts `json:"service"`
 	Busy    []busyReason  `json:"busy,omitempty"`
+	// 只有请求了收尾结果的连接才会收到后续通知，收到这条应答时设备还没有停。
+	CleanupPending bool `json:"cleanupPending,omitempty"`
+}
+
+const stopCleanupMethod = "litch.serviceStopResult"
+
+type stopWaiter struct {
+	connection net.Conn
+	lock       *sync.Mutex
+	acked      <-chan struct{}
+}
+
+func (s *controlServer) finishStopWaiters(stopped bool) {
+	s.mu.Lock()
+	waiters := s.stopWaiters
+	s.stopWaiters, s.stopFinalizing = nil, true
+	s.mu.Unlock()
+	var sent sync.WaitGroup
+	for _, waiter := range waiters {
+		sent.Go(func() {
+			<-waiter.acked
+			s.send(waiter.connection, waiter.lock, map[string]any{
+				"method": stopCleanupMethod, "params": map[string]bool{"stopped": stopped},
+			})
+		})
+	}
+	sent.Wait()
 }
 
 // 设备进程对 activity 的回答。
@@ -184,6 +211,7 @@ func (s *controlServer) stopService(connection net.Conn, lock *sync.Mutex, reque
 	var params struct {
 		IfIdle             bool `json:"ifIdle"`
 		ResumeAfterRestart bool `json:"resumeAfterRestart"`
+		ReportCleanup      bool `json:"reportCleanup"`
 	}
 	if failure := decodeControlParams(request.Params, &params); failure != nil {
 		s.send(connection, lock, map[string]any{"id": request.ID, "error": failure})
@@ -203,7 +231,20 @@ func (s *controlServer) stopService(connection net.Conn, lock *sync.Mutex, reque
 		// 普通停止／退出关闭服务会撤回之前尚未发送的恢复票。
 		s.ask("restart.cancel", connection, 2*time.Second)
 	}
+	reply.CleanupPending = reply.Stopping && params.ReportCleanup
+	var acked chan struct{}
+	if reply.CleanupPending {
+		acked = make(chan struct{})
+		s.mu.Lock()
+		if !s.stopFinalizing {
+			s.stopWaiters = append(s.stopWaiters, stopWaiter{connection, lock, acked})
+		}
+		s.mu.Unlock()
+	}
 	s.send(connection, lock, map[string]any{"id": request.ID, "result": reply})
+	if acked != nil {
+		close(acked)
+	}
 	if reply.Stopping {
 		fmt.Println(tr("收到停止请求（device-stop），正在停止服务。", "Stop requested (device-stop); shutting the service down."))
 		s.shutdown()

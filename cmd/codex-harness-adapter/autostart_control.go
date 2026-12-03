@@ -88,7 +88,8 @@ func (h *autostartHost) stopExisting(ctx context.Context, j autostartJournal) er
 			return err
 		}
 		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-		reply, known, err := requestServiceStop(conn, ifIdle, j.Params.ResumeAfterRestart)
+		reader := bufio.NewReaderSize(conn, 64*1024)
+		reply, known, err := requestServiceStop(conn, reader, ifIdle, j.Params.ResumeAfterRestart)
 		if err == nil && known && !reply.Stopping && ifIdle && reply.PID == j.StopPID {
 			stop()
 			_ = conn.Close()
@@ -103,7 +104,7 @@ func (h *autostartHost) stopExisting(ctx context.Context, j autostartJournal) er
 			err = errors.New("the expected device service did not agree to stop")
 		}
 		if err == nil {
-			err = awaitServiceExit(ctx, h.c, conn, reply.PID)
+			err = awaitServiceExit(ctx, h.c, conn, reader, reply)
 		}
 		stop()
 		_ = conn.Close()

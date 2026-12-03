@@ -86,6 +86,27 @@ func TestSuperviseAllUnavailableFails(t *testing.T) {
 	}
 }
 
+func TestSuperviseReportsRuntimeStopFailure(t *testing.T) {
+	for _, alreadyCanceled := range []bool{false, true} {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		if alreadyCanceled {
+			cancel()
+		}
+		failure := &runtimeStopFailure{context.DeadlineExceeded}
+		err := supervise(ctx, []configuration{{harness: "claude-code"}, {harness: "pi"}}, func(ctx context.Context, c configuration) error {
+			if c.harness == "pi" {
+				return failure
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		cancel()
+		if !errors.Is(err, failure) {
+			t.Fatalf("后台服务应传播引擎收尾失败（已取消 %t）: %v", alreadyCanceled, err)
+		}
+	}
+}
+
 func TestSSHConfigSkipsUnavailableHarness(t *testing.T) {
 	cfg := testConfiguration(t)
 	cfg.harness = "pi"
