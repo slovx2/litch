@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -106,20 +105,7 @@ func (d *deviceService) runOnce(ctx context.Context, upstreams []configuration, 
 	var waitErr error
 	go func() { waitErr = process.Wait(); close(done) }()
 	defer func() {
-		force := process.Process.Kill
-		var terminate func() error
-		if runtime.GOOS == "windows" {
-			// 关 Job 先收整个进程树；用 Go 持有的子进程句柄兜底，不依赖 taskkill 的权限。
-			closeGroup()
-		} else if trackErr == nil {
-			terminate = func() error { return hostplatform.Terminate(process) }
-			force = func() error { return hostplatform.Kill(process) }
-		}
-		stopErr := reapDeviceProcess(done, terminate, force, deviceProcessStopGrace)
-		if stopErr == nil && process.ProcessState == nil {
-			stopErr = waitErr
-		}
-		if stopErr != nil {
+		if stopErr := stopTrackedProcess(process, done, closeGroup, trackErr == nil, deviceProcessStopGrace, nil); stopErr != nil {
 			reason = deviceProcessStopFailed
 			err = fmt.Errorf(tr("未能确认设备进程 %d 已退出: %w", "could not confirm that device process %d exited: %w"), process.Process.Pid, stopErr)
 			fmt.Fprintln(log, err)
@@ -155,37 +141,6 @@ func (d *deviceService) runOnce(ctx context.Context, upstreams []configuration, 
 	case <-done:
 		fmt.Fprintf(log, "设备进程已退出: %v\n", exited())
 		return true, "exited", exited()
-	}
-}
-
-func reapDeviceProcess(done <-chan struct{}, terminate, force func() error, grace time.Duration) error {
-	var termErr error
-	if terminate != nil {
-		termErr = terminate()
-		if termErr == nil && waitDeviceProcess(done, grace) {
-			return nil
-		}
-	}
-	select {
-	case <-done:
-		return nil
-	default:
-	}
-	forceErr := force()
-	if waitDeviceProcess(done, grace) {
-		return nil
-	}
-	return errors.Join(context.DeadlineExceeded, termErr, forceErr)
-}
-
-func waitDeviceProcess(done <-chan struct{}, grace time.Duration) bool {
-	timer := time.NewTimer(grace)
-	defer timer.Stop()
-	select {
-	case <-done:
-		return true
-	case <-timer.C:
-		return false
 	}
 }
 

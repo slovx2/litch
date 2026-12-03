@@ -43,7 +43,7 @@ func TestDeviceStopRequiresPromisedCleanupResult(t *testing.T) {
 				t.Fatalf("未完成停止握手: %+v %t %v", reply, known, err)
 			}
 			err = awaitServiceExit(t.Context(), configuration{home: t.TempDir()}, client, reader, reply)
-			if (err != nil) != test.wantError || err != nil && !strings.Contains(err.Error(), "未能确认设备进程已退出") {
+			if (err != nil) != test.wantError || err != nil && !strings.Contains(err.Error(), "未能确认设备和引擎进程已全部退出") {
 				t.Fatalf("设备收尾结果处理错误: %v", err)
 			}
 		})

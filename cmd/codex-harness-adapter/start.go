@@ -65,7 +65,12 @@ func start(ctx context.Context, c configuration) error {
 	// 入口全部结束（被中断、被请停，或者一个都不剩、聚合面也给不出来）后，设备进程和控制通道一并收掉，最后才放设备锁。
 	stopDevice()
 	cleanupErr := <-deviceStopped
-	control.close(cleanupErr)
+	var runtimeCleanupErr *runtimeStopFailure
+	controlCleanupErr := cleanupErr
+	if errors.As(err, &runtimeCleanupErr) {
+		controlCleanupErr = errors.Join(controlCleanupErr, err)
+	}
+	control.close(controlCleanupErr)
 	device.release()
 	return errors.Join(err, cleanupErr)
 }
@@ -153,8 +158,16 @@ func supervise(ctx context.Context, entries []configuration, launch func(context
 		}()
 	}
 	var failures []error
+	var cleanupFailures []error
 	for range entries {
 		err := <-results
+		var stopFailure *runtimeStopFailure
+		if errors.As(err, &stopFailure) {
+			// 旧进程仍可能占着运行时入口；让剩下的入口一并收尾，并把失败报给 device-stop。
+			cleanupFailures = append(cleanupFailures, err)
+			cancel()
+			continue
+		}
 		if err != nil && !errors.Is(err, context.Canceled) {
 			// 常驻服务里的入口失败当时就告过警了，这里只汇总。
 			var reported *reportedFailure
@@ -163,6 +176,9 @@ func supervise(ctx context.Context, entries []configuration, launch func(context
 			}
 			failures = append(failures, err)
 		}
+	}
+	if len(cleanupFailures) > 0 {
+		return errors.Join(cleanupFailures...)
 	}
 	if ctx.Err() != nil {
 		return nil

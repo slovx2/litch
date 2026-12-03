@@ -282,9 +282,9 @@ func awaitServiceExit(ctx context.Context, c configuration, connection net.Conn,
 	}
 	if reply.CleanupPending && (stopped == nil || !*stopped) {
 		return fmt.Errorf(tr(
-			"未能确认设备进程已退出。请查看日志 %s",
-			"Could not confirm that the device process exited. See the log at %s",
-		), c.deviceLog())
+			"未能确认设备和引擎进程已全部退出。请查看日志目录 %s",
+			"Could not confirm that all device and engine processes exited. See the logs in %s",
+		), c.logsDirectory())
 	}
 	if runtime.GOOS == "windows" && reply.CleanupPending && hostplatform.Running(pid) {
 		return fmt.Errorf(tr(
