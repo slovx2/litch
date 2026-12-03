@@ -1593,9 +1593,12 @@ function DeviceGroup(props: GroupProps) {
     error: ['pill err', t('sidebar.failed')],
   }
   // 正在重启：停、等重连都写“重启中”，不写“重连中”
+  // 设备忙：连接还在，只出一个轻提示，下面的会话照常可看
   const pill: [string, string] | null = restarting(device)
     ? ['pill wait', t('restart.pill')]
-    : state[shownState(device)]
+    : device.busy
+      ? ['pill wait', t('sidebar.busy')]
+      : state[shownState(device)]
   /**
    * 有 harness 用不了、而下面还留着它的会话：行上只出一个记号，不放字。
    * 是哪个、为什么在信息卡里；它的会话那几行自己也看得出（变淡、徽标画成虚线）。
@@ -2203,7 +2206,14 @@ function DeviceGroup(props: GroupProps) {
             <span className="grow" />
             {/* 整台设备收起来了：下面所有会话合起来的状况 */}
             {open ? null : <TallyMarks deviceId={deviceId} group={null} />}
-            {pill ? <span className={pill[0]}>{pill[1]}</span> : null}
+            {pill ? (
+              <span
+                className={pill[0]}
+                {...(device.busy ? { title: t('sidebar.busyHint'), 'data-busy': '' } : {})}
+              >
+                {pill[1]}
+              </span>
+            ) : null}
             {only && !offline ? (
               <span className="pill mute">{t('sidebar.single', { name: only.name })}</span>
             ) : null}

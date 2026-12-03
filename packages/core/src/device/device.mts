@@ -868,6 +868,8 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
   let home: string | null = null
   let platform: string | null = null
   let connection: ConnectionState = 'offline'
+  /** 连着但设备忙（见 DeviceView.busy） */
+  let busy = false
   let note: Text | null = null
   /** 现在用不了、而侧栏里还留着它上次的会话的 harness。连着并且对过账之后才有 */
   let stranded: HarnessId[] = []
@@ -951,6 +953,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     target: config.target,
     wire,
     connection,
+    ...(busy && connection === 'online' ? { busy: true as const } : {}),
     mode,
     os: platform,
     timezone: deviceZone,
@@ -2368,6 +2371,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
 
   const onState = (state: LinkState) => {
     traceState(state)
+    busy = false
     if (state.phase !== 'connected') {
       session++
       const dropped = online
@@ -2457,6 +2461,12 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       return desktop ? { hostname: desktop.hostname, name: desktop.name ?? desktop.hostname } : null
     },
     state: onState,
+    busy(next) {
+      if (busy === next) return
+      busy = next
+      trace?.('connection', { state: connection, busy: next })
+      hooks.device(view())
+    },
     notification(method, params) {
       if (method === 'litch/harness/status/changed') {
         const update = params as ServerNotifications['litch/harness/status/changed']

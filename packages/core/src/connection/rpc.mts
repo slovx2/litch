@@ -66,6 +66,8 @@ export interface RpcOptions {
   request?(method: string, params: unknown, id: JsonRpcId): Promise<unknown> | undefined
   /** 连接断了。只调用一次 */
   close(reason: Text | null): void
+  /** 传输报设备忙、又恢复了（见 TransportHandlers.busy） */
+  busy?(busy: boolean): void
   log?(line: string): void
   /** 每个请求的摘要（方法、标识字段、成败、耗时、错误原文）。不给就不记 */
   trace?: CoreTrace
@@ -74,6 +76,11 @@ export interface RpcOptions {
 export interface Rpc {
   request(method: string, params: unknown, options?: RpcRequestOptions): Promise<unknown>
   notify(method: string, params?: unknown): void
+  /**
+   * 接下来 forMs 毫秒里发的请求同时在途最多 max 个，其余排队。重连后各处一起重读（会话列表、看板、已读……）时用，
+   * 免得一下子全压到刚缓过来的设备上；排着的请求轮到了才开始计超时
+   */
+  throttle(max: number, forMs: number): void
   close(): void
   readonly closed: boolean
 }
@@ -86,11 +93,20 @@ interface Pending {
   received?: () => void
 }
 
+/** 设备忙时到点的请求隔多久再看一次 */
+const BUSY_RECHECK_MS = 1000
+/** 设备忙过之后，延过期的请求再等这么久 */
+const BUSY_AFTER_MS = 10_000
+/** 限流闸里一个请求最多占名额这么久 */
+const HOLD_MS = 5000
+
 export function createRpc(transport: Transport, options: RpcOptions): Rpc {
   const defaultTimeout = options.requestTimeoutMs ?? 30_000
   const pending = new Map<JsonRpcId, Pending>()
   let nextId = 1
   let closed = false
+  /** 设备忙（链路还通）。这期间到点的请求不按超时作废，接着等：设备回过神来应答就到，等太久传输会断开 */
+  let busy = false
 
   const send = (message: JsonRpcMessage) => {
     if (!closed) transport.send(JSON.stringify(message))
@@ -181,15 +197,82 @@ export function createRpc(transport: Transport, options: RpcOptions): Rpc {
     }
   }
 
+  /**
+   * 限流闸：throttle 打开后的一段时间里发的请求，同时在途的最多 max 个，其余按先后排队，轮到了才发、才开始计超时。
+   * 一个请求占名额最多 HOLD_MS，慢的不能把队伍一直堵着
+   */
+  let gate: { max: number; until: number } | null = null
+  let held = 0
+  const waiting: { go(): void; fail(error: Error): void }[] = []
+  const pump = () => {
+    while (gate && held < gate.max && waiting.length) {
+      const next = waiting.shift()
+      if (next) next.go()
+    }
+  }
+  const admit = (
+    dispatch: () => Pending | null,
+    fail: (error: Error) => void,
+    signal: AbortSignalLike | undefined,
+  ) => {
+    const go = () => {
+      held++
+      let released = false
+      const release = () => {
+        if (released) return
+        released = true
+        stop()
+        held--
+        pump()
+      }
+      const stop = options.clock.setTimer(release, HOLD_MS)
+      const entry = dispatch()
+      if (entry) {
+        const { resolve, reject } = entry
+        entry.resolve = (value) => {
+          release()
+          resolve(value)
+        }
+        entry.reject = (error) => {
+          release()
+          reject(error)
+        }
+      } else release()
+    }
+    if (gate && held < gate.max) return go()
+    const item = { go, fail }
+    waiting.push(item)
+    // 排队时被取消：当场出队，不等轮到
+    signal?.addEventListener(
+      'abort',
+      () => {
+        const at = waiting.indexOf(item)
+        if (at < 0) return
+        waiting.splice(at, 1)
+        fail(new RpcAbortError('cancelled', '已取消'))
+      },
+      { once: true },
+    )
+  }
+
   const shutdown = (reason: Text | null) => {
     if (closed) return
     closed = true
     const error = new RpcAbortError('closed', reason ? describeText(reason) : '连接已关闭')
+    for (const queued of waiting.splice(0)) queued.fail(error)
     for (const id of [...pending.keys()]) settle(id)?.reject(error)
     options.close(reason)
   }
 
-  transport.listen({ message: receive, close: shutdown })
+  transport.listen({
+    message: receive,
+    close: shutdown,
+    busy(next) {
+      if (closed || busy === next) return
+      busy = next
+      options.busy?.(next)
+    },
+  })
 
   return {
     get closed() {
@@ -203,29 +286,53 @@ export function createRpc(transport: Transport, options: RpcOptions): Rpc {
       const id = nextId++
       const timeoutMs = requestOptions?.timeoutMs ?? defaultTimeout
       const sent = new Promise<unknown>((resolve, reject) => {
-        const entry: Pending = {
-          method,
-          resolve,
-          reject,
-          stopTimer: null,
-          ...(requestOptions?.received ? { received: requestOptions.received } : {}),
+        const dispatch = (): Pending | null => {
+          if (closed) {
+            reject(new RpcAbortError('closed', '连接已关闭'))
+            return null
+          }
+          if (signal?.aborted) {
+            reject(new RpcAbortError('cancelled', '已取消'))
+            return null
+          }
+          const entry: Pending = {
+            method,
+            resolve,
+            reject,
+            stopTimer: null,
+            ...(requestOptions?.received ? { received: requestOptions.received } : {}),
+          }
+          if (timeoutMs > 0) {
+            /** 因设备忙延过期：设备刚回过神来时排着的请求正在处理，再给一段时间 */
+            let deferred = false
+            const expire = () => {
+              if (pending.get(id) === entry && (busy || deferred)) {
+                const after = busy ? BUSY_RECHECK_MS : Math.min(timeoutMs, BUSY_AFTER_MS)
+                deferred = busy
+                entry.stopTimer = options.clock.setTimer(expire, after)
+                return
+              }
+              if (settle(id))
+                reject(new RpcAbortError('timeout', `${method} 在 ${timeoutMs} 毫秒内未响应`))
+            }
+            entry.stopTimer = options.clock.setTimer(expire, timeoutMs)
+          }
+          pending.set(id, entry)
+          // 协议里没有“取消请求”这回事，取消只是这一头不再等
+          signal?.addEventListener(
+            'abort',
+            () => {
+              if (settle(id)) reject(new RpcAbortError('cancelled', '已取消'))
+            },
+            { once: true },
+          )
+          send(params === undefined ? { id, method } : { id, method, params })
+          return entry
         }
-        if (timeoutMs > 0) {
-          entry.stopTimer = options.clock.setTimer(() => {
-            if (settle(id))
-              reject(new RpcAbortError('timeout', `${method} 在 ${timeoutMs} 毫秒内未响应`))
-          }, timeoutMs)
-        }
-        pending.set(id, entry)
-        // 协议里没有“取消请求”这回事，取消只是这一头不再等
-        signal?.addEventListener(
-          'abort',
-          () => {
-            if (settle(id)) reject(new RpcAbortError('cancelled', '已取消'))
-          },
-          { once: true },
-        )
-        send(params === undefined ? { id, method } : { id, method, params })
+        // 刚连上的一阵子限流：没有超时的长请求不进闸，免得占着名额
+        if (gate && timeoutMs > 0 && options.clock.now() < gate.until)
+          admit(dispatch, reject, signal)
+        else void dispatch()
       })
       if (trace) {
         const at = options.clock.now()
@@ -253,6 +360,10 @@ export function createRpc(transport: Transport, options: RpcOptions): Rpc {
 
     notify(method, params) {
       send(params === undefined ? { method } : { method, params })
+    },
+
+    throttle(max, forMs) {
+      gate = { max: Math.max(1, max), until: options.clock.now() + forMs }
     },
 
     close() {

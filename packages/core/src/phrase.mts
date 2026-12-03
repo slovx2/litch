@@ -98,6 +98,7 @@ export type PhraseKey =
   | 'connect.cancelled'
   | 'connect.handshakeFailed'
   | 'connect.heartbeat'
+  | 'connect.unresponsive'
   // 远程设备：经 ssh 连过去的每一步，和各种没连上的原因
   | 'ssh.step.connect'
   | 'ssh.step.probe'

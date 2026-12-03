@@ -85,6 +85,10 @@ export interface LinkOptions {
   /** 对面发来、要答复的请求。返回 undefined 表示不处理（会回“方法不存在”） */
   request?(method: string, params: unknown, id: JsonRpcId): Promise<unknown> | undefined
   log?(line: string): void
+  /** 连着的时候设备忙（链路还通、一阵子没回音）、又恢复了。断开时不另报 false，由 state 说明 */
+  busy?(busy: boolean): void
+  /** 刚连上的一阵子同时在途的请求上限与时长（见 Rpc.throttle）。不给就用默认值 */
+  reconnectThrottle?: { max: number; forMs: number }
   /** 每个请求的摘要，交给这条连接上的 RPC（rpc.mts） */
   trace?: CoreTrace
 }
@@ -136,6 +140,7 @@ export interface Link {
 }
 
 const DEFAULT_BACKOFF = [500, 1000, 2000, 5000, 10_000, 30_000]
+const RECONNECT_THROTTLE = { max: 4, forMs: 15_000 }
 
 export function createLink(options: LinkOptions): Link {
   const { clock } = options
@@ -220,6 +225,9 @@ export function createLink(options: LinkOptions): Link {
           if (rpc !== peer || stale()) return
           rpc = null
           fail(1, new ConnectError('unreachable', reason ?? phrase('connect.dropped')))
+        },
+        busy: (busy) => {
+          if (rpc === peer && !stale()) options.busy?.(busy)
         },
         ...(options.log ? { log: options.log } : {}),
         ...(options.trace ? { trace: options.trace } : {}),
@@ -367,6 +375,9 @@ export function createLink(options: LinkOptions): Link {
       }
       peer.notify('initialized')
       handshaking = null
+      // 连上之后各处一起重读：会话列表、看板、已读……分批发，不一次压到设备上
+      const throttle = options.reconnectThrottle ?? RECONNECT_THROTTLE
+      peer.throttle(throttle.max, throttle.forMs)
       rpc = peer
       setState({ phase: 'connected', info })
     } catch (error) {
