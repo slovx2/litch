@@ -8,6 +8,11 @@ export interface TransportHandlers {
   message(text: string): void
   /** 通道断了。reason 是给人看的原因，正常关闭时为 null */
   close(reason: Text | null): void
+  /**
+   * 链路还通、对面却一阵子没回音（设备忙）：true；又有了动静：false。
+   * 只有能区分“链路断了”和“设备忙”的传输才报（远程 ssh）；报了 true 也可能随后因等太久而 close
+   */
+  busy?(busy: boolean): void
 }
 
 export interface Transport {

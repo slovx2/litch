@@ -99,6 +99,14 @@ computer" 0.10.0, session trees and scheduled tasks 0.11.0, phone pairing 0.12.0
 
 - Litch reconnects by itself after a drop (backing off up to 30 seconds); running turns continue on
   the device and are not lost. While offline the sidebar shows the last known sessions read-only.
+- On the desktop, when a remote device stops answering but the SSH host is still reachable (the
+  device is busy, for example on a slow disk), Litch keeps the connection and the device row shows
+  "Slow to respond" (中文“响应慢”); content stays on screen and requests keep waiting. It clears by
+  itself when the device answers again. After about 60 seconds without an answer Litch reconnects.
+  A link that is really down is still detected within the usual heartbeat time. The phone app uses
+  SSH keepalives answered by the SSH server, so a busy device does not drop it.
+- After reconnecting, Litch rereads sessions, boards and read state a few requests at a time instead
+  of all at once.
 - Authentication failures, untrusted host keys, missing or too-old adapters are not retried
   automatically: fix the cause, then `scripts/litch devices reconnect`.
 - Litch never upgrades or stops a remote device service on its own. When the remote service is older

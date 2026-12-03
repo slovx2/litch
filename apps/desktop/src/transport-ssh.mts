@@ -15,6 +15,7 @@
 // 对面是哪一种不靠这边记：每次都由第 1 步现认。所以对面装上了适配器、卸掉了适配器，下一次连接
 // （断线重连、重新打开应用、在设备详情里点“重新连接”）自己就换过去了，没有“记错了”这回事。
 // 上一次是哪一种只留在侧栏的快照里，给没连上时显示用。
+import { spawn } from 'node:child_process'
 import { Duplex, PassThrough } from 'node:stream'
 import {
   type AbortSignalLike,
@@ -29,6 +30,7 @@ import {
   toConnectError,
 } from '@litch/core'
 import { WebSocket } from 'ws'
+import { sshBase } from './ssh/args.mjs'
 import { notInstalled, peekHarnesses, probe, startPeer } from './ssh/probe.mjs'
 import { spawnFailure, spawnSsh, sshFailure, tailOf } from './ssh/run.mjs'
 import { EXIT, type Peer, proxyScript } from './ssh/script.mjs'
@@ -37,6 +39,30 @@ import { MAX_PAYLOAD, wrapSocket } from './transport-ws.mjs'
 /** 从起 ssh 到 WebSocket 握完手 */
 const PROXY_TIMEOUT_MS = 45_000
 const HEARTBEAT = { everyMs: 20_000, timeoutMs: 15_000 }
+/**
+ * 心跳没回音时区分“链路断了”和“设备忙”：心跳发出 5 秒还没动静，另起一条 ssh 看主机还通不通；
+ * 到心跳超时它已经答“通”，就不断开，最多等到心跳发出后 60 秒。真断了的链路仍在心跳超时时断开
+ */
+const BUSY = { probeAfterMs: 5_000, graceMs: 60_000 }
+
+/** 另起一条 ssh 跑一句 exit：登得上就说明主机和网络都还通 */
+function reachable(target: RemoteTarget, signal: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    const { options, destination } = sshBase(target)
+    const child = spawn('ssh', [...options, '--', destination, 'exit 0'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    })
+    const done = (ok: boolean) => {
+      signal.removeEventListener('abort', stop)
+      resolve(ok)
+    }
+    const stop = () => child.kill('SIGKILL')
+    signal.addEventListener('abort', stop, { once: true })
+    child.once('error', () => done(false))
+    child.once('close', (code) => done(code === 0))
+  })
+}
 /** ssh 退了之后，留给管道里剩下的那点数据走完的时间；过了还没收场就直接按断开算 */
 const EXIT_GRACE_MS = 250
 
@@ -171,6 +197,7 @@ function openProxy(
             peer,
             transport: wrapSocket(opened, {
               heartbeat: HEARTBEAT,
+              busy: { ...BUSY, probe: (probeSignal) => reachable(target, probeSignal) },
               activity(listener) {
                 received = listener
                 return () => {
