@@ -166,6 +166,41 @@ function anthropic(harness, said, result) {
   return reply.tool ? { name: reply.tool, args: reply.input } : reply.text
 }
 
+test('Claude 经理夹具搜到延迟工具后才调用，发现结果不算业务结果', () => {
+  const args = { id: 'P-1', revision: 1, text: '已核对', why: '验收' }
+  const user = { role: 'user', content: `经理：post_reply ${JSON.stringify(args)}` }
+  const tool = flat.find((entry) => entry.description.includes(MANAGER_SPACE.marks.post_reply))
+  assert.ok(tool)
+  const tools = [{ name: 'ToolSearch' }, { ...tool, defer_loading: true }]
+  const [search] = anthropicReply('claude-code', { tools, messages: [user] }, 0)
+  assert.deepEqual(search, { tool: 'ToolSearch', input: { query: 'litch_manager post_reply' } })
+  const [found] = anthropicReply(
+    'claude-code',
+    {
+      tools,
+      messages: [
+        user,
+        {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 'search', name: search.tool, input: search.input }],
+        },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'search',
+              content: [{ type: 'tool_reference', tool_name: tool.name }],
+            },
+          ],
+        },
+      ],
+    },
+    0,
+  )
+  assert.deepEqual(found, { tool: tool.name, input: args })
+})
+
 for (const [harness, reply] of Object.entries(adapters)) {
   test(`${harness}：经理工具操作按契约识别，结果原样回显`, () => {
     for (const tool of MANAGER_TOOLS.tools) {

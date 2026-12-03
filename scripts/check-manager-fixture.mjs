@@ -83,10 +83,12 @@ async function checkManager(t, client, cwd, harness) {
   const heard = await say(
     client,
     threadId,
-    `经理：add ${JSON.stringify({ kind: 'decision', decision })}`,
+    `经理：add ${JSON.stringify({ kind: 'decision', newIssue: { title: '经理功能验收' }, decision })}`,
     MANAGER_HEARD,
   )
   const added = JSON.parse(heard.slice(MANAGER_HEARD.length).trim())
+  const issue = added.issue
+  assert.match(issue, /^X-\d+$/)
   let saved = (await board()).decisions.find((entry) => entry.id === added.id)
   assert.ok(saved, '工具返回的决策应出现在看板上')
   assert.equal(saved.title, decision.title)
@@ -147,7 +149,7 @@ async function checkManager(t, client, cwd, harness) {
   const temporaryAdded = await say(
     client,
     threadId,
-    `经理：add ${JSON.stringify({ kind: 'decision', decision: { title: '待追问修正', background: '旧背景' } })}`,
+    `经理：add ${JSON.stringify({ kind: 'decision', issue, decision: { title: '待追问修正', background: '旧背景' } })}`,
     MANAGER_HEARD,
   )
   const temporaryId = JSON.parse(temporaryAdded.slice(MANAGER_HEARD.length).trim()).id
@@ -206,6 +208,7 @@ async function checkManager(t, client, cwd, harness) {
       title: '阶段报告',
       body: '## 已验收\n- 工具注册',
       why: '阶段汇报',
+      issue,
       source: [{ kind: 'issue', target: saved.id }],
     })
   ).post
@@ -289,7 +292,7 @@ async function checkManager(t, client, cwd, harness) {
   const requestAdded = await say(
     client,
     threadId,
-    `经理：add ${JSON.stringify({ kind: 'request', revision: 0, why: '需要真机验证', request: { title: '请复验界面', description: '**核对**实际窗口' } })}`,
+    `经理：add ${JSON.stringify({ kind: 'request', issue, revision: 0, why: '需要真机验证', request: { title: '请复验界面', description: '**核对**实际窗口' } })}`,
     MANAGER_HEARD,
   )
   const requestId = JSON.parse(requestAdded.slice(MANAGER_HEARD.length).trim()).id
@@ -341,7 +344,7 @@ async function checkManager(t, client, cwd, harness) {
   const ownProposal = await say(
     client,
     threadId,
-    `会话：start ${JSON.stringify({ title: '经理建议检查', background: '这是经理自己的建议，只有用户点击才开始，工作仅在隔离环境内进行。检查样例的字段和边界，完成后汇报，不修改真实项目、不访问个人配置、不执行外部发布。', prompt: '检查样例字段', initiation: 'propose', worktree: false })}`,
+    `会话：start ${JSON.stringify({ title: '经理建议检查', issue, background: '这是经理自己的建议，只有用户点击才开始，工作仅在隔离环境内进行。检查样例的字段和边界，完成后汇报，不修改真实项目、不访问个人配置、不执行外部发布。', prompt: '检查样例字段', initiation: 'propose', worktree: false })}`,
     SESSIONS_HEARD,
   )
   const ownProposalId = JSON.parse(ownProposal.slice(SESSIONS_HEARD.length).trim()).proposal_id
@@ -359,6 +362,7 @@ async function checkManager(t, client, cwd, harness) {
     threadId,
     `会话：start ${JSON.stringify({
       title: '夹具工作线',
+      issue,
       prompt,
       background:
         '这是经理功能的隔离验收。经理已通过看板询问是否开始，用户已选择开始；本条工作线验证回报能自动进入经理看板，不修改真实项目、不访问个人配置、不发布任何内容。',
