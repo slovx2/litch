@@ -248,6 +248,16 @@ The new conversation page queries the device's official ACP agent for the curren
 and reasoning options. The device can reuse the result for up to a minute. Updating agy or signing
 in or out in Litch clears that cache. The lookup neither sends a model message nor leaves an empty
 conversation in your history.
+agy 只在启动时读取登录状态。在 Litch 中登录、退出，或在终端另行登录后，设备在没有进行中的回合时改用新的 agy 进程，新建会话可选的模型与新建页一致。新建会话时选用的模型或思考强度当前账号不再提供（例如 agy 升级后改了名）时，会话改用 agy 的默认值创建，并在会话里提示一条说明。交出消息后 agy 90 秒内没有任何回应时，设备检查登录状态：未登录或登录已失效时停止该回合并提示到“账号”页登录；登录正常时停止该回合并换用新的 agy 进程，重新发送即可。
+
+agy reads its sign-in state only at startup. After you sign in or out in Litch, or sign in from a
+terminal, the device switches to a fresh agy process once no turn is running, so new conversations
+accept the same models the new conversation page offers. If the model or reasoning level chosen for a
+new conversation is no longer offered (for example after an agy update renamed it), the conversation
+starts with agy's default and shows a short notice. If agy does not respond at all within 90 seconds
+of a message, the device checks the sign-in state: when signed out or expired it stops the turn and
+points you to the Accounts tab; otherwise it stops the turn and switches to a fresh agy process so you
+can send again.
 订阅额度显示在桌面输入区的用量圆环弹层、手机的“用量与额度”页：按模型组列出 5 小时／每周
 已用百分比和重置时间（剩余量为 100% 减去已用量）。数据来自官方 `agy -p /usage --output-format json`，
 不会启动模型回合或消耗额度。查看时才查询，30 秒内复用缓存；已查到额度后在回合结束时按相同间隔刷新。

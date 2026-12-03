@@ -36,6 +36,11 @@ log({
   hasLogDir: 'LITCH_LOG_DIR' in process.env,
 })
 
+// 起来时就没登录：照 agy，建会话、接回会话、交提示词都回 Authentication required
+//（FAKE_ACP_AUTH_REQUIRED 之后在进程里变，只影响 session/list，演常驻进程看不到登录变化）
+const signedOutAtStart = process.env.FAKE_ACP_AUTH_REQUIRED === '1'
+const AUTH_REQUIRED = { code: -32000, message: 'Authentication required' }
+
 interface Session {
   sessionId: string
   cwd: string
@@ -522,6 +527,10 @@ async function prompt(params: any): Promise<object> {
       say('等着')
       await stopped
       break
+    case 'silent':
+      // 演登录失效的常驻 agy：不回任何更新，提示词一直不应答，直到被取消
+      await stopped
+      break
     case 'crash':
       say('要退出了')
       await sleep(20)
@@ -645,6 +654,7 @@ async function handle(method: string, params: any): Promise<unknown> {
         agentInfo: { name: 'fake-acp', title: 'Fake ACP', version: '9.9.9' },
       }
     case 'session/new': {
+      if (signedOutAtStart) throw AUTH_REQUIRED
       if (process.env.FAKE_ACP_NEW_ERROR) throw { code: -32603, message: 'catalog offline' }
       const created = create(String(params?.cwd ?? '/'))
       if (probeDir) {
@@ -698,6 +708,7 @@ async function handle(method: string, params: any): Promise<unknown> {
       return settings(found)
     }
     case 'session/resume': {
+      if (signedOutAtStart) throw AUTH_REQUIRED
       const found = session(params)
       await mountMcp(found.sessionId, params?.mcpServers)
       return settings(found)
@@ -758,6 +769,7 @@ async function handle(method: string, params: any): Promise<unknown> {
       return {}
     }
     case 'session/prompt': {
+      if (signedOutAtStart) throw AUTH_REQUIRED
       if (process.env.FAKE_ACP_STEER !== '1') return prompt(params)
       const sessionId = String(params.sessionId)
       steering.get(sessionId)?.()
