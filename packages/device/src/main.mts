@@ -9,6 +9,7 @@ import { parseArgs, USAGE } from './args.mjs'
 import { SocketControl } from './control.mjs'
 import { DeviceServer } from './device.mjs'
 import { deviceVersion } from './harness-info.mjs'
+import { watchEventLoop } from './loop-watch.mjs'
 import {
   defaultAuthorizedKeys,
   defaultHostKeysDir,
@@ -131,6 +132,9 @@ async function main(): Promise<void> {
     )
   const summary = logDir ? createJsonlLog(join(logDir, 'device.jsonl'), { source: 'device' }) : null
   summary?.write('start', { version: deviceVersion(), node: process.versions.node })
+  const stopWatch = summary
+    ? watchEventLoop((stall) => summary.write('eventLoop.stall', { ...stall }, 'warn'))
+    : () => {}
   const controlPath = controlSocketPath(args.stateDir)
   const control = socketExists(controlPath) ? new SocketControl(controlPath, log) : undefined
   const runtimeRoot = process.env.LITCH_DEVICE_RUNTIME_ROOT
@@ -176,6 +180,7 @@ async function main(): Promise<void> {
   const close = async () => {
     if (closing) return
     closing = true
+    stopWatch()
     await Promise.all(listeners.map((listener) => listener.close()))
     control?.close()
     await device.close()
