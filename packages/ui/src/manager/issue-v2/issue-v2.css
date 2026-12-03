@@ -976,12 +976,3 @@ textarea.iv2-capture-text {
   width: round(calc(28px * var(--fs)), 1px);
   padding: 0;
 }
-/* 条目卡标题下的“属于 X-n / 相关于 X-k” */
-.iv2-card-mark {
-  display: flex;
-  padding: 0 12px 0 28px;
-  margin-top: -2px;
-}
-.iv2-card-mark:empty {
-  display: none;
-}
