@@ -1,5 +1,5 @@
 // 秘密和待发正文只存独立的私有目录。文件名只接受设备生成的标识。
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -15,7 +15,13 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { isAbsolute, join, win32 } from 'node:path'
+import { lstat, mkdir } from 'node:fs/promises'
+import { basename, isAbsolute, join } from 'node:path'
+import { promisify } from 'node:util'
+import { adapterCliPath } from '../../../shared/src/adapter-cli.mjs'
+
+const windows = process.platform === 'win32'
+const execute = promisify(execFile)
 
 export const privateName = (name: string): boolean => /^[a-zA-Z0-9_-]{1,160}$/.test(name)
 const privateFilename = (name: string): boolean =>
@@ -26,63 +32,79 @@ const privateFilename = (name: string): boolean =>
   name === 'git.cmd' ||
   name === 'lark-cli.cmd'
 
-export function windowsPrivateAcl(directory: boolean): string {
-  // 用当前进程身份和 LocalSystem 的 SID，不依赖 Windows 的显示语言。
-  return [
-    "$ErrorActionPreference='Stop'",
-    '$target=$env:LITCH_EXTERNAL_ACL_PATH',
-    '$acl=Get-Acl -LiteralPath $target',
-    '$acl.SetAccessRuleProtection($true,$false)',
-    'foreach($rule in @($acl.Access)){ $acl.RemoveAccessRuleAll($rule) }',
-    '$user=[System.Security.Principal.WindowsIdentity]::GetCurrent().User',
-    '$system=[System.Security.Principal.SecurityIdentifier]::new("S-1-5-18")',
-    '$acl.SetOwner($user)',
-    directory ? '$inherit="ContainerInherit,ObjectInherit"' : '$inherit="None"',
-    'foreach($sid in @($user,$system)){',
-    '  $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid,"FullControl",$inherit,"None","Allow"))',
-    '}',
-    'Set-Acl -LiteralPath $target -AclObject $acl',
-  ].join('\n')
-}
-
-function protectWindows(path: string, directory: boolean): void {
-  const root = process.env.SystemRoot
-  if (!root || !win32.isAbsolute(root)) throw new Error('external_private_acl_unavailable')
-  try {
-    execFileSync(
-      win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-EncodedCommand',
-        Buffer.from(windowsPrivateAcl(directory), 'utf16le').toString('base64'),
-      ],
-      {
-        env: { SystemRoot: root, LITCH_EXTERNAL_ACL_PATH: path },
-        stdio: 'ignore',
-        windowsHide: true,
-        timeout: 10_000,
-      },
-    )
-  } catch {
-    throw new Error('external_private_acl_unavailable')
-  }
+export async function preparePrivateStorage(...tasks: Promise<void>[]): Promise<void> {
+  // 一个目录失败也等其余检查收尾，关闭设备时不会留下仍在设置 ACL 的子进程。
+  const results = await Promise.allSettled(tasks)
+  const errors = results.flatMap((result) =>
+    result.status === 'rejected' ? [String(result.reason)] : [],
+  )
+  if (errors.length > 0) throw new Error(errors.join('；'))
 }
 
 export class ExternalPrivateFiles {
   readonly directory: string
+  private ready = false
+  private preparing: Promise<void> | undefined
+
   constructor(directory: string) {
     if (!isAbsolute(directory)) throw new Error('external_private_directory_must_be_absolute')
-    mkdirSync(directory, { mode: 0o700, recursive: true })
-    const stat = lstatSync(directory)
-    if (!stat.isDirectory()) throw new Error('external_private_directory_invalid')
-    if (process.platform === 'win32') protectWindows(directory, true)
-    else if ((stat.mode & 0o777) !== 0o700 || stat.uid !== process.getuid?.())
-      throw new Error('external_private_directory_permissions')
     this.directory = directory
+    if (!windows) {
+      mkdirSync(directory, { mode: 0o700, recursive: true })
+      const stat = lstatSync(directory)
+      if (!stat.isDirectory()) throw new Error('external_private_directory_invalid')
+      if ((stat.mode & 0o777) !== 0o700 || stat.uid !== process.getuid?.())
+        throw new Error('external_private_directory_permissions')
+      this.ready = true
+    }
+  }
+
+  prepare(): Promise<void> {
+    if (this.ready) return Promise.resolve()
+    return (this.preparing ??= this.protect().finally(() => {
+      this.preparing = undefined
+    }))
+  }
+
+  private async protect(): Promise<void> {
+    const { directory } = this
+    try {
+      await mkdir(directory, { recursive: true })
+      if (!(await lstat(directory)).isDirectory())
+        throw new Error('external_private_directory_invalid')
+      const adapter = adapterCliPath()
+      if (!adapter) throw new Error('adapter_cli_missing')
+      await execute(adapter, ['protect-private-directory', directory], {
+        windowsHide: true,
+        timeout: 10_000,
+        maxBuffer: 8192,
+      })
+      this.ready = true
+    } catch (error) {
+      const failure = error as NodeJS.ErrnoException & { stderr?: string; signal?: string }
+      const detail = failure.stderr?.trim() || failure.code || failure.signal || failure.message
+      throw new Error(`external_private_acl_unavailable (${basename(directory)}: ${detail})`)
+    }
+  }
+
+  private requireReady(): void {
+    if (!this.ready) throw new Error('external_private_acl_unavailable')
+  }
+
+  // 只用于本进程在已保护的目录里创建的临时子目录；Windows 新建项继承父目录的私有 DACL。
+  child(key: string): ExternalPrivateFiles {
+    const child = new ExternalPrivateFiles(this.path(key))
+    if (windows) {
+      mkdirSync(child.directory, { recursive: true })
+      if (!lstatSync(child.directory).isDirectory())
+        throw new Error('external_private_directory_invalid')
+      child.ready = true
+    }
+    return child
   }
 
   path(key: string): string {
+    this.requireReady()
     if (!privateFilename(key)) throw new Error('external_private_file_key')
     return join(this.directory, key)
   }
@@ -117,13 +139,12 @@ export class ExternalPrivateFiles {
     let fd: number | undefined
     try {
       fd = openSync(temp, 'wx', 0o600)
-      if (process.platform === 'win32') protectWindows(temp, false)
       writeFileSync(fd, contents, 'utf8')
       fsyncSync(fd)
       closeSync(fd)
       fd = undefined
       renameSync(temp, file)
-      if (process.platform !== 'win32') {
+      if (!windows) {
         const dir = openSync(this.directory, constants.O_RDONLY)
         try {
           fsyncSync(dir)
@@ -153,6 +174,7 @@ export class ExternalPrivateFiles {
   }
 
   keys(): string[] {
+    this.requireReady()
     return readdirSync(this.directory).filter(privateFilename)
   }
 

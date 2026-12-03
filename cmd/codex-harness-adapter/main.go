@@ -150,6 +150,13 @@ func run(ctx context.Context, args []string) error {
 	if args[0] == "agent-credential" {
 		return runAgentCredential(ctx, args[1:])
 	}
+	// 设备子进程用这条内部命令异步准备私有目录。
+	if args[0] == "protect-private-directory" {
+		if len(args) != 2 || !filepath.IsAbs(args[1]) {
+			return errors.New("an absolute private directory path is required")
+		}
+		return hostplatform.ProtectOwnedDirectory(args[1])
+	}
 	if args[0] == "version" || args[0] == "--version" {
 		return runVersion(args[1:])
 	}

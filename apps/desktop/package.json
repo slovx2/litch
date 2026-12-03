@@ -1,7 +1,7 @@
 {
   "name": "@litch/desktop",
   "productName": "Litch",
-  "version": "0.53.0",
+  "version": "0.54.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -60,6 +60,7 @@
     "check:browser": "node scripts/check-browser.mjs && node scripts/check-browser.mjs --popups && node scripts/check-browser.mjs --popups-ui && node scripts/check-browser.mjs --ui",
     "test:manual-skill": "node scripts/test-manual-skill.mjs",
     "test:log-file": "node scripts/test-log-file.mjs",
+    "test:transport": "node scripts/test-transport.mjs",
     "test:updater": "node scripts/test-updater.mjs",
     "test:file-save": "node scripts/test-file-save.mjs",
     "test:view-files": "node scripts/test-view-files.mjs",

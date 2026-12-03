@@ -20,6 +20,7 @@ import { ManagerFeaturesContext } from '../src/manager/data.ts'
 import { setIssueOrder } from '../src/manager/issue-order.tsx'
 import { PagedBoard } from '../src/manager/PagedBoard.tsx'
 import { RelationsContext } from '../src/manager/Relations.tsx'
+import { SideSlot } from '../src/side/SideSlot.tsx'
 
 const fixture = consoleCardsFixture(createMockCore({ clock: browserClock, lang: 'zh-CN' }))
 const {
@@ -30,13 +31,18 @@ const {
   state: { calls },
 } = fixture
 const [ui, core] = createPortPair()
-serveChannel(core, host as typeof mock, { clock: browserClock })
+serveChannel(core, host, { clock: browserClock })
 const channel = connectChannel(ui)
 const replica = createReplica(channel)
 replica.start()
 setIssueOrder('newest')
+const selection = { deviceId: manager.deviceId, sessionId: manager.threadId }
 Object.assign(window, {
-  __consoleCards: { calls, file: () => treeUiNow(treeKey('local', '/outside')), opened: [] },
+  __consoleCards: {
+    calls,
+    file: () => treeUiNow(treeKey(selection.deviceId, '/outside', selection.sessionId)),
+    opened: [],
+  },
 })
 Object.assign(window, {
   litchShell: { openExternal: (url: string) => window.__consoleCards.opened.push(url) },
@@ -140,15 +146,19 @@ createRoot(document.getElementById('root')!).render(
             open: (id) => window.__consoleCards.opened.push(id),
           }}
         >
-          <div
-            className="mg-body"
-            style={{
-              height: Number(params.get('height') ?? 500),
-              overflow: 'auto',
-              width: Number(params.get('width') ?? 800),
-            }}
-          >
-            <Board />
+          <div style={{ display: 'flex' }}>
+            <div
+              className="mg-body"
+              style={{
+                flex: '0 1 auto',
+                height: Number(params.get('height') ?? 500),
+                overflow: 'auto',
+                width: Number(params.get('width') ?? 800),
+              }}
+            >
+              <Board />
+            </div>
+            <SideSlot selection={selection} managerCwd={manager.cwd} draft={null} page={null} />
           </div>
         </BoardReferencesContext.Provider>
       </RelationsContext.Provider>

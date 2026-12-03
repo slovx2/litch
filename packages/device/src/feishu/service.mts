@@ -1,7 +1,9 @@
 // 设备的飞书来源：管全部应用的凭据、长连接和配置。随设备进程启动，客户端断开照常运行。
+
 import { join } from 'node:path'
 import {
   FEISHU_APP_ID,
+  FEISHU_DEFAULT_ACK_REACTION,
   FEISHU_NOTIFICATION,
   type FeishuApp,
   type FeishuAppUpdateParams,
@@ -17,6 +19,7 @@ import {
   type FeishuUserGrant,
 } from '../../../protocol/src/feishu.mjs'
 import { ProtocolError } from '../../../shared/src/protocol-contract.mjs'
+import { preparePrivateStorage } from '../external/secrets-files.mjs'
 import { type ManagerStore, managerNow } from '../manager-store.mjs'
 import type { DeviceReviews } from '../reviews.mjs'
 import {
@@ -126,6 +129,8 @@ export class DeviceFeishuService {
     (appId: string, data: Record<string, unknown>) => Promise<unknown> | unknown
   > = {}
   private started = false
+  private closed = false
+  private starting?: Promise<boolean>
   /** 应用绑到（或改绑到）这位经理之后调；设备在这里给经理装上飞书工具 */
   managerBound: ((managerId: string) => void) | null = null
 
@@ -209,7 +214,8 @@ export class DeviceFeishuService {
           entry.chatKind === 'p2p'
             ? this.inbox.bound(entry.appId, entry.senderOpenId) !== null
             : this.chats.active(entry.appId, entry.chatId)
-        return allowed ? this.api(entry.appId) : null
+        const api = allowed ? this.api(entry.appId) : null
+        return api ? { api, emoji: app.ackReaction ?? FEISHU_DEFAULT_ACK_REACTION } : null
       },
       options.log,
     )
@@ -512,28 +518,44 @@ export class DeviceFeishuService {
   }
 
   start(): void {
-    if (this.started) return
-    this.started = true
-    const apps = this.store.apps()
-    this.credentials.sweep(new Map(apps.map((app) => [app.appId, app.credential.generation])))
-    this.records.start()
-    this.wake.start()
-    this.outbox.start()
-    this.grants.start()
-    for (const app of apps) this.reconcile(app.appId)
+    if (this.starting || this.closed) return
+    this.starting = preparePrivateStorage(this.credentials.prepare(), this.grants.prepare())
+      .then(() => {
+        if (this.closed) return false
+        const apps = this.store.apps()
+        this.credentials.sweep(new Map(apps.map((app) => [app.appId, app.credential.generation])))
+        this.started = true
+        this.records.start()
+        this.wake.start()
+        this.outbox.start()
+        this.grants.start()
+        for (const app of apps) this.reconcile(app.appId)
+        return true
+      })
+      .catch((error: unknown) => {
+        this.options.log(`飞书未启动：${String(error)}`)
+        return false
+      })
   }
 
-  close(): void {
+  async available(): Promise<boolean> {
+    return (await this.starting) === true && !this.closed
+  }
+
+  async close(): Promise<void> {
+    this.closed = true
     this.started = false
     this.reactions.close()
     this.registrations.close()
     this.wake.close()
     this.outbox.close()
     this.grants.close()
-    void this.cli.close()
+    const cliClose = this.cli.close()
     this.records.close()
     for (const appId of [...this.running.keys()]) this.stop(appId)
     this.messages.close()
+    await cliClose
+    await this.starting
   }
 
   /** 应用当前能用的 REST 客户端；停用或没凭据时为空 */
@@ -561,7 +583,12 @@ export class DeviceFeishuService {
       reconnects: 0,
     }
     const pendingPairings = this.bindings.pendingCount(app.appId)
-    return { ...app, connection, ...(pendingPairings > 0 ? { pendingPairings } : {}) }
+    return {
+      ...app,
+      connection,
+      ...(pendingPairings > 0 ? { pendingPairings } : {}),
+      ackReaction: app.ackReaction ?? FEISHU_DEFAULT_ACK_REACTION,
+    }
   }
 
   private changed(appId?: string): void {
@@ -723,6 +750,7 @@ export class DeviceFeishuService {
         updated.managerId = params.managerId
       }
       if (params.enabled !== undefined) updated.enabled = params.enabled
+      if (params.ackReaction !== undefined) updated.ackReaction = params.ackReaction
       this.store.saveApp(updated)
       this.store.audit(app.appId, now, {
         action: 'app_updated',
@@ -730,6 +758,7 @@ export class DeviceFeishuService {
         detail: {
           ...(params.managerId === undefined ? {} : { managerId: params.managerId }),
           ...(params.enabled === undefined ? {} : { enabled: params.enabled }),
+          ...(params.ackReaction === undefined ? {} : { ackReaction: params.ackReaction }),
         },
       })
       return updated

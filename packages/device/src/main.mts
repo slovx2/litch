@@ -160,7 +160,10 @@ async function main(): Promise<void> {
   })
   let listeners: Listener[] = []
   try {
-    await device.external?.agent?.start().catch(() => log('GitHub 凭据注入入口不可用'))
+    // 在首个回合可以执行命令前放好 shim；凭据和发件目录各自在后台准备。
+    await device.external?.agent
+      ?.start()
+      .catch((error: unknown) => log(`GitHub 凭据注入入口不可用：${String(error)}`))
     if (control) {
       control.start()
       if (!(await control.ready(CONTROL_READY_MS)))
@@ -203,4 +206,7 @@ async function main(): Promise<void> {
 main().catch((error) => {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
   process.exitCode = 1
+  // 启动失败就要退出：哪个模块留下的句柄都不能让进程挂着，拉起它的一方在等它就绪或退出。
+  // 先留一点时间让上面那行报错写出去（Windows 上管道是异步写）
+  setTimeout(() => process.exit(1), 1000).unref()
 })

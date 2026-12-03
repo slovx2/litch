@@ -101,6 +101,10 @@ export class ExternalGithubSecrets {
     this.directory = this.files.directory
   }
 
+  prepare(): Promise<void> {
+    return this.files.prepare()
+  }
+
   async configure(input: {
     operationId: string
     token: string
@@ -108,6 +112,7 @@ export class ExternalGithubSecrets {
     resourceOwnerId?: string
     signal?: AbortSignal
   }): Promise<CredentialResult> {
+    await this.prepare()
     this.checkMutation(input.operationId)
     const owner = this.store.config.owner('github')
     if (!owner) throw new GithubWriteFault('github_owner_not_configured')
@@ -153,6 +158,7 @@ export class ExternalGithubSecrets {
     scopes: readonly GithubGhScope[],
     signal?: AbortSignal,
   ) {
+    await this.prepare()
     const owner = this.store.config.owner('github')
     if (!owner) throw new GithubWriteFault('github_owner_not_configured')
     const probe = await probeGithubGhToken(this.send, token, owner.userId, scopes, signal)
@@ -273,6 +279,7 @@ export class ExternalGithubSecrets {
   private async save(
     input: Mutation & { token: string; repoIds?: string[] },
   ): Promise<CredentialResult> {
+    await this.prepare()
     const { operationId, credentialRef, expectedGeneration, token } = input
     const replay = this.store.credentialRequest(credentialRef, operationId)
     if (replay) return { outcome: 'applied', record: replay, diagnostics: [] }

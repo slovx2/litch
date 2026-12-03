@@ -243,8 +243,8 @@ export async function externalFixture(t: TestContext, handler?: Mock) {
     target: { repoId: subject.repoId, number: subject.number },
     mandateId,
   }
-  const newOutbox = () =>
-    new ExternalGithubOutbox({
+  const newOutbox = async () => {
+    const outbox = new ExternalGithubOutbox({
       store,
       secrets,
       stateDirectory: dir,
@@ -252,6 +252,9 @@ export async function externalFixture(t: TestContext, handler?: Mock) {
       now,
       assignmentForManager: () => ({ identityId: bot, repoIds: [subject.repoId] }),
     })
+    await outbox.prepareStorage()
+    return outbox
+  }
   return {
     ...mock,
     clock,
@@ -265,6 +268,6 @@ export async function externalFixture(t: TestContext, handler?: Mock) {
     addIntake,
     request,
     newOutbox,
-    outbox: newOutbox(),
+    outbox: await newOutbox(),
   }
 }

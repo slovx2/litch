@@ -1617,7 +1617,7 @@ export class DeviceServer {
     this.closed = true
     this.stopAutostartWatch()
     const externalClose = this.external?.close()
-    this.feishu?.close()
+    const feishuClose = this.feishu?.close()
     this.resumeTools.close()
     this.restart.close()
     this.nativeBackground.close()
@@ -1644,7 +1644,10 @@ export class DeviceServer {
     await this.chrome?.close()
     await this.attachments.close()
     await externalClose
+    // 经理先关（在途的重置当场取消、留着等下次起来续做），再等飞书收尾：
+    // 飞书的命令行收尾要一会儿，先等它的话，重置会在这段空档里撞上“设备正在关闭”被记成失败
     await this.managers.close()
+    await feishuClose
     this.worktreeLife?.stop()
     this.titles.close()
     await this.importer?.close()

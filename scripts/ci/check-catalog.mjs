@@ -22,6 +22,7 @@ export const checks = [
     'browser',
     'manual-skill',
     'log-file',
+    'transport',
     'view-files',
     'approvals',
     'computer-use',

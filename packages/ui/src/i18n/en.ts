@@ -144,6 +144,9 @@ export const en: Record<MessageKey, Entry> = {
   'sidebar.core': 'Core {version}',
   'sidebar.connecting': 'Connecting',
   'sidebar.reconnecting': 'Reconnecting',
+  'sidebar.busy': 'Slow to respond',
+  'sidebar.busyHint':
+    'The device is busy and not responding yet. The connection is still up and nothing is lost; work resumes when it responds.',
   'sidebar.failed': 'Connection failed',
   'sidebar.stale': 'Sessions from the last connection. Read-only.',
   'sidebar.showMore': 'Show more',
@@ -2128,6 +2131,7 @@ export const en: Record<MessageKey, Entry> = {
   'connect.cancelled': 'Cancelled',
   'connect.handshakeFailed': 'Handshake failed: {message}',
   'connect.heartbeat': 'No response for a while; reconnecting',
+  'connect.unresponsive': 'The device did not respond for {seconds} seconds; reconnecting',
   'ssh.step.connect': 'Connecting over SSH…',
   'ssh.step.probe': 'Checking the remote device…',
   'ssh.step.start': 'Starting the Codex service on the remote device…',

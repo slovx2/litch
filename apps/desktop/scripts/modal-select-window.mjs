@@ -14,6 +14,7 @@ const cases = [
   ['pair', 'select[data-act="pick-host"]'],
   ['repo', '.ext-detail select', '.ext-pick-row'],
   ['feishu', '[data-feishu-manager]'],
+  ['feishu', '[data-feishu-ack-reaction]'],
   ['search', '.search-dialog select', '[data-open-search]'],
   ['template', '#hc-template', '[data-act="hc-provider-add"]'],
   ['provider-field', '#hc-def-wire_api', '[data-act="hc-provider-add"]'],

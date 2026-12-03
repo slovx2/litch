@@ -317,7 +317,7 @@ test('崩溃后不重发；分页对账按原线程、机器人数字 ID 和正�
   const queued = f.outbox.enqueue(actor, input)
   await f.outbox.tick()
   assert.equal(f.outbox.get(actor, queued.operationId)?.state, 'unknown')
-  const restarted = f.newOutbox()
+  const restarted = await f.newOutbox()
   await restarted.tick()
   assert.equal(restarted.get(actor, queued.operationId)?.errorClass, 'github_write_no_proof')
   assert.equal(restarted.enqueue(actor, input).state, 'unknown')
@@ -345,7 +345,7 @@ test('租约过期和对账窗口结束仍保持未知；用户可查单项但�
     'applied',
   )
   f.clock.at += 6
-  const restarted = f.newOutbox()
+  const restarted = await f.newOutbox()
   await restarted.tick()
   assert.equal(restarted.get(actor, queued.operationId)?.state, 'unknown')
   assert.equal(f.store.queue.writeAttempts(queued.operationId)[0]?.errorClass, 'lease_expired')
@@ -467,7 +467,7 @@ test('草稿回执丢失后从 state=all 查证人工已关闭的 PR，并绑定
     }),
     queued.operationId,
   )
-  const restarted = f.newOutbox()
+  const restarted = await f.newOutbox()
   await restarted.tick()
   assert.equal(restarted.get(actor, queued.operationId)?.receipt?.verifiedBy, 'lookup')
   assert.equal(f.store.ref({ ...subject, number: '11' })?.issueId, 'X-1')
@@ -570,6 +570,7 @@ test('litch/progress 需要管理员确认，阻止门禁冲突，按历史状�
     statusGateConfirmed: () => true,
     assignmentForManager: () => ({ identityId: bot, repoIds: [subject.repoId] }),
   })
+  await outbox.prepareStorage()
   f.store.bindRef({
     ...subject,
     kind: 'pull_request',
@@ -639,6 +640,7 @@ test('代写使用经理分配的机器人而非来源采集机器人，发送�
       injectCredentials: false,
     }),
   })
+  await outbox.prepareStorage()
   const input = { ...f.request, idempotencyKey: 'manager-writer', intent: comment }
   const first = outbox.enqueue(actor, input)
   await outbox.tick()

@@ -135,25 +135,45 @@ async function runHarness(harness, port) {
   active.push(service)
   let errors = ''
   let serviceOutput = ''
-  service.stdout.on('data', (chunk) => {
+  service.stdout.setEncoding('utf8').on('data', (chunk) => {
     serviceOutput += chunk
   })
-  service.stderr.on('data', (chunk) => {
+  service.stderr.setEncoding('utf8').on('data', (chunk) => {
     errors += chunk
   })
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`SSH 启动超时: ${errors}`)), 30000)
-    service.once('exit', (code) => {
-      clearTimeout(timer)
-      reject(new Error(`SSH 提前退出 ${code}: ${errors}`))
-    })
-    service.stdout.on('data', (data) => {
-      if (data.toString().includes('SSH 就绪')) {
+  async function startupFailure(reason) {
+    const logs = []
+    for (const name of ['device.log', 'control.jsonl', join(harness, 'runtime.log')]) {
+      const log = await readFile(join(root, 'state', 'logs', name), 'utf8').catch(() => '')
+      if (log) logs.push(`${name}:\n${log.slice(-4000)}`)
+    }
+    return new Error(`${reason}\n${serviceOutput}\n${errors}\n${logs.join('\n')}`)
+  }
+  try {
+    await new Promise((resolve, reject) => {
+      // Go 先等运行时，再等聚合面最多 30 秒；测试多留一点时间取到它的失败原因。
+      const timer = setTimeout(() => reject(new Error('SSH 启动超时')), 45_000)
+      service.once('error', (error) => {
         clearTimeout(timer)
-        resolve()
-      }
+        reject(error)
+      })
+      service.once('exit', (code) => {
+        clearTimeout(timer)
+        reject(new Error(`SSH 提前退出 ${code}`))
+      })
+      service.stdout.on('data', () => {
+        if (serviceOutput.includes('SSH 就绪')) {
+          clearTimeout(timer)
+          resolve()
+        }
+      })
     })
-  })
+  } catch (error) {
+    throw await startupFailure(error.message)
+  }
+  // Go 即使没拉起聚合面也会开放 SSH，因此要单独检查设备就绪。
+  if (!/^聚合面就绪:/m.test(serviceOutput)) throw await startupFailure('设备聚合面未就绪')
+  console.log(`${harness}: 设备聚合面就绪 PASS`)
   const alias = `codex-harness-adapter-${harness === 'pi' ? 'pi' : 'claude'}`
   const sshArgs = ['-F', config, '-o', 'BatchMode=yes', alias]
   const version = spawnSync(sshCommand, ['-v', ...sshArgs, 'codex --version'], {

@@ -159,6 +159,11 @@ test('找机器人才进收件箱并得到表情回应：@ 或回复机器人、
   await feishu.records.idle()
   assert.ok(!inbox().some((entry) => entry.messageId === plain.message_id))
   assert.equal(h.fake.calls.filter((one) => one.path.endsWith('/reactions')).length, 2)
+  assert.deepEqual(
+    [...h.fake.reactions.values()].map((reaction) => reaction.emoji),
+    ['Typing', 'Typing'],
+    '没设过表情：默认敲键盘',
+  )
   // 进了收件箱的消息过保留期只清正文
   assert.equal(feishu.messages.get(APP, asked.message_id)?.pinned, true)
 
@@ -385,4 +390,60 @@ test('经理工具：列收件箱、标处理完、查群和成员、查历史�
 
   const missing = await call('feishu_members', { chat: '不存在的群' })
   assert.equal(missing.result.success, false)
+})
+
+test('每个应用可以换收到消息时的表情，也可以不加', async (t) => {
+  const { h, feishu, manager, say, mention, reacted } = await setup(t)
+  const app = async () => (await h.admin.call(M.appGet, { appId: APP })).app
+  assert.equal((await app()).ackReaction, 'Typing', '没设过时显示默认')
+  const set = async (ackReaction: 'OK' | 'none') => {
+    const current = await app()
+    const updated = await h.admin.call(M.appUpdate, {
+      appId: APP,
+      expectedRevision: current.revision,
+      ackReaction,
+    })
+    assert.equal(updated.app.ackReaction, ackReaction)
+  }
+  await set('OK')
+  const asked = await say({
+    chatId: TEAM,
+    sender: ALICE,
+    text: '@_user_1 看一下',
+    mentions: [mention],
+  })
+  await h.until(() => reacted(asked.message_id))
+  assert.equal(
+    [...h.fake.reactions.values()].find((reaction) => reaction.messageId === asked.message_id)
+      ?.emoji,
+    'OK',
+  )
+  await set('none')
+  const before = h.fake.calls.filter((one) => one.path.endsWith('/reactions')).length
+  const quiet = await say({
+    chatId: TEAM,
+    sender: ALICE,
+    text: '@_user_1 再看',
+    mentions: [mention],
+  })
+  await h.until(() =>
+    feishu.inbox
+      .list(manager.id, ['queued', 'notified', 'processed'])
+      .some((entry) => entry.messageId === quiet.message_id),
+  )
+  await feishu.records.idle()
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(
+    h.fake.calls.filter((one) => one.path.endsWith('/reactions')).length,
+    before,
+    '选了不加表情就不发回应',
+  )
+  await assert.rejects(
+    h.admin.call(M.appUpdate, {
+      appId: APP,
+      expectedRevision: (await app()).revision,
+      ackReaction: 'typing' as never,
+    }),
+    '不认识的表情（大小写不对）直接拒绝',
+  )
 })

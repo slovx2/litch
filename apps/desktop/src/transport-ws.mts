@@ -12,6 +12,16 @@ export interface WrapOptions {
    * ssh 假死很常见，光等 ssh 自己发现要好几分钟。本机套接字不用。
    */
   heartbeat?: { everyMs: number; timeoutMs: number }
+  /**
+   * 区分“链路断了”和“设备忙”（只给 ssh 用）。心跳发出 probeAfterMs 后还没动静，就另起一条 ssh 看主机还通不通；
+   * 到了 timeoutMs 它已经答“通”的，算设备忙：不断开，交给核心 busy(true)，最多等到心跳发出后 graceMs。
+   * 探测没答、答“不通”的照原样断开，真断了的链路发现得一样快。期间有任何动静就静默恢复，报 busy(false)
+   */
+  busy?: {
+    probeAfterMs: number
+    graceMs: number
+    probe(signal: AbortSignal): Promise<boolean>
+  }
   /** 入站字节的进展（不是完整 WebSocket 消息）。大帧未传完时 pong 也可能排在它后面。 */
   activity?(received: () => void): () => void
   /** 不是自己关的时候，问一句断开的原因（ssh 退出时留下的报错比 WebSocket 的关闭码有用） */
@@ -33,6 +43,12 @@ export function wrapSocket(socket: WebSocket, options: WrapOptions = {}): Transp
   let closedWith: { reason: Text | null } | null = null
   let beat: NodeJS.Timeout | null = null
   let deadline: NodeJS.Timeout | null = null
+  let probeTimer: NodeJS.Timeout | null = null
+  let probing: AbortController | null = null
+  /** 这一拍的探测结果：null 是还没答 */
+  let reachable: boolean | null = null
+  /** 心跳超时了、但主机还通，正在等设备回过神来 */
+  let busy = false
   /** 上一拍心跳时这条 WebSocket 已经在“正在关闭”上了 */
   let stalled = false
   let stopActivity: (() => void) | undefined
@@ -42,6 +58,7 @@ export function wrapSocket(socket: WebSocket, options: WrapOptions = {}): Transp
     closed = true
     if (beat) clearInterval(beat)
     if (deadline) clearTimeout(deadline)
+    stopProbe()
     stopActivity?.()
     options.ended?.()
     if (handlers) handlers.close(reason)
@@ -52,6 +69,18 @@ export function wrapSocket(socket: WebSocket, options: WrapOptions = {}): Transp
   const alive = () => {
     if (deadline) clearTimeout(deadline)
     deadline = null
+    stopProbe()
+    if (busy) {
+      busy = false
+      if (!closed) handlers?.busy?.(false)
+    }
+  }
+  function stopProbe() {
+    if (probeTimer) clearTimeout(probeTimer)
+    probeTimer = null
+    probing?.abort()
+    probing = null
+    reachable = null
   }
 
   if (options.heartbeat) {
@@ -67,9 +96,34 @@ export function wrapSocket(socket: WebSocket, options: WrapOptions = {}): Transp
       stalled = socket.readyState === WebSocket.CLOSING
       if (socket.readyState !== WebSocket.OPEN || deadline) return
       socket.ping()
-      deadline = setTimeout(() => {
-        finish(phrase('connect.heartbeat'))
+      const sent = Date.now()
+      const lost = (reason: Text) => {
+        finish(reason)
         socket.terminate()
+      }
+      const watch = options.busy
+      if (watch)
+        probeTimer = setTimeout(() => {
+          probeTimer = null
+          const controller = new AbortController()
+          probing = controller
+          watch.probe(controller.signal).then(
+            (ok) => {
+              if (probing === controller) reachable = ok
+            },
+            () => {
+              if (probing === controller) reachable = false
+            },
+          )
+        }, watch.probeAfterMs)
+      deadline = setTimeout(() => {
+        if (!watch || reachable !== true) return lost(phrase('connect.heartbeat'))
+        busy = true
+        handlers?.busy?.(true)
+        deadline = setTimeout(
+          () => lost(phrase('connect.unresponsive', { seconds: Math.round(watch.graceMs / 1000) })),
+          Math.max(0, sent + watch.graceMs - Date.now()),
+        )
       }, timeoutMs)
     }, everyMs)
     socket.on('pong', alive)

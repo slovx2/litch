@@ -135,6 +135,10 @@ export class ExternalWritePayloads {
   constructor(stateDirectory: string) {
     this.files = new ExternalPrivateFiles(join(stateDirectory, 'external-outbox'))
   }
+  prepare(): Promise<void> {
+    return this.files.prepare()
+  }
+
   save(
     operationId: string,
     payload: ExternalWritePayload,

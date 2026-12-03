@@ -62,6 +62,10 @@ export class FeishuUserGrants {
     )
   }
 
+  prepare(): Promise<void> {
+    return this.files.prepare()
+  }
+
   private get db() {
     return this.options.store.managers.db
   }

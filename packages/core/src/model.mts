@@ -228,6 +228,11 @@ export interface DeviceView {
   target: RemoteTarget | null
   wire: WireColor
   connection: ConnectionState
+  /**
+   * 连着，但设备一阵子没回音、链路还通（设备在忙）：界面出一条轻提示，内容照常留着。
+   * 只有远程 ssh 的桌面端报得出来；回过神来就没有这一项
+   */
+  busy?: true
   /** full：对面是设备服务；single：对面是普通的 Codex 服务，只有一个 harness */
   mode: 'full' | 'single'
   /**
