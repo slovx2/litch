@@ -80,7 +80,7 @@ export class DeviceLayer {
   }
 
   async close(): Promise<void> {
-    this.toolImages?.close()
+    await this.toolImages?.close()
     this.images.close()
     this.files.close()
     this.deviceProcesses.close()

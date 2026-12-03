@@ -1,7 +1,5 @@
 import { createHash } from 'node:crypto'
-import { chmodSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { Worker } from 'node:worker_threads'
 import { IMAGE_BYTES, type ImageReadResult } from '../../protocol/src/media-images.mjs'
 import {
@@ -10,114 +8,127 @@ import {
   type ToolImage,
 } from '../../protocol/src/tool-images.mjs'
 import { MediaImages } from './media-images.mjs'
+import type { StoreReply, StoreRequest } from './tool-image-store.mjs'
 import { isObject } from './wire.mjs'
 
-const MAX_BYTES = 512 * 1024 * 1024
-const MAX_AGE = 30 * 86400_000
+/** 单次库操作超过这么久记一行日志，方便区分“库慢”和“传输慢” */
+const SLOW_MS = 1000
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
 const picture = (block: unknown): boolean =>
   isObject(block) && ['image', 'inputImage', 'input_image'].includes(String(block.type))
+type Request = StoreRequest extends infer R
+  ? R extends { id: number }
+    ? Omit<R, 'id'>
+    : never
+  : never
+type Found = { item: Record<string, unknown>; owner: string }
+
+/** 图片库所在的 worker：请求按发出顺序处理，所以先发的写入对后发的查询总是可见 */
+class StoreLink {
+  private readonly worker: Worker
+  private readonly waiting = new Map<
+    number,
+    { resolve(value: unknown): void; reject(error: Error): void; op: string }
+  >()
+  private sequence = 0
+  private exited: Promise<void>
+  broken = false
+  constructor(path: string, log: (line: string) => void) {
+    this.worker = new Worker(new URL('./tool-image-store.mjs', import.meta.url), {
+      workerData: { toolImageStore: path },
+    })
+    this.worker.unref()
+    this.worker.on('message', (reply: StoreReply) => {
+      const call = this.waiting.get(reply.id)
+      if (!call) return
+      this.waiting.delete(reply.id)
+      if (reply.ms > SLOW_MS) log(`工具图片库 ${call.op} 用时 ${Math.round(reply.ms)}ms`)
+      if (reply.ok) call.resolve(reply.value)
+      else call.reject(new Error(reply.error))
+    })
+    const fail = (why: string) => {
+      if (!this.broken) log(`工具图片库不可用：${why}`)
+      this.broken = true
+      for (const call of this.waiting.values()) call.reject(new Error(why))
+      this.waiting.clear()
+    }
+    this.worker.on('error', (error: unknown) =>
+      fail(error instanceof Error ? error.message : String(error)),
+    )
+    this.exited = new Promise((resolve) =>
+      this.worker.once('exit', () => {
+        fail('worker exited')
+        resolve()
+      }),
+    )
+  }
+  call<T>(request: Request): Promise<T> {
+    if (this.broken) return Promise.reject(new Error('tool image store is unavailable'))
+    const id = ++this.sequence
+    return new Promise<T>((resolve, reject) => {
+      this.waiting.set(id, { resolve: resolve as (value: unknown) => void, reject, op: request.op })
+      this.worker.postMessage({ ...request, id })
+    })
+  }
+  async close(): Promise<void> {
+    if (!this.broken) await this.call({ op: 'close' }).catch(() => {})
+    await Promise.race([this.exited, new Promise((resolve) => setTimeout(resolve, 5000).unref())])
+    if (!this.broken) await this.worker.terminate()
+  }
+}
 
 /** 原始图片只存设备私有数据库；只接工具结果，不遍历参数、用户附件或任意 JSON。 */
 export class ToolImages {
-  private readonly db: DatabaseSync
+  private readonly store: StoreLink
   private readonly media = new MediaImages()
   private readonly pending = new Map<string, Promise<ToolImage | null>>()
-  private savedImages(value: unknown): ToolImage[] {
-    return JSON.parse(String(value)).flatMap((ref: { id: string; tool: string }) => {
-      const row = this.db.prepare('SELECT meta FROM images WHERE id = ?').get(ref.id)
-      return row ? [{ ...JSON.parse(String(row.meta)), tool: ref.tool }] : []
-    })
-  }
-  private decodeJobs = 0
+  private decoding = 0
+  private readonly decodeQueue: (() => void)[] = []
   private activeReads = 0
   private closed = false
   private workers = new Set<Worker>()
-  private readonly cleanup: NodeJS.Timeout
   readonly enabled: () => boolean
-  constructor(directory: string, enabled: () => boolean) {
-    this.enabled = () => !this.closed && enabled()
-    mkdirSync(directory, { recursive: true, mode: 0o700 })
-    const path = join(directory, 'tool-images.sqlite')
-    this.db = new DatabaseSync(path)
-    chmodSync(path, 0o600)
-    this.db.exec(`PRAGMA auto_vacuum=INCREMENTAL;
-      CREATE TABLE IF NOT EXISTS images(id TEXT PRIMARY KEY, data BLOB NOT NULL, meta TEXT NOT NULL, used INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS items(key TEXT PRIMARY KEY, refs TEXT NOT NULL, used INTEGER NOT NULL);`)
-    this.prune()
-    this.cleanup = setInterval(() => this.prune(), 3600_000).unref()
+  constructor(directory: string, enabled: () => boolean, log: (line: string) => void = () => {}) {
+    this.store = new StoreLink(join(directory, 'tool-images.sqlite'), log)
+    this.enabled = () => !this.closed && !this.store.broken && enabled()
   }
-  close(): void {
+  async close(): Promise<void> {
     if (this.closed) return
     this.closed = true
-    clearInterval(this.cleanup)
     this.media.close()
     for (const worker of this.workers) void worker.terminate()
-    this.db.close()
-  }
-  private prune(): void {
-    const cutoff = Date.now() - MAX_AGE
-    this.db.prepare('DELETE FROM images WHERE used < ?').run(cutoff)
-    this.db.prepare('DELETE FROM items WHERE used < ?').run(cutoff)
-    let size = Number(
-      this.db.prepare('SELECT coalesce(sum(length(data) + length(meta)),0) AS n FROM images').get()
-        ?.n,
-    )
-    for (const row of this.db
-      .prepare('SELECT id, length(data) + length(meta) AS n FROM images ORDER BY used')
-      .iterate()) {
-      if (size <= MAX_BYTES) break
-      this.db.prepare('DELETE FROM images WHERE id = ?').run(String(row.id))
-      size -= Number(row.n)
-    }
-    this.db.exec(
-      'DELETE FROM items WHERE key IN (SELECT key FROM items ORDER BY used DESC LIMIT -1 OFFSET 10000); PRAGMA incremental_vacuum(256)',
-    )
+    await this.store.close()
   }
   async read(source: string): Promise<ImageReadResult> {
     if (!this.enabled()) return { kind: 'unsupported' }
     if (this.activeReads >= 4) return { kind: 'busy' }
     this.activeReads++
     try {
-      await new Promise<void>((resolve) => setImmediate(resolve))
-      return this.readSaved(source)
+      const id = source.slice(TOOL_IMAGE_PREFIX.length)
+      if (!/^[a-f0-9]{64}$/.test(id)) return { kind: 'invalid' }
+      const row = await this.store.call<Uint8Array | null>({ op: 'read', image: id })
+      if (!this.enabled()) return { kind: 'unsupported' }
+      if (!row) return { kind: 'missing' }
+      const data = Buffer.from(row.buffer, row.byteOffset, row.byteLength)
+      return {
+        kind: 'ready',
+        format: 'image',
+        bytes: data.length,
+        dataBase64: data.toString('base64'),
+      }
+    } catch {
+      return { kind: 'missing' }
     } finally {
       this.activeReads--
     }
   }
-  private readSaved(source: string): ImageReadResult {
-    if (!this.enabled()) return { kind: 'unsupported' }
-    const id = source.slice(TOOL_IMAGE_PREFIX.length)
-    if (!/^[a-f0-9]{64}$/.test(id)) return { kind: 'invalid' }
-    const row = this.db
-      .prepare('SELECT data FROM images WHERE id = ? AND used >= ?')
-      .get(id, Date.now() - MAX_AGE)
-    if (!row || !(row.data instanceof Uint8Array)) return { kind: 'missing' }
-    this.db.prepare('UPDATE images SET used = ? WHERE id = ?').run(Date.now(), id)
-    const data = Buffer.from(row.data)
-    return {
-      kind: 'ready',
-      format: 'image',
-      bytes: data.length,
-      dataBase64: data.toString('base64'),
-    }
+  /** 缩略图解码最多两个同时跑，每个都在一次性的 worker 里 */
+  private async decodeSlot(): Promise<void> {
+    while (this.decoding >= 2) await new Promise<void>((resolve) => this.decodeQueue.push(resolve))
+    this.decoding++
   }
-  private async asset(bytes: Buffer, tool: string): Promise<ToolImage | null> {
-    if (!this.enabled() || bytes.length < 24 || bytes.length > IMAGE_BYTES) return null
-    const id = hash(bytes)
-    const row = this.db.prepare('SELECT meta FROM images WHERE id = ?').get(id)
-    if (row) return { ...JSON.parse(String(row.meta)), tool }
-    const waiting = this.pending.get(id)
-    if (waiting) {
-      const found = await waiting
-      return found ? { ...found, tool } : null
-    }
-    if (this.decodeJobs >= 2) {
-      await Promise.race(this.pending.values())
-      return this.asset(bytes, tool)
-    }
-    this.decodeJobs++
-    const job = new Promise<ToolImage | null>((resolve) => {
+  private thumbnail(bytes: Buffer): Promise<Omit<ToolImage, 'id' | 'tool'> | null> {
+    return new Promise((resolve) => {
       const worker = new Worker(new URL('./tool-image-thumbnail.mjs', import.meta.url), {
         workerData: bytes,
         resourceLimits: { maxOldGenerationSizeMb: 160 },
@@ -129,13 +140,7 @@ export class ToolImages {
       }, 5000)
       worker.once('message', (meta: Omit<ToolImage, 'id' | 'tool'> | null) => {
         clearTimeout(timer)
-        if (!meta || !this.enabled()) return resolve(null)
-        const image = { ...meta, id, tool }
-        this.db
-          .prepare('INSERT OR IGNORE INTO images VALUES (?, ?, ?, ?)')
-          .run(id, bytes, JSON.stringify(image), Date.now())
-        this.prune()
-        resolve(image)
+        resolve(meta)
       })
       worker.once('error', () => {
         clearTimeout(timer)
@@ -146,12 +151,36 @@ export class ToolImages {
         clearTimeout(timer)
         resolve(null)
       })
-    }).finally(() => {
-      this.pending.delete(id)
-      this.decodeJobs--
     })
-    this.pending.set(id, job)
-    return job
+  }
+  private async save(id: string, bytes: Buffer, tool: string): Promise<ToolImage | null> {
+    const known = await this.store.call<ToolImage | null>({ op: 'meta', image: id })
+    if (known) return known
+    await this.decodeSlot()
+    try {
+      const meta = await this.thumbnail(bytes)
+      if (!meta || !this.enabled()) return null
+      const image = { ...meta, id, tool }
+      await this.store.call({ op: 'insert', image: id, data: bytes, meta: JSON.stringify(image) })
+      return image
+    } finally {
+      this.decoding--
+      this.decodeQueue.shift()?.()
+    }
+  }
+  private async asset(bytes: Buffer, tool: string): Promise<ToolImage | null> {
+    if (!this.enabled() || bytes.length < 24 || bytes.length > IMAGE_BYTES) return null
+    const id = hash(bytes)
+    let job = this.pending.get(id)
+    if (!job) {
+      // 库写满、坏了时这张图就不存了，条目照常剥掉原图，不能让整帧失败
+      job = this.save(id, bytes, tool)
+        .catch(() => null)
+        .finally(() => this.pending.delete(id))
+      this.pending.set(id, job)
+    }
+    const found = await job
+    return found ? { ...found, tool } : null
   }
   private async blockImage(block: unknown, tool: string): Promise<ToolImage | null> {
     if (!isObject(block)) return null
@@ -171,14 +200,16 @@ export class ToolImages {
       return null
     return this.asset(Buffer.from(data, 'base64'), tool)
   }
-  /** 同一条目首次得到的图片稳定绑定；历史重开不因源文件后来改变而换图。 */
-  private async item(item: Record<string, unknown>, owner: string): Promise<boolean> {
-    if (
-      !['mcpToolCall', 'dynamicToolCall', 'functionCallOutput', 'imageView'].includes(
-        String(item.type),
-      )
-    )
-      return false
+  /**
+   * 同一条目首次得到的图片稳定绑定；历史重开不因源文件后来改变而换图。
+   * bound：这一帧里查到的和刚绑上的，键是条目键；值为空数组表示绑过、图已被回收
+   */
+  private async item(
+    item: Record<string, unknown>,
+    owner: string,
+    bound: Map<string, ToolImage[]>,
+    binds: [string, string][],
+  ): Promise<boolean> {
     const tool = String(item.tool ?? item.name ?? 'view_image').slice(0, 256)
     const result = isObject(item.result) ? item.result : null
     const blocks =
@@ -191,17 +222,15 @@ export class ToolImages {
     const key = hash(`${owner}:${String(item.id)}`)
     let refs: ToolImage[] = []
     if (this.enabled()) {
-      const saved = this.db.prepare('SELECT refs FROM items WHERE key = ?').get(key)
-      if (saved) refs = this.savedImages(saved.refs)
+      const saved = bound.get(key)
+      if (saved) refs = [...saved]
       for (const block of images.slice(0, TOOL_IMAGE_LIMIT)) {
         const image = await this.blockImage(block, tool)
         if (image && !refs.some((ref) => ref.id === image.id)) refs.push(image)
       }
       if (!refs.length && item.type === 'imageView' && String(item.id).endsWith(':image')) {
-        const original = this.db
-          .prepare('SELECT refs FROM items WHERE key = ?')
-          .get(hash(`${owner}:${String(item.id).slice(0, -6)}`))
-        if (original) refs = this.savedImages(original.refs)
+        const original = bound.get(hash(`${owner}:${String(item.id).slice(0, -6)}`))
+        if (original) refs = [...original]
       }
       if (!saved && !refs.length && item.type === 'imageView' && typeof item.path === 'string') {
         const read = await this.media.read('tool-images', item.path)
@@ -211,10 +240,10 @@ export class ToolImages {
         }
       }
       refs = refs.slice(0, TOOL_IMAGE_LIMIT)
-      if (refs.length && this.enabled())
-        this.db
-          .prepare('INSERT OR REPLACE INTO items VALUES (?, ?, ?)')
-          .run(key, JSON.stringify(refs.map(({ id, tool }) => ({ id, tool }))), Date.now())
+      if (refs.length && this.enabled()) {
+        bound.set(key, refs)
+        binds.push([key, JSON.stringify(refs.map(({ id, tool }) => ({ id, tool })))])
+      }
     }
     // 面向声明过能力的 UI，原始大图一律摘下；不能让关闭开关绕回旧的内联显示路径。
     if (Array.isArray(blocks) && images.length) {
@@ -227,8 +256,8 @@ export class ToolImages {
     if (this.enabled() && refs.length) item.litchToolImages = refs
     return images.length > 0 || item.type === 'imageView' || refs.length > 0
   }
-  /** 仅沿标准条目容器前进，不误读用户消息/工具参数里的路径或图片。 */
-  async decorate(value: unknown, owner: string): Promise<boolean> {
+  /** 仅沿标准条目容器前进，不误读用户消息/工具参数里的路径或图片。找到的工具条目放进 found */
+  private collect(value: unknown, owner: string, found: Found[]): boolean {
     if (!isObject(value)) return false
     // experimental rawResponseItem 通知也可能含原始工具图片。客户端不用它恢复图，仍须剥离大图。
     if (
@@ -240,8 +269,13 @@ export class ToolImages {
       value.output = clean
       return true
     }
-    if (typeof value.type === 'string' && typeof value.id === 'string')
-      return this.item(value, owner)
+    if (typeof value.type === 'string' && typeof value.id === 'string') {
+      if (
+        ['mcpToolCall', 'dynamicToolCall', 'functionCallOutput', 'imageView'].includes(value.type)
+      )
+        found.push({ item: value, owner })
+      return false
+    }
     let changed = false
     const thread = isObject(value.thread) ? value.thread : null
     const nextOwner =
@@ -252,10 +286,36 @@ export class ToolImages {
           : owner
     // 恢复首屏放在内嵌分页里；沿用本次应答确定的会话归属和外层连接能力闸。
     for (const key of ['thread', 'turn', 'item', 'initialTurnsPage'])
-      if (isObject(value[key])) changed = (await this.decorate(value[key], nextOwner)) || changed
+      if (isObject(value[key])) changed = this.collect(value[key], nextOwner, found) || changed
     for (const key of ['turns', 'items', 'data'])
       if (Array.isArray(value[key]))
-        for (const child of value[key]) changed = (await this.decorate(child, nextOwner)) || changed
+        for (const child of value[key]) changed = this.collect(child, nextOwner, found) || changed
+    return changed
+  }
+  /** 一帧里的全部工具条目一次查完绑定、一次写回，长会话恢复不再逐条往返 */
+  async decorate(value: unknown, owner: string): Promise<boolean> {
+    const found: Found[] = []
+    let changed = this.collect(value, owner, found)
+    if (!found.length) return changed
+    const bound = new Map<string, ToolImage[]>()
+    if (this.enabled()) {
+      const keys = found.flatMap(({ item, owner }) => {
+        const id = String(item.id)
+        const key = hash(`${owner}:${id}`)
+        return item.type === 'imageView' && id.endsWith(':image')
+          ? [key, hash(`${owner}:${id.slice(0, -6)}`)]
+          : [key]
+      })
+      const saved = await this.store
+        .call<Record<string, ToolImage[]>>({ op: 'refs', keys })
+        .catch(() => ({}))
+      for (const [key, refs] of Object.entries(saved)) bound.set(key, refs)
+    }
+    const binds: [string, string][] = []
+    for (const { item, owner } of found)
+      changed = (await this.item(item, owner, bound, binds)) || changed
+    if (binds.length && this.enabled())
+      await this.store.call({ op: 'bind', rows: binds }).catch(() => {})
     return changed
   }
 }
