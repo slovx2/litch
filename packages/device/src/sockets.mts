@@ -87,6 +87,13 @@ export interface Listener {
   close(): Promise<void>
 }
 
+/**
+ * SSH 代理入口上的 WebSocket 压缩（客户端提出才启用，不提的照旧）。远程链路常常只有几十 KB/s，
+ * 一条 MiB 级的恢复应答能占住通道几十秒，排在它后面的小应答跟着超时；会话 JSON 压缩后通常小几倍。
+ * 压缩在 libuv 线程池里做，不占主线程。本机套接字不开：本机带宽不缺，压缩只白费 CPU
+ */
+const PROXY_DEFLATE = { threshold: 1024 } as const
+
 interface ProxyHeartbeat {
   everyMs: number
   timeoutMs: number
@@ -103,7 +110,8 @@ export async function listenDeviceEndpoints(
   const accept = (wire: Wire) => attach(wire, true)
   try {
     listeners.push(await listenUnix(local, accept))
-    if (proxy && proxy !== local) listeners.push(await listenUnix(proxy, accept, proxyHeartbeat))
+    if (proxy && proxy !== local)
+      listeners.push(await listenUnix(proxy, accept, proxyHeartbeat, PROXY_DEFLATE))
     return listeners
   } catch (error) {
     await Promise.allSettled(listeners.map((listener) => listener.close()))
@@ -121,6 +129,7 @@ export async function listenUnix(
   path: string,
   attach: (wire: Wire) => WireHandlers,
   heartbeat?: ProxyHeartbeat,
+  deflate: false | typeof PROXY_DEFLATE = false,
 ): Promise<Listener> {
   const pipe = isPipePath(path)
   if (pipe) {
@@ -137,7 +146,7 @@ export async function listenUnix(
   // 每帧之间让出事件循环，避免一批同步 SQLite 请求阻止前面已完成的应答和其它连接投递。
   const wss = new WebSocketServer({
     server,
-    perMessageDeflate: false,
+    perMessageDeflate: deflate,
     allowSynchronousEvents: false,
   })
   const shutdown = websocketShutdown(server, wss)

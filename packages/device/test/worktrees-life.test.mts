@@ -6,7 +6,7 @@ import { chmodSync, existsSync, readFileSync, realpathSync, rmSync } from 'node:
 import { join, win32 } from 'node:path'
 import test from 'node:test'
 import { WorktreeLife } from '../src/worktree-life.mjs'
-import { inside, type WorktreeSettings } from '../src/worktrees.mjs'
+import { inside, type WorktreeSettings, Worktrees } from '../src/worktrees.mjs'
 import { tempDir } from './helpers.mjs'
 import { commitAll, makeRepo, sh, worktreeWorld, write } from './worktree-kit.mjs'
 
@@ -375,4 +375,21 @@ test('WTL-012：路径包含按系统的路径规则算（Windows 的反斜杠�
   assert.equal(inside('C:\\wt\\app-1', 'c:\\WT\\app-1\\src', win32), true)
   assert.equal(inside('C:\\wt\\app-1', 'C:\\wt\\app-10', win32), false)
   assert.equal(inside('C:\\wt\\app-1', 'D:\\wt\\app-1', win32), false)
+})
+
+test('WTL-013：按目录找工作树的前缀预筛与逐个完整判断结果一致', () => {
+  const roots = ['/wt/app-1', '/wt/app-10', '/wt/./app-2/', '/wt//app-3', '/wt/x/../app-4', '/']
+  const list = roots.map((path, i) => ({ id: `w${i}`, path }) as never)
+  const cwds = [
+    '/wt/app-1',
+    '/wt/app-1/src',
+    '/wt/app-10/a',
+    '/wt/app-2',
+    '/wt/app-3/b',
+    '/wt/app-4',
+  ]
+  for (const cwd of [...cwds, '/wt/app-1/../app-10', '/elsewhere', 'relative/dir']) {
+    const expected = list.find((one: { path: string }) => inside(one.path, cwd)) ?? null
+    assert.deepEqual(Worktrees.prototype.containing.call(null as never, cwd, list), expected, cwd)
+  }
 })

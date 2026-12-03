@@ -338,3 +338,45 @@ test('回报来源回合与截断标记重启后保留', () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('会话工具名记在内存里：列会话不再每行读整份清单，改了、删了立刻跟上', () => {
+  const dir = tempDir()
+  const db = openSessionDatabase(dir)
+  try {
+    const store = new SessionStore(db)
+    const big = { description: 'x'.repeat(50_000), inputSchema: { type: 'object' } }
+    store.setTools('t', [
+      { type: 'namespace', name: 'litch_sessions', tools: [big] },
+      { name: 'plain' },
+    ])
+    let reads = 0
+    const tools = store.tools.bind(store)
+    store.tools = (threadId) => {
+      reads++
+      return tools(threadId)
+    }
+    const heads = store.toolHeads('t')
+    assert.deepEqual(heads, [
+      { name: 'litch_sessions', type: 'namespace' },
+      { name: 'plain', type: '' },
+    ])
+    for (let i = 0; i < 20; i++) assert.equal(store.toolHeads('t'), heads)
+    assert.equal(store.toolHeads('none'), null)
+    assert.equal(store.toolHeads('none'), null)
+    assert.equal(reads, 2, '每个会话只读一次库')
+    store.setTools('t', [{ name: 'other' }])
+    assert.deepEqual(store.toolHeads('t'), [{ name: 'other', type: '' }])
+    store.dropTools('t')
+    assert.equal(store.toolHeads('t'), null)
+    store.setTools('gone', [{ name: 'x' }])
+    assert.equal(store.toolHeads('gone')?.length, 1)
+    assert.equal(
+      store.pruneTools(() => false),
+      1,
+    )
+    assert.equal(store.toolHeads('gone'), null)
+  } finally {
+    db.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

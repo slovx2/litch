@@ -29,7 +29,7 @@ interface Command {
 }
 export interface NativeBackgroundHost {
   store: NativeBackgroundStore
-  sessions: Pick<SessionStore, 'option' | 'setOption' | 'tools'>
+  sessions: Pick<SessionStore, 'option' | 'setOption' | 'tools' | 'toolHeads'>
   link(harness: string): Promise<EngineLink>
   watch(harness: string, threadId: string): Promise<unknown>
   canContinue(threadId: string, allowActive?: boolean): boolean
@@ -93,7 +93,7 @@ export class NativeBackgroundWake {
     }
   }
   installed(threadId: string): boolean {
-    return this.host.sessions.tools(threadId)?.some((t) => isObject(t) && t.name === NS) === true
+    return this.host.sessions.toolHeads(threadId)?.some((t) => t.name === NS) === true
   }
 
   // 每个原生线程所有经设备提交的 turn/start 共用短锁，覆盖发送到应答的窗口。

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, rmSync, statSync } from 'node:fs'
+import net from 'node:net'
 import { join } from 'node:path'
 import test from 'node:test'
 import { listenDeviceEndpoints, listenUnix, unixConnector } from '../src/sockets.mjs'
@@ -155,6 +156,50 @@ test('只发送超大帧头就明确报告100MiB上限，不退化成1006', asyn
   } finally {
     peer?.destroy()
     await new Promise<void>((resolve) => server.close(() => resolve()))
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('SSH 代理入口接受 WebSocket 压缩，本机入口不压缩；大应答之后的小应答照常送到', async () => {
+  if (process.platform === 'win32') return
+  const { WebSocket } = await import('ws')
+  const root = tempDir()
+  const local = join(root, 'device.sock')
+  const big = JSON.stringify({ id: 1, result: { text: 'thread/resume '.repeat(100_000) } })
+  const listeners = await listenDeviceEndpoints(local, local + '.r', (wire) => ({
+    message(text) {
+      if (JSON.parse(text).id === 1) wire.send(big)
+      else wire.send(text)
+    },
+    close() {},
+  }))
+  try {
+    for (const [path, compressed] of [
+      [local, false],
+      [local + '.r', true],
+    ] as const) {
+      const ws = new WebSocket('ws://localhost/', {
+        perMessageDeflate: { threshold: 1024 },
+        createConnection: () => net.createConnection(path),
+      })
+      await new Promise((resolve, reject) => ws.once('open', resolve).once('error', reject))
+      assert.equal(ws.extensions.includes('permessage-deflate'), compressed, path)
+      let wire = 0
+      ;(ws as unknown as { _socket: net.Socket })._socket.on('data', (chunk: Buffer) => {
+        wire += chunk.length
+      })
+      const replies: string[] = []
+      ws.on('message', (data) => replies.push(String(data)))
+      ws.send(JSON.stringify({ id: 1 }))
+      ws.send(JSON.stringify({ id: 2 }))
+      while (replies.length < 2) await new Promise((resolve) => setTimeout(resolve, 10))
+      assert.equal(replies[0], big)
+      assert.equal(JSON.parse(replies[1]!).id, 2)
+      assert.ok(compressed ? wire < big.length / 10 : wire > big.length, `${path}: ${wire}`)
+      ws.close()
+    }
+  } finally {
+    await Promise.all(listeners.map((listener) => listener.close()))
     rmSync(root, { recursive: true, force: true })
   }
 })

@@ -294,9 +294,20 @@ function proposalOf(row: Row): SessionProposal {
 }
 
 /** 父子关系常驻内存（聚合面给每个会话对象挂 litchLineage 时要查），写的时候同时落库 */
+/** 会话带的一个动态工具的名字和类型 */
+export interface ToolHead {
+  name: string
+  type: string
+}
+/** 内存里最多记这么多个会话的工具名 */
+const TOOL_HEAD_CACHE = 4000
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
 export class SessionStore {
   private readonly db: DatabaseSync
   private readonly lineage = new Map<string, LineageRow>()
+  private readonly toolHeadCache = new Map<string, readonly ToolHead[] | null>()
   private readonly statements: Record<string, StatementSync>
 
   reserveDirectStart(threadId: string, turnId: string, limit: number): boolean {
@@ -919,7 +930,29 @@ export class SessionStore {
   }
 
   setTools(threadId: string, tools: unknown[]): void {
+    this.toolHeadCache.delete(threadId)
     this.run('setTools', threadId, JSON.stringify(tools))
+  }
+
+  /**
+   * 会话带的每个工具的名字和类型（不含参数定义），记在内存里。
+   * 整份清单常有几十到上百 KB，列会话、恢复会话时每一行都要看它带没带某个命名空间；
+   * 每次都从库里读出来整份解析，慢盘上会把主线程拖住
+   */
+  toolHeads(threadId: string): readonly ToolHead[] | null {
+    const cached = this.toolHeadCache.get(threadId)
+    if (cached !== undefined) return cached
+    const heads =
+      this.tools(threadId)?.map((spec) =>
+        Object.freeze({
+          name: isRecord(spec) && typeof spec.name === 'string' ? spec.name : '',
+          type: isRecord(spec) && typeof spec.type === 'string' ? spec.type : '',
+        }),
+      ) ?? null
+    if (this.toolHeadCache.size >= TOOL_HEAD_CACHE)
+      this.toolHeadCache.delete(this.toolHeadCache.keys().next().value as string)
+    this.toolHeadCache.set(threadId, heads ? Object.freeze(heads) : null)
+    return heads
   }
 
   /** 创建成功后按最终请求登记；业务入口不能再用注入前的清单回写。规则元数据随清单保留。 */
@@ -944,6 +977,7 @@ export class SessionStore {
 
   /** 会话删掉了：它带的动态工具跟着删 */
   dropTools(threadId: string): void {
+    this.toolHeadCache.delete(threadId)
     this.run('dropTools', threadId)
   }
 
@@ -997,6 +1031,7 @@ export class SessionStore {
     for (const row of this.statements.toolThreads?.all() ?? []) {
       const threadId = text(row.thread_id)
       if (known(threadId)) continue
+      this.toolHeadCache.delete(threadId)
       this.run('dropTools', threadId)
       dropped++
     }

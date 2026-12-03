@@ -566,6 +566,7 @@ export class DeviceServer {
         (this.control?.state?.snapshot.values ?? options.clientToolSettings)?.[
           TOOL_IMAGES_SETTING
         ] !== false,
+      log,
     )
     if (this.control) {
       // 已经到了的那一份是现状，之后和它不一样才算变化

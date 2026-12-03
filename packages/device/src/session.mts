@@ -269,6 +269,8 @@ export interface SessionHost {
 
 /** 请求已经有着落：转给上游了（应答由上游来），或者已经自己答过了 */
 const HANDLED = Symbol('handled')
+/** 超过这么大的帧单独记交付耗时 */
+const LARGE_FRAME = 256 * 1024
 
 /** `thread/metadata/update` 里归设备层管、不带给引擎的字段（isPinned 不在协议里，是适配器的引擎多认的） */
 const DEVICE_METADATA = new Set(['harness', 'projectId', 'isPinned'])
@@ -572,7 +574,31 @@ export class ClientSession implements ClientToolPeer {
       }
     }
     if (this.gate) this.gate.push(text)
-    else this.wire.send(text, flushed)
+    else this.deliver(text, flushed)
+  }
+
+  /**
+   * 交给连接。大帧记一条 send.large：字节数、交出前连接上已积压的字节、交给系统用了多久。
+   * 和 rpc 的耗时（设备算了多久）对照，能分出是服务端慢、输出积压还是对面收得慢
+   */
+  private deliver(text: string, flushed?: () => void): void {
+    if (text.length < LARGE_FRAME || !this.host.trace) {
+      this.wire.send(text, flushed)
+      return
+    }
+    const at = Date.now()
+    const backlog = this.wire.backlog?.() ?? 0
+    const id = /^\{"id":(\d+|"[^"]{0,64}")/.exec(text)?.[1]
+    this.wire.send(text, () => {
+      flushed?.()
+      this.host.trace?.('send.large', {
+        conn: this.id.slice(0, 8),
+        ...(id ? { id: JSON.parse(id) } : {}),
+        bytes: Buffer.byteLength(text),
+        backlog,
+        flushMs: Date.now() - at,
+      })
+    })
   }
 
   private request(id: RpcId, method: string, frame: Frame, raw: string): void {
@@ -598,7 +624,7 @@ export class ClientSession implements ClientToolPeer {
       if (method.startsWith('litch/device/autostart/')) {
         const reply = result as DeviceAutostartReply
         this.wire.send(JSON.stringify({ id, result: reply.result }), reply.afterReply)
-      } else this.wire.send(JSON.stringify({ id, result: result ?? {} }))
+      } else this.deliver(JSON.stringify({ id, result: result ?? {} }))
     }, fail)
   }
 
@@ -1962,7 +1988,7 @@ export class ClientSession implements ClientToolPeer {
       platformOs: platformOs(),
     }
     // 握手应答必须是客户端收到的第一帧：先发它，再放出这期间上游已经发来的通知
-    this.wire.send(JSON.stringify({ id, result }))
+    this.deliver(JSON.stringify({ id, result }))
     // 名字和版本是客户端自己报的，原样进日志之前先转成一行
     this.host.log(`${this.tag} 握手完成：${JSON.stringify([client.name, client.version])}`)
     this.traced(id, null)
@@ -1981,7 +2007,7 @@ export class ClientSession implements ClientToolPeer {
     this.gate = null
     this.state = 'ready'
     this.host.clientTools.join(this)
-    for (const text of held) this.wire.send(text)
+    for (const text of held) this.deliver(text)
     if (this.host.external)
       this.announce(EXTERNAL_NOTIFICATION.accessChanged, {}, EXTERNAL_SOURCES_EXTENSION)
     // 有客户端连着了：没人连着时攒下的唤醒现在可以做了

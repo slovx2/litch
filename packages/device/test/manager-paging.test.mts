@@ -271,3 +271,46 @@ test('建议包括已了结状态，摘要不含完整简报，同秒新增不�
     await env.close()
   }
 })
+
+test('看板摘要按经理编号一次判出全部工作线：不逐线读经理正文、不逐线读全部工作树', async () => {
+  const { env, owner } = setup()
+  try {
+    for (let i = 0; i < 40; i++) {
+      owner.tree.store.addLineage({
+        threadId: `line-${i}`,
+        parentThreadId: 'paging-thread',
+        harness: 'pi',
+        kind: 'fresh',
+        origin: 'model',
+        title: `工作线 ${i}`,
+        prompt: '隔离工作线',
+        wakeParent: false,
+        createdAt: 1,
+      })
+      owner.lines.snapshots.set(`line-${i}`, { id: `line-${i}`, cwd: env.stateDir })
+    }
+    const calls = { managers: 0, forThread: 0, heads: 0, worktrees: 0 }
+    const count = <T extends object, K extends keyof T>(
+      target: T,
+      key: K,
+      name: keyof typeof calls,
+    ) => {
+      const original = target[key] as (...args: unknown[]) => unknown
+      target[key] = ((...args: unknown[]) => {
+        calls[name]++
+        return original.apply(target, args)
+      }) as T[K]
+    }
+    count(owner.store, 'managers', 'managers')
+    count(owner.store, 'forThread', 'forThread')
+    count(owner.store, 'managerHeads', 'heads')
+    const worktrees = owner.tree.host.worktrees
+    assert.ok(worktrees)
+    count(worktrees, 'list', 'worktrees')
+    const summary = owner.paging.summary('paging')
+    assert.equal(summary.lines.lines.length, 40)
+    assert.deepEqual(calls, { managers: 0, forThread: 0, heads: 2, worktrees: 0 })
+  } finally {
+    await env.close()
+  }
+})

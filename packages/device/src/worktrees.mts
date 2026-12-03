@@ -161,6 +161,13 @@ export function inside(dir: string, path: string, paths: typeof pathApi = pathAp
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${paths.sep}`) && !paths.isAbsolute(rel))
 }
 
+/** 已经是规整绝对路径（posix）的原样返回，省掉 resolve；其它的照常规整 */
+function plainRoot(path: string): string {
+  return path.startsWith('/') && !/\/\.{0,2}(\/|$)|\/\/|\/$/.test(path)
+    ? path
+    : pathApi.resolve(path)
+}
+
 export class Worktrees {
   private readonly db: DatabaseSync
   private readonly host: WorktreeHost
@@ -187,11 +194,17 @@ export class Worktrees {
     return row ? rowOf(row) : null
   }
 
-  list(): Worktree[] {
-    return this.db
+  /** 全部工作树记在内存里：列会话时每一行都要按目录找一次，写入、删除时作废 */
+  private listed: readonly Worktree[] | null = null
+  private all(): readonly Worktree[] {
+    this.listed ??= this.db
       .prepare('SELECT * FROM worktrees ORDER BY created_at DESC')
       .all()
-      .map((row) => rowOf(row))
+      .map((row) => Object.freeze(rowOf(row)))
+    return this.listed
+  }
+  list(): Worktree[] {
+    return this.all().map((one) => ({ ...one }))
   }
 
   /** 这个会话是哪个工作树的主人；不是是 null */
@@ -220,6 +233,7 @@ export class Worktrees {
   }
 
   private save(worktree: Worktree): void {
+    this.listed = null
     this.db
       .prepare(
         `INSERT OR REPLACE INTO worktrees(id, source_root, path, sub_path, branch, base_ref, base_commit,
@@ -341,6 +355,7 @@ export class Worktrees {
       this.ownerFile(worktree)
     } catch (error) {
       await this.discard(worktree, true).catch(() => null)
+      this.listed = null
       this.db.prepare('DELETE FROM worktrees WHERE id = ?').run(worktree.id)
       throw error
     }
@@ -468,9 +483,17 @@ export class Worktrees {
     return row ? this.get(String(row.worktree_id)) : null
   }
 
-  /** cwd 在哪个设备层工作树里（工作树根或下面的目录）；不在是 null */
-  containing(cwd: string): Worktree | null {
-    return this.list().find((one) => inside(one.path, cwd)) ?? null
+  /**
+   * cwd 在哪个设备层工作树里（工作树根或下面的目录）；不在是 null。
+   * list：对很多目录逐个判断时，调用方先取一次全部工作树传进来
+   */
+  containing(cwd: string, list: readonly Worktree[] = this.all()): Worktree | null {
+    // 列工作线时每条线都要对全部工作树判断一次：先用规整后的前缀排除，剩下的再走完整判断
+    const target = process.platform === 'win32' ? null : pathApi.resolve(cwd)
+    const found = list.find(
+      (one) => (target === null || target.startsWith(plainRoot(one.path))) && inside(one.path, cwd),
+    )
+    return found ? { ...found } : null
   }
 
   /**
@@ -529,6 +552,7 @@ export class Worktrees {
       const worktree = this.get(id)
       if (!worktree || worktree.ownerThreadId) return
       await this.discard(worktree, true)
+      this.listed = null
       this.db.prepare('DELETE FROM worktrees WHERE id = ?').run(id)
     }).catch((error: unknown) =>
       this.host.log(
@@ -553,6 +577,7 @@ export class Worktrees {
         if (!orphan) continue
         try {
           await this.discard(worktree, true)
+          this.listed = null
           this.db.prepare('DELETE FROM worktrees WHERE id = ?').run(worktree.id)
           this.host.log(`删了上次没用上的工作树 ${worktree.path}`)
         } catch (error) {
@@ -627,6 +652,7 @@ export class Worktrees {
     const stale = current.snapshotRef && (options.withBranch || options.discard)
     if (stale) await gitMaybe(current.sourceRoot, ['update-ref', '-d', current.snapshotRef ?? ''])
     if (options.withBranch) {
+      this.listed = null
       this.db.prepare('DELETE FROM worktrees WHERE id = ?').run(current.id)
       const gone = { ...current, state: 'removed' as const, snapshotRef: null, updatedAt: now() }
       this.changed(gone, true)

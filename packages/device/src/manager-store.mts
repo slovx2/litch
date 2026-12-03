@@ -112,6 +112,10 @@ export interface QuestionState {
   source: string
   revision: number
 }
+export interface ManagerHead {
+  id: string
+  threadId: string
+}
 export interface LineReport {
   text: string
   at: number
@@ -234,6 +238,13 @@ export class ManagerStore {
       .prepare('SELECT body FROM managers ORDER BY rowid')
       .all()
       .map((row) => body<Manager>(row) as Manager)
+  }
+  /** 只要编号和主会话时，不读出、不解析经理正文 */
+  managerHeads(): ManagerHead[] {
+    return this.db
+      .prepare('SELECT id, thread_id FROM managers ORDER BY rowid')
+      .all()
+      .map((row) => ({ id: String(row.id), threadId: String(row.thread_id) }))
   }
   manager(id: string): Manager | null {
     return body(this.db.prepare('SELECT body FROM managers WHERE id=?').get(id))

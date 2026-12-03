@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import type { Manager, ManagerLine, SessionManagerMark } from '../../protocol/src/manager.mjs'
 import { idleCompactSupports } from '../../protocol/src/manager-idle-compact.mjs'
-import { type ManagerStore, managerNow } from './manager-store.mjs'
+import { type ManagerHead, type ManagerStore, managerNow } from './manager-store.mjs'
 import { ManagerError } from './manager-validate.mjs'
 import type { SessionTree } from './session-tree.mjs'
 import { isObject } from './wire.mjs'
@@ -21,13 +21,27 @@ export class ManagerLines {
     this.store = store
     this.tree = tree
   }
-  mark(threadId: string): SessionManagerMark | null {
-    const own = this.store.forThread(threadId)
+  /**
+   * heads：调用方一次取好的经理编号与主会话。要对很多会话逐个判断时（列工作线、看板摘要）传进来。
+   * 判断只用编号和主会话，不读经理正文
+   */
+  mark(
+    threadId: string,
+    heads: readonly ManagerHead[] = this.store.managerHeads(),
+  ): SessionManagerMark | null {
+    const own = heads.find((manager) => manager.threadId === threadId)
     if (own) return { managerId: own.id, role: 'manager' }
-    for (const manager of this.store.managers())
+    for (const manager of heads)
       if (this.tree.store.descends(threadId, manager.threadId))
         return { managerId: manager.id, role: 'line' }
     return null
+  }
+  /** 属于这个经理的子会话（会话树里的子会话中，判给它的那些） */
+  children(managerId: string): ReturnType<SessionTree['store']['children']> {
+    const heads = this.store.managerHeads()
+    return this.tree.store
+      .children()
+      .filter((child) => this.mark(child.threadId, heads)?.managerId === managerId)
   }
   managerFor(threadId: string): Manager | null {
     const mark = this.mark(threadId)
@@ -71,55 +85,50 @@ export class ManagerLines {
     }
   }
   lines(managerId: string): ManagerLine[] {
-    return this.tree.store
-      .children()
-      .filter((child) => this.mark(child.threadId)?.managerId === managerId)
-      .map((child) => {
-        const thread = this.snapshots.get(child.threadId)
-        const state = isObject(thread?.status) ? thread.status.type : thread?.status
-        const flags =
-          isObject(thread?.status) && Array.isArray(thread.status.activeFlags)
-            ? thread.status.activeFlags
-            : []
-        const waiting = this.tree.pendingRequests(child.threadId).length > 0 || flags.length > 0
-        const running = this.tree.occupiesSlot(child.threadId)
-        const worktree =
-          this.tree.host.worktrees?.forThread(child.threadId) ??
-          (typeof thread?.cwd === 'string'
-            ? this.tree.host.worktrees?.containing(thread.cwd)
-            : null)
-        const report = this.store.report(child.threadId)
-        const startedAt = running ? (this.began.get(child.threadId) ?? null) : null
-        const compacted = idleCompactSupports(child.harness)
-          ? this.store.idleCompact(child.threadId).last
-          : undefined
-        return {
-          ...(compacted ? { idleCompactLast: compacted } : {}),
-          threadId: child.threadId,
-          ...(this.tree.host.index.archived(child.threadId) ? { archived: true as const } : {}),
-          parentThreadId: child.parentThreadId,
-          title: typeof thread?.name === 'string' && thread.name ? thread.name : child.title,
-          harness: child.harness,
-          cwd: typeof thread?.cwd === 'string' ? thread.cwd : (worktree?.path ?? ''),
-          status: waiting
-            ? 'waiting'
-            : running
-              ? 'running'
-              : state === 'systemError' || report?.status === 'failed'
-                ? 'error'
-                : 'idle',
-          running,
-          startedAt,
-          elapsedSeconds: startedAt === null ? null : Math.max(0, managerNow() - startedAt),
-          branch: worktree?.branch ?? null,
-          ahead: null,
-          merged: null,
-          worktreeExists: worktree ? existsSync(worktree.path) : null,
-          report: report ? { text: report.text, at: report.at } : null,
-          unverified:
-            report?.text.split(/\r?\n/).filter((line) => /^(没验：|Unverified:)/.test(line)) ?? [],
-        }
-      })
+    return this.children(managerId).map((child) => {
+      const thread = this.snapshots.get(child.threadId)
+      const state = isObject(thread?.status) ? thread.status.type : thread?.status
+      const flags =
+        isObject(thread?.status) && Array.isArray(thread.status.activeFlags)
+          ? thread.status.activeFlags
+          : []
+      const waiting = this.tree.pendingRequests(child.threadId).length > 0 || flags.length > 0
+      const running = this.tree.occupiesSlot(child.threadId)
+      const worktree =
+        this.tree.host.worktrees?.forThread(child.threadId) ??
+        (typeof thread?.cwd === 'string' ? this.tree.host.worktrees?.containing(thread.cwd) : null)
+      const report = this.store.report(child.threadId)
+      const startedAt = running ? (this.began.get(child.threadId) ?? null) : null
+      const compacted = idleCompactSupports(child.harness)
+        ? this.store.idleCompact(child.threadId).last
+        : undefined
+      return {
+        ...(compacted ? { idleCompactLast: compacted } : {}),
+        threadId: child.threadId,
+        ...(this.tree.host.index.archived(child.threadId) ? { archived: true as const } : {}),
+        parentThreadId: child.parentThreadId,
+        title: typeof thread?.name === 'string' && thread.name ? thread.name : child.title,
+        harness: child.harness,
+        cwd: typeof thread?.cwd === 'string' ? thread.cwd : (worktree?.path ?? ''),
+        status: waiting
+          ? 'waiting'
+          : running
+            ? 'running'
+            : state === 'systemError' || report?.status === 'failed'
+              ? 'error'
+              : 'idle',
+        running,
+        startedAt,
+        elapsedSeconds: startedAt === null ? null : Math.max(0, managerNow() - startedAt),
+        branch: worktree?.branch ?? null,
+        ahead: null,
+        merged: null,
+        worktreeExists: worktree ? existsSync(worktree.path) : null,
+        report: report ? { text: report.text, at: report.at } : null,
+        unverified:
+          report?.text.split(/\r?\n/).filter((line) => /^(没验：|Unverified:)/.test(line)) ?? [],
+      }
+    })
   }
   async refresh(managerId: string): Promise<number> {
     let failed = 0
