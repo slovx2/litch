@@ -24,6 +24,8 @@ export const MANAGER_ISSUE_V2_METHOD = {
 
 // ---------- 常量 ----------
 
+/** issues/query 的 ids 一次最多取多少个 */
+export const MANAGER_ISSUE_IDS_MAX = 50
 /** 未结束、没有更强事实的 issue：最近一次动静距今不超过它算进行中，超过算卡住 · 闲置。不做设置项。 */
 export const ISSUE_IDLE_SECONDS = 24 * 60 * 60
 /** 现状：一行纯文本，不含换行和 Markdown。 */
@@ -426,6 +428,11 @@ export interface ManagerIssueListParams {
   untriaged?: true
   /** MANAGER_ISSUE_SEARCH_MIN–MAX 字符，对编号、标题、现状、正文前段和外部来源编号做大小写不敏感的包含匹配 */
   text?: string
+  /**
+   * 按编号批量取列表头（条目页组头补读状态用）：给了就忽略其余筛选与分页（scope 仍须合法），
+   * 不论结束与否，按给出的顺序返回存在的那些，最多 MANAGER_ISSUE_IDS_MAX 个。需 litchManagerIssueV2
+   */
+  ids?: ManagerIssueNumber[]
   /** ended 固定按结束时间倒序，忽略此项 */
   order: ManagerIssueListOrder
   cursor?: string

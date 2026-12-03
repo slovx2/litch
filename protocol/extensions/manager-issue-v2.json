@@ -63,7 +63,7 @@
         "litch/manager/board/read",
         "litch/manager/lines/read"
       ],
-      "description": "仅新增可选字段：issue/read 的 contents 与第二版 X-n 字段；issue/create 的 summary、relatedIssues、wait；issue/update 的 patch.summary、wait、ackFailure；objects/list 与 issues/list 的 issue、groupBy 与列表头的归属；issues/query counts 的 noneNeeds；X-n 详情的 replyOwed；board/summary 的 issueOverview；board/read 的 todos；条目、线上的 issue、relatedIssues。"
+      "description": "仅新增可选字段：issue/read 的 contents 与第二版 X-n 字段；issue/create 的 summary、relatedIssues、wait；issue/update 的 patch.summary、wait、ackFailure；objects/list 与 issues/list 的 issue、groupBy 与列表头的归属；issues/query counts 的 noneNeeds；X-n 详情的 replyOwed；issues/query 的 ids（按编号批量取列表头，最多 50 个，不分页）；board/summary 的 issueOverview；board/read 的 todos；条目、线上的 issue、relatedIssues。"
     },
     {
       "kind": "ServerNotification",
