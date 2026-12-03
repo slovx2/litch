@@ -15,7 +15,7 @@ const object = (properties: Record<string, unknown>, required: string[] = []) =>
 })
 export const RELATION_TARGET = object(
   {
-    kind: { enum: ['issue', 'item', 'thread', 'file', 'branch', 'commit', 'url'] },
+    kind: { enum: ['issue', 'thread', 'file', 'branch', 'commit', 'url'] },
     target: text,
     label: text,
   },
@@ -23,31 +23,57 @@ export const RELATION_TARGET = object(
 )
 /** source/related 的用法：经理命名空间说明里写一次，字段上不重复 */
 export const RELATION_NOTE =
-  'source: what an object derives from; link the originating issue, manager item or workline whenever work is derived from a report or user question. related: other related issues, manager items, worklines or repository evidence.'
+  'Ownership: issue/newIssue says which issue (X-n) an object belongs to and relatedIssues which other issues it also matters to. source/related are evidence links: source is what an object derives from (a report, user question or workline); related links worklines or repository evidence. A related X-n there counts as relatedIssues.'
 export const RELATION_INPUTS = {
   source: { type: 'array', items: RELATION_TARGET, description: 'Origin links.' },
   related: { type: 'array', items: RELATION_TARGET, description: 'Other related links.' },
+}
+export const ISSUE_NUMBER = { type: 'string', pattern: '^X-[1-9][0-9]*$' }
+export const SUMMARY = {
+  type: 'string',
+  description: 'One plain-text line, at most 140 characters, no Markdown.',
+}
+/** 归属参数：决策、请你做、报告、待办、经理提的建议卡都要 issue 或 newIssue 之一（设备校验互斥）。 */
+export const ISSUE_OWNER_INPUTS = {
+  issue: { ...ISSUE_NUMBER, description: 'The open issue this belongs to.' },
+  newIssue: {
+    ...object({ title: text, summary: SUMMARY }, ['title']),
+    description: 'Create the owning issue in the same call instead of passing issue.',
+  },
+  relatedIssues: {
+    type: 'array',
+    items: ISSUE_NUMBER,
+    description: 'Other issues this also matters to.',
+  },
+}
+/** 经理派线（start 的 user_asked、hand_off）另可 noIssue。 */
+export const LINE_ISSUE_INPUTS = {
+  ...ISSUE_OWNER_INPUTS,
+  noIssue: {
+    type: 'boolean',
+    description:
+      'true: this line serves no user issue (for example repository housekeeping). Exclusive with issue and newIssue.',
+  },
 }
 export const MANAGER_POST_TOOLS: ClientToolNamespaceSpec['tools'] = [
   {
     type: 'function',
     name: 'report',
     description:
-      'Publish a longer update, release summary or limitations as a report in the manager Console, instead of a long chat message. Returns P-n and revision.',
-    inputSchema: object({ title: text, body: markdown, why: markdown, ...RELATION_INPUTS }, [
-      'title',
-      'body',
-      'why',
-    ]),
+      'Publish a longer update, release summary or limitations as a report under an issue (issue or newIssue), instead of a long chat message. A report spanning several issues belongs to a release or phase issue and relates to the others. Returns P-n and revision.',
+    inputSchema: object(
+      { title: text, body: markdown, why: markdown, ...ISSUE_OWNER_INPUTS, ...RELATION_INPUTS },
+      ['title', 'body', 'why'],
+    ),
   },
   {
     type: 'function',
     name: 'relate',
     description:
-      'Attach source/related links to an existing issue or manager item. Source means this object derives from that target. References must belong to this manager. Markdown supported in why; explain the relationship.',
+      'Attach source/related evidence links to an existing issue, decision, request, report or suggestion. Source means this object derives from that target. References must belong to this manager. Use issue_move to change ownership. Markdown supported in why; explain the relationship.',
     inputSchema: object(
       {
-        id: { ...text, description: 'X/D/R/P/S issue id, or I-n manager item.' },
+        id: { ...text, description: 'X/D/R/P/S id.' },
         ...RELATION_INPUTS,
         why: markdown,
       },

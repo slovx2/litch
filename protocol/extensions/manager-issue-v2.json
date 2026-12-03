@@ -1,0 +1,74 @@
+{
+  "extension": "litchManagerIssueV2",
+  "description": "经理 issue 第二版：X-n 成为容器。决策、请你做、报告、建议、经理待办和工作线各归属一个 X-n，可另外相关到其他 X-n；四态（等你、卡住、进行中、已结束）由设备推导，只有已结束手动设；时间线由设备写；快速记录、合并、移动、相关。依赖 litchManagerIssues，只增不改。类型在 packages/protocol/src/manager-issue-v2.mts。",
+  "appliesTo": "设备聚合面；设备 runtime/info.device.extensions 声明支持，连接 initialize.capabilities.litchExtensions 声明接收。",
+  "declaration": {
+    "where": "initialize.params.capabilities.litchExtensions",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "contains": {
+        "const": "litchManagerIssueV2"
+      }
+    }
+  },
+  "undeclared": "新方法返回 extensionRequired；第二版字段（state、summary、needs、issue、relatedIssues、todos、contents、issueOverview、head）不发给未声明的连接，issue/changed 的 change=state、membership 也不发（改发 change=updated）。未声明的连接按旧形状投影：X-n 的 status 由四态映射（进行中 in_progress、卡住 blocked、等你 open、已完成和已并入 resolved、放弃 closed），waiting 由四态映射（等你 user，其余未结束 agent）；跟进开关接受但不起作用，回读总是 on；改 status 时 resolved/closed 按结束处理，已结束时改回 open 按重开处理，其余接受但不改变任何东西；board.items 按旧事项形状投影待办（open 且负责者是线 running，其余 open backlog，done done，dropped deferred）。快速记录、归属、时间线对它们不可见。",
+  "rules": [
+    "归属唯一、相关随意：D-n、R-n、P-n、S-提案、I-n 待办和线（thread:<threadId>）各至多一个归属 X-n（issue），条目和线可相关到其他 X-n（relatedIssues），X-n 之间只能相关。相关到自己的归属 issue 时忽略。待办只有归属，不能相关。",
+    "新建决策、请你做、报告、待办和经理提的建议卡必须给 issue 或 newIssue；经理派线（start 的 user_asked、hand_off）必须给 issue、newIssue 或 noIssue:true 之一。缺省时拒绝并列出最近活跃的 10 个未结束 X-n。设备永不自动新建 issue。",
+    "线提的建议卡、线的待答请求、线派出的子线继承线的归属；显式 noIssue 的线（成员行 role=none）带出的卡和请求进不属于任何 issue 分组，照常计入全局待处理，不影响任何 X-n 的状态。",
+    "ManagerIssueMembership.issue：X-n 为归属；'none' 只用于线本身；null 为迁移遗留（未归类）、迁移前已结束的历史，或来自显式不挂 issue 的线。",
+    "状态只对 X-n 推导，按序取第一条成立的：1 outcome 已设 → ended；2 对象集（归属或相关）有未答未忽略的决策、未处理的请你做、待开始的建议，或本 issue 的线有等用户的审批、输入，或未被经理处理的异步、收尾问题 → waiting(needs)；3 本 issue 有线失败（最近回合以失败或引擎错误结束、之后没有新回合、未被确认）→ stuck(line_failed)；4 经理会话被停止、出错或已结束，而本 issue 有排队未送的投递或未整理的快速记录 → stuck(manager_down)；5 本 issue 有线在跑 → active(line)；6 经理正在跑的回合动过本 issue 或它的对象，或有关于它的投递在排队、在途 → active(manager)；7 有 wait 或设备观察到的外部等待（CI 观察未完成 external_ci、回写发送中或结果未知 external_github）→ stuck(external_*)；8 最近一次动静距今不超过 86400 秒 → active(recent)；9 其余 → stuck(idle)。待办不参与推导，只算动静。",
+    "最近一次动静取本 issue 时间线（含相关对象的事件）、现状更新、本 issue 的线最近回合开始或回报时间中最晚的。",
+    "wait 只表达设备观察不到的外部等待（on、what、checkAt 必填），不用于搁置；checkAt 过了仍卡住。用户动作不清除它；经理设 null、线开始跑、或绑定线程上同平台的新人类事件清除它，各记一条 wait 时间线。",
+    "现状 summary 是一行纯文本，至多 140 个 Unicode 字符；写入后本 issue 出现条目新建或结局、报告发布、线开始/回报/失败/合并、外部事件、用户评论、结束或重开即 stale=true。",
+    "时间线 issue_events 由设备在写事实的同一事务里写；读 X-n 的时间线并上相关对象的 item_created、item_resolved、report_posted、report_edited（via.related）和已并入 X-m 的事件（via.mergedFrom）。timeline 按 seq 倒序分页，filter=talk 只要 comment、question、answer。",
+    "结束 close：outcome 为 done 或 dropped（dropped 要原因）。仍有归属本 issue 的等你条目、本 issue 的线在跑、或有接单义务的外部线程没有已确认或已排队的结果回复（且未给 noReply）时拒绝。未完成的待办在同一事务里标为 dropped（原因“issue 已结束”）。重开清除 outcome，不恢复被连带放弃的待办。已结束的 X-n 不接新条目；评论照常保存、不叫醒经理。",
+    "合并 merge {from, into}：一个事务里把 from 的归属行全部改到 into，相关行去重合并，外部绑定、接单依据、回复义务、飞书线程绑定改指 into；from 设 outcome=merged、mergedInto=into。之后写 from 的调用自动改写到 into，结果带 note。不支持拆分。",
+    "移动 move {object, to}：改条目、待办或线的归属，新旧两个 issue 各记一条 item_moved；对象已有的时间线事件不搬家。线挂上 issue 后它的建议卡和待答请求跟着走。to='none' 只用于线。",
+    "列表 issues/query：scope=open 按 order（attention：等你 → 卡住 → 进行中，组内 stateSince 新的在前；updated；newest）、scope=ended 按结束时间倒序、scope=none 只给计数（条目用 unassigned）。游标是带查询指纹的键集合，查询变了即拒绝；游标带第一页的 now，同一次翻页闲置判定不跳动。counts 不受 states 影响、受其余筛选影响；needsYou 不受筛选影响，按对象去重，与侧栏待处理同源。",
+    "推导结果在写事实的同一事务里存进 issue_state 索引行，列表不逐条重算；只有闲置随时间变，读时按 last_activity 与 now 当场判。设备启动、迁移、导入后全量重建一次。",
+    "issue/changed：change=state 为推导结果变了，change=membership 为归属或相关变了；V2 连接的通知带这条 X-n 的新列表头 head，客户端就地更新已加载的行。推导依赖的事实变化时设备对受影响的 X-n 各发一次 state，不推正文；闲置不定时推。",
+    "objects/list 新参数 issue（归属或相关到它；none 为无归属）与 groupBy=issue；ManagerObjectHead 带 issue、issueTitle、relatedIssues。不传这两个参数得到的是原来的列表。",
+    "快速记录 capture：标题取首行（超过 120 字符截断、整行进正文），其余行进正文，capture.raw 存原文；作者用户；同一 idempotencyKey 返回同一个 X-n。经理之后对它做了 issue_update、issue_merge、issue_close 或挂了条目，设备置 capture.triaged=true。",
+    "未结束 X-n 上的用户评论、改标题或正文总是排进投递并叫醒经理；已结束 X-n 上的不叫醒，重开会叫醒。",
+    "升级迁移后每个未结束的经理收到一次 issue-v2-migrated 事件（正文见 managerIssueMigratedText）。"
+  ],
+  "parts": [
+    {
+      "kind": "ClientRequest",
+      "methods": [
+        "litch/manager/issues/query",
+        "litch/manager/issue/capture",
+        "litch/manager/issue/close",
+        "litch/manager/issue/reopen",
+        "litch/manager/issue/merge",
+        "litch/manager/issue/move",
+        "litch/manager/issue/relate",
+        "litch/manager/issue/timeline",
+        "litch/manager/issue/unassigned"
+      ],
+      "description": "参数和应答类型见 packages/protocol/src/manager-issue-v2.mts 的 ManagerIssueV2Requests；写入方法带 idempotencyKey，返回受影响 X-n 的新列表头。"
+    },
+    {
+      "kind": "ClientRequest",
+      "methods": [
+        "litch/manager/issue/read",
+        "litch/manager/issue/create",
+        "litch/manager/issue/update",
+        "litch/manager/objects/list",
+        "litch/manager/board/summary",
+        "litch/manager/board/read",
+        "litch/manager/lines/read"
+      ],
+      "description": "仅新增可选字段：issue/read 的 contents 与第二版 X-n 字段；issue/create 的 summary、relatedIssues、wait；issue/update 的 patch.summary、wait、ackFailure；objects/list 的 issue、groupBy 与列表头的归属；board/summary 的 issueOverview；board/read 的 todos；条目、线上的 issue、relatedIssues。"
+    },
+    {
+      "kind": "ServerNotification",
+      "methods": ["litch/manager/issue/changed"],
+      "description": "change 增加 state、membership，带 head（ManagerIssueHeadV2）。"
+    }
+  ]
+}

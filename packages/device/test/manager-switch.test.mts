@@ -3,7 +3,7 @@ import test from 'node:test'
 import type { ClientToolNamespaceSpec } from '../../protocol/src/client-tools.mjs'
 import type { TaskTarget } from '../../protocol/src/device-tasks.mjs'
 import {
-  EXTERNAL_ISSUE_STATUS_RULES,
+  EXTERNAL_ISSUE_WORKFLOW_RULES,
   EXTERNAL_METHOD,
   EXTERNAL_SOURCES_EXTENSION,
   type ExternalSourceDraft,
@@ -1139,14 +1139,14 @@ for (const [harness, rulesFirst] of [
         ruleSettings(installed.instructions)?.rules ?? '',
         rulesFirst ? /新文字规则/ : /保持约束/,
       )
-      assert.ok(installed.instructions.includes(EXTERNAL_ISSUE_STATUS_RULES))
+      assert.ok(installed.instructions.includes(EXTERNAL_ISSUE_WORKFLOW_RULES))
       const tools = env.tree.store.tools(threadId) as ClientToolNamespaceSpec[]
       const previousInstructions = tools.map((entry) =>
         entry.name === 'litch_manager'
           ? {
               ...entry,
               instructions:
-                entry.instructions?.replace('\n\n' + EXTERNAL_ISSUE_STATUS_RULES, '') ?? '',
+                entry.instructions?.replace('\n\n' + EXTERNAL_ISSUE_WORKFLOW_RULES, '') ?? '',
             }
           : entry,
       )
@@ -1252,7 +1252,7 @@ for (const [harness, rulesFirst] of [
           .some(
             ({ input }) =>
               parseSessionEvent(input[0].text).event?.kind === 'manager-external-triage' &&
-              input[0].text.includes(EXTERNAL_ISSUE_STATUS_RULES),
+              input[0].text.includes(EXTERNAL_ISSUE_WORKFLOW_RULES),
           ),
       )
       assert.equal(env.current().reset?.phase, 'ready')

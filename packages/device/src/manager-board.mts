@@ -5,7 +5,7 @@ import { isRequest, requestTool } from './manager-requests.mjs'
 import {
   MANAGER_ANSWERS_TEXT,
   MANAGER_IGNORED_TEXT,
-  MANAGER_ITEM_NOTE,
+  MANAGER_TODO_NOTE,
 } from '../../protocol/src/client-tools-manager.mjs'
 import type { ExternalAnswerSource } from '../../protocol/src/external-sources.mjs'
 import { isExternalAnswerSource } from '../../protocol/src/external-validation.mjs'
@@ -216,7 +216,7 @@ export class ManagerBoardWriter {
         return {
           id: object.id,
           object,
-          ...(args.kind === 'item' ? { note: MANAGER_ITEM_NOTE } : {}),
+          ...(args.kind === 'item' ? { note: MANAGER_TODO_NOTE } : {}),
           ...(isDecision(object) && object.basis.length === 0
             ? {
                 note: 'Decision basis is empty; use update to add the files, commits, branches or sessions it relies on.',

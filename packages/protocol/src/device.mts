@@ -44,6 +44,11 @@ export const EXTENSION = {
   managerIssueDiscussions: 'litchManagerIssueDiscussions',
   /** 普通 issue 的“下一步在谁”：列表头与详情的 waiting、按它过滤、经理的显式标记。 */
   managerIssueWaiting: 'litchManagerIssueWaiting',
+  /**
+   * issue 第二版：X-n 是容器（条目、待办、线单一归属、可相关），四态由设备推导，时间线、快速记录、
+   * 合并与移动（manager-issue-v2.mts）。依赖 litchManagerIssues；新字段、方法、通知只发给声明过的连接。
+   */
+  managerIssueV2: 'litchManagerIssueV2',
   suggestionInbox: 'suggestionInbox',
   /** 受根目录与字节预算约束的 fs/readFile，见 file-preview.mts。 */
   filePreview: 'filePreview',

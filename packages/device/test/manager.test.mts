@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import '../../protocol/test/client-tools-schema.test.mjs'
-import { MANAGER_ITEM_NOTE } from '../../protocol/src/client-tools-manager.mjs'
+import { MANAGER_TODO_NOTE } from '../../protocol/src/client-tools-manager.mjs'
 import {
   MANAGER_DEFAULT_CONTACT,
   MANAGER_DEFAULT_DISPATCH,
@@ -268,7 +268,7 @@ test('新增事项返回记录本提示；决策保留依据提醒，请你做�
         }),
       )
       assert.deepEqual(env.device.managers.store.object(manager.id, added.id), added.object)
-      assert.notEqual(added.note, MANAGER_ITEM_NOTE)
+      assert.notEqual(added.note, MANAGER_TODO_NOTE)
       if (added.object.basis.length === 0) {
         assert.match(added.note, /basis is empty; use update/)
         const updated = value(
@@ -283,7 +283,7 @@ test('新增事项返回记录本提示；决策保留依据提醒，请你做�
       } else assert.equal(added.note, undefined)
     }
     const item = value(await tool(env, threadId, 'add', { kind: 'item', item: { title: '待办' } }))
-    assert.equal(item.note, MANAGER_ITEM_NOTE)
+    assert.equal(item.note, MANAGER_TODO_NOTE)
     assert.deepEqual(env.device.managers.store.object(manager.id, item.id), item.object)
     assert.equal(Object.hasOwn(item.object, 'note'), false, '提示仅在回执，不写进事项正文')
     const request = value(
