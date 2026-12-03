@@ -175,6 +175,8 @@ export async function openChannel(lang: 'zh-CN' | 'en'): Promise<Boot> {
   // 仅开发预览接受状态场景；生产构建移除这个地址开关。
   const wanted = import.meta.env.DEV ? new URLSearchParams(location.search).get('mockScene') : null
   const scene = wanted === 'states' || wanted === 'archive' ? wanted : null
+  // issue 第二版的模拟示例（与手机预览同一份）：?mockScene=issues-v2
+  const issueV2 = wanted === 'issues-v2'
   serveChannel(
     corePort,
     createMockCore({
@@ -182,6 +184,7 @@ export async function openChannel(lang: 'zh-CN' | 'en'): Promise<Boot> {
       lang,
       ...(modelRankingScenario ? { modelRankingScenario } : {}),
       ...(scene ? { scene } : {}),
+      ...(issueV2 ? { managerIssueV2: true } : {}),
     }),
     { clock: browserClock },
   )

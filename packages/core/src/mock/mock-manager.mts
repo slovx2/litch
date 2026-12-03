@@ -1,5 +1,6 @@
 import type { SuggestionView } from '../model-suggestions.mjs'
 import { mockPosts, sampleReport } from './manager-posts.mjs'
+import { MockIssueV2 } from './mock-manager-issue-v2.mjs'
 import { MockManagerIssues } from './mock-manager-issues.mjs'
 import { sampleManagerIssues } from './sample-manager-issues.mjs'
 // 模拟经理：与真实通道同形的快照、增量和命令，答复按项校验版本。
@@ -47,12 +48,29 @@ export interface MockManagerHost
   rebind?(deviceId: string, oldThreadId: string, newThreadId: string): void
   /** 是否宣告经理 issue；不给当作宣告 */
   issues?: boolean
+  /** 是否宣告 issue 第二版（litchManagerIssueV2）；不给当作不宣告（宣告了 issue 时才算） */
+  issuesV2?: boolean
   /** 发出结束事件并开始收尾回合；回合停止时由宿主调用 turnEnded。 */
   ending(deviceId: string, threadId: string, prompt: string, answer: string): string
 }
 
 export function createMockManagers(host: MockManagerHost) {
+  const issuesV2 = new MockIssueV2({
+    clock: host.clock,
+    lang: host.lang,
+    board: (deviceId, managerId) =>
+      state(deviceId).boards.find((board) => board.managerId === managerId) ?? null,
+    publish: (deviceId, managerId) => {
+      for (const sink of boards.get(key(deviceId, managerId)) ?? [])
+        sink.delta([{ op: 'managerBoard.set', view: copy(boardView(deviceId, managerId)) }])
+    },
+  })
   const issues = new MockManagerIssues({
+    // 第二版设备上条目页的卡头带归属
+    membership: (managerKey, id) => {
+      const [deviceId, managerId] = JSON.parse(managerKey) as [string, string]
+      return features(deviceId).issueV2 ? issuesV2.membership(deviceId, managerId, id) : null
+    },
     seed: (key, specials) =>
       sampleManagerIssues(
         (JSON.parse(key) as [string, string])[1],
@@ -98,6 +116,8 @@ export function createMockManagers(host: MockManagerHost) {
       issues: !old && host.issues !== false,
       issueDiscussions: !old && host.issues !== false,
       issueWaiting: !old && host.issues !== false,
+      // 第二版只在显式打开时宣告（不出现这个键与旧设备服务同形）
+      ...(!old && host.issues !== false && host.issuesV2 === true ? { issueV2: true } : {}),
       resetTarget: !old,
     }
   }
@@ -207,6 +227,9 @@ export function createMockManagers(host: MockManagerHost) {
       board,
       features: features(deviceId),
       issues: issues.view(key(deviceId, managerId)),
+      ...(issuesV2.view(deviceId, managerId)
+        ? { issuesV2: issuesV2.view(deviceId, managerId) }
+        : {}),
     }
   }
   const publish = (deviceId: string, manager: ManagerView, board: ManagerBoardView) => {
@@ -218,6 +241,8 @@ export function createMockManagers(host: MockManagerHost) {
       host.suggestions?.(deviceId).filter((s) => s.managerId === manager.id).length ?? 0
     manager.latestActivity = board.activities[0] ?? null
     manager.updatedAt = host.clock.now()
+    // 作答、忽略、建议开始：需要你变了，相关 issue 的状态跟着推导
+    if (features(deviceId).issueV2) issuesV2.boardChanged(deviceId, manager.id)
     host.mark(deviceId, manager.threadId, manager)
     for (const sink of lists.get(deviceId) ?? [])
       sink.delta([{ op: 'manager.upsert', manager: copy(manager) }])
@@ -289,6 +314,17 @@ export function createMockManagers(host: MockManagerHost) {
       (!has.feedback &&
         name === 'managers.feedback.submit' &&
         (given.questions?.length || given.requests?.length))
+    )
+      throw oldDevice()
+    if (has.issueV2) {
+      const handled = issuesV2.command(name, params)
+      if (handled) return handled
+    } else if (name.startsWith('managers.issues.') && name !== 'managers.issues.list')
+      throw oldDevice()
+    else if (
+      ['capture', 'close', 'reopen', 'merge', 'move', 'relate', 'watch', 'timeline'].some(
+        (one) => name === `managers.issue.${one}`,
+      )
     )
       throw oldDevice()
     const data = state(deviceId)
@@ -1130,6 +1166,17 @@ export function createMockManagers(host: MockManagerHost) {
       // 模拟核心的 issue 缓存每次都整份重算，不需要知道界面在看什么
       if (name === 'managers.issues.watch') return Promise.resolve(null)
       return [
+        'managers.issues.query',
+        'managers.issues.more',
+        'managers.issues.search',
+        'managers.issue.watch',
+        'managers.issue.timeline',
+        'managers.issue.capture',
+        'managers.issue.close',
+        'managers.issue.reopen',
+        'managers.issue.merge',
+        'managers.issue.move',
+        'managers.issue.relate',
         'managers.reference.read',
         'managers.references.resolve',
         'managers.post.forward',

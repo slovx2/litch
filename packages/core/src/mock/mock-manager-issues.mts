@@ -1,3 +1,4 @@
+import type { ManagerIssueNumber } from '../../../protocol/src/manager-issue-v2.mjs'
 import {
   MANAGER_ISSUE_STALE_SECONDS,
   type ManagerIssue,
@@ -8,6 +9,7 @@ import {
 } from '../../../protocol/src/manager-issues.mjs'
 import { ChannelError } from '../channel/protocol.mjs'
 import type { ManagerBoardView } from '../model-manager.mjs'
+import type { ManagerIssueItemQuery } from '../model-manager-issue-v2.mjs'
 import { type ManagerIssuesView, managerIssueQueryKey } from '../model-manager-issues.mjs'
 import { managerIssuePending } from '../projection/manager-public-issues.mjs'
 import { copyValue } from '../value.mjs'
@@ -47,10 +49,24 @@ export type MockManagerIssueSeed = (
   specials: readonly ManagerIssue[],
 ) => ManagerIssue[]
 
+/** 第二版设备上条目页卡头的归属；null 是设备没宣告第二版（卡头不带归属） */
+export type MockManagerIssueMembership = (
+  key: string,
+  id: string,
+) => {
+  issue: ManagerIssueNumber | 'none' | null
+  relatedIssues: ManagerIssueNumber[]
+  issueTitle: string | null
+} | null
+
 export class MockManagerIssues {
   private readonly seed: MockManagerIssueSeed | undefined
-  constructor(options: { seed?: MockManagerIssueSeed } = {}) {
+  private readonly membership: MockManagerIssueMembership | undefined
+  constructor(
+    options: { seed?: MockManagerIssueSeed; membership?: MockManagerIssueMembership } = {},
+  ) {
     this.seed = options.seed
+    this.membership = options.membership
   }
   private readonly records = new Map<string, Map<string, ManagerIssue>>()
   private readonly caches = new Map<string, ManagerIssuesView>()
@@ -169,14 +185,14 @@ export class MockManagerIssues {
       if (issue) cache.details[id] = copyValue(withWaiting(issue, Date.now()))
     }
     for (const [queryKey, query] of this.queries.get(key) ?? [])
-      cache.pages[queryKey] = this.cached(records, query)
+      cache.pages[queryKey] = this.cached(key, records, query)
   }
   /** 缓存里的页：加载过更多时保留从头到已加载处的全部条目（与核心缓存的合并结果同形）。 */
-  private cached(records: Map<string, ManagerIssue>, query: ManagerIssueQuery) {
-    if (!query.cursor) return this.page(records, query)
+  private cached(key: string, records: Map<string, ManagerIssue>, query: ManagerIssueQuery) {
+    if (!query.cursor) return this.page(key, records, query)
     const { cursor, ...rest } = query
     return {
-      ...this.page(records, { ...rest, limit: Number(cursor) + (query.limit ?? 30) }),
+      ...this.page(key, records, { ...rest, limit: Number(cursor) + (query.limit ?? 30) }),
       query,
     }
   }
@@ -185,7 +201,7 @@ export class MockManagerIssues {
     if (!cache) return
     cache.details[issue.id] = copyValue(withWaiting(issue, Date.now()))
     for (const [queryKey, query] of this.queries.get(key) ?? [])
-      cache.pages[queryKey] = this.cached(records, query)
+      cache.pages[queryKey] = this.cached(key, records, query)
   }
   /**
    * 预览里模拟经理回复：跟进开着才回（暂停时经理不回），回复标成未读。
@@ -218,11 +234,22 @@ export class MockManagerIssues {
     this.refreshCache(key, records, issue)
     return true
   }
-  private page(records: Map<string, ManagerIssue>, q: ManagerIssueQuery) {
+  private page(key: string, records: Map<string, ManagerIssue>, q: ManagerIssueItemQuery) {
     const now = Date.now()
     const waiting = q.waiting?.length ? q.waiting : null
+    const member = (id: string) =>
+      id.startsWith('X-') ? null : (this.membership?.(key, id) ?? null)
+    const owner = (id: string) => {
+      const one = member(id)?.issue
+      return one && one !== 'none' ? one : 'none'
+    }
     const rows = [...records.values()].filter(
       (i) =>
+        // 按 issue 筛选：归属或相关到它；none 是无归属的
+        (!q.issue ||
+          (q.issue === 'none'
+            ? owner(i.id) === 'none'
+            : owner(i.id) === q.issue || !!member(i.id)?.relatedIssues.includes(q.issue))) &&
         (q.kinds ?? ['ordinary']).includes(i.kind) &&
         (!q.discussionsOnly || i.kind === 'ordinary' || managerIssueHasDiscussion(i)) &&
         (waiting && i.kind === 'ordinary'
@@ -232,8 +259,24 @@ export class MockManagerIssues {
         (!q.followUp || q.followUp === 'all' || q.followUp === i.followUp.state) &&
         (q.unread === undefined || q.unread === i.unread),
     )
+    // 按 issue 分组：组序取组内第一条在现有排序下的位置，组内保持现有排序
+    const groupRank = new Map<string, number>()
+    const sorted = (a: ManagerIssue, b: ManagerIssue) =>
+      (q.order === 'pending'
+        ? Number(managerIssuePending(b)) - Number(managerIssuePending(a))
+        : 0) ||
+      (q.order === 'oldest'
+        ? a.createdAt - b.createdAt
+        : q.order === 'updated'
+          ? b.updatedAt - a.updatedAt
+          : b.createdAt - a.createdAt) ||
+      b.id.localeCompare(a.id, 'en', { numeric: true })
+    if (q.groupBy === 'issue')
+      for (const row of [...rows].sort(sorted))
+        if (!groupRank.has(owner(row.id))) groupRank.set(owner(row.id), groupRank.size)
     rows.sort(
       (a, b) =>
+        (groupRank.get(owner(a.id)) ?? 0) - (groupRank.get(owner(b.id)) ?? 0) ||
         (q.order === 'pending'
           ? Number(managerIssuePending(b)) - Number(managerIssuePending(a))
           : 0) ||
@@ -265,6 +308,7 @@ export class MockManagerIssues {
         revision: i.revision,
         createdAt: i.createdAt,
         updatedAt: i.updatedAt,
+        ...(member(i.id) ?? {}),
       })),
     }
   }
@@ -288,8 +332,8 @@ export class MockManagerIssues {
         this.queries.set(key, queries)
       }
       queries.set(queryKey, query)
-      const page = this.page(records, query)
-      cache.pages[queryKey] = this.cached(records, query)
+      const page = this.page(key, records, query)
+      cache.pages[queryKey] = this.cached(key, records, query)
       return { page: copyValue(page) }
     }
     const idem = p.idempotencyKey ? JSON.stringify([key, name, p.idempotencyKey]) : null

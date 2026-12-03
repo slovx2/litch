@@ -28,4 +28,5 @@ export function createTestClock(start: number) {
   }
 }
 
-export const testScenario = { controlled: false, terminalAudit: false }
+/** issueV2：模拟核心带 issue 第二版示例（litch://boot?mode=mock&issueV2=1） */
+export const testScenario = { controlled: false, terminalAudit: false, issueV2: false }

@@ -1678,6 +1678,69 @@ export function createCore(options: CoreOptions): Core {
           const { deviceId, ...given } = params as Commands['managers.issue.seen']['params']
           return await deviceOf(deviceId).managers.issue('litch/manager/issue/seen', given)
         }
+        case 'managers.issues.query': {
+          const { deviceId, managerId, filter, manual } =
+            params as Commands['managers.issues.query']['params']
+          return await deviceOf(deviceId).managers.issueList(managerId, filter, manual === true)
+        }
+        case 'managers.issues.more': {
+          const { deviceId, managerId, group } =
+            params as Commands['managers.issues.more']['params']
+          if (!['waiting', 'stuck', 'active', 'ended', 'none'].includes(group))
+            throw new ChannelError('invalid', 'Unknown issue group')
+          return await deviceOf(deviceId).managers.issueMore(managerId, group)
+        }
+        case 'managers.issues.search': {
+          const { deviceId, managerId, text, cursor } =
+            params as Commands['managers.issues.search']['params']
+          return await deviceOf(deviceId).managers.issueSearch(managerId, text, cursor)
+        }
+        case 'managers.issue.watch': {
+          const { deviceId, managerId, watcher, ids } =
+            params as Commands['managers.issue.watch']['params']
+          if (!Array.isArray(ids) || typeof watcher !== 'string')
+            throw new ChannelError('invalid', 'watcher and ids required')
+          return deviceOf(deviceId).managers.issueWatch(managerId, watcher, ids)
+        }
+        case 'managers.issue.timeline': {
+          const { deviceId, managerId, id, filter, more } =
+            params as Commands['managers.issue.timeline']['params']
+          return await deviceOf(deviceId).managers.issueTimeline(
+            managerId,
+            id,
+            filter,
+            more === true,
+          )
+        }
+        case 'managers.issue.capture': {
+          const { deviceId, idempotencyKey, ...given } =
+            params as Commands['managers.issue.capture']['params']
+          return await deviceOf(deviceId).managers.issueCapture({
+            ...given,
+            idempotencyKey:
+              idempotencyKey ?? `capture:${Date.now()}:${Math.random().toString(36).slice(2)}`,
+          })
+        }
+        case 'managers.issue.close': {
+          const { deviceId, ...given } = params as Commands['managers.issue.close']['params']
+          return await deviceOf(deviceId).managers.issueClose(given)
+        }
+        case 'managers.issue.reopen': {
+          const { deviceId, ...given } = params as Commands['managers.issue.reopen']['params']
+          return await deviceOf(deviceId).managers.issueReopen(given)
+        }
+        case 'managers.issue.merge': {
+          const { deviceId, ...given } = params as Commands['managers.issue.merge']['params']
+          return await deviceOf(deviceId).managers.issueMerge(given)
+        }
+        case 'managers.issue.move': {
+          const { deviceId, ...given } = params as Commands['managers.issue.move']['params']
+          return await deviceOf(deviceId).managers.issueMove(given)
+        }
+        case 'managers.issue.relate': {
+          const { deviceId, ...given } = params as Commands['managers.issue.relate']['params']
+          return await deviceOf(deviceId).managers.issueRelate(given)
+        }
         case 'managers.board.page': {
           const { deviceId, managerId, more, ...query } =
             params as Commands['managers.board.page']['params']

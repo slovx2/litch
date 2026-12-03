@@ -2175,6 +2175,10 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
           issueDiscussions:
             info.device.extensions?.includes(EXTENSION.managerIssueDiscussions) === true,
           issueWaiting: info.device.extensions?.includes(EXTENSION.managerIssueWaiting) === true,
+          // 第二版依赖第一版 issue：只声明 V2 不声明 issues 的设备当作不支持
+          issueV2:
+            info.device.extensions?.includes(EXTENSION.managerIssues) === true &&
+            info.device.extensions?.includes(EXTENSION.managerIssueV2) === true,
           feedback: info.device.extensions?.includes(EXTENSION.managerFeedback) === true,
           posts: info.device.extensions?.includes(EXTENSION.managerPosts) === true,
           ignore: info.device.extensions?.includes(EXTENSION.managerIgnore) === true,
