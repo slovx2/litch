@@ -72,6 +72,8 @@ interface Incoming {
   rootId?: string
   parentId?: string
   threadId?: string
+  position?: string
+  threadPosition?: string
   msgType: string
   content: unknown
   createTime: number
@@ -93,6 +95,12 @@ const ms = (value: unknown): number => {
   const number = Number(value)
   return Number.isFinite(number) && number > 0 ? Math.floor(number) : 0
 }
+const position = (value: unknown): string =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? String(value)
+    : typeof value === 'string' && /^[0-9]{1,20}$/.test(value)
+      ? value
+      : ''
 const optional = (key: string, value: string) => (value ? { [key]: value } : {})
 
 function mentionsOf(raw: unknown): StoredMention[] {
@@ -122,6 +130,8 @@ function fromEvent(data: Json): Incoming | null {
     ...optional('rootId', text(message.root_id, 128)),
     ...optional('parentId', text(message.parent_id, 128)),
     ...optional('threadId', text(message.thread_id, 128)),
+    ...optional('position', position(message.message_position)),
+    ...optional('threadPosition', position(message.thread_message_position)),
     msgType: text(message.message_type, 64),
     content: message.content,
     createTime,
@@ -149,6 +159,8 @@ function fromHistory(item: Json): Incoming | null {
     ...optional('rootId', text(item.root_id, 128)),
     ...optional('parentId', text(item.parent_id, 128)),
     ...optional('threadId', text(item.thread_id, 128)),
+    ...optional('position', position(item.message_position)),
+    ...optional('threadPosition', position(item.thread_message_position)),
     msgType: text(item.msg_type, 64),
     content: isObject(item.body) ? item.body.content : '',
     createTime,
@@ -320,6 +332,14 @@ export class FeishuRecords {
         )
         if (content.detail) this.enrichLater(appId, incoming.messageId, content)
       }
+      // 消息库先提交，经理库单独提交。断线重投或补缺口时幂等重做另一库的入账。
+      if (
+        !incoming.deleted &&
+        !incoming.updated &&
+        existing.state === 'normal' &&
+        (source === 'event' || source === 'gap')
+      )
+        this.notifyStored(existing, source)
       return null
     }
     if (incoming.deleted) return null
@@ -332,6 +352,8 @@ export class FeishuRecords {
       ...(incoming.rootId ? { rootId: incoming.rootId } : {}),
       ...(incoming.parentId ? { parentId: incoming.parentId } : {}),
       ...(incoming.threadId ? { threadId: incoming.threadId } : {}),
+      ...(incoming.position !== undefined ? { position: incoming.position } : {}),
+      ...(incoming.threadPosition !== undefined ? { threadPosition: incoming.threadPosition } : {}),
       senderId: incoming.senderId,
       senderIdType: incoming.senderIdType,
       senderType: incoming.senderType,
@@ -348,6 +370,11 @@ export class FeishuRecords {
     const { message, inserted } = this.messages.insert(row, content.attachments)
     if (!inserted) return null
     if (content.detail) this.enrichLater(appId, incoming.messageId, content)
+    this.notifyStored(message, source)
+    return message
+  }
+
+  private notifyStored(message: StoredMessage, source: MessageSource) {
     for (const hook of this.storedHooks) {
       try {
         hook(message, source)
@@ -355,7 +382,6 @@ export class FeishuRecords {
         this.options.log(`飞书消息落库后的处理出错：${(error as Error).message}`)
       }
     }
-    return message
   }
 
   private scope(appId: string, chatId: string): Scope | null {

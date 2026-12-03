@@ -95,8 +95,7 @@ export class ManagerIssues {
       : issue
   }
   /** 已处在接单事务内；沿用现有关系和用户未读索引。 */
-  onExternalCreated(managerId: string, issueId: ExternalIssueId, related?: ExternalIssueId): void {
-    if (related) this.writes.relate(managerId, issueId, [related], [], 'manager')
+  onExternalCreated(managerId: string, issueId: ExternalIssueId, summary?: string): void {
     this.owner.issueEvents.append(
       managerId,
       issueId,
@@ -108,6 +107,7 @@ export class ManagerIssues {
         via: 'external',
       },
     )
+    if (summary !== undefined) this.writes.setSummary(managerId, issueId, summary, 'manager', false)
     this.owner.issueIndex.touch(managerId, [issueId])
     this.event(managerId, this.get(managerId, issueId, false), 'manager', 'issue-created')
   }
@@ -252,7 +252,7 @@ export class ManagerIssues {
   }
   /** X-n：正文加索引里的推导结果；第一版字段由四态映射。 */
   private ordinary(managerId: string, id: ManagerIssueNumber): ManagerIssue {
-    const raw = structuredClone(this.store.issue(managerId, id)) as ManagerIssue & IssueBodyV2
+    const raw = this.store.issue(managerId, id) as ManagerIssue & IssueBodyV2
     let head = this.owner.issueIndex.heads(managerId, [id])[0]
     if (!head) {
       this.owner.issueIndex.touch(managerId, [id])
@@ -269,6 +269,7 @@ export class ManagerIssues {
       capture: _c,
       noReply: _n,
       blockedReason: _br,
+      status: _status,
       ...rest
     } = raw
     const issue: ManagerIssue = {

@@ -207,13 +207,12 @@ export class ExternalDispatch {
         return block('binding_changed')
       const issue = boundIssue(this.store, group.managerId, group.issueId)
       if (!issue || isTerminalIssue(issue)) return block('terminal_issue')
-      if (issue.followUp.state !== 'on') return block('follow_up_off')
     } else if (ref) {
       // 绑定到本经理已结束事项的明确请求按分拣提醒；其余绑定变化说明候选已不适用。
       const issue =
         ref.managerId === group.managerId && boundIssue(this.store, ref.managerId, ref.issueId)
-      if (!issue || !isTerminalIssue(issue)) return block('binding_changed')
-      terminalIssue = { issueId: ref.issueId, status: issue.status }
+      if (!issue || !issue.outcome) return block('binding_changed')
+      terminalIssue = { issueId: ref.issueId, status: issue.outcome }
     }
 
     const owner = this.store.config.owner('github')
@@ -558,7 +557,7 @@ function externalReminder({ group, category, events, terminalIssue }: Plan): str
         ...(terminalIssue
           ? {
               boundIssue: terminalIssue,
-              note: `This GitHub subject is bound to ${terminalIssue.issueId}, which is ${terminalIssue.status}. Reopen ${terminalIssue.issueId} and merge the intake into it, or accept it with relatedIssueId ${terminalIssue.issueId} to create a follow-up issue.`,
+              note: `This GitHub subject is bound to ${terminalIssue.issueId}, which is ${terminalIssue.status}. Reopen ${terminalIssue.issueId} and accept the intake with issue ${terminalIssue.issueId}.`,
             }
           : {}),
       }),

@@ -154,3 +154,9 @@ In groups that allow free speech and in bound direct messages, the manager brief
 - `scripts/litch feishu-grant list <App ID>` 列出用户身份授权和进行中的链接；`scripts/litch feishu-grant invite <App ID> <open_id或名字>` 给已绑定的人发起授权，返回链接和用户码，交给本人去点；`scripts/litch feishu-grant revoke <App ID> <open_id或名字>` 撤销授权。发起和撤销前先在对话里问过用户。
 
 手动填写 App Secret 和更换 App Secret 不经命令行，在桌面的应用详情里做。审批也不经命令行，在经理页的“审批”或飞书卡片上批。
+
+## 将飞书话题关联到议题 / Bind a Feishu thread to an issue
+
+经理可以用 `feishu_thread_bind` 将一条已记录的消息所在话题关联到已有议题，或显式新建议题。同一话题只有一个归属；之后的消息追加到该议题的时间线。群聊和私聊仍按原有规则叫醒经理；结束议题不会触发飞书回复，手动回复仍遵循会话的发言规则。
+
+Use `feishu_thread_bind` on a recorded message to link its thread to an existing issue or explicitly create one. A thread belongs to one issue, and later messages are added to its timeline. Closing a Litch issue does not require a Feishu reply. Replies follow the chat’s existing speech policy.

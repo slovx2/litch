@@ -8,10 +8,10 @@ import {
   type ExternalSubject,
   externalSubjectKey,
 } from '../../../protocol/src/external-sources.mjs'
-import type { ManagerIssue } from '../../../protocol/src/manager-issues.mjs'
 import type { ExternalStore } from '../external-store.mjs'
 import { invalid } from '../manager-validate.mjs'
 import { issuedLink } from './intake.mjs'
+import { externalIssueBody, externalIssueTarget } from './issue-events.mjs'
 import type { ExternalManagerTurn, ExternalMandateService } from './mandate.mjs'
 import {
   type ExternalRoutingPolicy,
@@ -134,11 +134,12 @@ export class ExternalLinkService {
         reason: 'binding',
         ...(ref.managerId === managerId ? { ref } : {}),
       }
-    const issue = this.store.manager.issue(managerId, issueId) as ManagerIssue | null
+    issueId = externalIssueTarget(this.store.manager, managerId, issueId)
+    const issue = externalIssueBody(this.store.manager, managerId, issueId)
     const meta = this.store.manager.issueMeta(managerId, issueId) as { revision?: number } | null
     if (
       !issue ||
-      issue.kind !== 'ordinary' ||
+      issue.outcome ||
       (revision !== undefined && issue.revision + (meta?.revision ?? 0) !== revision)
     )
       return { outcome: 'conflict', reason: 'issue_revision' }
@@ -192,7 +193,7 @@ export class ExternalLinkService {
         request.expectedIssueRevision,
       )
     })
-    if (result.outcome === 'applied') this.host.onIssueChanged?.(manager.id, request.issueId)
+    if (result.outcome === 'applied') this.host.onIssueChanged?.(manager.id, result.ref.issueId)
     return result
   }
 
@@ -235,7 +236,7 @@ export class ExternalLinkService {
       return this.commit(target.managerId, target.issueId, ctx.proof.subject, 'device')
     })
     if (result?.outcome !== 'applied') return false
-    this.host.onIssueChanged?.(target.managerId, target.issueId)
+    this.host.onIssueChanged?.(target.managerId, result.ref.issueId)
     return true
   }
 }

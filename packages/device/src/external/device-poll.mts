@@ -177,7 +177,7 @@ export class DeviceGithubPoll {
     const boundNumbers = new Set(
       store.refsForRepo(repo.repoId).flatMap((ref) => {
         const issue = boundIssue(store, ref.managerId, ref.issueId)
-        return issue?.followUp.state === 'on' && !isTerminalIssue(issue) ? [Number(ref.number)] : []
+        return issue && !isTerminalIssue(issue) ? [Number(ref.number)] : []
       }),
     )
     const botIds = secrets.botUserIds()
@@ -346,9 +346,7 @@ export class DeviceGithubPoll {
       const refs = store.refsForRepo(repo.repoId).flatMap((ref) => {
         const issue = boundIssue(store, ref.managerId, ref.issueId)
         const number = Number(ref.number)
-        return Number.isSafeInteger(number) &&
-          issue?.followUp.state === 'on' &&
-          !isTerminalIssue(issue)
+        return Number.isSafeInteger(number) && issue && !isTerminalIssue(issue)
           ? [{ number, pull: ref.kind === 'pull_request', since: ref.createdAt * 1000 }]
           : []
       })

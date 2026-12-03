@@ -1,6 +1,6 @@
 // issue 第二版的写入：新建（含快速记录与 newIssue）、归属参数校验、结束、重开、合并、移动、相关。
 // 都在调用方的事务里执行；写事实的同时写时间线并 touch 受影响的 X-n，通知在事务提交后由索引统一发。
-import type { ExternalIssueId } from '../../protocol/src/external-sources.mjs'
+import { type ExternalIssueId, externalSubjectKey } from '../../protocol/src/external-sources.mjs'
 import {
   isManagerIssueNumber,
   MANAGER_ISSUE_CAPTURE_TITLE_LIMIT,
@@ -19,6 +19,7 @@ import {
   managerIssueNoteText,
   managerThreadMemberId,
 } from '../../protocol/src/manager-issue-v2.mjs'
+import { githubIssueRef } from './external/issue-events.mjs'
 import { ExternalStore } from './external-store.mjs'
 import type { DeviceManagers } from './manager.mjs'
 import type { IssueBodyV2 } from './manager-issue-facts.mjs'
@@ -85,12 +86,6 @@ export const linkedIssues = (given: Record<string, unknown>): ManagerIssueNumber
         isObject(one) && isManagerIssueNumber(one.target) ? [one.target] : [],
       )
     : []
-/** GitHub 原帖的短写法 owner/repo#n；拿不到就用仓库 ID。 */
-const refLabel = (url: string | undefined, fallback: string) => {
-  const match = /github\.com\/([^/]+\/[^/]+)\/(?:issues|pull)\/(\d+)/.exec(url ?? '')
-  return match ? `${match[1]}#${match[2]}` : fallback
-}
-
 export class ManagerIssueWrites {
   readonly owner: DeviceManagers
   constructor(owner: DeviceManagers) {
@@ -254,8 +249,6 @@ export class ManagerIssueWrites {
       kind: 'ordinary',
       title: input.title,
       body: input.body ?? '',
-      status: 'open',
-      stateGroup: 'open',
       author: { kind: actor },
       revision: 1,
       createdAt: at,
@@ -333,23 +326,9 @@ export class ManagerIssueWrites {
       'user',
     )
   }
-  /** 有接单义务、还没有已确认或已排队结果回复的外部线程（owner/repo#n）。 */
-  owedReplies(managerId: string, id: string): string[] {
-    return this.store.db
-      .prepare(`SELECT d.subject_key AS key, r.body AS ref FROM external_result_replies d
-        LEFT JOIN external_refs r ON r.manager_id=d.manager_id AND r.issue_id=d.issue_id
-          AND 'github/' || r.repo_id || '/' || r.number=d.subject_key
-        WHERE d.manager_id=? AND d.issue_id=? AND d.receipt_id IS NULL AND d.terminal=0
-        AND NOT EXISTS (SELECT 1 FROM external_outbox o WHERE o.manager_id=d.manager_id
-          AND o.subject_key=d.subject_key AND json_extract(o.body,'$.issueId')=d.issue_id
-          AND json_extract(o.body,'$.resultReply')=1 AND o.state IN ('queued','sending','unknown','confirmed'))`)
-      .all(managerId, id)
-      .map((row) =>
-        refLabel(
-          row.ref ? (JSON.parse(String(row.ref)) as { url?: string }).url : undefined,
-          String(row.key).replace(/^github\//, ''),
-        ),
-      )
+  /** 与列表的 replyOwed 共用原帖回复门槛。 */
+  owedReplies(managerId: string, id: string) {
+    return new ExternalStore(this.store).resultReplies.owed(managerId, id)
   }
   /** 结束：拦归属的等你条目、在跑的线、未回原帖；连带放弃未完成的待办。 */
   close(
@@ -388,9 +367,20 @@ export class ManagerIssueWrites {
         ERR.issueLineRunning,
         managerIssueErrorText.closeLineRunning(body.id, running.title),
       )
-    const owed = this.owedReplies(managerId, body.id)
-    if (owed.length && !noReply?.trim())
-      issueFail(ERR.issueReplyOwed, managerIssueErrorText.closeReplyOwed(body.id, owed))
+    const external = new ExternalStore(this.store)
+    const owed = this.owedReplies(managerId, body.id).map(({ subject }) => ({
+      subject,
+      ref: githubIssueRef(subject.url, externalSubjectKey(subject).replace(/^github\//, '')),
+    }))
+    const waiver = noReply?.trim()
+    if (owed.length && !waiver)
+      issueFail(
+        ERR.issueReplyOwed,
+        managerIssueErrorText.closeReplyOwed(
+          body.id,
+          owed.map((one) => one.ref),
+        ),
+      )
     const at = managerNow()
     const droppedTodos: ManagerTodoId[] = []
     for (const member of this.members.membersOf(managerId, body.id))
@@ -417,9 +407,21 @@ export class ManagerIssueWrites {
     body.endedAt = at
     body.endedBy = actor
     body.endReason = reason?.trim() || null
-    body.status = outcome === 'done' ? 'resolved' : 'closed'
-    const noReplies =
-      owed.length && noReply?.trim() ? owed.map((ref) => ({ ref, reason: noReply.trim() })) : []
+    const noReplies = waiver
+      ? owed.map(({ subject, ref }) => {
+          external.resultReplies.waive(managerId, body.id, subject)
+          external.appendAudit({
+            at,
+            managerId,
+            issueId: body.id,
+            subject: externalSubjectKey(subject),
+            action: 'result_reply_waived',
+            actorId: actor,
+            reason: waiver,
+          })
+          return { ref, reason: waiver }
+        })
+      : []
     if (noReplies.length) body.noReply = [...(body.noReply ?? []), ...noReplies]
     if (body.capture && body.capture.triagedAt === null && actor === 'manager')
       body.capture = { ...body.capture, triagedAt: at }
@@ -429,7 +431,7 @@ export class ManagerIssueWrites {
       body.id,
       actor,
       null,
-      { outcome, reason },
+      { outcome, reason, ...(noReplies.length ? { noReply: noReplies } : {}) },
       reason ?? 'Issue ended',
     )
     this.events.append(managerId, body.id, null, 'ended', actorOf(actor), {
@@ -438,14 +440,9 @@ export class ManagerIssueWrites {
       droppedTodos,
       ...(noReplies.length ? { noReply: noReplies } : {}),
     })
-    new ExternalStore(this.store).stopIssueDeliveries(
-      managerId,
-      body.id as ExternalIssueId,
-      at,
-      'terminal_issue',
-    )
-    this.owner.external?.store.resultReplies.finish(managerId, body.id)
-    this.owner.external?.store.resultReplies.issueStatusChanged(managerId, body.id)
+    external.stopIssueDeliveries(managerId, body.id as ExternalIssueId, at, 'terminal_issue')
+    external.resultReplies.finish(managerId, body.id)
+    external.resultReplies.issueStatusChanged(managerId, body.id)
     this.owner.issueIndex.touch(managerId, [
       body.id,
       ...this.members.relatedIssues(managerId, body.id),
@@ -469,7 +466,6 @@ export class ManagerIssueWrites {
     delete body.endedBy
     delete body.endReason
     delete body.mergedInto
-    body.status = 'open'
     this.saveBody(managerId, body)
     this.store.recordIssue(
       managerId,
@@ -482,7 +478,9 @@ export class ManagerIssueWrites {
     this.events.append(managerId, body.id, null, 'reopened', actorOf(actor), {
       reason: reason?.trim() || null,
     })
-    this.owner.external?.store.resultReplies.issueStatusChanged(managerId, body.id)
+    const replies = new ExternalStore(this.store).resultReplies
+    replies.issueStatusChanged(managerId, body.id)
+    replies.reopen(managerId, body.id)
     this.owner.issueIndex.touch(managerId, [
       body.id,
       ...this.members.relatedIssues(managerId, body.id),
@@ -522,15 +520,12 @@ export class ManagerIssueWrites {
     ])
     this.members.merge(managerId, source.id, dest.id, actor)
     const db = this.store.db
-    for (const table of ['external_refs', 'external_mandates'])
-      db.prepare(`UPDATE ${table} SET issue_id=? WHERE manager_id=? AND issue_id=?`).run(
-        dest.id,
-        managerId,
-        source.id,
-      )
-    db.prepare(
-      'UPDATE OR IGNORE external_result_replies SET issue_id=? WHERE manager_id=? AND issue_id=?',
-    ).run(dest.id, managerId, source.id)
+    new ExternalStore(this.store).mergeIssueBindings(managerId, source.id, dest.id)
+    db.prepare('UPDATE feishu_issue_threads SET issue_id=? WHERE manager_id=? AND issue_id=?').run(
+      dest.id,
+      managerId,
+      source.id,
+    )
     db.prepare(
       'UPDATE OR IGNORE issue_deliveries SET issue_id=? WHERE manager_id=? AND issue_id=?',
     ).run(dest.id, managerId, source.id)
@@ -539,7 +534,6 @@ export class ManagerIssueWrites {
     source.endedAt = at
     source.endedBy = actor
     source.endReason = why?.trim() || null
-    source.status = 'resolved'
     this.saveBody(managerId, source)
     this.store.recordIssue(
       managerId,

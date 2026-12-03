@@ -12,7 +12,10 @@ import {
 } from '../../protocol/src/manager-issue-v2-samples.mjs'
 import type { ManagerIssueV2PendingInput } from '../src/manager-issue-migrate.mjs'
 import { MANAGER_SCHEMA_VERSION, ManagerStore, openManagerDatabase } from '../src/manager-store.mjs'
-import { writeManagerV1Snapshot } from './fixtures/manager-issue-v1.mjs'
+import {
+  MANAGER_ISSUE_V1_SCHEMA_VERSION,
+  writeManagerV1Snapshot,
+} from './fixtures/manager-issue-v1.mjs'
 
 const { after } = managerIssueV2Samples
 const m = SAMPLE_MANAGER_ID
@@ -123,7 +126,7 @@ test('迁移失败整体回滚：库停在旧版本、旧数据原样', (t) => {
   const check = new DatabaseSync(join(broken, 'manager.sqlite'))
   assert.equal(
     Number(check.prepare('PRAGMA user_version').get()?.user_version),
-    MANAGER_SCHEMA_VERSION - 1,
+    MANAGER_ISSUE_V1_SCHEMA_VERSION,
   )
   assert.equal(
     check.prepare('SELECT body FROM issues WHERE manager_id=? AND id=?').get(m, 'X-4')?.body,

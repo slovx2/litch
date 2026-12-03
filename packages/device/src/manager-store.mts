@@ -1,4 +1,5 @@
 // 经理看板不能重建：迁移只往后加，审计记录只追加。对象和事件在同一事务内提交。
+
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -29,11 +30,13 @@ import { ensureParent } from '../../shared/src/util.mjs'
 import {
   EXTERNAL_ISSUE_STATUS_MIGRATION,
   EXTERNAL_RESULT_REPLY_MIGRATION,
+  EXTERNAL_THREAD_REPLIES_MIGRATION,
 } from './external-result-replies.mjs'
 import { EXTERNAL_STORE_MIGRATION } from './external-store-schema.mjs'
 import { FEISHU_BINDINGS_MIGRATION } from './feishu/bindings.mjs'
 import { FEISHU_CHATS_MIGRATION } from './feishu/chats.mjs'
 import { FEISHU_INBOX_MIGRATION, FEISHU_REACTION_MIGRATION } from './feishu/inbox.mjs'
+import { FEISHU_ISSUE_THREADS_MIGRATION } from './feishu/issue-threads.mjs'
 import { FEISHU_OUTBOX_MIGRATION } from './feishu/outbox.mjs'
 import { SPEECH_POLICIES_MIGRATION } from './feishu/speech-policy.mjs'
 import { FEISHU_APPS_MIGRATION } from './feishu/store.mjs'
@@ -85,6 +88,7 @@ const MIGRATIONS = [
   FEISHU_REACTION_MIGRATION,
   // issue 第二版：建表并在同一事务里迁移旧数据（manager-issue-migrate.mts）
   (db: DatabaseSync) => migrateManagerIssueV2(db, managerNow()),
+  FEISHU_ISSUE_THREADS_MIGRATION + EXTERNAL_THREAD_REPLIES_MIGRATION,
 ] as const satisfies readonly (string | ((db: DatabaseSync) => void))[]
 const runMigration = (db: DatabaseSync, step: (typeof MIGRATIONS)[number]) =>
   typeof step === 'string' ? db.exec(step) : step(db)
@@ -229,6 +233,7 @@ export class ManagerStore {
   /** 关于某些 X-n 的投递送达后（事务内）：issue 状态可能从“经理处理中”变了 */
   onIssueDelivered: ((managerId: string, issueIds: string[]) => void) | null = null
   /** 决策、请你做、待办落库后（事务内）：结局写时间线、重算所属 issue */
+  onExternalIssueChanged: ((managerId: string, issueId: string) => void) | null = null
   onObjectSaved:
     | ((managerId: string, before: BoardObject | null, after: BoardObject) => void)
     | null = null

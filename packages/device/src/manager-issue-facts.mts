@@ -24,8 +24,6 @@ export interface IssueBodyV2 {
   revision: number
   createdAt: number
   updatedAt: number
-  /** 只给外部来源模块读的兼容值：开着 open，结束 resolved/closed（不再参与任何判定） */
-  status?: string
   outcome?: ManagerIssueOutcome
   endedAt?: number
   endedBy?: 'user' | 'manager'

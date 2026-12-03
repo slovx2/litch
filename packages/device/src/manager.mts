@@ -181,6 +181,7 @@ export class DeviceManagers {
     this.writer.issues = this.issueWrites
     this.issueReads = new ManagerIssueReads(this)
     this.issues = new ManagerIssues(this)
+    this.store.onExternalIssueChanged = (managerId, id) => this.issueIndex.touch(managerId, [id])
     this.store.onIssueDelivered = (managerId, ids) => this.issueIndex.touch(managerId, ids)
     this.store.onObjectSaved = (managerId, before, after) =>
       this.issueWrites.objectSaved(
@@ -1278,7 +1279,7 @@ export class DeviceManagers {
         const reminders = this.external?.store.resultReplies
         if (!reminders) continue
         const current = () => reminders.reminderCurrent(id, issueId, event.id, kind)
-        const target = reminders.reminderTarget(id, issueId, kind)
+        const target = reminders.reminderTarget(id, event.id, kind)
         if (
           !current() ||
           (target && (await this.tree.externalDeliveryTurn(target, event.id, event.text)))
@@ -1297,7 +1298,7 @@ export class DeviceManagers {
               ? { text: event.text, eventId: event.id }
               : null
           },
-          onDispatch: () => reminders.attemptingReminder(id, issueId, manager.threadId, kind),
+          onDispatch: () => reminders.attemptingReminder(id, event.id, manager.threadId, kind),
         })
         if (sent || !current()) this.store.delivered(event.id)
         continue

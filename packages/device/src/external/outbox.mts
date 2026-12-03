@@ -21,6 +21,7 @@ import {
   sendPreparedGithubWrite,
 } from './github/write.mjs'
 import { digest, type GithubSender, GithubWriteFault, sendGithub } from './github/write-api.mjs'
+import { externalIssueTarget } from './issue-events.mjs'
 import {
   assertAction,
   checkBoundWrite,
@@ -105,6 +106,7 @@ export class ExternalGithubOutbox {
   enqueue(actor: ExternalManagerActor, input: ExternalWriteRequest): ExternalOutboxSummary {
     if (actor.kind !== 'manager' || !activeManager(this.store, actor))
       throw new GithubWriteFault('external_write_forbidden')
+    const issueId = externalIssueTarget(this.store.manager, actor.managerId, input.issueId)
     const intent = normalizedIntent(input.intent)
     const ids = this.ids(actor, 'write', input.idempotencyKey)
     const existing = this.store.queue.outboxRecord(ids.operationId)
@@ -116,7 +118,7 @@ export class ExternalGithubOutbox {
       if (
         !sameTarget ||
         existing.sourceId !== input.sourceId ||
-        existing.issueId !== input.issueId ||
+        existing.issueId !== issueId ||
         existing.mandateId !== input.mandateId ||
         digest(JSON.stringify(intent)) !== hash
       )
@@ -126,20 +128,20 @@ export class ExternalGithubOutbox {
     const { source, bound } = checkBoundWrite(
       this.store,
       actor,
-      { ...input, intent },
+      { ...input, issueId, intent },
       this.statusGateConfirmed,
     )
     const resultReply = intent.action === 'comment' && intent.purpose === 'result'
     if (
       resultReply &&
-      !this.store.resultReplies.matches(actor.managerId, input.issueId, source.sourceId, bound)
+      !this.store.resultReplies.matches(actor.managerId, issueId, source.sourceId, bound)
     )
       throw new GithubWriteFault('external_result_reply_requires_original_subject')
     const entry = this.prepare(actor, ids, source, bound, intent)
     return externalOutboxSummary(
       this.store.queue.enqueueOutbox({
         ...entry,
-        issueId: input.issueId,
+        issueId,
         mandateId: input.mandateId,
         ...(resultReply ? { resultReply: true as const } : {}),
       }).record,

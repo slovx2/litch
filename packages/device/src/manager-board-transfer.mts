@@ -552,7 +552,7 @@ function references(store: ManagerStore, managerId: string): Set<string> {
       for (const match of String(row.value).matchAll(/(?<![\w-])[DIRPX]-[1-9]\d{0,8}(?![\w-])/g))
         protectedIds.add(match[0])
   }
-  for (const table of ['external_refs', 'external_mandates'])
+  for (const table of ['external_refs', 'external_mandates', 'feishu_issue_threads'])
     for (const row of store.db
       .prepare(`SELECT issue_id FROM ${table} WHERE manager_id=?`)
       .all(managerId))

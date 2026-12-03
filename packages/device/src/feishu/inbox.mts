@@ -7,6 +7,7 @@
 // 收件箱只存消息 ID 和判定结果，不存正文；正文在消息库里，进了收件箱的消息过保留期只清正文。
 import type { FeishuInboxEntry, FeishuInboxTrigger } from '../../../protocol/src/feishu.mjs'
 import type { FeishuChats } from './chats.mjs'
+import type { FeishuIssueThreads } from './issue-threads.mjs'
 import type { ImMessages, MessageSource, StoredMessage } from './messages.mjs'
 import type { FeishuRecords } from './records.mjs'
 import type { FeishuStore } from './store.mjs'
@@ -38,6 +39,7 @@ export interface FeishuInboxOptions {
   messages: ImMessages
   chats: FeishuChats
   records: FeishuRecords
+  issueThreads: FeishuIssueThreads
   /** 秒 */
   now: () => number
   log: (message: string) => void
@@ -153,30 +155,52 @@ export class FeishuInbox {
   stored(message: StoredMessage, source: MessageSource): void {
     if (source !== 'event' && source !== 'gap') return
     if (message.senderType !== 'user') return
-    if (source === 'gap' && message.createTime < (this.options.now() - GAP_INBOX_WINDOW) * 1000)
-      return
-    if (message.chatKind === 'p2p') this.direct(message)
-    else this.judge(message)
+    const wake =
+      source !== 'gap' || message.createTime >= (this.options.now() - GAP_INBOX_WINDOW) * 1000
+    this.options.store.transaction(() => {
+      if (message.chatKind === 'p2p') this.direct(message, wake)
+      else this.judge(message, wake)
+    })
+  }
+
+  issueFor(message: StoredMessage, managerId: string) {
+    return this.options.issueThreads.issueFor(message, managerId)
   }
 
   /** 私聊：发送人还绑着就进收件箱 */
-  private direct(message: StoredMessage): void {
+  private direct(message: StoredMessage, wake: boolean): void {
     const app = this.options.store.app(message.appId)
     if (!app?.managerId || !app.enabled) return
     const bound = this.bound(message.appId, message.senderId)
-    if (bound) this.enqueue(message, app.managerId, 'p2p', bound)
+    if (bound) {
+      this.options.issueThreads.received(message, app.managerId, bound.name || message.senderId)
+      if (wake) this.enqueue(message, app.managerId, 'p2p', bound)
+    }
   }
 
-  private judge(message: StoredMessage): void {
+  private judge(message: StoredMessage, wake = true): void {
     const { store, chats, messages } = this.options
     const app = store.app(message.appId)
     const chat = chats.record(message.appId, message.chatId)
     if (!app?.managerId || !app.enabled || !chat?.access) return
+    const paired = this.bound(message.appId, message.senderId)
+    const listed = chat.access.wakers.some((waker) => waker.openId === message.senderId)
+    if (this.issueFor(message, app.managerId)) {
+      const member = messages.presentMemberName(message.appId, message.chatId, message.senderId)
+      if (member !== null || listed || paired)
+        this.options.issueThreads.received(
+          message,
+          app.managerId,
+          paired?.name || member || message.senderId,
+        )
+    }
+    if (!wake) return
     let trigger: FeishuInboxTrigger | null = null
     if (message.mentions.some((mention) => mention.openId === app.botOpenId)) trigger = 'mention'
     else if (message.parentId) {
       const parent = messages.get(message.appId, message.parentId)
       if (!parent) {
+        if (message.triage === 'pending') return
         // 回复的那条本地没有：先挂着，回源读到再判
         messages.setTriage(message.appId, message.messageId, 'pending')
         void this.resolve(message)
@@ -185,8 +209,7 @@ export class FeishuInbox {
       if (parent.senderType === 'app' && parent.senderId === message.appId) trigger = 'reply'
     }
     if (!trigger) return
-    const bound = chat.access.wakeBound ? this.bound(message.appId, message.senderId) : null
-    const listed = chat.access.wakers.some((waker) => waker.openId === message.senderId)
+    const bound = chat.access.wakeBound ? paired : null
     if (!listed && !bound) return
     this.enqueue(message, app.managerId, trigger, bound)
   }

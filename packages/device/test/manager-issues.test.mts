@@ -18,6 +18,7 @@ import { managerQuestionToolAllowed } from '../../protocol/src/manager-question.
 import { parseSessionEvent, SESSION_TREE_METHOD } from '../../protocol/src/session-tree.mjs'
 import { MANAGER_SCHEMA_VERSION } from '../src/manager-store.mjs'
 import { startChild } from '../src/session-start.mjs'
+import { restoreManagerV1Schema } from './fixtures/manager-issue-v1.mjs'
 import { MANAGER_V9_SQL } from './fixtures/manager-v9.mjs'
 import { rig } from './helpers.mjs'
 import { refuseSteer, treeRig, until } from './tree-kit.mjs'
@@ -776,17 +777,9 @@ test('第二版迁移把受阻原因（含历史里最近一次转为受阻的�
     )
     const history = store.issueChanges(managerId)
     await env.device.close()
-    // 退回第二版之前：去掉第二版的表，版本号减一，重启时跑第二版迁移
+    // 退回第二版之前，重启时跑迁移。
     const db = new DatabaseSync(join(env.stateDir, 'manager.sqlite'))
-    for (const table of [
-      'issue_members',
-      'issue_events',
-      'issue_state',
-      'issue_deliveries',
-      'issue_v2_pending',
-    ])
-      db.exec(`DROP TABLE ${table}`)
-    db.exec(`PRAGMA user_version=${MANAGER_SCHEMA_VERSION - 1}`)
+    restoreManagerV1Schema(db)
     db.close()
 
     upgraded = rig({ pi: env.pi }, {}, { stateDir: env.stateDir })

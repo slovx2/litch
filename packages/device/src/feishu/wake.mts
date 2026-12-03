@@ -308,7 +308,8 @@ export class FeishuWake {
         const flag = mark
           ? ` [${mark.inboxId} · ${TRIGGER_TEXT[mark.trigger]} · sender ${mark.senderIdentity}]`
           : ''
-        return messageLine(messages, appId, message, flag)
+        const issue = inbox.issueFor(message, manager.id)
+        return messageLine(messages, appId, message, `${flag}${issue ? ` [${issue}]` : ''}`)
       })
       const omitted = window.total - window.messages.length
       sections.push(

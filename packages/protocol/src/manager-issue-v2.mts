@@ -342,6 +342,9 @@ export interface ManagerIssueEventBodies {
     /** GitHub owner/repo#n；飞书 chatId 加线程键 */
     ref: string
     url: string | null
+    /** 供外部平台的现有工具按需读取原文。 */
+    eventKey?: string
+    messageId?: string
     /** CI 结论（success、failure……），其余类型无 */
     conclusion?: string
     /** 这条外部事件解除了同平台的等待标记 */

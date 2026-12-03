@@ -1,4 +1,5 @@
 // issue 第二版的读取：条目列表头（带归属）、X-n 详情的对象集、不属于任何 issue 分组、全局待处理计数。
+
 import type { ManagerObjectId } from '../../protocol/src/manager.mjs'
 import { managerRequestStatus } from '../../protocol/src/manager.mjs'
 import {
@@ -15,6 +16,7 @@ import {
 } from '../../protocol/src/manager-issue-v2.mjs'
 import type { ManagerObjectHead, ManagerPageKind } from '../../protocol/src/manager-paging.mjs'
 import type { SessionProposal } from '../../protocol/src/session-tree.mjs'
+import { feishuIssueThreads } from './feishu/issue-threads.mjs'
 import type { DeviceManagers } from './manager.mjs'
 import type { IssueBodyV2, IssueFactContext } from './manager-issue-facts.mjs'
 import { staleEvents } from './manager-issue-index.mjs'
@@ -269,7 +271,7 @@ export class ManagerIssueReads {
         MANAGER_ISSUE_DETAIL_EVENTS,
       ),
       staleBy,
-      feishuThreads: [],
+      feishuThreads: feishuIssueThreads(this.store, managerId, issueId),
       noReply: body.noReply ?? [],
     }
   }

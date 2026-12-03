@@ -447,3 +447,79 @@ test('每个应用可以换收到消息时的表情，也可以不加', async (t
     '不认识的表情（大小写不对）直接拒绝',
   )
 })
+
+test('飞书回复链单一归属；并入后新消息记到目标，结束不要求回帖', async (t) => {
+  const { h, pi, feishu, manager, threadId, say, advance } = await setup(t)
+  const db = h.env.device.managers.store.db
+  const tool = async (namespace: string, name: string, args: unknown) => {
+    const response = await pi.callTool(threadId, namespace, name, args)
+    assert.ok(response)
+    return response.answer
+  }
+  const board = (name: string, args: unknown) => tool('litch_manager', name, args)
+  const bind = (messageId: string, owner: object) =>
+    tool(FEISHU_TOOLS_NAMESPACE, 'feishu_thread_bind', { messageId, ...owner })
+
+  const root = await say({ chatId: TEAM, sender: ALICE, text: '原话题' })
+  await h.until(() => !!feishu.messages.get(APP, root.message_id))
+  assert.equal((await bind('om_', { newIssue: { title: '格式错' } })).result.success, false)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM issues').get()?.n, 0)
+  assert.deepEqual(resultOf(await bind(root.message_id, { newIssue: { title: '源' } })), {
+    issue: 'X-1',
+  })
+  const target = resultOf(await board('issue_create', { title: '目标' })).issue
+  assert.equal(target.id, 'X-2')
+  advance(1)
+  const followup = await say({
+    chatId: TEAM,
+    sender: BOB,
+    text: '正文不进时间线',
+    parentId: root.message_id,
+    at: feishu.now() * 1000,
+  })
+  await h.until(() => !!feishu.messages.get(APP, followup.message_id))
+  assert.equal(
+    (await bind(followup.message_id, { newIssue: { title: '重复' } })).result.success,
+    false,
+  )
+  assert.equal((await bind(followup.message_id, { issue: 'X-2' })).result.success, false)
+  assert.deepEqual(resultOf(await bind(followup.message_id, { issue: 'X-1' })), { issue: 'X-1' })
+
+  assert.ok((await board('issue_merge', { from: 'X-1', into: 'X-2', why: '重复' })).result.success)
+  assert.ok(
+    (
+      await board('issue_update', {
+        id: 'X-2',
+        revision: resultOf(await board('issue_get', { id: 'X-2' })).issue.revision,
+        why: '记录外部等待',
+        patch: { wait: { on: 'feishu', what: '等回复', checkAt: feishu.now() + 60 } },
+      })
+    ).result.success,
+  )
+  advance(1)
+  const later = await say({
+    chatId: TEAM,
+    sender: ALICE,
+    text: '并入后的正文',
+    parentId: root.message_id,
+    at: feishu.now() * 1000,
+  })
+  await h.until(() => !!feishu.messages.get(APP, later.message_id))
+  await h.fake.push(APP, 'im.message.receive_v1', h.fake.receiveEvent(later))
+  const rows = db
+    .prepare("SELECT issue_id,body FROM issue_events WHERE kind='external' ORDER BY seq")
+    .all()
+  assert.deepEqual(
+    rows.map((row) => row.issue_id),
+    ['X-1', 'X-2'],
+  )
+  assert.equal(JSON.parse(String(rows[1]?.body)).clearedWait, true)
+  assert.doesNotMatch(JSON.stringify(rows), /正文/)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM issues').get()?.n, 2)
+  assert.equal(db.prepare('SELECT issue_id FROM feishu_issue_threads').get()?.issue_id, 'X-2')
+  const closed = resultOf(
+    await board('issue_close', { id: 'X-2', outcome: 'done', reason: '已处理' }),
+  ).issue
+  assert.equal(closed.outcome, 'done')
+  assert.equal(closed.replyOwed, false)
+})

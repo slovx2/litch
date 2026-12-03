@@ -1341,6 +1341,7 @@ export class DeviceServer {
       },
     }
     const tools = new FeishuManagerTools(feishu, {
+      issueWrites: managers.issueWrites,
       manager: (call) => {
         const manager = managers.store.forThread(call.threadId)
         return manager?.threadId === call.threadId &&

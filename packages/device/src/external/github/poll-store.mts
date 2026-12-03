@@ -248,8 +248,15 @@ export class SqliteGithubPollStore implements GithubPollStore {
         shared.push(write('pull-candidate', String(id), candidate))
       for (const pull of changes.pulls ?? []) {
         const before = this.pullSnapshot(key, pull.number)
-        if (!before || before.updatedAt <= pull.updatedAt)
+        if (!before || before.updatedAt <= pull.updatedAt) {
           shared.push(write('pull', String(pull.number), pull))
+          this.store.trimRunWatches(
+            key.repoId,
+            String(pull.number),
+            pull.state === 'open' ? pull.headSha : null,
+            seconds(at),
+          )
+        }
       }
       for (const run of changes.runs ?? []) {
         const { runId, attempt } = run.state === 'matched' ? run.key : run
@@ -281,6 +288,26 @@ export class SqliteGithubPollStore implements GithubPollStore {
         checkpoints: local,
       })
       this.store.writePollCheckpoints(repoKey, shared)
+      for (const event of changes.runObservations ?? []) {
+        const { subject, run } = event.targetEvidence
+        const pull = this.pullSnapshot(key, Number(subject.number))
+        if (!run || !pull || pull.state !== 'open' || pull.headSha !== run.headSha) continue
+        const before = this.store.runWatch(subject.repoId, run.runId, run.attempt)
+        this.store.saveRunWatch({
+          repoId: subject.repoId,
+          runId: run.runId,
+          attempt: run.attempt,
+          headSha: run.headSha,
+          workflowId: run.workflowId,
+          prRef: subject,
+          deadline: before?.deadline ?? seconds(at) + 86_400,
+          observation: {
+            status: run.status === 'completed' && !run.conclusion ? 'in_progress' : run.status,
+            at: event.occurredAt,
+            ...(run.conclusion ? { conclusion: run.conclusion } : {}),
+          },
+        })
+      }
       this.evidence.stage(
         key,
         changes.events ?? [],

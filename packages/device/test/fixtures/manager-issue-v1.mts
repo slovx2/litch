@@ -11,7 +11,11 @@ import {
   managerIssueV2Samples,
   SAMPLE_MANAGER_ID,
 } from '../../../protocol/src/manager-issue-v2-samples.mjs'
-import { MANAGER_SCHEMA_VERSION, openManagerDatabase } from '../../src/manager-store.mjs'
+import {
+  EXTERNAL_ISSUE_STATUS_MIGRATION,
+  EXTERNAL_RESULT_REPLY_MIGRATION,
+} from '../../src/external-result-replies.mjs'
+import { openManagerDatabase } from '../../src/manager-store.mjs'
 
 const { before } = managerIssueV2Samples
 const V2_TABLES = [
@@ -20,7 +24,18 @@ const V2_TABLES = [
   'issue_state',
   'issue_deliveries',
   'issue_v2_pending',
+  'feishu_issue_threads',
+  'feishu_issue_events',
 ]
+export const MANAGER_ISSUE_V1_SCHEMA_VERSION = 21
+
+/** 夹具从当前空表退回 issue 改版之前；回复表也恢复成当时按 issue 的主键。 */
+export function restoreManagerV1Schema(db: DatabaseSync): void {
+  for (const table of V2_TABLES) db.exec(`DROP TABLE ${table}`)
+  db.exec('DROP TABLE external_result_replies')
+  db.exec(EXTERNAL_RESULT_REPLY_MIGRATION + EXTERNAL_ISSUE_STATUS_MIGRATION)
+  db.exec(`PRAGMA user_version=${MANAGER_ISSUE_V1_SCHEMA_VERSION}`)
+}
 
 export const SAMPLE_MANAGER: Manager = {
   id: SAMPLE_MANAGER_ID,
@@ -46,12 +61,11 @@ export const SAMPLE_MANAGER: Manager = {
 
 /** 在 stateDir 写一份第二版之前的 manager.sqlite（关闭后再交给 openManagerDatabase 升级）。 */
 export function writeManagerV1Snapshot(stateDir: string): void {
-  // 先建当前结构，再退回第二版之前：去掉第二版的表、版本号减一
+  // 先建当前结构，再退回第二版之前。
   openManagerDatabase(stateDir).close()
   const db = new DatabaseSync(join(stateDir, 'manager.sqlite'))
   try {
-    for (const table of V2_TABLES) db.exec(`DROP TABLE ${table}`)
-    db.exec(`PRAGMA user_version=${MANAGER_SCHEMA_VERSION - 1}`)
+    restoreManagerV1Schema(db)
     db.prepare('INSERT INTO managers VALUES(?,?,?)').run(
       SAMPLE_MANAGER.id,
       SAMPLE_MANAGER.threadId,

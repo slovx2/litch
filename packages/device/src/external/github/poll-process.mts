@@ -67,6 +67,7 @@ export function githubPageChanges() {
     subjects: [] as GithubSubjectObservation[],
     events: [] as GithubPollEvent[],
     observations: [] as GithubObjectObservation[],
+    runObservations: [] as GithubPollEvent[],
     candidates: [] as GithubPullCandidate[],
     pulls: [] as GithubPullObservation[],
     runs: [] as Exclude<GithubRunDiscovery, { state: 'unrelated' }>[],
@@ -157,7 +158,10 @@ export async function processGithubDetail(ctx: GithubProcessContext, task: Githu
     await addPull(ctx, raw, changes, task.number, task.expectedId)
   } else if (task.kind === 'run') {
     const snapshot = await readGithubRunAttempt(ctx.api, ctx.repo, task.key)
-    emitTimed(ctx, githubRunEvent(ctx.repo, task.key, snapshot), changes)
+    const event = githubRunEvent(ctx.repo, task.key, snapshot)
+    changes.runObservations.push(event)
+    // 运行中的观察只更新等待状态，结论才按外部事件叫醒经理。
+    if (snapshot.status === 'completed' && snapshot.conclusion) emitTimed(ctx, event, changes)
   } else {
     const path = task.next ?? githubListPath(`${base}/issues/${task.number}/timeline`)
     const response = await ctx.api.get(path)

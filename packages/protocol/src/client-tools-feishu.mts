@@ -72,7 +72,7 @@ export const FEISHU_TOOLS: ClientToolNamespaceSpec = {
       inputSchema: object({
         inboxIds: {
           type: 'array',
-          items: { type: 'string', pattern: '^FI-[1-9][0-9]*$' },
+          items: text('Feishu inbox ID, such as FI-12.'),
           minItems: 1,
           maxItems: 200,
           uniqueItems: true,
@@ -105,7 +105,7 @@ export const FEISHU_TOOLS: ClientToolNamespaceSpec = {
         keyword: text('Case-insensitive substring of the message text.'),
         messageIds: {
           type: 'array',
-          items: { type: 'string', pattern: '^om_' },
+          items: text('Feishu message ID (om_...).'),
           minItems: 1,
           maxItems: 100,
           uniqueItems: true,
@@ -121,7 +121,7 @@ export const FEISHU_TOOLS: ClientToolNamespaceSpec = {
         'Download an attachment of a recorded message into the device private directory once and return its local path, size and type, so you can read the image or file.',
       inputSchema: object(
         {
-          messageId: { type: 'string', pattern: '^om_' },
+          messageId: text('Feishu message ID (om_...).'),
           fileKey: text('file_key or image_key listed with the message.'),
         },
         ['messageId', 'fileKey'],
@@ -149,13 +149,10 @@ export const FEISHU_TOOLS: ClientToolNamespaceSpec = {
           description:
             'People to @ at the start: chat member names or open_ids. Ambiguous names are rejected.',
         },
-        replyTo: { type: 'string', pattern: '^om_', description: 'Recorded message to reply to.' },
-        operationId: {
-          type: 'string',
-          pattern: '^[A-Za-z0-9_-]{8,40}$',
-          description:
-            'Idempotency key; the same ID returns the first result instead of sending again.',
-        },
+        replyTo: text('Recorded Feishu message ID (om_...) to reply to.'),
+        operationId: text(
+          'Idempotency key: 8 to 40 letters, digits, underscores or hyphens. Reusing it returns the first result.',
+        ),
       }),
     },
     {
@@ -163,18 +160,24 @@ export const FEISHU_TOOLS: ClientToolNamespaceSpec = {
       name: FEISHU_TOOL.sendGet,
       description:
         'Read a send operation: state, approval state and reason, message IDs of what was sent, error.',
-      inputSchema: object({ operationId: { type: 'string', pattern: '^[A-Za-z0-9_-]{8,40}$' } }, [
-        'operationId',
-      ]),
+      inputSchema: object(
+        {
+          operationId: text('Send operation ID: 8 to 40 letters, digits, underscores or hyphens.'),
+        },
+        ['operationId'],
+      ),
     },
     {
       type: 'function',
       name: FEISHU_TOOL.sendCancel,
       description:
         'Withdraw a send that has not gone out yet (including one awaiting approval). Messages already sent stay in Feishu.',
-      inputSchema: object({ operationId: { type: 'string', pattern: '^[A-Za-z0-9_-]{8,40}$' } }, [
-        'operationId',
-      ]),
+      inputSchema: object(
+        {
+          operationId: text('Send operation ID: 8 to 40 letters, digits, underscores or hyphens.'),
+        },
+        ['operationId'],
+      ),
     },
     {
       type: 'function',
@@ -200,8 +203,8 @@ export const FEISHU_TOOLS: ClientToolNamespaceSpec = {
         'Record that an issue refers to a Feishu message, so after the retention period only its text is purged and the ID and metadata stay.',
       inputSchema: object(
         {
-          messageId: { type: 'string', pattern: '^om_' },
-          issueId: { type: 'string', pattern: '^X-[1-9][0-9]*$' },
+          messageId: text('Feishu message ID (om_...).'),
+          issueId: text('Manager issue ID (X-n, such as X-12).'),
         },
         ['messageId', 'issueId'],
       ),

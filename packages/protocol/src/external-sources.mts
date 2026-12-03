@@ -525,6 +525,7 @@ export type ExternalTriageResult =
       ref?: ExternalRef
       mandate?: ExternalMandate
       reply?: { operationId: string } | { notQueued: string }
+      note?: string
     }
   | {
       outcome: 'conflict'

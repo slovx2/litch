@@ -11,6 +11,8 @@ import {
   MANAGER_ISSUE_V2_METHOD as V2,
 } from '../../protocol/src/manager-issue-v2.mjs'
 import { MANAGER_ISSUE_METHOD as M } from '../../protocol/src/manager-issues.mjs'
+import { recordExternalIssueEvent } from '../src/external/issue-events.mjs'
+import { ExternalStore } from '../src/external-store.mjs'
 import { issueDeliveryHints } from '../src/manager-issue-tools.mjs'
 import { treeRig, until } from './tree-kit.mjs'
 
@@ -500,4 +502,98 @@ test('现状过时的搭车提示：本次投递涉及的 X-n 排在最前，其
   const delivery = managers.issues.enqueue(managerId, 'X-3', '关于 X-3 的事件')
   const [ordered] = issueDeliveryHints(managers, managerId, delivery)
   assert.match(String(ordered), /Summaries out of date: X-3 .*X-1 .*X-2 /)
+})
+
+test('并入保留两个 GitHub 原帖的回复义务；排队、跳过和回写失败可追溯', async (t) => {
+  const { env, client, managerId, threadId, ok, fails } = await setup()
+  t.after(() => env.close())
+  const managers = env.device.managers
+  const store = new ExternalStore(managers.store)
+  const at = Math.floor(Date.now() / 1000)
+  const { issue: first } = await ok('issue_create', { title: '源' })
+  const { issue: second } = await ok('issue_create', { title: '目标' })
+  const repo = '100'
+  const subjects = ['8', '12'].map((number) => ({
+    provider: 'github' as const,
+    kind: 'issue' as const,
+    repoId: repo,
+    number,
+    url: `https://github.com/example/demo/issues/${number}`,
+  }))
+  store.transaction(() => {
+    for (const [index, subject] of subjects.entries()) {
+      const issueId = index === 0 ? first.id : second.id
+      store.bindRef({ ...subject, managerId, issueId, origin: 'intake', createdAt: at })
+      store.resultReplies.accepted(managerId, issueId, 'fixture', subject, at)
+    }
+  })
+  await ok('issue_merge', { from: first.id, into: second.id, why: '同一个问题' })
+  const [original, another] = subjects
+  assert.ok(original && another)
+  const target = store.ref(original)
+  assert.ok(target)
+  assert.equal(target.issueId, second.id)
+  recordExternalIssueEvent(
+    managers.store,
+    managerId,
+    target.issueId,
+    {
+      provider: 'github',
+      type: 'comment',
+      ref: 'example/demo#8',
+      url: `${original.url}#issuecomment-42`,
+    },
+    'maintainer',
+    at,
+    true,
+  )
+  const timeline = () => client.call(V2.timeline, { managerId, id: second.id })
+  assert.equal((await timeline()).entries[0].issueId, second.id)
+  await fails(
+    'issue_close',
+    { id: second.id, outcome: 'done', reason: '已验证' },
+    /(?=.*demo#8)(?=.*demo#12)/s,
+  )
+
+  const outbox = store.queue.enqueueOutbox({
+    action: 'comment',
+    sourceId: 'fixture',
+    managerId,
+    actorThreadId: threadId,
+    issueId: second.id,
+    operationId: 'result-12',
+    idempotencyKey: 'result-12',
+    targetRef: another,
+    resultReply: true,
+    policyRevision: 1,
+    payloadHash: 'hash',
+    payloadRef: 'fixture',
+  }).record
+  assert.equal((await ok('issue_get', { id: second.id })).issue.replyOwed, true)
+  const closed = await ok('issue_close', {
+    id: second.id,
+    outcome: 'done',
+    reason: '已验证',
+    noReply: '原帖已撤回',
+  })
+  assert.equal(closed.issue.outcome, 'done')
+  assert.equal(closed.issue.replyOwed, false)
+  assert.equal(store.audit('github/100/8')[0]?.reason, '原帖已撤回')
+  const ended = (await timeline()).entries.find(({ kind }: { kind: string }) => kind === 'ended')
+  assert.deepEqual(ended.body.noReply, [{ ref: 'example/demo#8', reason: '原帖已撤回' }])
+  assert.equal(
+    store.queue.beginWrite(outbox.operationId, outbox.revision, at, at + 60).outcome,
+    'applied',
+  )
+  assert.equal(
+    store.queue.finishWrite(outbox.operationId, 1, { outcome: 'failed', at: at + 1 }).outcome,
+    'applied',
+  )
+  assert.equal((await timeline()).entries[0].body.state, 'failed')
+  store.resultReplies.queueReminders()
+  assert.deepEqual(
+    store.resultReplies.missingForSource('fixture').map((row) => row.subject.number),
+    ['12'],
+  )
+  assert.equal(Object.hasOwn(managers.store.issue(managerId, second.id) as object, 'status'), false)
 })

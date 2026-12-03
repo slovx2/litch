@@ -210,20 +210,36 @@ export class ManagerIssueIndex {
         : this.owner.tree.occupiesSlot(manager.threadId)
           ? 'running'
           : 'idle'
+    const refs = this.db
+      .prepare('SELECT number, body FROM external_refs WHERE manager_id=? AND issue_id=?')
+      .all(managerId, issueId)
     const queued = this.db
       .prepare('SELECT min(at) AS at FROM issue_deliveries WHERE manager_id=? AND issue_id=?')
       .get(managerId, issueId)
-    const ci = this.db
-      .prepare(`SELECT min(coalesce(json_extract(w.body,'$.observation.at'),0)) AS at
+    const externalQueued = refs.length
+      ? this.db
+          .prepare(`SELECT min(available_at) AS at FROM external_deliveries
+      WHERE manager_id=? AND json_extract(body,'$.issueId')=? AND state IN ('queued','sending')`)
+          .get(managerId, issueId)
+      : null
+    const ci = refs.length
+      ? this.db
+          .prepare(`SELECT min(json_extract(w.body,'$.observation.at')) AS at
         FROM external_run_watches w JOIN external_refs r ON r.provider='github' AND r.repo_id=w.repo_id
         AND r.number=CAST(json_extract(w.body,'$.prRef.number') AS TEXT)
-        WHERE r.manager_id=? AND r.issue_id=? AND json_extract(w.body,'$.observation.status')<>'completed'`)
-      .get(managerId, issueId)
-    const reply = this.db
-      .prepare(`SELECT min(coalesce(json_extract(body,'$.createdAt'),json_extract(body,'$.at'),0)) AS at
-        FROM external_outbox WHERE manager_id=? AND json_extract(body,'$.issueId')=? AND state IN ('sending','unknown')`)
-      .get(managerId, issueId)
+        WHERE r.manager_id=? AND r.issue_id=? AND json_extract(w.body,'$.observation.status') NOT IN ('completed','expired')`)
+          .get(managerId, issueId)
+      : null
+    const reply = refs.length
+      ? this.db
+          .prepare(`SELECT min(json_extract(a.body,'$.startedAt')) AS at
+        FROM external_outbox o JOIN external_write_attempts a ON a.operation_id=o.operation_id
+          AND a.attempt=json_extract(o.body,'$.attempts')
+        WHERE o.manager_id=? AND json_extract(o.body,'$.issueId')=? AND o.state IN ('sending','unknown')`)
+          .get(managerId, issueId)
+      : null
     const num = (value: unknown) => (value === null || value === undefined ? null : Number(value))
+    const queuedSince = Math.min(num(queued?.at) ?? Infinity, num(externalQueued?.at) ?? Infinity)
     const stateFacts = {
       issueId,
       outcome: body.outcome ?? null,
@@ -236,7 +252,10 @@ export class ManagerIssueIndex {
         touchedInTurnAt:
           session === 'running' ? (this.touchedInTurn.get(managerId)?.get(issueId) ?? null) : null,
       },
-      deliveries: { queuedSince: num(queued?.at), inFlightSince: null },
+      deliveries: {
+        queuedSince: Number.isFinite(queuedSince) ? queuedSince : null,
+        inFlightSince: null,
+      },
       untriagedCaptureAt: body.capture && body.capture.triagedAt === null ? body.capture.at : null,
       wait: body.wait ?? null,
       external: { ciWatchSince: num(ci?.at), replyPendingSince: num(reply?.at) },
@@ -256,13 +275,18 @@ export class ManagerIssueIndex {
           5,
         ),
       ).length > 0
-    const refs = this.db
-      .prepare('SELECT number, body FROM external_refs WHERE manager_id=? AND issue_id=?')
-      .all(managerId, issueId)
     const sources: ManagerIssueSource[] = refs.length ? ['github'] : []
+    if (
+      this.db
+        .prepare('SELECT 1 FROM feishu_issue_threads WHERE manager_id=? AND issue_id=? LIMIT 1')
+        .get(managerId, issueId)
+    )
+      sources.push('feishu')
     // 与 issue_close 的拒绝条件同源：列表、详情、结束三处说法一致
     const replyOwed =
-      !body.outcome && this.owner.issueWrites.owedReplies(managerId, issueId).length > 0
+      refs.length > 0 &&
+      !body.outcome &&
+      this.owner.issueWrites.owedReplies(managerId, issueId).length > 0
     const refText = refs
       .map((row) => {
         const ref = JSON.parse(String(row.body)) as { url?: string }

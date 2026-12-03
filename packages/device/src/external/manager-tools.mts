@@ -1,16 +1,19 @@
 // 工具仅由设备的经理调用入口注册；参数不接受经理、线程或调用者身份。
 import type { ClientToolFunctionSpec } from '../../../protocol/src/client-tools.mjs'
+import { ISSUE_OWNER_INPUTS } from '../../../protocol/src/client-tools-manager-posts.mjs'
 import { EXTERNAL_METHOD } from '../../../protocol/src/external-sources.mjs'
 import { isExternalMethodParams } from '../../../protocol/src/external-validation.mjs'
+import { isManagerIssueNumber } from '../../../protocol/src/manager-issue-v2.mjs'
 import type { ExternalStore } from '../external-store.mjs'
 import type { ManagerBoardWriter } from '../manager-board.mjs'
+import { validSummary } from '../manager-issue-writes.mjs'
 import { fields, invalid, keys } from '../manager-validate.mjs'
 import type { ExternalManagerTurn, ExternalMandateService } from './mandate.mjs'
 import type { ExternalLinkRequest, ExternalLinkService } from './mandate-link.mjs'
 
 const str = { type: 'string', minLength: 1, maxLength: 256 }
-const id = { type: 'string', pattern: '^[1-9][0-9]*$' }
-const issueId = { type: 'string', pattern: '^X-[1-9][0-9]*$' }
+const id = { type: 'string', description: 'A positive decimal GitHub ID.' }
+const issueId = ISSUE_OWNER_INPUTS.issue
 const revision = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
 const inboxStates = ['received', 'blocked', 'pending_triage', 'processed', 'notified']
 const disposition = {
@@ -52,15 +55,20 @@ export const MANAGER_EXTERNAL_TOOLS = [
   ),
   spec(
     'external_accept',
-    'Verify an assigned intake and create an ordinary issue with an internal title and description. For a terminal binding, relatedIssueId links a new internal issue without changing the existing GitHub binding.',
+    'Verify and accept an assigned intake. Give issue to attach it to an open X-n, or newIssue to create one. An already bound thread can only be accepted into its bound issue.',
     {
       ...disposition,
-      title: str,
-      body: { type: 'string', maxLength: 65536 },
-      relatedIssueId: issueId,
+      issue: ISSUE_OWNER_INPUTS.issue,
+      newIssue: {
+        ...ISSUE_OWNER_INPUTS.newIssue,
+        properties: {
+          ...ISSUE_OWNER_INPUTS.newIssue.properties,
+          body: { type: 'string', maxLength: 65536 },
+        },
+      },
       reply,
     },
-    [...required, 'title', 'body'],
+    required,
   ),
   spec(
     'external_merge',
@@ -208,10 +216,38 @@ export class ExternalManagerTools {
       if (!isLinkRequest(input)) invalid('Invalid external link target or issue revision.')
       return this.links.link(turn, input)
     }
-    if (tool !== 'external_accept' && tool !== 'external_merge' && tool !== 'external_ignore')
+    if (tool === 'external_accept') {
+      keys(input, [...required, 'issue', 'newIssue', 'reply'])
+      if ((input.issue === undefined) === (input.newIssue === undefined))
+        invalid('Provide exactly one of issue (an open X-n) or newIssue {title, body?, summary?}.')
+      const { issue, newIssue, ...other } = input
+      if (issue !== undefined) {
+        if (!isManagerIssueNumber(issue)) invalid('issue must be an X-n, such as X-12.')
+        const request = { ...other, action: 'merge', issueId: issue, expectedIssueRevision: 1 }
+        if (
+          !isExternalMethodParams(EXTERNAL_METHOD.inboxTriage, request) ||
+          request.action !== 'merge'
+        )
+          return invalid('Invalid external intake disposition.')
+        const { expectedIssueRevision: _unused, ...target } = request
+        return this.mandates.decide(turn, target)
+      }
+      const fresh = fields(newIssue)
+      keys(fresh, ['title', 'body', 'summary'])
+      const request = { ...other, action: 'accept', title: fresh.title, body: fresh.body ?? '' }
+      if (
+        !isExternalMethodParams(EXTERNAL_METHOD.inboxTriage, request) ||
+        request.action !== 'accept'
+      )
+        return invalid('Invalid external intake disposition.')
+      return this.mandates.decide(turn, {
+        ...request,
+        ...(fresh.summary !== undefined ? { summary: validSummary(fresh.summary) } : {}),
+      })
+    }
+    if (tool !== 'external_merge' && tool !== 'external_ignore')
       invalid('Unknown external manager operation.')
-    const action =
-      tool === 'external_accept' ? 'accept' : tool === 'external_merge' ? 'merge' : 'ignore'
+    const action = tool === 'external_merge' ? 'merge' : 'ignore'
     if (Object.hasOwn(input, 'action')) invalid('Supply only the arguments of this tool.')
     const request = { ...input, action }
     if (
