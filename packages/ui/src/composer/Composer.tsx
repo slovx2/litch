@@ -44,6 +44,8 @@ import {
 } from '../diff/annotations.ts'
 import { noteWords, PendingNotes } from '../diff/Notes.tsx'
 import { useGoalSend } from '../goal/send.ts'
+import { AsIssueButton } from '../manager/issue-v2/AsIssueButton.tsx'
+import { type IssueCapture, useIssueCapture } from '../manager/issue-v2/capture.ts'
 import { revealOrigin } from '../transcript/comments/locate.ts'
 import {
   commentExtra,
@@ -168,6 +170,8 @@ interface ComposerProps {
   failure?(reason: string): string
   /** 底栏的选择器先不出（新建页上对面的默认还在问，显示的值还定不下来） */
   holdSettings?: boolean
+  /** 经理会话（issue 第二版）：发送键旁的“发成 issue”与 ⌘↵，把这段文字建成 issue 而不发给经理 */
+  asIssue?: IssueCapture | null | undefined
 }
 
 /** 输入区：多行输入、图片、附带项、草稿、发送／排队／停止、排队托盘、底栏。往哪发由用它的一方决定 */
@@ -652,7 +656,34 @@ export function Composer(props: ComposerProps) {
     return true
   }
 
+  /** 带附件时不能发成 issue（快速记录只收文字） */
+  const asIssueBlocked = images.length > 0 || extras.length > 0 || comments.length > 0
+  /** 发成 issue：建成功才清空输入框和草稿；失败文字留着 */
+  const toIssue = async () => {
+    const capture = props.asIssue
+    if (!capture || !text.trim() || asIssueBlocked || busy) return
+    const sentText = text
+    if (await capture(sentText.trim())) {
+      setText((now) => (now === sentText ? '' : now))
+      dropDraft(draftKey)
+    }
+  }
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // 经理输入框：Cmd+Enter（Windows/Linux 为 Ctrl+Enter）发成 issue；输入法组字中不算
+    if (
+      props.asIssue &&
+      event.key === 'Enter' &&
+      !event.shiftKey &&
+      !event.altKey &&
+      (currentPlatform() === 'mac' ? event.metaKey : event.ctrlKey) &&
+      !event.nativeEvent.isComposing &&
+      event.keyCode !== 229
+    ) {
+      event.preventDefault()
+      void toIssue()
+      return
+    }
     const shortcut = draftShortcut(currentPlatform(), event.nativeEvent)
     if (shortcut) {
       const noteKey = sessionId ? notesKey(deviceId, sessionId) : null
@@ -1140,6 +1171,20 @@ export function Composer(props: ComposerProps) {
                 {t('composer.pendingWith', { n: heldCount })}
               </button>
             ) : null}
+            {props.asIssue ? (
+              <AsIssueButton
+                label={t('iv2.capture.composer')}
+                tip={
+                  asIssueBlocked
+                    ? t('iv2.capture.composer.attachments')
+                    : t('iv2.capture.composer.tip', {
+                        keys: currentPlatform() === 'mac' ? '⌘↩' : 'Ctrl+Enter',
+                      })
+                }
+                disabled={!text.trim() || asIssueBlocked || busy}
+                onClick={() => void toIssue()}
+              />
+            ) : null}
             {mode === 'stop' ? (
               <button
                 type="button"
@@ -1222,6 +1267,7 @@ interface SessionComposerProps {
 
 /** 一个已有会话的输入区：消息发进这个会话，设置改的是这个会话的 */
 export function SessionComposer({ deviceId, sessionId, blocked }: SessionComposerProps) {
+  const asIssue = useIssueCapture()
   const { channel } = useServices()
   const t = useT()
   const turnIds = useKey<string[]>(keys.turnIds(deviceId, sessionId))
@@ -1371,6 +1417,7 @@ export function SessionComposer({ deviceId, sessionId, blocked }: SessionCompose
                 channel.command('session.steer', { deviceId, sessionId, messageId }),
             })}
         steerImages={can?.steerImages !== false}
+        asIssue={asIssue}
         onUnqueue={(messageId) => {
           channel.command('session.unqueue', { deviceId, sessionId, messageId }).catch(() => {})
         }}

@@ -11,6 +11,7 @@ import {
   type ManagerIssueFilter,
   managerIssueQuery,
 } from '../../../../core/src/projection/manager-issue-list.mts'
+import type { ManagerIssueNumber } from '../../../../protocol/src/manager-issue-v2.mts'
 import type {
   ManagerIssueFollowUp,
   ManagerIssueId,
@@ -39,12 +40,27 @@ export function useManagerIssues(
   )
 }
 
+/** 第二版条目页的查询范围：按 issue 筛选（归属或相关到它；none 是无归属的），或按归属 issue 分组 */
+export interface IssueScope {
+  issue?: ManagerIssueNumber | 'none'
+  groupBy?: 'issue'
+}
+
+/** 一组条件（加上第二版的范围）在核心缓存里的页键 */
+export function issuePageKey(
+  managerId: string,
+  filter: ManagerIssueFilter,
+  scope?: IssueScope | undefined,
+): string {
+  return managerIssueQueryKey({ ...managerIssueQuery(managerId, filter), ...scope })
+}
+
 export interface IssueCommands {
   canOpenDiscussion?: boolean
   /** 列一页；cursor 是上一页的 nextCursor（加载更多）；limit 给计数用的一行查询 */
   list(
     filter: ManagerIssueFilter,
-    options?: { cursor?: string; limit?: number; manual?: boolean },
+    options?: { cursor?: string; limit?: number; manual?: boolean; scope?: IssueScope | undefined },
   ): Promise<void>
   read(id: string, options?: { manual?: boolean }): Promise<unknown>
   create(params: { title: string; body: string; followUp?: ManagerIssueFollowUp }): Promise<{
@@ -85,6 +101,7 @@ export function useIssueCommands(
         await channel.command('managers.issues.list', {
           deviceId,
           ...managerIssueQuery(managerId, filter, options.limit),
+          ...options.scope,
           ...(options.cursor ? { cursor: options.cursor } : {}),
           ...(options.manual ? { manual: true } : {}),
         })
@@ -131,14 +148,17 @@ let watchSeq = 0
  */
 export function useIssueWatch(
   manager: Pick<ManagerView, 'deviceId' | 'id'>,
-  pages: { filter: ManagerIssueFilter; limit?: number }[],
+  pages: { filter: ManagerIssueFilter; limit?: number; scope?: IssueScope | undefined }[],
   ids: (string | null | undefined)[],
 ): void {
   const { channel } = useServices()
   const { deviceId, id: managerId } = manager
   const [watcher] = useState(() => `${WATCH_PREFIX}:${++watchSeq}`)
   const wanted = JSON.stringify({
-    queries: pages.map(({ filter, limit }) => managerIssueQuery(managerId, filter, limit)),
+    queries: pages.map(({ filter, limit, scope }) => ({
+      ...managerIssueQuery(managerId, filter, limit),
+      ...scope,
+    })),
     ids: [...new Set(ids.filter((id): id is string => Boolean(id)))].sort(),
   })
   useEffect(() => {

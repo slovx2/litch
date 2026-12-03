@@ -10,6 +10,7 @@ import { withChromiumTestArgs } from '../../../third_party/litch-automation/scri
 //   npm run check:tasks    定时任务（对着模拟核心）：列表、新建、立即运行、去会话、会话顶上那一条
 //   npm run check:tree     会话树（对着模拟核心）：子会话的嵌套、派出与提案、注入的提示条、子代理的侧面板
 //   根目录 client:check:manager-issues：默认 issue 控制台、分页、新建、评论、状态、讨论导航和概览过滤
+//   根目录 client:check:manager-issue-v2：issue 第二版看板（列表分组与筛选、详情与菜单、⌘I 快速记录、条目页分组、发成 issue）
 //   npm run check:onboard  上手功能（对着模拟核心的 fresh 开局）：首启引导两步、装 harness 成与不成、配置助手预填、litch config
 //   npm run check:harness-settings  harness 详情设置（对着模拟核心）：配置、冲突、各种登录、MCP、指令文件与统一模式
 //   加 --packed            不用开发时的外壳，改成起装好的应用（先 npm run pack），验的是打包出来的那一份
@@ -70,6 +71,7 @@ const probe = useRemote
           'sidebar',
           'manager',
           'manager-issues',
+          'manager-issue-v2',
           'navigation',
           'tasks',
           'tree',
@@ -323,14 +325,23 @@ const child = spawn(
       LITCH_SCROLL_CPU: process.env.LITCH_SCROLL_CPU ?? '1',
       LITCH_PROFILE: profile,
       // 文件预览空间的验收：给了目录就把铺满和灯箱在两种皮肤下各截一张
+      // issue 第二版：给了目录就在三种皮肤亮暗与最窄窗口下截图
+      ...(probe === 'manager-issue-v2' && process.env.LITCH_ISSUE_V2_SHOTS
+        ? { LITCH_ISSUE_V2_SHOTS: process.env.LITCH_ISSUE_V2_SHOTS }
+        : {}),
       ...(probe === 'files-space' && process.env.LITCH_SPACE_SHOTS
         ? { LITCH_SPACE_SHOTS: process.env.LITCH_SPACE_SHOTS }
         : {}),
       // 上手功能：本机一个 harness 都没装的开局，首启引导照第一次启动那样出
       ...(probe === 'onboard' ? { LITCH_MOCK_SCENE: 'fresh', LITCH_ONBOARDING: '1' } : {}),
       // 经理冒烟按四类控制台写（设备服务较旧时仍是这一套）；issue 控制台另有验收
-      ...(probe === 'manager' ? { LITCH_MOCK_MANAGER_ISSUES: '0' } : {}),
-      ...(probe === 'manager-issues' ? { LITCH_MOCK_MANAGER_ISSUES: '1' } : {}),
+      // 这两项验第一版看板：模拟核心默认是 issue 第二版，这里关掉（旧设备服务的样子）
+      ...(probe === 'manager'
+        ? { LITCH_MOCK_MANAGER_ISSUES: '0', LITCH_MOCK_MANAGER_ISSUE_V2: '0' }
+        : {}),
+      ...(probe === 'manager-issues'
+        ? { LITCH_MOCK_MANAGER_ISSUES: '1', LITCH_MOCK_MANAGER_ISSUE_V2: '0' }
+        : {}),
       ...(fixture ? { LITCH_ENTRY: fixture.entry } : {}),
       // 本机设备直接连聚合面的套接字
       ...(device ? { LITCH_ENTRY: device.socket } : {}),

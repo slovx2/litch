@@ -11,6 +11,26 @@ Manager board Markdown supports Mermaid diagrams in reports, decisions, discussi
 桌面端的放大视图与对话区相同：整张图等比适配窗口，可缩放、拖动，按 Esc 或点击顶栏关闭。
 On desktop, Enlarge opens the same viewer as in conversations: fit the whole diagram to the window, zoom or pan, and close with Esc or the top bar button.
 
+### issue 看板（第二版）/ Issue board (v2)
+
+设备服务支持 issue 第二版时，经理看板改为以 issue 为中心：页签依次为 issue、决策、建议、请你做、报告、工作线，GitHub、飞书、审批照旧跟在后面；不再显示现状卡。issue 页签的数字是需要你处理的条目数。设备服务较旧时，看板仍是下面几节所述的第一版。
+
+- **列表**：按状态分组，依次是等你、卡住、进行中；之后是“不属于任何 issue”（迁移遗留或没有挂 issue 的条目、待办和工作线，可逐条改归属），已结束（已完成、已放弃、已并入）收在最底，展开时才加载。每行显示状态、编号、标题、外部来源与“待在原帖回复”等标签、原因和时间，第二行是经理写的现状；现状过时时改为最近一条动态。外部来源进来、尚未整理的 issue 收在顶上的“外部待分拣”里。
+- **筛选栏**：一行，滚动时吸在顶上：搜索（编号、标题、现状）、状态（单选）、需要你、来源、相关 issue。生效的条件显示成可逐个去掉的小标签，末尾“清除全部”。看板窄时收成一个“筛选”按钮。
+- **详情**：点一行进入。标题行有状态和 ⋯ 菜单（完成、放弃、并入另一个 issue、编辑；已结束的是重开、编辑）；还有归属条目在等你、有线在跑或欠着原帖回复时，完成和放弃不能点，悬停看原因；放弃必须写原因。下面依次是现状（过时会标出）、需要你（与条目页同一套卡片，可直接作答）、正文、时间线与评论（全部 / 讨论）、工作线、报告、经理待办、外部来源和相关 issue。
+- **决策、建议、请你做、报告、工作线**：原有卡片和操作不变，按归属 issue 分组，“不属于任何 issue”在最前；组头可折叠，右侧箭头进 issue 详情。顶上一行工具栏：issue 选择器（选一个 issue 只看它的条目，平铺不分组）、状态、排序。卡片标题下标出“属于 X-n”或“相关于 X-k”。
+- **快速记录**：看板顶栏的“新建 issue”或 Cmd+I（Windows/Linux 为 Ctrl+I）打开弹窗，只新建，不挑已有 issue；Enter 或 Cmd+Enter 提交，Shift+Enter 换行，输入法选词时的回车不提交，Esc 关闭。草稿保存在本机，提交成功才清空；失败时弹窗里显示原因，内容保留。新建的 issue 在列表里短暂高亮。
+- **发成 issue**：经理对话的输入框里，“发成 issue”（Cmd+Enter，Windows/Linux 为 Ctrl+Enter）把输入的文字建成 issue，不发给经理；带图片或附件时不能用。
+
+When the device service supports issue v2, the manager board centers on issues. Tabs are Issues, Decisions, Suggestions, For you, Reports and Lines, followed by GitHub, Feishu and Reviews as before; the status card is gone. The Issues count is the number of items waiting for you. Older device services keep the v1 board described below.
+
+- **List**: grouped by state — Needs you, Stuck, In progress — then **Not in any issue** (legacy or unassigned items, to-dos and worklines; each can be moved to an issue) and **Closed** (done, dropped, merged) at the bottom, loaded when expanded. Rows show state, number, title, source tags such as **Reply owed**, the reason and time, with the manager's summary underneath (or the latest activity when the summary is stale). Untriaged issues from external sources sit under **External to triage** at the top.
+- **Filter bar**: one sticky row with search (number, title, summary), Status (single choice), Needs you, Source and Related. Active filters become removable chips with **Clear all**. On a narrow board they collapse into one **Filters** button.
+- **Details**: open a row. The title row has the state and a ⋯ menu (Done, Drop, Merge into another issue, Edit; Reopen and Edit once closed). Done and Drop are disabled, with the reason in the tooltip, while owned items wait for you, worklines are running or a source reply is owed; dropping requires a reason. Below are the summary (marked when stale), Needs you (the same cards as the item tabs, answerable in place), the description, the timeline with comments (All / Discussion), worklines, reports, manager to-dos, external sources and related issues.
+- **Decisions, Suggestions, For you, Reports, Lines**: cards and actions are unchanged, grouped by owning issue with **Not in any issue** first. Group headers collapse; the arrow opens the issue. A one-row toolbar holds the issue picker (one issue lists its items flat), Status and Sort. Cards show **In X-n** or **Related to X-k** under the title.
+- **Quick capture**: **New issue** in the board header or Cmd+I (Ctrl+I on Windows/Linux) opens a dialog that only creates new issues. Enter or Cmd+Enter submits, Shift+Enter adds a line, Enter while an input method is composing does not submit, and Esc closes. The draft is kept locally and cleared only after success; on failure the dialog shows the reason and keeps the text. The new issue is briefly highlighted in the list.
+- **Send as issue**: in the manager composer, **Send as issue** (Cmd+Enter, Ctrl+Enter on Windows/Linux) turns the text into an issue instead of sending it to the manager. It is unavailable with images or attachments.
+
 ### issue 与评论 / Issues and comments
 
 概览中的决策、建议、请你做和报告计数分别打开对应类别；普通 issue 列表默认仍只显示普通 issue。
