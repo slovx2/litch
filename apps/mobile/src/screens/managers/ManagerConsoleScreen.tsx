@@ -75,6 +75,7 @@ import {
 } from './ManagerOverview'
 import { PagedBoard } from './PagedBoard'
 import { issueCounts, managerRowState, orderedIssues } from './presentation'
+import { RefreshBar } from './RefreshBar'
 import { useManagerReset } from './use-reset'
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ManagerConsole'>
@@ -618,6 +619,14 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
         })}
       </ScrollView>
       <View style={styles.fill}>
+        <RefreshBar
+          active={
+            tab !== 'chat' &&
+            !outside &&
+            Boolean(board) &&
+            Boolean(view?.paging?.loading.length || view?.issues?.loading.length)
+          }
+        />
         {/* 输入区常驻保留草稿；对话列表仅在可见时挂载，用贴底状态或消息锚点恢复阅读位置。 */}
         <View testID="manager-chat" style={[styles.fill, tab === 'chat' ? null : styles.hidden]}>
           {page.body}
@@ -806,6 +815,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
             }}
             scrollEventThrottle={32}
           >
+            {/* 有上次的内容时，读取出错只在顶上提示一行，内容照常显示 */}
             {view?.loadError ? (
               <>
                 <Text accessibilityRole="alert" style={{ color: c.err }}>
@@ -821,7 +831,8 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
                   <Text>{t('manager.paging.retry')}</Text>
                 </Pressable>
               </>
-            ) : board ? (
+            ) : null}
+            {board ? (
               <IssueContext.Provider value={{ manager, board, features, open: openIssue }}>
                 {issueMode && tab === 'console' ? (
                   issueUI.body
@@ -903,7 +914,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
                   </>
                 )}
               </IssueContext.Provider>
-            ) : (
+            ) : view?.loadError ? null : (
               <Empty busy title={t('manager.loading')} />
             )}
           </BoardActionScrollView>

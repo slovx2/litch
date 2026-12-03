@@ -246,6 +246,7 @@ export const enManager = {
   'manager.blocked': 'Blocked',
   'manager.yours': 'Pending user action',
   'manager.loading': 'Loading board…',
+  'manager.refreshing': 'Updating board',
   'manager.unavailable': 'Managers are unavailable on this device',
   'manager.offline': 'Connect the device to make changes',
   'manager.optionsLoading': 'Loading models and reasoning efforts; wait or select defaults',

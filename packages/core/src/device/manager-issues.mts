@@ -22,8 +22,8 @@ export const IDLE_ISSUE_DETAILS = 64
 
 // 在途请求按代际丢弃；断线保留最后快照。
 // 界面用 watch 报告自己正看着哪些页（连同加载更多的后页）和详情。收到变动只重读在看的，
-// 别的记成过期、不发请求，下次有人看时先从视图里拿掉旧数据再读，免得打开时先闪一下旧的。
-// 过期的条目先留着给看板认编号用，闲置的按最久没用的先扔，各有上限。
+// 别的记成过期、不发请求；下次有人看时先照旧显示，后台重读（连同当时加载更多的后页），回来再换。
+// 闲置的按最久没用的先扔，各有上限。
 export class ManagerIssueCache {
   readonly host: ManagersHost
   readonly managerId: string
@@ -60,7 +60,7 @@ export class ManagerIssueCache {
   }
   /**
    * 一个观察者（界面里的一个组件）报告它正看着的页和详情，整组替换；都给空就是不看了。
-   * 新看上的页或详情已过期或已被扔掉的，先从视图里拿掉旧数据再读；断线时保留旧快照、不读。
+   * 新看上的页或详情已过期或已被扔掉的，旧数据留在视图里照常显示，后台重读；断线时保留旧快照、不读。
    */
   watch(watcher: string, queries: ManagerIssueQuery[], ids: ManagerIssueRef[]) {
     const pagesBefore = this.watchedQueries()
@@ -72,24 +72,20 @@ export class ManagerIssueCache {
         ids: new Set(ids),
       })
     const online = this.host.online()
-    let dropped = false
     const reads: Promise<unknown>[] = []
     for (const [key, query] of this.watchedQueries()) {
       this.touch(`p:${key}`)
       if (pagesBefore.has(key) || !online) continue
-      const old = this.stale.pages.has(key)
-      if (old) dropped = this.dropPage(key) || dropped
-      if (old || !this.view.pages[key]) reads.push(this.call(METHOD.list, query))
+      if (this.stale.pages.has(key)) reads.push(this.reread(key, query))
+      else if (!this.view.pages[key]) reads.push(this.call(METHOD.list, query))
     }
     for (const id of this.watchedIds()) {
       this.touch(`d:${id}`)
       if (idsBefore.has(id) || !online) continue
-      const old = this.stale.ids.has(id)
-      if (old) dropped = this.dropDetail(id) || dropped
-      if (old || !this.view.details[id])
+      if (this.stale.ids.has(id) || !this.view.details[id])
         reads.push(this.call(METHOD.read, { managerId: this.managerId, id: id as ManagerIssueRef }))
     }
-    if (this.trim() || dropped) this.publish(this.view)
+    if (this.trim()) this.publish(this.view)
     for (const read of reads) void read.catch((error) => this.host.log(String(error)))
   }
   private watchedQueries(): Map<string, ManagerIssueQuery> {
@@ -102,6 +98,14 @@ export class ManagerIssueCache {
     const all = new Set<string>()
     for (const one of this.watchers.values()) for (const id of one.ids) all.add(id)
     return all
+  }
+  /** 过期的页照当时读过的各页（首页加后页）依次重读；后页的记录已没了就只读首页 */
+  private async reread(key: string, query: ManagerIssueQuery) {
+    const loaded = [...this.queries.values()]
+      .filter((one) => managerIssueQueryKey(one) === key)
+      .sort((a, b) => Number(a.cursor ?? 0) - Number(b.cursor ?? 0))
+    for (const one of loaded.length && !loaded[0]!.cursor ? loaded : [query])
+      await this.call(METHOD.list, one)
   }
   private touch(key: string) {
     this.touched.set(key, ++this.touches)
@@ -143,16 +147,14 @@ export class ManagerIssueCache {
       changed = this.dropDetail(id) || changed
     return changed
   }
-  /** 刚读到的列表行比手里没人在看的详情新：那份详情过时了（评论数等会对不上），扔掉，下次打开再读 */
-  private reconcile(page: ManagerIssuesView['pages'][string]): boolean {
+  /** 刚读到的列表行比手里没人在看的详情新：那份详情过时了（评论数等会对不上），记成过期，下次打开先显示再重读 */
+  private reconcile(page: ManagerIssuesView['pages'][string]) {
     const ids = this.watchedIds()
-    let changed = false
     for (const head of page.entries) {
       const detail = this.view.details[head.id]
       if (detail && !ids.has(head.id) && detail.revision !== head.revision)
-        changed = this.dropDetail(head.id) || changed
+        this.stale.ids.add(head.id)
     }
-    return changed
   }
   refresh(options: ManagerIssueCallOptions = {}): Promise<void> {
     if (options.manual) return this.refreshOnce(this.epoch, options)
@@ -186,15 +188,16 @@ export class ManagerIssueCache {
   private async refreshOnce(mine: number, options: ManagerIssueCallOptions = {}) {
     const watched = this.watchedQueries()
     const ids = this.watchedIds()
-    // 没人在看的页和详情：这次变动可能改了它们，记成过期，不发请求
-    for (const [entry, query] of this.queries)
-      if (!watched.has(managerIssueQueryKey(query))) this.queries.delete(entry)
+    // 没人在看的页和详情：这次变动可能改了它们，记成过期，不发请求；读过哪些后页留着，下次有人看时照原样重读
     for (const key of Object.keys(this.view.pages)) if (!watched.has(key)) this.stale.pages.add(key)
     for (const id of Object.keys(this.view.details)) if (!ids.has(id)) this.stale.ids.add(id)
     // 在看的页：已读过的各页（含加载更多）照原样重读；还没读过的用观察者给的首页查询
-    const loaded = new Set([...this.queries.values()].map((query) => managerIssueQueryKey(query)))
+    const current = [...this.queries.values()].filter((query) =>
+      watched.has(managerIssueQueryKey(query)),
+    )
+    const loaded = new Set(current.map((query) => managerIssueQueryKey(query)))
     const queries = [
-      ...this.queries.values(),
+      ...current,
       ...[...watched].filter(([key]) => !loaded.has(key)).map(([, query]) => query),
     ]
     // 首页替换、后页追加必须有确定顺序；不能让迟到的首页清掉已加载的后页。

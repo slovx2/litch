@@ -887,6 +887,8 @@ Opening a conversation from a suggestion source, decision, item or other board l
 
 桌面和手机的分页看板按设备、经理、页签、状态筛选和排序分别记住展开的卡片与滚动位置；切换后返回、离开经理再返回均会恢复。每个列表最多展开一张卡，列表和详情加载完成后恢复位置；原卡已处理或不在当前筛选中时保持收起，滚动到原位置附近。阅读位置与对话滚动一样仅保留在当前客户端会话内，重启后不保留；排序偏好仍保存在本机。
 
+切换页签、筛选或在经理之间切换时，先显示上次读到的内容，同时在后台读取最新数据：桌面页签栏下沿、手机页签行下方出现一条细进度条，不遮挡内容，也不影响阅读和操作；读取很快时不显示。新数据有变化时直接替换，保持滚动位置和展开的卡片，没有变化时保持原样；点下即生效的答复、忽略等操作不会被后台读取改回旧状态。只有第一次打开、没有任何已读内容时才显示“正在读取看板…”。已有内容时读取失败，只在顶部提示原因和“重试”，内容照常显示。最近打开过的八个经理看板保留在内存中。
+
 控制台卡片标题行的讨论图标显示回复数；当前客户端内新到的回复、等待回复或未发出的追问带小点。点开后，全部问答按时间排在看板底部分屏，卡片列表独立滚动，当前卡片有选中记号。一次只打开一条讨论，换帖子会替换内容。拖动分隔条调整高度并保存在本机；聚焦分隔条后也可用上下方向键调整。点“查看正文”定位卡片，点关闭图标或按 Esc 关闭，未发出的草稿保留。窄窗口仍为卡片列表留出空间。
 
 手机使用约占八成屏高的底部抽屉，背后的页面压暗，点暗处关闭；向上拖把手或点展开图标可到全屏，向下拖可收回默认高度、再拖关闭；点标题关闭并回到卡片。两端的讨论默认展开，也可手动收起并记住。追问默认发到已有临时会话，没有临时问答时发给经理，输入框旁可切换。原来的草稿计数、随答复提交和已结束议题的草稿规则不变。全局建议窗口中的内嵌讨论仍在超过 1200 字符时默认收起。
@@ -898,6 +900,8 @@ Opening a conversation from a suggestion source, decision, item or other board l
 The desktop board follows the conversation text size, including overview, console, posts and questions. A chevron beside each post title collapses its body while keeping the title, first-line summary and status. Handled decisions and requests, read reports and historical suggestions start collapsed. Each choice is remembered for the current client session.
 
 On desktop and mobile, paged boards remember the expanded card and scroll position separately for each device, manager, tab, status filter and sort order. Returning to a tab or manager restores its position after the list and card details load. Each list keeps at most one card expanded. If the card is no longer in the list, it stays collapsed and the list returns as close as possible to the previous position. Like conversation scroll positions, this reading state lasts for the current client session; the sort preference remains saved locally.
+
+Switching tabs, filters or managers shows the content you last loaded right away while the board updates in the background. A thin progress line appears under the desktop tab bar or the phone tab row; it does not cover the content or block reading and actions, and is not shown for quick reads. Changes replace the content in place, keeping the scroll position and the expanded card; unchanged content stays as it is. Background reads never revert answers, ignores or other actions that took effect immediately. **Loading board…** appears only the first time, when nothing has been loaded yet. If a read fails while content is shown, the reason and **Retry** appear at the top and the content stays visible. The eight most recently opened manager boards are kept in memory.
 
 The discussion icon in each console card header shows its reply count. A dot indicates a new reply received in this client session, a pending reply or an unsent question. Open it to read all questions and answers chronologically in a pane below the board. The card list scrolls independently and highlights the selected card. Opening another post replaces the single pane. Drag its separator to resize it; the height is saved locally. The focused separator also accepts the Up and Down keys. Select View description to locate the card, or close with the icon or Esc. Drafts survive closing, and narrow windows retain space for the card list.
 

@@ -8,10 +8,11 @@ import {
   MANAGER_PAGING_METHOD as METHOD,
 } from '../../protocol/src/manager-paging.mjs'
 import { ChannelError } from '../src/channel/protocol.mjs'
-import { createManagers, type ManagersHost } from '../src/device/manager.mjs'
+import { createManagers, IDLE_BOARDS, type ManagersHost } from '../src/device/manager.mjs'
 import { PagedManagerBoard } from '../src/device/manager-paging.mjs'
 import { sampleManagers } from '../src/mock/sample-manager.mjs'
 import type { ManagerBoardTopicView } from '../src/model-manager.mjs'
+import { managerPageKey } from '../src/projection/manager-paging.mjs'
 import { systemClock } from './helpers.mjs'
 
 function fixture() {
@@ -632,4 +633,101 @@ test('建议开始、忽略做成后卡头先换状态，留到之后开始的�
   assert.equal(head(), 'withdrawn', '确认后不立刻撤')
   await service.refresh()
   assert.equal(head(), 'open', '确认之后开始的重读落下后撤掉')
+})
+
+test('看板关掉再打开：先给上次读到的页（含别的页签），后台重读；写入在途的样子不被冲掉', async () => {
+  const f = fixture()
+  let reply = (_value: unknown) => {}
+  f.extra['litch/manager/feedback/submit'] = () =>
+    new Promise((resolve) => {
+      reply = resolve
+    })
+  const service = createManagers(f.host)
+  const views: (ManagerBoardTopicView | null)[] = []
+  const sink = () => ({
+    snapshot(next: ManagerBoardTopicView) {
+      views.push(next)
+    },
+    delta(operations: any[]) {
+      for (const operation of operations)
+        if (operation.op === 'managerBoard.set') views.push(operation.view)
+    },
+    error() {},
+  })
+  const close = service.openBoard(f.manager.id, sink() as never)
+  await settle()
+  await service.page(f.manager.id, { kind: 'decision', status: 'all', order: 'newest' })
+  const first = f.decisions[0]!
+  const submitting = service.feedback({
+    managerId: f.manager.id,
+    answers: [{ decisionId: 'D-1', revision: first.revision, optionId: null, text: '好' }],
+    questions: [],
+  })
+  close()
+  views.length = 0
+  f.calls.length = 0
+  const reopen = service.openBoard(f.manager.id, sink() as never)
+  const shown = views[0]
+  assert.ok(shown?.paging, '重新打开的第一帧就有内容')
+  assert.ok(
+    shown.paging.pages[managerPageKey({ kind: 'decision', status: 'all', order: 'newest' })],
+  )
+  assert.equal(
+    shown.paging.pages[
+      managerPageKey({ kind: 'decision', status: 'open', order: 'newest' })
+    ]?.entries.find((head) => head.id === 'D-1')?.status,
+    'answered',
+    '在途写入照样画成写完',
+  )
+  await settle()
+  assert.ok(
+    f.calls.some((call) => call.method === METHOD.summary),
+    '打开后在后台重读',
+  )
+  const latest = views.at(-1)!
+  assert.equal(
+    latest.paging?.pages[
+      managerPageKey({ kind: 'decision', status: 'open', order: 'newest' })
+    ]?.entries.find((head) => head.id === 'D-1')?.status,
+    'answered',
+    '重读回来也不倒回写入前',
+  )
+  reply({
+    accepted: [],
+    rejected: [],
+    acceptedRequests: [],
+    rejectedRequests: [],
+    acceptedQuestions: [],
+    rejectedQuestions: [],
+    delivery: 'queued',
+  })
+  await submitting.catch(() => {})
+  reopen()
+  service.offline()
+})
+
+test('没人在看的看板留最近几个，多了按最久没看的先扔', async () => {
+  const f = fixture()
+  const service = createManagers(f.host)
+  const sink = (seen: ManagerBoardTopicView[]) =>
+    ({
+      snapshot(next: ManagerBoardTopicView) {
+        seen.push(next)
+      },
+      delta() {},
+      error() {},
+    }) as never
+  const ids = Array.from({ length: IDLE_BOARDS + 1 }, (_, i) => `m${i}`)
+  for (const id of ids) {
+    const close = service.openBoard(id, sink([]))
+    await settle()
+    close()
+  }
+  const oldest: ManagerBoardTopicView[] = []
+  service.openBoard(ids[0]!, sink(oldest))()
+  assert.equal(oldest[0]?.board, null, '最早的已扔掉，重新读')
+  const newest: ManagerBoardTopicView[] = []
+  service.openBoard(ids.at(-1)!, sink(newest))()
+  assert.ok(newest[0]?.board, '最近的还在')
+  service.offline()
 })

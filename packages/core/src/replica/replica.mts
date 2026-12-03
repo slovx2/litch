@@ -66,6 +66,10 @@ import { projectSidebarGroups, type SidebarProjections } from '../projection/sid
 import { appendOutput, appendSkipping } from '../text/output-cap.mjs'
 import { createFileTrees, type FileTrees, fileKeys } from './file-trees.mjs'
 import { KeyedStore } from './keyed-store.mjs'
+import { share } from './share.mjs'
+
+/** 退订后还留着内容的看板数 */
+const IDLE_MANAGER_BOARDS = 8
 
 /** 状态库里有哪些键、每个键放什么 */
 export const keys = {
@@ -593,6 +597,8 @@ export function createReplica(
   const managerLists = new Map<string, { stop(): void; rows: Map<string, ManagerView> }>()
   const permissionEntries = new Map<string, { count: number; stop(): void }>()
   const managerBoards = new Map<string, { deviceId: string; count: number; stop(): void }>()
+  /** 退订了、内容还留在仓库里的看板（键到它占的各个仓库键），先进先清 */
+  const idleBoards = new Map<string, string[]>()
   const pendingManagers = () => {
     const total = [...managerLists.values()].reduce(
       (sum, entry) =>
@@ -727,6 +733,8 @@ export function createReplica(
         entry.stop()
         managerBoards.delete(key)
       }
+    for (const [key, owned] of idleBoards)
+      if (owned.some((one) => one.startsWith(`managers:${deviceId}:`))) idleBoards.delete(key)
     store.deletePrefix(`managers:${deviceId}:`)
     pendingManagers()
   }
@@ -1680,19 +1688,25 @@ export function createReplica(
 
     openManagerBoard(deviceId, managerId) {
       const key = keys.managerBoard(deviceId, managerId)
+      const pagesKey = keys.managerBoardPages(deviceId, managerId)
+      const issuesKey = keys.managerIssues(deviceId, managerId)
+      const errorKey = keys.managerBoardError(deviceId, managerId)
       let entry = managerBoards.get(key)
       if (!entry) {
         entry = { deviceId, count: 0, stop() {} }
         managerBoards.set(key, entry)
-        const apply = (view: ManagerBoardTopicView) =>
+        idleBoards.delete(key)
+        // 和上次内容相同的部分沿用旧对象：重读回来没变化就不通知界面，变了只换变了的那一支
+        const apply = (incoming: ManagerBoardTopicView) =>
           store.batch(() => {
+            const before = store.get<ManagerBoardTopicView>(key)
+            const view = share(before, incoming)
             store.set(key, view)
-            store.set(keys.managerIssues(deviceId, managerId), view.issues ?? null)
-            store.set(
-              keys.managerBoardPages(deviceId, managerId),
-              view.board ? managerBoardPages(view.board) : null,
-            )
-            store.delete(keys.managerBoardError(deviceId, managerId))
+            if (before === undefined || view.issues !== before.issues)
+              store.set(issuesKey, view.issues ?? null)
+            if (before === undefined || view.board !== before.board)
+              store.set(pagesKey, view.board ? managerBoardPages(view.board) : null)
+            store.delete(errorKey)
           })
         entry.stop = channel.subscribe(
           { kind: 'managerBoard', deviceId, managerId },
@@ -1701,7 +1715,7 @@ export function createReplica(
             delta: (ops) => {
               for (const op of ops) apply(op.view)
             },
-            error: (error) => store.set(keys.managerBoardError(deviceId, managerId), error),
+            error: (error) => store.set(errorKey, error),
           },
         )
       }
@@ -1714,10 +1728,16 @@ export function createReplica(
         if (managerBoards.get(key) !== held || --held.count > 0) return
         held.stop()
         managerBoards.delete(key)
-        store.delete(key)
-        store.delete(keys.managerBoardPages(deviceId, managerId))
-        store.delete(keys.managerIssues(deviceId, managerId))
-        store.delete(keys.managerBoardError(deviceId, managerId))
+        store.delete(errorKey)
+        // 退订后留着上次的内容：再打开（换经理再回来）先显示它，订阅的快照到了再换。最近几个之外的清掉
+        idleBoards.set(key, [key, pagesKey, issuesKey])
+        for (const [gone, owned] of idleBoards) {
+          if (idleBoards.size <= IDLE_MANAGER_BOARDS) break
+          idleBoards.delete(gone)
+          store.batch(() => {
+            for (const one of owned) store.delete(one)
+          })
+        }
       }
     },
 

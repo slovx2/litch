@@ -367,7 +367,8 @@ export function useIssueConsole({
   const visible = linkedHead
     ? [linkedHead, ...entries.filter((head) => head.id !== linked)]
     : entries
-  const body =
+  // 有上次读到的列表时，读取出错只在顶上提示一行，列表照常显示
+  const failure =
     error || issues.error ? (
       <View style={styles.note} testID="issue-load-error">
         <Text accessibilityRole="alert" style={{ color: c.err }}>
@@ -379,12 +380,17 @@ export function useIssueConsole({
           onPress={() => list(undefined, true)}
         />
       </View>
+    ) : null
+  const body =
+    failure && !page && !linkedHead ? (
+      failure
     ) : !page && !linkedHead ? (
       <Text testID="issue-loading" style={[styles.note, { color: c.ink3 }]}>
         {t('manager.loading')}
       </Text>
     ) : visible.length ? (
       <View style={styles.list} testID="issue-list">
+        {failure}
         {visible.map(card)}
         <Text
           testID="issue-total"
@@ -402,21 +408,24 @@ export function useIssueConsole({
         ) : null}
       </View>
     ) : (
-      <View
-        testID="issue-empty"
-        style={[styles.empty, { borderColor: c.line2, borderRadius: radius.m }]}
-      >
-        <Text style={{ color: c.ink3, fontSize: font.size.body - 1, textAlign: 'center' }}>
-          {t(filtered ? 'issue.empty' : ordinary ? 'issue.emptyAll' : 'issue.emptyKind')}
-        </Text>
-        {filtered ? (
-          <Button
-            kind="plain"
-            label={t('issue.filter.reset')}
-            onPress={() => setFilter(clearIssueFilter(filter, kind))}
-          />
-        ) : null}
-      </View>
+      <>
+        {failure}
+        <View
+          testID="issue-empty"
+          style={[styles.empty, { borderColor: c.line2, borderRadius: radius.m }]}
+        >
+          <Text style={{ color: c.ink3, fontSize: font.size.body - 1, textAlign: 'center' }}>
+            {t(filtered ? 'issue.empty' : ordinary ? 'issue.emptyAll' : 'issue.emptyKind')}
+          </Text>
+          {filtered ? (
+            <Button
+              kind="plain"
+              label={t('issue.filter.reset')}
+              onPress={() => setFilter(clearIssueFilter(filter, kind))}
+            />
+          ) : null}
+        </View>
+      </>
     )
   const overlays = (
     <>

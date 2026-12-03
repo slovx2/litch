@@ -392,6 +392,9 @@ export function ManagerPage({
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState('')
   const board = view?.board
+  /** 手里有可显示的看板（含上次读到的） */
+  const shown = Boolean(board && pages)
+  const refreshing = shown && Boolean(view?.paging?.loading.length || view?.issues?.loading.length)
   const focusedDraft = useRef<number | undefined>(undefined)
   useLayoutEffect(() => {
     if (!location.draftFocus || location.draftFocus === focusedDraft.current || tab !== 'decisions')
@@ -664,6 +667,14 @@ export function ManagerPage({
               )}
             </span>
           ) : null}
+          {/* 已有内容时的后台重读：页签栏底边一条细进度条，不挡内容、不拦操作 */}
+          {refreshing ? (
+            <span
+              className="mg-refreshing"
+              role="progressbar"
+              aria-label={t('manager.refreshing')}
+            />
+          ) : null}
         </div>
         {consoleTab ? (
           <div className="mg-inbox-bar">
@@ -772,13 +783,14 @@ export function ManagerPage({
           {reviews && consoleTab ? (
             <Reviews key={manager.id} manager={manager} online={device?.connection === 'online'} />
           ) : null}
-          {outsideOn && consoleTab ? null : error ? (
+          {/* 有上次的内容时，读取出错只在顶上提示一行，内容照常显示 */}
+          {outsideOn && consoleTab ? null : error && !shown ? (
             <p className="err" role="alert">
               {reasonOf(error, t)}
             </p>
           ) : view?.available === false ? (
             <p>{t('manager.unavailable')}</p>
-          ) : view?.loadError ? (
+          ) : view?.loadError && !shown ? (
             <p role="alert">
               {view.loadError}{' '}
               <button
@@ -799,6 +811,26 @@ export function ManagerPage({
             <p>{t('manager.loading')}</p>
           ) : (
             <DiscussionPaneContext.Provider value={talkContext}>
+              {error || view.loadError ? (
+                <p className="err" role="alert">
+                  {error ? reasonOf(error, t) : view.loadError}{' '}
+                  {error ? null : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void channel
+                          .command('managers.board.refresh', {
+                            deviceId: manager.deviceId,
+                            managerId: manager.id,
+                          })
+                          .catch(() => {})
+                      }}
+                    >
+                      {t('manager.paging.retry')}
+                    </button>
+                  )}
+                </p>
+              ) : null}
               <ManagerFeaturesContext.Provider value={features}>
                 <RelationsContext.Provider value={{ board, manager }}>
                   <BoardReferencesContext.Provider
