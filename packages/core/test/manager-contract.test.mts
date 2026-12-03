@@ -184,7 +184,8 @@ test('工具 schema 校验字段形状，拒绝写系统字段、工作线和跨
     issue_reopen: { valid: { id: 'X-1', reason: '又复现' }, invalid: [{ id: 'X-1' }] },
     issue_merge: {
       valid: { from: 'X-2', into: 'X-1', why: '重复' },
-      invalid: [{ from: 'D-2', into: 'X-1', why: '不是 issue' }],
+      // 编号格式由设备校验（Codex 会丢掉 pattern），schema 只拒形状
+      invalid: [{ from: 'X-2', why: '缺目标' }],
     },
     issue_move: {
       valid: { object: 'thread:t1', to: 'none', why: '例行整理' },
@@ -192,7 +193,7 @@ test('工具 schema 校验字段形状，拒绝写系统字段、工作线和跨
     },
     issue_relate: {
       valid: { object: 'D-1', add: ['X-2'], why: '也影响' },
-      invalid: [{ object: 'D-1', add: ['D-2'], why: '不是 issue' }],
+      invalid: [{ object: 'D-1', add: [2], why: '不是编号' }],
     },
     todo_add: {
       valid: { issue: 'X-1', title: '补测试' },
@@ -232,7 +233,7 @@ test('工具 schema 校验字段形状，拒绝写系统字段、工作线和跨
       invalid: [
         { kind: 'line', line: {} },
         { kind: 'item', item: { title: '事项' } },
-        { kind: 'decision', issue: 'D-1', decision: { title: '问题', background: '背景' } },
+        { kind: 'decision', issue: 1, decision: { title: '问题', background: '背景' } },
       ],
     },
     update: {
