@@ -357,7 +357,7 @@ export class ManagerIssueV2Cache {
   /** 计数带来的“不属于任何 issue”条数与需要你：组还没展开（没读条目）时就用它 */
   private noneCounts(counts: ManagerIssueListResult['counts']) {
     if (this.none.loaded) return
-    this.none = { ...this.none, total: counts.none, needs: counts.noneNeeds ?? 0 }
+    this.none = { ...this.none, total: counts.none, needs: counts.noneNeeds }
   }
 
   private loadNone(more: boolean, mine = this.epoch): Promise<void> {

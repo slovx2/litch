@@ -41,7 +41,16 @@ const head = (id: string, extra: Partial<ManagerIssueHeadV2> = {}): ManagerIssue
   lines: { running: 0, failed: 0, total: 0 },
   ...extra,
 })
-const counts = { waiting: 1, stuck: 0, active: 2, ended: 5, none: 0, untriaged: 0, needsYou: 1 }
+const counts = {
+  waiting: 1,
+  stuck: 0,
+  active: 2,
+  ended: 5,
+  none: 0,
+  noneNeeds: 0,
+  untriaged: 0,
+  needsYou: 1,
+}
 function list(): ManagerIssueListView {
   const base = emptyIssueList({ order: 'attention' })
   return {

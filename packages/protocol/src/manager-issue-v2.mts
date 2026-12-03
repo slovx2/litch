@@ -447,11 +447,8 @@ export interface ManagerIssueListCounts {
   ended: number
   /** 不属于任何 issue 分组里的对象数 */
   none: number
-  /**
-   * 不属于任何 issue 分组里需要你处理的数量（待答、待处理、待开始、线的待答请求），同 unassigned 的 needs。
-   * 设备总是给出；可选只为让早于它的模拟数据照样成立
-   */
-  noneNeeds?: number
+  /** 不属于任何 issue 分组里需要你处理的数量（待答、待处理、待开始、线的待答请求），同 unassigned 的 needs */
+  noneNeeds: number
   untriaged: number
   /** 全经理需要你的对象数，按对象去重，不受筛选影响；与侧栏“N 待处理”同源 */
   needsYou: number
