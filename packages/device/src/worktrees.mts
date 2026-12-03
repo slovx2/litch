@@ -161,6 +161,13 @@ export function inside(dir: string, path: string, paths: typeof pathApi = pathAp
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${paths.sep}`) && !paths.isAbsolute(rel))
 }
 
+/** 已经是规整绝对路径（posix）的原样返回，省掉 resolve；其它的照常规整 */
+function plainRoot(path: string): string {
+  return path.startsWith('/') && !/\/\.{0,2}(\/|$)|\/\/|\/$/.test(path)
+    ? path
+    : pathApi.resolve(path)
+}
+
 export class Worktrees {
   private readonly db: DatabaseSync
   private readonly host: WorktreeHost
@@ -468,9 +475,19 @@ export class Worktrees {
     return row ? this.get(String(row.worktree_id)) : null
   }
 
-  /** cwd 在哪个设备层工作树里（工作树根或下面的目录）；不在是 null */
-  containing(cwd: string): Worktree | null {
-    return this.list().find((one) => inside(one.path, cwd)) ?? null
+  /**
+   * cwd 在哪个设备层工作树里（工作树根或下面的目录）；不在是 null。
+   * list：对很多目录逐个判断时，调用方先取一次全部工作树传进来
+   */
+  containing(cwd: string, list: readonly Worktree[] = this.list()): Worktree | null {
+    // 列工作线时每条线都要对全部工作树判断一次：先用规整后的前缀排除，剩下的再走完整判断
+    const target = process.platform === 'win32' ? null : pathApi.resolve(cwd)
+    return (
+      list.find(
+        (one) =>
+          (target === null || target.startsWith(plainRoot(one.path))) && inside(one.path, cwd),
+      ) ?? null
+    )
   }
 
   /**

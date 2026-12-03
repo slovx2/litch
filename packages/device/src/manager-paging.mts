@@ -3,6 +3,7 @@ import type {
   Manager,
   ManagerActivity,
   ManagerChange,
+  ManagerLine,
   ManagerObjectId,
 } from '../../protocol/src/manager.mjs'
 import {
@@ -37,8 +38,7 @@ export class ManagerPaging {
     const manager = this.managerRecord(id)
     const history = this.owner.store.history(id)
     const threads = new Set([manager.threadId, ...history])
-    for (const line of this.owner.tree.store.children())
-      if (this.owner.lines.mark(line.threadId)?.managerId === id) threads.add(line.threadId)
+    for (const line of this.owner.lines.children(id)) threads.add(line.threadId)
     const archived = archivedBoardSuggestions(this.owner.store, id)
     const archivedIds = new Set<string>(archived.map((suggestion) => suggestion.id))
     const live = this.owner.tree.store.suggestionHeads([...threads]).flatMap((proposal) => {
@@ -85,8 +85,9 @@ export class ManagerPaging {
       ),
     ]
   }
-  snapshot(id: string): ManagerLinesPage {
-    const lines = this.owner.lines.lines(id).map(({ report, unverified, ...line }) => ({
+  /** found：调用方已经取好的工作线（看板摘要里快照和动态共用一份） */
+  snapshot(id: string, found: ManagerLine[] = this.owner.lines.lines(id)): ManagerLinesPage {
+    const lines = found.map(({ report, unverified, ...line }) => ({
       ...line,
       reportPreview: report?.text.slice(0, 240) ?? null,
       unverifiedCount: unverified.length,
@@ -114,7 +115,11 @@ export class ManagerPaging {
       this.refreshing.delete(id)
     }
   }
-  activities(id: string, limit: number): ManagerActivity[] {
+  activities(
+    id: string,
+    limit: number,
+    found: ManagerLine[] = this.owner.lines.lines(id),
+  ): ManagerActivity[] {
     // 只从索引末端取少量字段，不解析 before/after 大对象。
     const rows = this.owner.store.db
       .prepare(`SELECT json_extract(body,'$.id') AS id,
@@ -152,7 +157,7 @@ export class ManagerPaging {
         changeId: String(row.id),
       }
     })
-    for (const line of this.owner.lines.lines(id))
+    for (const line of found)
       if (line.report)
         result.push({
           id: `report:${line.threadId}:${this.owner.store.report(line.threadId)?.turnId}`,
@@ -192,8 +197,9 @@ export class ManagerPaging {
   summary(id: string): ManagerBoardSummary {
     const suggestions = this.suggestions(id)
     const counts = this.queries.counts(id, suggestions)
-    const lines = this.snapshot(id)
-    const activities = this.activities(id, 10)
+    const found = this.owner.lines.lines(id)
+    const lines = this.snapshot(id, found)
+    const activities = this.activities(id, 10, found)
     const references = new Map<string, Set<ManagerObjectId>>()
     for (const relation of projectedLineRelations(this.owner.store, id)) {
       const thread = relation.from.kind === 'thread' ? relation.from : relation.to
