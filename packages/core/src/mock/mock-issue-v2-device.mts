@@ -16,8 +16,10 @@ import {
   type ManagerIssueEventBodies,
   type ManagerIssueEventKind,
   type ManagerIssueHeadV2,
+  type ManagerIssueLine,
   type ManagerIssueListCounts,
   type ManagerIssueListParams,
+  type ManagerIssueMembership,
   type ManagerIssueNumber,
   type ManagerIssueOpenState,
   type ManagerIssueStateWhy,
@@ -335,12 +337,52 @@ export class FakeIssueDevice {
       if (!todo.issue && todo.state === 'open')
         entries.push({ kind: 'todo', todo, origin: 'migrated' })
     for (const { line, origin } of this.seed.looseLines)
-      if (!this.members.get(`thread:${line.threadId}`)?.issue)
-        entries.push({ kind: 'line', line, origin })
+      entries.push({ kind: 'line', line, origin })
     for (const request of this.seed.lineRequests)
-      if (!this.members.get(`thread:${request.threadId}`)?.issue)
+      if (!this.lineMembership(request.threadId)?.issue?.startsWith('X-'))
         entries.push({ kind: 'lineRequest', ...request, origin: 'noIssueLine' })
     return entries
+  }
+
+  // ---------- 工作线 ----------
+  // 线放在所属 issue 的 lines 里，不属于任何 issue 的放在 looseLines；相关记在成员表的 thread:<id> 上。
+
+  private lineAt(threadId: string) {
+    for (const issue of this.issues.values()) {
+      const line = issue.lines.find((one) => one.threadId === threadId)
+      if (line) return { line, owner: issue, loose: null }
+    }
+    const loose = this.seed.looseLines.find((one) => one.line.threadId === threadId)
+    return loose ? { line: loose.line, owner: null, loose } : null
+  }
+
+  /** 示例里的全部工作线（看板的工作线页与它对齐） */
+  allLines(): ManagerIssueLine[] {
+    return [
+      ...[...this.issues.values()].flatMap((issue) => issue.lines),
+      ...this.seed.looseLines.map((one) => one.line),
+    ]
+  }
+
+  /** 线的归属，与详情里列的线同源；不挂 issue 的线是 'none'，迁移遗留是 null；不认识的线为 null */
+  lineMembership(threadId: string): ManagerIssueMembership | null {
+    const at = this.lineAt(threadId)
+    if (!at) return null
+    return {
+      issue: at.owner?.id ?? (at.loose?.origin === 'noIssueLine' ? 'none' : null),
+      relatedIssues: this.members.get(`thread:${threadId}`)?.related ?? [],
+    }
+  }
+
+  /** 把线挪到另一个 issue，或标成不挂 issue；返回原来的 issue */
+  moveLine(threadId: string, to: FakeIssue | null): ManagerIssueNumber | null {
+    const at = this.lineAt(threadId)
+    if (!at) throw new ChannelError('notFound', `${threadId} is not a line of this manager.`)
+    if (at.owner) at.owner.lines = at.owner.lines.filter((one) => one.threadId !== threadId)
+    if (at.loose) this.seed.looseLines.splice(this.seed.looseLines.indexOf(at.loose), 1)
+    if (to) to.lines = [...to.lines, at.line]
+    else this.seed.looseLines.push({ line: at.line, origin: 'noIssueLine' })
+    return at.owner?.id ?? null
   }
 
   unassigned(cursor?: string, limit = 30) {
@@ -450,6 +492,8 @@ export class FakeIssueDevice {
         quick: {},
         unread: false,
         ...fields,
+        ...(issue.externalRefs ? { externalRefs: issue.externalRefs } : {}),
+        ...(issue.intakeMandates ? { intakeMandates: issue.intakeMandates } : {}),
       },
       contents: {
         needs: [
@@ -478,17 +522,7 @@ export class FakeIssueDevice {
                 (event.kind !== 'comment' || event.actor.kind === 'user'),
             )
           : [],
-        feishuThreads: issue.sources.includes('feishu')
-          ? [
-              {
-                appId: 'cli_mock',
-                chatId: 'oc_feishu',
-                threadKey: 'om_root',
-                url: null,
-                at: issue.createdAt,
-              },
-            ]
-          : [],
+        feishuThreads: issue.feishuThreads ?? [],
         noReply: [],
       },
     }

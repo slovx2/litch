@@ -1,7 +1,9 @@
 import type { SuggestionView } from '../model-suggestions.mjs'
+import { managerBoardIssueRefIds } from '../projection/manager-issue-v2-rows.mjs'
 import { mockPosts, sampleReport } from './manager-posts.mjs'
 import { MockIssueV2 } from './mock-manager-issue-v2.mjs'
 import { MockManagerIssues } from './mock-manager-issues.mjs'
+import { ISSUE_V2_SAMPLE_MANAGER, sampleIssueV2Chat } from './sample-issue-v2.mjs'
 import { sampleManagerIssues } from './sample-manager-issues.mjs'
 // 模拟经理：与真实通道同形的快照、增量和命令，答复按项校验版本。
 
@@ -167,14 +169,79 @@ export function createMockManagers(host: MockManagerHost) {
           value.boards.find((b) => b.managerId === manager.id)?.posts?.filter((p) => p.unread)
             .length ?? 0
       states.set(id, value)
+      if (features(id).issueV2) alignLines(id, value)
       for (const session of value.sessions) host.add(id, session)
       for (const manager of value.managers) {
         const board = value.boards.find((board) => board.managerId === manager.id)
-        if (board)
-          histories.set(key(id, manager.threadId), sampleManagerHistory(manager, board, host.lang))
+        if (!board) continue
+        const history = sampleManagerHistory(manager, board, host.lang)
+        // 第二版示例：经理的回答里提到 X-n，对话里点编号拉起半屏卡
+        if (features(id).issueV2 && id === 'local' && manager.id === ISSUE_V2_SAMPLE_MANAGER)
+          for (const item of Object.values(history.items))
+            if (item.kind === 'agentMessage')
+              item.text = `${item.text}\n\n${sampleIssueV2Chat(host.lang)}`
+        histories.set(key(id, manager.threadId), history)
       }
     }
     return value
+  }
+  /**
+   * 第二版示例的工作线与看板对齐：详情里列的线就是工作线页上的线。看板已有的线取示例的标题和分支
+   * （运行状态仍以会话为准），示例里有而看板没有的线补上会话和看板行。
+   */
+  const alignLines = (deviceId: string, value: ReturnType<typeof sampleManagers>) => {
+    for (const board of value.boards) {
+      const seeded = issuesV2.lines(deviceId, board.managerId)
+      if (!seeded.length) continue
+      const template = value.sessions.find(
+        (one) => one.litchManager?.managerId === board.managerId && one.lineage,
+      )
+      for (const line of seeded) {
+        const existing = board.lines.find((one) => one.threadId === line.threadId)
+        const session = value.sessions.find((one) => one.id === line.threadId)
+        if (existing) {
+          existing.title = line.title
+          existing.branch = line.branch
+          existing.ahead = line.ahead
+          existing.merged = line.merged
+          line.status = existing.status
+          line.running = existing.running
+          if (session) {
+            session.title = line.title
+            if (session.lineage) session.lineage = { ...session.lineage, title: line.title }
+          }
+          continue
+        }
+        if (!template?.lineage) continue
+        value.sessions.push({
+          ...template,
+          id: line.threadId,
+          title: line.title,
+          status: line.running ? 'running' : 'idle',
+          unread: false,
+          lineage: { ...template.lineage, title: line.title },
+        })
+        board.lines.push({
+          threadId: line.threadId,
+          parentThreadId: template.lineage.parentId,
+          title: line.title,
+          harness: template.harness,
+          cwd: template.cwd,
+          status: line.status,
+          running: line.running,
+          startedAt: null,
+          elapsedSeconds: null,
+          branch: line.branch,
+          ahead: line.ahead,
+          merged: line.merged,
+          worktreeExists: null,
+          report: null,
+          unverified: [],
+        })
+      }
+      const manager = value.managers.find((one) => one.id === board.managerId)
+      if (manager) manager.runningLines = board.lines.filter((one) => one.running).length
+    }
   }
   const key = (deviceId: string, managerId: string) => JSON.stringify([deviceId, managerId])
   const boardView = (deviceId: string, managerId: string) => {
@@ -219,18 +286,24 @@ export function createMockManagers(host: MockManagerHost) {
         host.suggestions?.(deviceId, true).filter((s) => s.managerId === managerId) ?? [],
       )
     }
+    // 第二版设备上工作线带归属（与 issue 详情里列的线同源）
+    if (board && features(deviceId).issueV2)
+      for (const line of board.lines)
+        Object.assign(line, issuesV2.lineMembership(deviceId, managerId, line.threadId))
     if (board) issues.sync(key(deviceId, managerId), board)
-    return {
+    const view = {
       deviceId,
       managerId,
       available: available(deviceId),
       board,
       features: features(deviceId),
       issues: issues.view(key(deviceId, managerId)),
-      ...(issuesV2.view(deviceId, managerId)
-        ? { issuesV2: issuesV2.view(deviceId, managerId) }
-        : {}),
     }
+    // 第二版：条目页、工作线页上出现的 issue 交给真缓存补读组头要的列表头（与核心同一条路）
+    if (board && features(deviceId).issueV2)
+      issuesV2.refs(deviceId, managerId, managerBoardIssueRefIds(view))
+    const v2 = issuesV2.view(deviceId, managerId)
+    return { ...view, ...(v2 ? { issuesV2: v2 } : {}) }
   }
   const publish = (deviceId: string, manager: ManagerView, board: ManagerBoardView) => {
     manager.pendingDecisions = board.decisions.filter((d) => d.status === 'open').length
@@ -522,6 +595,8 @@ export function createMockManagers(host: MockManagerHost) {
         return {
           ids: ids.filter((id) => {
             if (id.startsWith('I-')) return board.items.some((item) => item.id === id)
+            // 第二版的 X-n 在 issue 库里（对话里点编号拉起半屏卡）
+            if (has.issueV2 && id.startsWith('X-')) return issuesV2.has(deviceId, managerId, id)
             try {
               issues.command(
                 key(deviceId, managerId),

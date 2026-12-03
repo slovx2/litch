@@ -300,3 +300,27 @@ test('改归属：未归类的决策挂到 issue 后，未归类组和目标 iss
   assert.equal(x14?.needs.count, 1)
   assert.equal(f.mock.membership('local', 'm1', 'D-17').issueTitle, '设备离线重连')
 })
+
+test('组头编号：没见过的一拍内批量补读（各一页未结束与已结束），仍缺的按编号搜，再缺的刷新前不重读', async () => {
+  const f = fixture()
+  f.mock.refs('local', 'm1', ['X-8', 'X-12'])
+  f.mock.refs('local', 'm1', ['X-999', 'X-12'])
+  await f.settle()
+  const queries = calls(f, M.query).map((one) => one.params as { scope: string; text?: string })
+  // 两个调用合进一批：未结束、已结束各一页，再为 X-999 各搜一次
+  assert.deepEqual(
+    queries.map((one) => `${one.scope}:${one.text ?? ''}`),
+    ['open:', 'ended:', 'open:X-999', 'ended:X-999'],
+  )
+  assert.equal(f.view().refs['X-8']?.state, 'ended')
+  assert.equal(f.view().refs['X-12']?.title, '登录后跳回首页')
+  assert.equal(f.view().refs['X-999'], undefined)
+  // 已经问过的编号不再读；刷新时没读到的再试一次
+  f.mock.refs('local', 'm1', ['X-999', 'X-8'])
+  await f.settle()
+  assert.equal(calls(f, M.query).length, 4)
+  // 列表头随通知变：重开 X-8 后 refs 跟着变成未结束
+  await f.run('managers.issue.reopen', { id: 'X-8', idempotencyKey: 'r1' })
+  await f.settle()
+  assert.notEqual(f.view().refs['X-8']?.state, 'ended')
+})
