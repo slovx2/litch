@@ -309,7 +309,7 @@ test('看板摘要按经理编号一次判出全部工作线：不逐线读经�
     count(worktrees, 'list', 'worktrees')
     const summary = owner.paging.summary('paging')
     assert.equal(summary.lines.lines.length, 40)
-    assert.deepEqual(calls, { managers: 0, forThread: 0, heads: 2, worktrees: 1 })
+    assert.deepEqual(calls, { managers: 0, forThread: 0, heads: 2, worktrees: 0 })
   } finally {
     await env.close()
   }

@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import type { Manager, ManagerLine, SessionManagerMark } from '../../protocol/src/manager.mjs'
 import { idleCompactSupports } from '../../protocol/src/manager-idle-compact.mjs'
-import type { Worktree } from '../../protocol/src/worktrees.mjs'
 import { type ManagerHead, type ManagerStore, managerNow } from './manager-store.mjs'
 import { ManagerError } from './manager-validate.mjs'
 import type { SessionTree } from './session-tree.mjs'
@@ -86,7 +85,6 @@ export class ManagerLines {
     }
   }
   lines(managerId: string): ManagerLine[] {
-    let worktrees: Worktree[] | undefined
     return this.children(managerId).map((child) => {
       const thread = this.snapshots.get(child.threadId)
       const state = isObject(thread?.status) ? thread.status.type : thread?.status
@@ -98,12 +96,7 @@ export class ManagerLines {
       const running = this.tree.occupiesSlot(child.threadId)
       const worktree =
         this.tree.host.worktrees?.forThread(child.threadId) ??
-        (typeof thread?.cwd === 'string' && this.tree.host.worktrees
-          ? this.tree.host.worktrees.containing(
-              thread.cwd,
-              (worktrees ??= this.tree.host.worktrees.list()),
-            )
-          : null)
+        (typeof thread?.cwd === 'string' ? this.tree.host.worktrees?.containing(thread.cwd) : null)
       const report = this.store.report(child.threadId)
       const startedAt = running ? (this.began.get(child.threadId) ?? null) : null
       const compacted = idleCompactSupports(child.harness)

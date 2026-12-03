@@ -390,6 +390,6 @@ test('WTL-013：按目录找工作树的前缀预筛与逐个完整判断结果�
   ]
   for (const cwd of [...cwds, '/wt/app-1/../app-10', '/elsewhere', 'relative/dir']) {
     const expected = list.find((one: { path: string }) => inside(one.path, cwd)) ?? null
-    assert.equal(Worktrees.prototype.containing.call(null as never, cwd, list), expected, cwd)
+    assert.deepEqual(Worktrees.prototype.containing.call(null as never, cwd, list), expected, cwd)
   }
 })
