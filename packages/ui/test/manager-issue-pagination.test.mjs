@@ -165,7 +165,11 @@ function fixture(platform) {
         useIssueWatch: (_manager, pages, ids) => {
           watched = { pages, ids: ids.filter(Boolean) }
         },
+        // 不带第二版范围（issue、groupBy）时与核心的页键相同
+        issuePageKey: (managerId, filter) => list.managerIssuePageKey(managerId, filter),
       }
+    // 第二版的分组键：这里的控制台不分组，只需要能调用
+    if (name.endsWith('/issue-v2/data.ts')) return { groupKeys: () => (issue) => issue }
     // 子组件只保留 JSX 节点，不运行无关绘制。
     return {}
   }

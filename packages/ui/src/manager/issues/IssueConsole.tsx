@@ -2,9 +2,19 @@
 // 特殊 issue 展开后先是原来的快速处理区；决策草稿的提交条只有一份，固定在列表底部。
 // 普通 issue 不在列表里展开：点开、编号跳转、新建后都进全屏阅读页，占满筛选栏和列表这块区域，返回时筛选和滚动位置不变。
 import { managerBoardPages } from '@litch/core'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  Fragment,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { createPortal } from 'react-dom'
 import type { ManagerBoardTopicView, ManagerView } from '../../../../core/src/model-manager.mts'
+import type { ManagerIssueItemHead } from '../../../../core/src/model-manager-issue-v2.mts'
 import { pagedDraftBoard } from '../../../../core/src/projection/manager-drafts.mts'
 import {
   type ManagerIssueFilter,
@@ -12,10 +22,14 @@ import {
   managerIssueHead,
   managerIssueKindFilter,
   managerIssueLinkFilter,
-  managerIssuePageKey,
   managerIssuePreset,
   supportedManagerIssueFilter,
 } from '../../../../core/src/projection/manager-issue-list.mts'
+import {
+  groupManagerItemsByIssue,
+  type ManagerItemRow,
+} from '../../../../core/src/projection/manager-issue-v2-rows.mts'
+import type { ManagerIssueNumber } from '../../../../protocol/src/manager-issue-v2.mts'
 import type { ManagerIssueId, ManagerIssueKind } from '../../../../protocol/src/manager-issues.mts'
 import type { Selection } from '../../app/App.tsx'
 import { useT } from '../../app/appearance.ts'
@@ -24,8 +38,11 @@ import { Icon } from '../../app/icons.tsx'
 import { Decisions } from '../Decisions.tsx'
 import { useDiscussionPane } from '../discussion-pane.ts'
 import { useBoardFormKeys } from '../form-submit-keys.ts'
+import { groupKeys } from '../issue-v2/data.ts'
 import {
   type IssueCommands,
+  type IssueScope,
+  issuePageKey,
   type ManagerIssuesState,
   useIssueCommands,
   useIssueWatch,
@@ -65,6 +82,31 @@ const remembered = (deviceId: string, managerId: string) => {
   return value
 }
 
+/**
+ * issue 第二版的条目页（71 号 8.4）：现有卡片和交互不变，只加按 issue 筛选、按归属 issue 分组与卡头标记。
+ * embedded 时嵌在 issue 详情的“需要你”里：只列这个 issue 的待处理条目、卡片默认展开、没有筛选栏，
+ * 不改控制台记住的筛选和展开状态。
+ */
+export interface IssueConsoleV2 {
+  /** 只看归属或相关到它的（none 是无归属的）；null 看全部 */
+  issue: ManagerIssueNumber | 'none' | null
+  /** 看全部时按归属 issue 分组（设备排好序，相邻两条归属不同就插组头） */
+  grouped: boolean
+  embedded?: boolean
+  /** 收起的组（按设备 + 经理 + 页签记住） */
+  collapsed?: ReadonlySet<string>
+  /** 组头一行 */
+  groupHead?(row: Extract<ManagerItemRow<ManagerIssueItemHead>, { kind: 'group' }>): ReactNode
+  /** 代替筛选栏的一行工具栏，拿控制台的筛选条件 */
+  toolbar?(filter: ManagerIssueFilter, onChange: (filter: ManagerIssueFilter) => void): ReactNode
+  /** 卡头编号旁的“属于 X-n / 相关于 X-k” */
+  mark(head: ManagerIssueItemHead): ReactNode
+}
+
+/** 第二版的查询范围：按 issue 筛选时平铺（带“属于”标记），看全部时按 issue 分组 */
+const v2Scope = (v2: IssueConsoleV2 | undefined): IssueScope | undefined =>
+  v2 ? (v2.issue ? { issue: v2.issue } : v2.grouped ? { groupBy: 'issue' } : {}) : undefined
+
 /** 概览摘要点进来时带的普通 issue 过滤条件；version 变了才套用一次 */
 export interface IssuePreset {
   patch: Partial<ManagerIssueFilter>
@@ -86,6 +128,7 @@ export function IssueConsole({
   onKind,
   onOpenItem,
   onSuggestionSource,
+  v2,
 }: {
   manager: ManagerView
   /** 当前页签的类型（类别分段在看板上） */
@@ -105,8 +148,11 @@ export function IssueConsole({
   onKind(kind: ManagerIssueKind): void
   onOpenItem(id: string): void
   onSuggestionSource(selection: Selection, archived: boolean): void
+  v2?: IssueConsoleV2 | undefined
 }) {
   const t = useT()
+  const embedded = v2?.embedded === true
+  const scope = v2Scope(v2)
   const commands = useIssueCommands(manager, issues.discussions === true)
   const board = view.board
   const saved = remembered(manager.deviceId, manager.id)
@@ -117,13 +163,15 @@ export function IssueConsole({
     () =>
       normalizeIssueFilter(
         supportedManagerIssueFilter(
-          filters[kind] ?? issueKindFilter(kind),
+          (embedded ? undefined : filters[kind]) ?? issueKindFilter(kind),
           issues.discussions === true,
         ),
       ),
-    [filters, kind, issues.discussions],
+    [filters, kind, issues.discussions, embedded],
   )
-  const [open, setOpenState] = useState<ManagerIssueId | null>(saved.open)
+  const [open, setOpenState] = useState<ManagerIssueId | null>(embedded ? null : saved.open)
+  // 嵌在详情时默认全部展开，收起的记在这里
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set())
   const [linked, setLinked] = useState<ManagerIssueId | null>(null)
   const [following, setFollowing] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -163,10 +211,10 @@ export function IssueConsole({
   )
   const setOpen = useCallback(
     (id: ManagerIssueId | null) => {
-      saved.open = id
+      if (!embedded) saved.open = id
       setOpenState(id)
     },
-    [saved],
+    [saved, embedded],
   )
   /** 打开普通 issue 的全屏阅读页；从列表进来时记下滚动位置，返回时恢复 */
   const openPage = (id: ManagerIssueId, fromList: boolean) => {
@@ -190,7 +238,7 @@ export function IssueConsole({
       saved.scroll = null
     }
   })
-  const page = issues.pages[managerIssuePageKey(manager.id, filter)]
+  const page = issues.pages[issuePageKey(manager.id, filter, scope)]
   const total = page?.total ?? null
   useEffect(() => {
     if (kind !== 'ordinary' || !onOrdinaryTotal) return
@@ -206,13 +254,30 @@ export function IssueConsole({
     },
     [t],
   )
-  useEffect(() => invoke(commands.list(filter)), [invoke, commands, filter])
+  const scopeKey = JSON.stringify(scope ?? null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 范围按内容比较（scopeKey）
+  useEffect(() => invoke(commands.list(filter, { scope })), [invoke, commands, filter, scopeKey])
+  // 嵌在详情时卡片默认展开：展开的卡都要读详情（快速处理区靠它）
+  const embeddedIds = embedded
+    ? (page?.entries ?? [])
+        .map((head) => head.id)
+        .filter((id) => !folded.has(id))
+        .join(',')
+    : ''
+  useEffect(() => {
+    if (!embeddedIds) return
+    for (const id of embeddedIds.split(',')) invoke(commands.read(id as ManagerIssueId))
+  }, [embeddedIds, invoke, commands])
   // 在看的：当前列表页、展开的卡、阅读页、底部抽屉里的讨论、定位到的那条
-  useIssueWatch(manager, [{ filter }], [open, full, linked, talkId])
+  useIssueWatch(
+    manager,
+    [{ filter, scope }],
+    [open, full, linked, talkId, ...(embeddedIds ? embeddedIds.split(',') : [])],
+  )
   // 概览摘要带来的条件：在默认条件上套用，免得叠上之前选的
   // 控制台切走时不挂载：记在经理的记忆里，回来时只套用还没套用过的那次
   useEffect(() => {
-    if (!preset || preset.version === saved.preset) return
+    if (embedded || !preset || preset.version === saved.preset) return
     saved.preset = preset.version
     saved.full = null
     saved.scroll = null
@@ -220,11 +285,11 @@ export function IssueConsole({
     const next = managerIssuePreset(preset.patch)
     setFilter(next.filter, next.kind)
     if (next.kind !== kind) onKind(next.kind)
-  }, [preset, saved, setFilter, kind, onKind])
+  }, [embedded, preset, saved, setFilter, kind, onKind])
   const reading = useRef<string | null>(null)
   // 编号跳转：类型不在当前过滤里就切到那一类，展开并滚到它
   useEffect(() => {
-    if (!target) return
+    if (embedded || !target) return
     const id = target as ManagerIssueId
     const issue = issues.details[id]
     if (!issue) {
@@ -262,7 +327,20 @@ export function IssueConsole({
     setLinked(issue.id)
     setFollowing(true)
     setOpen(issue.id)
-  }, [target, issues, kind, onKind, onLocated, invoke, commands, setOpen, setFilter, saved, pane])
+  }, [
+    target,
+    issues,
+    kind,
+    onKind,
+    onLocated,
+    invoke,
+    commands,
+    setOpen,
+    setFilter,
+    saved,
+    pane,
+    embedded,
+  ])
   const linkedIssue = linked ? issues.details[linked] : undefined
   // 定位之后状态还可能改变（例如报告标为已阅）；继续按真实状态显示，直到用户主动改过滤。
   useEffect(() => {
@@ -295,9 +373,10 @@ export function IssueConsole({
   const visible = linkedHead
     ? [linkedHead, ...entries.filter((head) => head.id !== linked)]
     : entries
+  const groupKey = groupKeys()
   const card = (head: (typeof entries)[number]) => {
     const issue = issues.details[head.id]
-    const expanded = open === head.id
+    const expanded = embedded ? !folded.has(head.id) : open === head.id
     return (
       <IssueCard
         key={head.id}
@@ -312,7 +391,15 @@ export function IssueConsole({
         onTalk={() =>
           talkId === head.id ? pane?.close() : pane?.open(`${ISSUE_PANE_PREFIX}${head.id}`)
         }
+        marker={v2?.mark(head as ManagerIssueItemHead)}
         onToggle={() => {
+          if (embedded) {
+            const next = new Set(folded)
+            if (expanded) next.add(head.id)
+            else next.delete(head.id)
+            setFolded(next)
+            return
+          }
           if (head.kind === 'ordinary') {
             openPage(head.id, true)
             invoke(commands.read(head.id, { manual: true }))
@@ -402,6 +489,50 @@ export function IssueConsole({
     talkId && pane?.host && issues.details[talkId]
       ? createPortal(thread(talkId, 'pane'), pane.host)
       : null
+  const sendBar = (
+    <Decisions
+      manager={manager}
+      posts={board.posts ?? []}
+      decisions={board.decisions}
+      changes={board.changes}
+      requests={board.requests ?? []}
+      groups={managerBoardPages(board).decisions}
+      onlyId={null}
+      visible={false}
+      disabled={disabled}
+      target={null}
+      onLocated={() => {}}
+      onBusy={() => {}}
+      part="send"
+      draftBoard={draftBoard}
+    />
+  )
+  const more = page?.nextCursor ? (
+    <button
+      type="button"
+      className="btn ghost"
+      data-issue-more
+      onClick={() =>
+        invoke(commands.list(filter, { cursor: page.nextCursor ?? '', manual: true, scope }))
+      }
+    >
+      {t('issue.loadMore')}
+    </button>
+  ) : null
+  if (embedded)
+    return (
+      <div ref={root} className="mg-stack" data-issue-console data-issue-embedded={kind}>
+        {error ? (
+          <p role="alert" className="err">
+            {error}
+          </p>
+        ) : null}
+        {visible.map(card)}
+        {more ? <footer className="mg-issue-foot">{more}</footer> : null}
+        {kind === 'decision' ? sendBar : null}
+        {paneContent}
+      </div>
+    )
   if (full)
     return (
       <div ref={root} className="mg-stack" data-issue-console data-issue-full={full}>
@@ -429,13 +560,17 @@ export function IssueConsole({
   ) : null
   return (
     <div ref={root} className="mg-stack" data-issue-console data-issue-kind={kind}>
-      <IssueFilterBar
-        discussions={issues.discussions === true}
-        kind={kind}
-        filter={filter}
-        onChange={setFilter}
-        action={actionSlot ? null : newButton}
-      />
+      {v2?.toolbar ? (
+        v2.toolbar(filter, setFilter)
+      ) : (
+        <IssueFilterBar
+          discussions={issues.discussions === true}
+          kind={kind}
+          filter={filter}
+          onChange={setFilter}
+          action={actionSlot ? null : newButton}
+        />
+      )}
       {newButton && actionSlot ? createPortal(newButton, actionSlot) : null}
       {creating && ordinary ? (
         <IssueNew
@@ -466,23 +601,21 @@ export function IssueConsole({
         )
       ) : visible.length ? (
         <>
-          {visible.map(card)}
+          {v2?.grouped && !v2.issue && !linkedHead
+            ? groupManagerItemsByIssue(visible as ManagerIssueItemHead[], v2.collapsed).map(
+                (row) =>
+                  row.kind === 'group' ? (
+                    <Fragment key={groupKey(row.issue)}>{v2.groupHead?.(row)}</Fragment>
+                  ) : (
+                    card(row.head)
+                  ),
+              )
+            : visible.map(card)}
           <footer className="mg-issue-foot">
             <span data-issue-total>
               {t('issue.loaded', { n: visible.length, total: page?.total ?? visible.length })}
             </span>
-            {page?.nextCursor ? (
-              <button
-                type="button"
-                className="btn ghost"
-                data-issue-more
-                onClick={() =>
-                  invoke(commands.list(filter, { cursor: page.nextCursor ?? '', manual: true }))
-                }
-              >
-                {t('issue.loadMore')}
-              </button>
-            ) : null}
+            {more}
           </footer>
         </>
       ) : (
@@ -500,22 +633,7 @@ export function IssueConsole({
           ) : null}
         </div>
       )}
-      <Decisions
-        manager={manager}
-        posts={board.posts ?? []}
-        decisions={board.decisions}
-        changes={board.changes}
-        requests={board.requests ?? []}
-        groups={managerBoardPages(board).decisions}
-        onlyId={null}
-        visible={false}
-        disabled={disabled}
-        target={null}
-        onLocated={() => {}}
-        onBusy={() => {}}
-        part="send"
-        draftBoard={draftBoard}
-      />
+      {sendBar}
       {paneContent}
     </div>
   )

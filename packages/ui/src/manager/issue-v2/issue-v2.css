@@ -1,0 +1,987 @@
+/* 经理 issue 第二版（71 号第八节）。颜色全取皮肤变量：等你 = --wait（橙）、进行中 = --wire-blue、
+   卡住 = --wire-yellow、已结束 = --ink-3；三种皮肤各自定色值。 */
+[data-state="waiting"] {
+  --iv2-c: var(--wait);
+}
+[data-state="active"] {
+  --iv2-c: var(--wire-blue);
+}
+[data-state="stuck"] {
+  --iv2-c: var(--wire-yellow);
+}
+[data-state="ended"],
+[data-state="none"] {
+  --iv2-c: var(--ink-3);
+}
+
+/* ---------- 状态记号：颜色点（列表、组头、选择器）与带字的状态（详情头） ---------- */
+.iv2-dot,
+.iv2-chip > i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--iv2-c);
+}
+.iv2-dot {
+  margin: 0 1px;
+}
+/* 已完成打勾、放弃划线、已并入空心（只看颜色时也分得出） */
+:is(.iv2-dot, .iv2-chip > i):is([data-outcome="done"], [data-outcome="done"] > i) {
+  width: 8px;
+  height: 4px;
+  border-radius: 0;
+  background: none;
+  border-left: 1.5px solid var(--iv2-c);
+  border-bottom: 1.5px solid var(--iv2-c);
+  transform: rotate(-45deg) translate(1px, -1px);
+}
+:is(.iv2-dot, .iv2-chip > i):is([data-outcome="dropped"], [data-outcome="dropped"] > i) {
+  width: 8px;
+  height: 0;
+  border-radius: 0;
+  background: none;
+  border-top: 1.5px solid var(--iv2-c);
+}
+:is(.iv2-dot, .iv2-chip > i):is([data-outcome="merged"], [data-outcome="merged"] > i) {
+  background: none;
+  border: 1.5px solid var(--iv2-c);
+  box-sizing: border-box;
+}
+.iv2-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  padding: 0 7px;
+  border-radius: var(--r1);
+  color: var(--iv2-c);
+  background: color-mix(in srgb, var(--iv2-c) 14%, transparent);
+  font-size: calc(11px * var(--fs));
+  line-height: round(calc(18px * var(--fs)), 1px);
+  white-space: nowrap;
+}
+.iv2-chip[data-outcome="dropped"] {
+  text-decoration: line-through;
+}
+
+/* ---------- 页签（一行：issue、决策……工作线，外部来源页签跟在后面；放不下横向滚动，选中项滚进可见区） ---------- */
+.mg-board .side-tabs[data-iv2-board] {
+  padding-inline: 16px;
+}
+.side-tabs[data-iv2-board] .seg.iv2-tabs {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.seg.iv2-tabs > button {
+  flex: none;
+}
+
+/* ---------- 吸顶工具栏（issue 列表与条目页同一套） ---------- */
+.iv2-sticky {
+  position: sticky;
+  top: calc(-1 * var(--mg-scroll-pad, 0px));
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 0 8px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line-1);
+}
+/* 吸顶栏在滚动区最上面时吃掉滚动区的上内边距，免得页签和工具栏之间空一大块 */
+.iv2-sticky:first-child {
+  margin-top: calc(-1 * var(--mg-scroll-pad, 0px));
+  padding-top: 8px;
+}
+/* 搜索框、筛选按钮、分段同一高度、同一间距；按钮带细边框，和搜索框一样是“框” */
+.iv2-toolbar {
+  --iv2-ctl: round(calc(26px * var(--fs)), 1px);
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.iv2-search {
+  box-sizing: border-box;
+  flex: 1 1 12em;
+  min-width: 10em;
+  height: var(--iv2-ctl);
+}
+.iv2-pick {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+/* 平铺时筛选按钮不压缩：搜索框缩到最小仍放不下，就收成一个“筛选” */
+.iv2-toolbar > .iv2-pick {
+  flex: none;
+}
+.iv2-filter-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 14em;
+  min-width: 0;
+  height: var(--iv2-ctl, calc(24px * var(--fs)));
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  color: var(--ink-2);
+  font-size: calc(12px * var(--fs));
+  white-space: nowrap;
+}
+.iv2-filter-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.iv2-filter-btn[data-active] {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line-2));
+}
+/* 小箭头一直朝下（基础样式里收起状态会转成朝右） */
+.iv2-filter-btn > .caret-ic {
+  transform: none;
+  color: var(--ink-3);
+}
+.iv2-filter-count {
+  padding: 0 5px;
+  border-radius: var(--r1);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  font-size: calc(11px * var(--fs));
+}
+.pick-pop.iv2-filter-pop {
+  z-index: 20;
+  min-width: 150px;
+}
+.pick-pop.iv2-filters-pop {
+  z-index: 20;
+  width: 300px;
+  max-width: min(86vw, calc(100cqi - 24px));
+  max-height: none;
+  overflow: visible;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.iv2-filter-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: calc(11px * var(--fs));
+}
+.iv2-filter-row > .iv2-pick,
+.iv2-filter-seg {
+  align-self: flex-start;
+}
+.iv2-filter-seg {
+  flex-wrap: wrap;
+}
+fieldset.iv2-filter-seg,
+fieldset.iv2-status-seg,
+fieldset.iv2-seg {
+  margin: 0;
+  min-inline-size: 0;
+}
+.seg.iv2-status-seg {
+  box-sizing: border-box;
+  flex: none;
+  height: var(--iv2-ctl);
+  align-items: center;
+}
+.seg.iv2-status-seg button {
+  height: calc(var(--iv2-ctl) - 4px);
+  padding: 0 9px;
+  font-size: calc(12px * var(--fs));
+}
+/* 条目页收起的“筛选”：浮层以整行工具栏为基准从左边展开（按钮本身不靠边，跟着按钮会出界）；
+   里面的分段放不下就折行 */
+.iv2-items-bar[data-compact] {
+  position: relative;
+}
+.iv2-items-bar[data-compact] > .iv2-pick:has(> .iv2-filters-pop) {
+  position: static;
+}
+.iv2-items-bar .pick-pop.iv2-filters-pop {
+  left: 0;
+  right: auto;
+}
+.iv2-filters-pop .seg {
+  flex-wrap: wrap;
+  height: auto;
+}
+.iv2-items-bar > .grow {
+  flex: 1 0 8px;
+}
+
+/* 已生效的筛选：可逐个去掉的小标签，末尾“清除全部” */
+.iv2-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.iv2-chip-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 18em;
+  padding: 0 2px 0 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: var(--r1);
+  color: var(--accent);
+  font-size: calc(11px * var(--fs));
+}
+.iv2-chip-filter > button,
+.iv2-pick-clear {
+  padding: 0 4px;
+  color: inherit;
+  opacity: 0.7;
+}
+.iv2-pick-clear {
+  color: var(--ink-3);
+}
+:is(.iv2-chip-filter > button, .iv2-pick-clear):hover {
+  opacity: 1;
+  color: var(--ink);
+}
+.iv2-chips-clear {
+  padding: 0 4px;
+  color: var(--ink-3);
+  font-size: calc(11px * var(--fs));
+}
+.iv2-chips-clear:hover {
+  color: var(--ink);
+}
+
+/* ---------- issue 选择器浮层 ---------- */
+.pick-pop.iv2-picker {
+  z-index: 25;
+  left: 0;
+  right: auto;
+  width: 340px;
+  max-width: 86vw;
+  max-height: none;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+}
+/* 靠右的触发按钮（排序旁、详情菜单、改归属）浮层向左展开 */
+:is(.iv2-menu, .iv2-none-row) .pick-pop.iv2-picker {
+  left: auto;
+  right: 0;
+}
+.iv2-picker .pick-search {
+  position: static;
+  margin: -4px -4px 3px;
+  width: calc(100% + 8px);
+}
+.iv2-picker-list {
+  max-height: 300px;
+  overflow-y: auto;
+}
+.pick-opt.iv2-pick-opt {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+.pick-opt.iv2-pick-opt[data-active] {
+  background: var(--hover);
+}
+.iv2-pick-opt b {
+  flex: 1;
+  min-width: 0;
+}
+.iv2-pick-id,
+.iv2-pick-time {
+  flex: none;
+  color: var(--ink-3);
+  font-size: calc(11px * var(--fs));
+}
+.iv2-pick-check {
+  flex: none;
+  color: var(--accent);
+}
+.iv2-pick-sep {
+  margin: 3px 0;
+  border: 0;
+  border-top: 1px solid var(--line-1);
+}
+
+/* ---------- issue 列表 ---------- */
+.iv2-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.iv2-group-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.iv2-group-title,
+.iv2-fold-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 2px;
+  font-size: calc(12px * var(--fs));
+  font-weight: 600;
+  color: var(--iv2-c);
+}
+.iv2-group-title::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid color-mix(in srgb, var(--iv2-c) 35%, transparent);
+}
+.iv2-fold-head {
+  color: var(--ink-2);
+}
+button.iv2-fold-head,
+.iv2-fold-btn {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+button.iv2-fold-head {
+  margin: 10px 0 2px;
+  font-size: calc(12px * var(--fs));
+  font-weight: 600;
+  color: var(--ink-2);
+}
+:is(button.iv2-fold-head, .iv2-fold-btn, .iv2-group-toggle, .iv2-none-main):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.iv2-group-count {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.iv2-help {
+  display: inline-grid;
+  place-items: center;
+  width: 1.3em;
+  height: 1.3em;
+  border: 1px solid var(--line-3);
+  border-radius: 50%;
+  color: var(--ink-3);
+  font-size: calc(10px * var(--fs));
+  font-weight: 400;
+  cursor: help;
+}
+.iv2-row {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--r2);
+  background: var(--raised);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.iv2-row:hover {
+  border-color: var(--line-3);
+}
+.iv2-row:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.iv2-row[data-state="ended"] {
+  opacity: 0.75;
+}
+.iv2-row[data-fresh] {
+  animation: iv2-fresh 1.6s ease-out;
+}
+@keyframes iv2-fresh {
+  from {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+}
+.iv2-row-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.iv2-row-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-weight: 600;
+}
+.iv2-row-id,
+.iv2-row-time {
+  flex: none;
+  font-size: calc(11px * var(--fs));
+}
+.iv2-row-badge {
+  /* 行放不下时状态说明先缩（缩到两三个字），标题后缩 */
+  flex: 0 100 auto;
+  min-width: 2.5em;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--iv2-c);
+  font-size: calc(12px * var(--fs));
+  white-space: nowrap;
+}
+.iv2-row-note {
+  padding-left: 17px;
+  color: var(--ink-2);
+  font-size: calc(12px * var(--fs));
+  line-height: 1.45;
+}
+.iv2-row-note[data-latest] {
+  color: var(--ink-3);
+}
+.iv2-more {
+  display: flex;
+  justify-content: center;
+}
+.iv2-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 标题后的小标签：外部来源、待在原帖回复（虚线框）、待整理。看板很窄时列表行里不显示（详情里有），
+   行放不下时状态说明先缩，标题保底 */
+.iv2-tags {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+}
+@container (max-width: 460px) {
+  .iv2-row .iv2-tags {
+    display: none;
+  }
+}
+.iv2-tag {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r1);
+  color: var(--ink-3);
+  font-size: calc(11px * var(--fs));
+  font-weight: 400;
+  white-space: nowrap;
+}
+.iv2-tag[data-reply-owed] {
+  color: var(--wait);
+  border: 1px dashed var(--wait);
+  cursor: help;
+}
+.iv2-tag[data-untriaged] {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* 不属于任何 issue 里的一项 */
+.iv2-none-row {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--r2);
+  background: var(--raised);
+}
+.iv2-none-main {
+  all: unset;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  font-size: calc(12px * var(--fs));
+}
+button.iv2-none-main {
+  cursor: pointer;
+}
+.iv2-none-row > .err {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* ---------- 条目页与工作线页：组头、卡头标记 ---------- */
+.iv2-group-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  border-bottom: 1px solid var(--line-2);
+}
+.iv2-group-toggle {
+  all: unset;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 4px 2px;
+  cursor: pointer;
+}
+.iv2-group-head[data-iv2-group="none"] .iv2-group-toggle {
+  color: var(--ink-2);
+}
+.iv2-fold {
+  flex: none;
+  width: 1em;
+  color: var(--ink-3);
+}
+.iv2-group-n {
+  flex: none;
+  font-size: calc(11px * var(--fs));
+}
+.iv2-group-jump {
+  flex: none;
+  color: var(--ink-3);
+}
+.iv2-group-jump:hover {
+  color: var(--accent);
+}
+.iv2-item-mark {
+  display: inline-flex;
+  gap: 6px;
+  min-width: 0;
+}
+.iv2-owner {
+  all: unset;
+  cursor: pointer;
+  color: var(--accent);
+  font-size: calc(11px * var(--fs));
+  white-space: nowrap;
+}
+.iv2-owner.dim {
+  color: var(--ink-3);
+}
+.iv2-owner:hover {
+  text-decoration: underline;
+}
+.iv2-owner:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+/* ---------- 详情 ---------- */
+.iv2-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.iv2-back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.iv2-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line-2);
+}
+.iv2-head-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.iv2-head-title {
+  min-width: 0;
+  margin: 0;
+  font-size: calc(17px * var(--fs));
+  line-height: 1.35;
+}
+.iv2-head-why {
+  margin: 0;
+  font-size: calc(12px * var(--fs));
+}
+.iv2-summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0;
+  line-height: 1.5;
+}
+.iv2-summary-label,
+.iv2-summary-meta {
+  flex: none;
+  font-size: calc(11px * var(--fs));
+}
+.iv2-stale {
+  color: var(--wait);
+  cursor: help;
+}
+.iv2-raw {
+  margin: 6px 0 0;
+  padding: 6px 10px;
+  border-left: 2px solid var(--line-3);
+  color: var(--ink-2);
+  background: var(--sunken);
+  white-space: pre-wrap;
+}
+.iv2-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.iv2-sec > h3,
+.iv2-sec > summary,
+.iv2-sec-head > h3 {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: calc(12px * var(--fs));
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.iv2-sec > summary {
+  cursor: pointer;
+}
+.iv2-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* 需要你：不再套一层框（卡里套卡太重），标题用等你色，下面直接是条目页的卡片 */
+.iv2-needs > h3 {
+  color: var(--wait);
+}
+.iv2-needs [data-issue-embedded] {
+  gap: 8px;
+}
+.iv2-seg > button {
+  font-size: calc(11px * var(--fs));
+}
+.iv2-link {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: var(--r1);
+  cursor: pointer;
+}
+.iv2-link:hover {
+  background: var(--hover);
+}
+.iv2-link:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+/* ⋯ 菜单与它带出的原因框、编辑框 */
+.iv2-menu {
+  position: relative;
+  display: inline-flex;
+}
+.pick-pop.iv2-menu-pop {
+  left: auto;
+  right: 0;
+  z-index: 20;
+  min-width: 10em;
+}
+.iv2-menu-pop > .pick-opt:disabled {
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+.iv2-step {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(420px, 80vw);
+  padding: 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.iv2-step.iv2-edit {
+  flex-direction: column;
+  align-items: stretch;
+}
+.iv2-step-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.iv2-step-error {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  margin: 0;
+  white-space: nowrap;
+}
+
+/* 时间线 */
+.iv2-timeline {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.iv2-timeline > li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: calc(12px * var(--fs));
+  line-height: 1.45;
+}
+.iv2-timeline > li > time {
+  flex: none;
+  width: 3.4em;
+  text-align: right;
+}
+.iv2-tl-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--line-3);
+  border-radius: 50%;
+  box-sizing: border-box;
+  transform: translateY(-1px);
+}
+.iv2-timeline > li:is([data-kind="comment"], [data-kind="answer"]) > .iv2-tl-dot {
+  border-color: var(--ink-2);
+  background: var(--ink-2);
+}
+.iv2-timeline > li:is([data-kind="item_created"], [data-kind="question"]) > .iv2-tl-dot {
+  border-color: var(--wait);
+}
+.iv2-timeline > li:is([data-kind="item_resolved"], [data-kind="line_merged"]) > .iv2-tl-dot {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+.iv2-timeline > li[data-kind="line_failed"] > .iv2-tl-dot {
+  border-color: var(--err);
+  background: var(--err);
+}
+.iv2-timeline > li[data-kind="line_started"] > .iv2-tl-dot {
+  border-color: var(--wire-blue);
+}
+.iv2-tl-fold > details {
+  flex: 1;
+  min-width: 0;
+}
+.iv2-tl-fold summary {
+  padding-left: calc(3.4em + 23px);
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.iv2-ref {
+  padding: 0 3px;
+  color: var(--ink-3);
+}
+.iv2-ref:hover {
+  color: var(--accent);
+}
+.iv2-tl-more {
+  align-self: flex-start;
+}
+.iv2-comment {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.iv2-comment > textarea.req-input {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  padding: 6px 10px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+/* 工作线、经理待办 */
+.iv2-line {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--raised);
+}
+.iv2-line[data-failed] {
+  border-color: color-mix(in srgb, var(--err) 50%, var(--line-2));
+}
+.iv2-line-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.iv2-line-report,
+.iv2-line-unverified {
+  font-size: calc(12px * var(--fs));
+}
+.iv2-line-unverified {
+  color: var(--wait);
+}
+.iv2-todos ul {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.iv2-todos li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: calc(12px * var(--fs));
+}
+.iv2-todo-mark {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--line-3);
+  border-radius: 2px;
+  box-sizing: border-box;
+}
+.iv2-todos li[data-state="done"] .iv2-todo-mark {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+.iv2-todos li[data-state="dropped"] .iv2-todo-mark {
+  border-style: dashed;
+}
+.iv2-todos li[data-state="done"] > .grow {
+  color: var(--ink-2);
+}
+.iv2-todos li[data-state="dropped"] > .grow {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+.iv2-todo-owner {
+  font-size: calc(11px * var(--fs));
+}
+
+/* ---------- 快速记录：顶栏强调色按钮、屏幕正中的弹窗 ---------- */
+.iv2-capture-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+/* 主区很窄时只留加号（说明在提示里） */
+@container manager-main (max-width: 560px) {
+  .iv2-capture-btn > :is(.iv2-capture-label, .kbd) {
+    display: none;
+  }
+}
+.iv2-capture-btn .kbd,
+.iv2-capture-submit .kbd {
+  font: calc(10px * var(--fs)) / 1 var(--mono);
+  opacity: 0.75;
+}
+.iv2-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--ink) 32%, transparent);
+}
+.iv2-modal {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(640px, 100%);
+  padding: 12px 14px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3, var(--r2));
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.iv2-modal-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.iv2-capture-cmp {
+  padding: 10px 12px 0 14px;
+}
+textarea.iv2-capture-text {
+  min-height: calc(round(calc(24px * var(--fs)), 1px) * 3);
+  overflow-y: auto;
+}
+.iv2-capture-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 6px 0 8px;
+}
+.iv2-capture-submit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.iv2-capture-err {
+  margin: 0;
+}
+/* 经理输入框的“发成 issue”：与发送键同高；强调色文字加浅底。窄输入框里收成同高的方形图标 */
+.cmp-as-issue {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  height: round(calc(28px * var(--fs)), 1px);
+  margin: 0 8px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: var(--r2);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-size: calc(12px * var(--fs));
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cmp-as-issue:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.cmp-as-issue:disabled {
+  opacity: 0.55;
+}
+.cmp-as-issue[data-compact] {
+  justify-content: center;
+  width: round(calc(28px * var(--fs)), 1px);
+  padding: 0;
+}
+/* 条目卡标题下的“属于 X-n / 相关于 X-k” */
+.iv2-card-mark {
+  display: flex;
+  padding: 0 12px 0 28px;
+  margin-top: -2px;
+}
+.iv2-card-mark:empty {
+  display: none;
+}

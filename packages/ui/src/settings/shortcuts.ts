@@ -70,6 +70,15 @@ export const SHORTCUTS = [
     source: [{ file: `${UI}/app/App.tsx`, has: "event.key.toLowerCase() !== 'n'" }],
   },
   {
+    // 经理页打开着时：快速记录一条 issue
+    id: 'issueCapture',
+    group: 'app',
+    keys: ['Mod+I'],
+    source: [
+      { file: `${UI}/manager/issue-v2/QuickCapture.tsx`, has: "event.key.toLowerCase() !== 'i'" },
+    ],
+  },
+  {
     id: 'sidebar',
     group: 'app',
     // 带 Shift：Linux 和 Windows 上 Ctrl+B 是终端里常用的键
@@ -207,6 +216,13 @@ export const SHORTCUTS = [
     source: [
       { file: `${UI}/composer/Composer.tsx`, has: "event.key !== 'Enter' || event.shiftKey" },
     ],
+  },
+  {
+    // 只在经理输入框里有：把输入的话建成 issue，不发给经理
+    id: 'sendAsIssue',
+    group: 'composer',
+    keys: ['Mod+Enter'],
+    source: [{ file: `${UI}/composer/Composer.tsx`, has: 'void toIssue()' }],
   },
   {
     id: 'newline',
