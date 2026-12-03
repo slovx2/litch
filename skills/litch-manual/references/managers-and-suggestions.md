@@ -29,6 +29,7 @@ On desktop, Enlarge opens the same viewer as in conversations: fit the whole dia
 - 快速记录：顶栏右侧强调色的“＋”拉起约占屏高 85% 的底部弹层（可拖到全屏），打开即弹键盘，底部只有“新建 issue”；下拉或点外侧关闭。草稿同样按设备和经理存在本机。提交后顶部提示“已记为 X-n”，点它进详情。
 - 详情整屏显示；完成、放弃、重开、合并到…在右上角 ⋯ 里，不能结束时菜单项写明原因；评论框在页底。
 - 决策、建议、请你做、报告页顶上一行两个按钮：左边“全部 issue”打开底部弹层选 issue（可搜索，也可选“无 issue”），右边“筛选”打开原有的底部抽屉（状态、排序，另有“按 issue 分组”开关）。
+- 工作线页同样按归属 issue 分组，顶上只有“全部 issue”选择器（选一个 issue 时也列出与它相关的线）。各页组头在编号前标出该 issue 的状态。
 - 经理对话里点 X-n 拉起半屏卡，只显示状态和现状、需要你、最近 5 条时间线；标题行的图标打开完整详情。
 - “发成 issue”在对话输入框的更多菜单（＋）里，没有快捷键；输入框为空或带图片、附件时不能点，菜单项写明原因。
 
@@ -48,6 +49,7 @@ On the phone:
 - **Quick capture**: the accent **+** in the header opens a bottom sheet about 85% of the screen tall (drag up for full screen) with the keyboard up and a single **New issue** button. Swipe down or tap outside to close. The draft is kept per device and manager. After submitting, a "Saved as X-n" banner appears at the top; tap it to open the issue.
 - Issue details open full screen. Done, Drop, Reopen and Merge into… are in the ⋯ menu, which states why ending is unavailable; the comment box is at the bottom.
 - Decisions, Suggestions, For you and Reports have two buttons on top: **All issues** opens a searchable bottom sheet to pick an issue (or **No issue**), and **Filters** opens the existing drawer with Status, Sort and a **Group by issue** switch.
+- Lines are grouped by owning issue too, with only the **All issues** picker on top (picking an issue also lists lines related to it). Group headers on every tab show the issue's state before its number.
 - Tapping X-n in the manager chat opens a half-height card with the state and summary, Needs you and the last 5 timeline entries; the icon in its title row opens the full issue.
 - **Send as issue** is in the composer's more menu (+) with no shortcut. It is disabled, with the reason shown, when the box is empty or has images or attachments.
 

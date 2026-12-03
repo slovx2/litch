@@ -1,13 +1,14 @@
 // issue 详情底部折叠的几块：工作线、报告、经理待办（只读）、外部、相关。默认收起，标题带数量。
 import { type ReactNode, useState } from 'react'
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native'
 import type { ManagerIssueContents } from '../../../../../../packages/core/src/model-manager-issue-v2.mts'
 import type { ManagerIssue } from '../../../../../../packages/protocol/src/manager-issues.mts'
 import { useT } from '../../../ui/i18n'
+import { Icon } from '../../../ui/kit/Icon'
 import { useTheme } from '../../../ui/theme'
 import { IssueExternal } from '../external/IssueExternal'
 import type { IssueLinks } from './IssueBlocks'
-import { stateTint } from './labels'
+import { feishuLink, stateTint } from './labels'
 import { StateMark } from './parts'
 
 function Fold({ title, children, testID }: { title: string; children: ReactNode; testID: string }) {
@@ -169,16 +170,30 @@ export function IssueFolds({
       {external ? (
         <Fold title={t('mgr.x.sec.external')} testID="iv2-fold:external">
           <IssueExternal issue={issue} />
-          {contents.feishuThreads.map((thread) =>
-            row(thread.threadKey, null, [
-              <Text
-                key="name"
-                style={[styles.grow, { color: c.ink2, fontSize: font.size.meta + 1 }]}
-              >
-                {t('mgr.x.source.feishu')} {thread.chatId}
-              </Text>,
-            ]),
-          )}
+          {contents.feishuThreads.map((thread) => {
+            const url = feishuLink(thread.url)
+            return row(
+              thread.threadKey,
+              url ? () => void Linking.openURL(url).catch(() => {}) : null,
+              [
+                <Text key="source" style={{ color: c.ink3, fontSize: font.size.meta }}>
+                  {t('mgr.x.source.feishu')}
+                </Text>,
+                <Text
+                  key="chat"
+                  numberOfLines={1}
+                  style={{
+                    flexShrink: 1,
+                    color: url ? c.accent : c.ink2,
+                    fontSize: font.size.meta + 1,
+                  }}
+                >
+                  {thread.chatId}
+                </Text>,
+                url ? <Icon key="open" name="external" size={12} color={c.accent} /> : null,
+              ],
+            )
+          })}
           {issue.missingResultReply ? (
             <Text style={{ color: c.wait, fontSize: font.size.meta }}>{t('mgr.x.reply.owed')}</Text>
           ) : null}

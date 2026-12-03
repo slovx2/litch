@@ -73,7 +73,7 @@ import { useIssueList } from './issue-v2/IssueList'
 import { IssueV2Sheet, Toast } from './issue-v2/IssueV2Sheet'
 import { useIssueCounts, useManagerIssues } from './issues/data'
 import { type IssuePreset, useIssueConsole } from './issues/IssueConsole'
-import { ManagerLines } from './ManagerLines'
+import { type LinesByIssue, LinesIssueContext, ManagerLines } from './ManagerLines'
 import {
   ManagerOverview,
   type OverviewCounts,
@@ -529,6 +529,14 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
       : offline
         ? t('mgr.x.capture.offline')
         : null
+  const linesByIssue: LinesByIssue | null = v2On
+    ? {
+        memoryKey: `${deviceId}:${managerId}`,
+        commands: v2Commands,
+        refs: v2?.refs ?? {},
+        onOpenIssue: openIssueDetail,
+      }
+    : null
   const issueList = useIssueList({
     manager,
     v2,
@@ -559,6 +567,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
             kind: isItemTab(tab) ? tab : lastItemTab.current,
             commands: v2Commands,
             onOpenIssue: openIssueDetail,
+            refs: v2?.refs ?? {},
           },
         }
       : {}),
@@ -1013,87 +1022,89 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
             ) : null}
             {board ? (
               <IssueContext.Provider value={{ manager, board, features, open: openIssue }}>
-                {issueMode && (tab === 'console' || isItemTab(tab)) ? (
-                  issueUI.body
-                ) : v2On && tab === 'issues' ? (
-                  issueList.body
-                ) : view?.paging ? (
-                  <PagedBoard
-                    manager={manager}
-                    view={{ ...view, board, paging: view.paging }}
-                    tab={tab}
-                    kind={kind}
-                    target={selected ?? (focusItem === '*' ? null : focusItem)}
-                    targetVersion={targetVersion}
-                    suggestions={suggestions}
-                    onLine={openSession}
-                    overviewCounts={overviewCounts}
-                    onCategory={toCategory}
-                    overviewIssues={overviewIssues}
-                    onQuery={pagingQuery}
-                    locator={locator}
-                    nexter={nexter}
-                    onNextChange={setNextAvailable}
-                    onDetail={(y, relative) => {
-                      const next = relative ? pagingScroll.current.y + y : y
-                      pagingScroll.current.y = next
-                      scroll.current?.scrollTo({ y: next, animated: false })
-                    }}
-                  />
-                ) : (
-                  <>
-                    {tab === 'overview' ? (
-                      <ManagerOverview
-                        situation={board.situation}
-                        counts={overviewCounts}
-                        onCategory={toCategory}
-                        issues={overviewIssues}
-                      >
-                        <OverviewItems
-                          items={board.items}
-                          focusItem={focusItem}
-                          onItemsAt={(y) => {
-                            itemsAt.current = y
-                          }}
-                        />
-                      </ManagerOverview>
-                    ) : null}
-                    {tab === 'lines' ? (
-                      <ManagerLines deviceId={deviceId} board={board} onOpen={openSession} />
-                    ) : null}
-                    {tab === 'console'
-                      ? orderedIssues(
-                          (board.posts ?? []).filter(
-                            (p) => p.kind === kind && (!selected || p.id === selected),
-                          ),
-                          board,
-                          order,
-                          suggestions,
-                        ).map((post) => (
-                          <Issue
-                            key={post.id}
-                            manager={manager}
-                            post={post}
-                            board={board}
-                            suggestions={suggestions}
-                            talking={talkId === post.id}
-                            onTalk={(open) => setTalkId(open ? post.id : null)}
-                            onPosition={(y) => positions.current.set(post.id, y)}
-                            onBack={() => {
-                              setTalkId(null)
-                              scroll.current?.scrollTo({
-                                y: positions.current.get(post.id) ?? 0,
-                                animated: false,
-                              })
+                <LinesIssueContext.Provider value={linesByIssue}>
+                  {issueMode && (tab === 'console' || isItemTab(tab)) ? (
+                    issueUI.body
+                  ) : v2On && tab === 'issues' ? (
+                    issueList.body
+                  ) : view?.paging ? (
+                    <PagedBoard
+                      manager={manager}
+                      view={{ ...view, board, paging: view.paging }}
+                      tab={tab}
+                      kind={kind}
+                      target={selected ?? (focusItem === '*' ? null : focusItem)}
+                      targetVersion={targetVersion}
+                      suggestions={suggestions}
+                      onLine={openSession}
+                      overviewCounts={overviewCounts}
+                      onCategory={toCategory}
+                      overviewIssues={overviewIssues}
+                      onQuery={pagingQuery}
+                      locator={locator}
+                      nexter={nexter}
+                      onNextChange={setNextAvailable}
+                      onDetail={(y, relative) => {
+                        const next = relative ? pagingScroll.current.y + y : y
+                        pagingScroll.current.y = next
+                        scroll.current?.scrollTo({ y: next, animated: false })
+                      }}
+                    />
+                  ) : (
+                    <>
+                      {tab === 'overview' ? (
+                        <ManagerOverview
+                          situation={board.situation}
+                          counts={overviewCounts}
+                          onCategory={toCategory}
+                          issues={overviewIssues}
+                        >
+                          <OverviewItems
+                            items={board.items}
+                            focusItem={focusItem}
+                            onItemsAt={(y) => {
+                              itemsAt.current = y
                             }}
                           />
-                        ))
-                      : null}
-                    {tab === 'console' && !(board.posts ?? []).some((p) => p.kind === kind) ? (
-                      <Text style={[styles.note, { color: c.ink3 }]}>{t('manager.none')}</Text>
-                    ) : null}
-                  </>
-                )}
+                        </ManagerOverview>
+                      ) : null}
+                      {tab === 'lines' ? (
+                        <ManagerLines deviceId={deviceId} board={board} onOpen={openSession} />
+                      ) : null}
+                      {tab === 'console'
+                        ? orderedIssues(
+                            (board.posts ?? []).filter(
+                              (p) => p.kind === kind && (!selected || p.id === selected),
+                            ),
+                            board,
+                            order,
+                            suggestions,
+                          ).map((post) => (
+                            <Issue
+                              key={post.id}
+                              manager={manager}
+                              post={post}
+                              board={board}
+                              suggestions={suggestions}
+                              talking={talkId === post.id}
+                              onTalk={(open) => setTalkId(open ? post.id : null)}
+                              onPosition={(y) => positions.current.set(post.id, y)}
+                              onBack={() => {
+                                setTalkId(null)
+                                scroll.current?.scrollTo({
+                                  y: positions.current.get(post.id) ?? 0,
+                                  animated: false,
+                                })
+                              }}
+                            />
+                          ))
+                        : null}
+                      {tab === 'console' && !(board.posts ?? []).some((p) => p.kind === kind) ? (
+                        <Text style={[styles.note, { color: c.ink3 }]}>{t('manager.none')}</Text>
+                      ) : null}
+                    </>
+                  )}
+                </LinesIssueContext.Provider>
               </IssueContext.Provider>
             ) : view?.loadError ? null : (
               <Empty busy title={t('manager.loading')} />

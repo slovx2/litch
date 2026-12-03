@@ -14,6 +14,7 @@ import {
   managerIssueRowTime,
 } from '../../../../../../packages/core/src/projection/manager-issue-v2-list.mts'
 import { useT } from '../../../ui/i18n'
+import { Icon, IconButton } from '../../../ui/kit/Icon'
 import { useTheme } from '../../../ui/theme'
 import { badgeText, noteText, shortAgo, stateTint } from './labels'
 
@@ -283,7 +284,89 @@ export function MoreButton({
   )
 }
 
+/**
+ * 条目页、工作线页按 issue 分组的组头：三角、状态点、编号标题，点了收起或展开；右侧“n 项”和单独的箭头进 issue 详情。
+ * 状态点来自核心补读的 refs，还没读到时不画。
+ */
+export function IssueGroupHead({
+  issue,
+  title,
+  count,
+  collapsed,
+  state,
+  outcome,
+  onToggle,
+  onOpen,
+}: {
+  issue: string
+  title: string | null
+  count: number
+  collapsed: boolean
+  state: ManagerIssueState | null
+  outcome?: ManagerIssueOutcome | null
+  onToggle(): void
+  onOpen(id: string): void
+}) {
+  const t = useT()
+  const { c, font, hit } = useTheme()
+  const none = issue === 'none'
+  return (
+    <View style={[styles.groupHead, { minHeight: hit }]} testID={`items-group:${issue}`}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: !collapsed }}
+        accessibilityLabel={[
+          none ? t('mgr.x.none') : `${issue} ${title ?? ''}`,
+          state ? t(`mgr.x.state.${state}`) : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        testID={`items-group-toggle:${issue}`}
+        onPress={onToggle}
+        style={styles.groupToggle}
+      >
+        <Icon name={collapsed ? 'forward' : 'caret'} size={12} color={c.ink3} />
+        {state ? <StateMark state={state} outcome={outcome ?? undefined} /> : null}
+        {none ? null : (
+          <Text
+            numberOfLines={1}
+            style={{ flexShrink: 0, color: c.ink3, fontFamily: font.mono, fontSize: 12 }}
+          >
+            {issue}
+          </Text>
+        )}
+        <Text
+          numberOfLines={1}
+          style={{
+            flexShrink: 1,
+            color: state === 'ended' ? c.ink2 : c.ink,
+            fontSize: font.size.meta + 2,
+            fontWeight: '600',
+            textDecorationLine: outcome === 'dropped' ? 'line-through' : 'none',
+          }}
+        >
+          {none ? t('mgr.x.none') : (title ?? issue)}
+        </Text>
+      </Pressable>
+      <Text style={{ color: c.ink3, fontSize: font.size.meta }}>
+        {t('mgr.x.group.count', { n: count })}
+      </Text>
+      {none ? null : (
+        <IconButton
+          icon="forward"
+          size={16}
+          label={t('mgr.x.group.open', { id: issue })}
+          testID={`items-group-open:${issue}`}
+          onPress={() => onOpen(issue)}
+        />
+      )}
+    </View>
+  )
+}
+
 const styles = StyleSheet.create({
+  groupHead: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
+  groupToggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
   markBox: { width: 12, height: 20, alignItems: 'center', justifyContent: 'center' },
   chip: {
     flexDirection: 'row',

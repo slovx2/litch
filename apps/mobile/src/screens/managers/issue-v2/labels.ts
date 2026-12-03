@@ -218,3 +218,19 @@ export function closeBlock(
   if (head.replyOwed) return 'reply'
   return null
 }
+
+const FEISHU_HOSTS = ['feishu.cn', 'larksuite.com', 'larkoffice.com']
+
+/** 飞书线程绑定的跳转地址：只放行飞书、Lark 自家域名的 https 链接，别的当作没有 */
+export function feishuLink(url: string | null): string | null {
+  if (!url) return null
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return null
+  }
+  if (parsed.protocol !== 'https:') return null
+  const host = parsed.hostname.toLowerCase()
+  return FEISHU_HOSTS.some((one) => host === one || host.endsWith(`.${one}`)) ? parsed.href : null
+}
