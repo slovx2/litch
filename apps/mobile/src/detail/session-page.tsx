@@ -89,6 +89,8 @@ export interface SessionPageOptions {
   menu?: SheetAction[]
   /** 正文里的看板编号链接（经理页给；工作线由 useManagerOrigin 自己找到它的经理） */
   issues?: IssueLinks | null
+  /** 经理页（设备有 issue 第二版）：输入框更多菜单里的“发成 issue” */
+  asIssue?: ((text: string) => Promise<void>) | undefined
 }
 
 export function useSessionPage({
@@ -100,6 +102,7 @@ export function useSessionPage({
   above = 0,
   menu: own = [],
   issues = null,
+  asIssue,
 }: SessionPageOptions): SessionPage {
   const pane = usePane()
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>()
@@ -418,6 +421,7 @@ export function useSessionPage({
                 <Composer
                   store={store}
                   keepTodo={manager}
+                  asIssue={asIssue}
                   markers={markers}
                   inputRef={input}
                   onUsage={() => setUsageOpen(true)}

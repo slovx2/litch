@@ -43,6 +43,9 @@ export function DiscussionDrawer({
   open,
   bodyAction,
   stickToEnd = true,
+  ratio = RATIO,
+  header,
+  onEnd,
   testID = `discussion-drawer:${id}`,
 }: {
   visible: boolean
@@ -62,6 +65,12 @@ export function DiscussionDrawer({
   bodyAction?: { label: string; expanded: boolean; onPress(): void }
   /** 内容变高时滚到底（讨论是最新在下面）；半屏议题卡从头看 */
   stickToEnd?: boolean
+  /** 默认档占屏高的比例（快速记录 0.85） */
+  ratio?: number
+  /** 标题行下、滚动区上面固定的一块（选择器的搜索框） */
+  header?: ReactNode
+  /** 滚到底（选择器自动加载下一页） */
+  onEnd?(): void
   testID?: string
 }) {
   const t = useT()
@@ -122,7 +131,7 @@ export function DiscussionDrawer({
     }),
   ).current
   const max = height - insets.top - 8
-  const sheet = Math.max(160, Math.min(max, (full ? max : Math.round(height * RATIO)) - drag))
+  const sheet = Math.max(160, Math.min(max, (full ? max : Math.round(height * ratio)) - drag))
   const close = () => {
     setFull(false)
     onClose()
@@ -217,6 +226,7 @@ export function DiscussionDrawer({
               onPress={close}
             />
           </View>
+          {header}
           <BoardActionScrollView
             ref={scroll}
             settled={`${shown}:${full}:${sheet}`}
@@ -228,6 +238,22 @@ export function DiscussionDrawer({
             onContentSizeChange={() => {
               if (stickToEnd) scroll.current?.scrollToEnd({ animated: false })
             }}
+            {...(onEnd
+              ? {
+                  scrollEventThrottle: 64,
+                  onScroll: (event: {
+                    nativeEvent: {
+                      contentOffset: { y: number }
+                      contentSize: { height: number }
+                      layoutMeasurement: { height: number }
+                    }
+                  }) => {
+                    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
+                    if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 80)
+                      onEnd()
+                  },
+                }
+              : {})}
           >
             {children}
           </BoardActionScrollView>

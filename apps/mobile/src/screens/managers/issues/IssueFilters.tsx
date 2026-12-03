@@ -183,7 +183,15 @@ export function IssueStatusRow({ filter, onChange }: Omit<FilterProps, 'discussi
 }
 
 /** 底部筛选抽屉 */
-export function IssueFilterDrawer({ onClose, ...props }: FilterProps & { onClose(): void }) {
+export function IssueFilterDrawer({
+  onClose,
+  grouped,
+  ...props
+}: FilterProps & {
+  onClose(): void
+  /** 第二版条目页：按 issue 分组的开关（关掉回到平铺） */
+  grouped?: { value: boolean; onChange(value: boolean): void }
+}) {
   const t = useT()
   const { c, font } = useTheme()
   const { discussions, kind, filter, onChange } = props
@@ -358,6 +366,14 @@ export function IssueFilterDrawer({ onClose, ...props }: FilterProps & { onClose
         {section(
           t('issue.filter.order'),
           <View style={styles.full}>
+            {grouped ? (
+              <CheckChip
+                label={t('mgr.x.filter.grouped')}
+                checked={grouped.value}
+                testID="issue-filter-grouped"
+                onToggle={() => grouped.onChange(!grouped.value)}
+              />
+            ) : null}
             <Segmented
               label={t('issue.filter.order')}
               value={filter.order}

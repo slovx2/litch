@@ -11,6 +11,46 @@ Manager board Markdown supports Mermaid diagrams in reports, decisions, discussi
 桌面端的放大视图与对话区相同：整张图等比适配窗口，可缩放、拖动，按 Esc 或点击顶栏关闭。
 On desktop, Enlarge opens the same viewer as in conversations: fit the whole diagram to the window, zoom or pan, and close with Esc or the top bar button.
 
+### issue 看板（第二版）/ Issue board (v2)
+
+设备服务支持 issue 第二版时，经理看板改为以 issue 为中心：页签依次为 issue、决策、建议、请你做、报告、工作线，GitHub、飞书、审批照旧跟在后面；不再显示现状卡。issue 页签的数字是需要你处理的条目数。设备服务较旧时，看板仍是下面几节所述的第一版。
+
+- **列表**：按状态分组，依次是等你、卡住、进行中；之后是“不属于任何 issue”（迁移遗留或没有挂 issue 的条目、待办和工作线，可逐条改归属），已结束（已完成、已放弃、已并入）收在最底，展开时才加载。每行显示状态、编号、标题、外部来源与“待在原帖回复”等标签、原因和时间，第二行是经理写的现状；现状过时时改为最近一条动态。外部来源进来、尚未整理的 issue 收在顶上的“外部待分拣”里。
+- **筛选栏**：一行，滚动时吸在顶上：搜索（编号、标题、现状）、状态（单选）、需要你、来源、相关 issue。生效的条件显示成可逐个去掉的小标签，末尾“清除全部”。看板窄时收成一个“筛选”按钮。
+- **详情**：点一行进入。标题行有状态和 ⋯ 菜单（完成、放弃、并入另一个 issue、编辑；已结束的是重开、编辑）；还有归属条目在等你、有线在跑或欠着原帖回复时，完成和放弃不能点，悬停看原因；放弃必须写原因。下面依次是现状（过时会标出）、需要你（与条目页同一套卡片，可直接作答）、正文、时间线与评论（全部 / 讨论）、工作线、报告、经理待办、外部来源和相关 issue。
+- **决策、建议、请你做、报告、工作线**：原有卡片和操作不变，按归属 issue 分组，“不属于任何 issue”在最前；组头可折叠，右侧箭头进 issue 详情。顶上一行工具栏：issue 选择器（选一个 issue 只看它的条目，平铺不分组）、状态、排序。卡片标题下标出“属于 X-n”或“相关于 X-k”。
+- **快速记录**：看板顶栏的“新建 issue”或 Cmd+I（Windows/Linux 为 Ctrl+I）打开弹窗，只新建，不挑已有 issue；Enter 或 Cmd+Enter 提交，Shift+Enter 换行，输入法选词时的回车不提交，Esc 关闭。草稿保存在本机，提交成功才清空；失败时弹窗里显示原因，内容保留。新建的 issue 在列表里短暂高亮。
+- **发成 issue**：经理对话的输入框里，“发成 issue”（Cmd+Enter，Windows/Linux 为 Ctrl+Enter）把输入的文字建成 issue，不发给经理；带图片或附件时不能用。
+
+手机上的不同之处：
+
+- 进入经理页默认落在 issue 列表；对话在页签最后。
+- 列表顶上是搜索框，下面一行三个状态按钮“等你 n / 卡住 n / 进行中 n”，单选，再点一次回到全部；两行滚动时吸在顶上。需要你、来源、相关这几项筛选只在桌面有。
+- 快速记录：顶栏右侧强调色的“＋”拉起约占屏高 85% 的底部弹层（可拖到全屏），打开即弹键盘，底部只有“新建 issue”；下拉或点外侧关闭。草稿同样按设备和经理存在本机。提交后顶部提示“已记为 X-n”，点它进详情。
+- 详情整屏显示；完成、放弃、重开、合并到…在右上角 ⋯ 里，不能结束时菜单项写明原因；评论框在页底。
+- 决策、建议、请你做、报告页顶上一行两个按钮：左边“全部 issue”打开底部弹层选 issue（可搜索，也可选“无 issue”），右边“筛选”打开原有的底部抽屉（状态、排序，另有“按 issue 分组”开关）。
+- 经理对话里点 X-n 拉起半屏卡，只显示状态和现状、需要你、最近 5 条时间线；标题行的图标打开完整详情。
+- “发成 issue”在对话输入框的更多菜单（＋）里，没有快捷键；输入框为空或带图片、附件时不能点，菜单项写明原因。
+
+When the device service supports issue v2, the manager board centers on issues. Tabs are Issues, Decisions, Suggestions, For you, Reports and Lines, followed by GitHub, Feishu and Reviews as before; the status card is gone. The Issues count is the number of items waiting for you. Older device services keep the v1 board described below.
+
+- **List**: grouped by state — Needs you, Stuck, In progress — then **Not in any issue** (legacy or unassigned items, to-dos and worklines; each can be moved to an issue) and **Closed** (done, dropped, merged) at the bottom, loaded when expanded. Rows show state, number, title, source tags such as **Reply owed**, the reason and time, with the manager's summary underneath (or the latest activity when the summary is stale). Untriaged issues from external sources sit under **External to triage** at the top.
+- **Filter bar**: one sticky row with search (number, title, summary), Status (single choice), Needs you, Source and Related. Active filters become removable chips with **Clear all**. On a narrow board they collapse into one **Filters** button.
+- **Details**: open a row. The title row has the state and a ⋯ menu (Done, Drop, Merge into another issue, Edit; Reopen and Edit once closed). Done and Drop are disabled, with the reason in the tooltip, while owned items wait for you, worklines are running or a source reply is owed; dropping requires a reason. Below are the summary (marked when stale), Needs you (the same cards as the item tabs, answerable in place), the description, the timeline with comments (All / Discussion), worklines, reports, manager to-dos, external sources and related issues.
+- **Decisions, Suggestions, For you, Reports, Lines**: cards and actions are unchanged, grouped by owning issue with **Not in any issue** first. Group headers collapse; the arrow opens the issue. A one-row toolbar holds the issue picker (one issue lists its items flat), Status and Sort. Cards show **In X-n** or **Related to X-k** under the title.
+- **Quick capture**: **New issue** in the board header or Cmd+I (Ctrl+I on Windows/Linux) opens a dialog that only creates new issues. Enter or Cmd+Enter submits, Shift+Enter adds a line, Enter while an input method is composing does not submit, and Esc closes. The draft is kept locally and cleared only after success; on failure the dialog shows the reason and keeps the text. The new issue is briefly highlighted in the list.
+- **Send as issue**: in the manager composer, **Send as issue** (Cmd+Enter, Ctrl+Enter on Windows/Linux) turns the text into an issue instead of sending it to the manager. It is unavailable with images or attachments.
+
+On the phone:
+
+- Opening a manager lands on the issue list; Chat is the last tab.
+- The list has a search box with three state buttons below it — Waiting on you n, Stuck n, In progress n. Pick one to show only that state; tap it again for all. Both rows stay pinned while scrolling. Needs you, Source and Related filters are desktop only.
+- **Quick capture**: the accent **+** in the header opens a bottom sheet about 85% of the screen tall (drag up for full screen) with the keyboard up and a single **New issue** button. Swipe down or tap outside to close. The draft is kept per device and manager. After submitting, a "Saved as X-n" banner appears at the top; tap it to open the issue.
+- Issue details open full screen. Done, Drop, Reopen and Merge into… are in the ⋯ menu, which states why ending is unavailable; the comment box is at the bottom.
+- Decisions, Suggestions, For you and Reports have two buttons on top: **All issues** opens a searchable bottom sheet to pick an issue (or **No issue**), and **Filters** opens the existing drawer with Status, Sort and a **Group by issue** switch.
+- Tapping X-n in the manager chat opens a half-height card with the state and summary, Needs you and the last 5 timeline entries; the icon in its title row opens the full issue.
+- **Send as issue** is in the composer's more menu (+) with no shortcut. It is disabled, with the reason shown, when the box is empty or has images or attachments.
+
 ### issue 与评论 / Issues and comments
 
 概览中的决策、建议、请你做和报告计数分别打开对应类别；普通 issue 列表默认仍只显示普通 issue。

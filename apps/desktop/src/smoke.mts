@@ -98,6 +98,8 @@ import { homeMoreProbe, judgeHomeMore } from './probe-home-more.mjs'
 import { manageProbe } from './probe-manage.mjs'
 import { judgeManage, judgeMockManage } from './probe-manage-judge.mjs'
 import { mockManageProbe } from './probe-manage-mock.mjs'
+import { managerIssueV2Probe } from './probe-manager-issue-v2.mjs'
+import { issueV2Shots } from './probe-manager-issue-v2-shots.mjs'
 import { managerIssuesProbe } from './probe-manager-issues.mjs'
 import { runManagerChecks } from './probe-manager-run.mjs'
 import { runNavigationChecks } from './probe-navigation.mjs'
@@ -148,6 +150,7 @@ type ProbeMode =
   | 'sidebar'
   | 'manager'
   | 'manager-issues'
+  | 'manager-issue-v2'
   | 'navigation'
   | 'tasks'
   | 'tree'
@@ -207,6 +210,7 @@ const PROBE_MODES: readonly string[] = [
   'sidebar',
   'manager',
   'manager-issues',
+  'manager-issue-v2',
   'navigation',
   'tasks',
   'tree',
@@ -235,6 +239,7 @@ export const MOCK_MODES: readonly string[] = [
   'sidebar',
   'manager',
   'manager-issues',
+  'manager-issue-v2',
   'navigation',
   'tasks',
   'tree',
@@ -342,6 +347,12 @@ async function measure(
     return runManagerChecks(window)
   }
   if (mode === 'manager-issues') return [await runInPage(window, managerIssuesProbe), []]
+  if (mode === 'manager-issue-v2') {
+    const result = await runInPage(window, managerIssueV2Probe)
+    // 设了 LITCH_ISSUE_V2_SHOTS 才截图（看样子用）
+    const missed = await issueV2Shots(window)
+    return [result, missed.map((name) => `截图没摆好：${name}`)]
+  }
   if (mode === 'navigation') return runNavigationChecks(window)
   if (mode === 'tasks') {
     const result = await runInPage(window, tasksProbe, TASK_NAME)

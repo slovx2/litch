@@ -38,12 +38,25 @@ export function useManagerIssues(
   )
 }
 
+/**
+ * 条目页在第二版设备上的范围：按归属或相关的 issue 筛（none 是无归属），按 issue 分组。
+ * 核心把它们并进 issues/list 的查询与页键；旧设备上核心自己去掉。
+ */
+export interface ItemScope {
+  issue?: `X-${number}` | 'none'
+  groupBy?: 'issue'
+}
+
+/** 这组条件加范围在缓存里的页键 */
+export const itemPageKey = (managerId: string, filter: ManagerIssueFilter, scope?: ItemScope) =>
+  managerIssueQueryKey({ ...managerIssueQuery(managerId, filter), ...scope })
+
 export interface IssueCommands {
   canOpenDiscussion?: boolean
   /** 列一页；cursor 是上一页的 nextCursor（加载更多）；limit 给计数用的一行查询 */
   list(
     filter: ManagerIssueFilter,
-    options?: { cursor?: string; limit?: number; manual?: boolean },
+    options?: { cursor?: string; limit?: number; manual?: boolean; scope?: ItemScope },
   ): Promise<void>
   read(id: string, options?: { manual?: boolean }): Promise<unknown>
   create(params: {
@@ -89,6 +102,7 @@ export function useIssueCommands(
         await channel.command('managers.issues.list', {
           deviceId,
           ...managerIssueQuery(managerId, filter, options.limit),
+          ...options.scope,
           ...(options.cursor ? { cursor: options.cursor } : {}),
           ...(options.manual ? { manual: true } : {}),
         })
@@ -135,14 +149,17 @@ let watchSeq = 0
  */
 export function useIssueWatch(
   manager: Pick<ManagerView, 'deviceId' | 'id'>,
-  pages: { filter: ManagerIssueFilter; limit?: number }[],
+  pages: { filter: ManagerIssueFilter; limit?: number; scope?: ItemScope }[],
   ids: (string | null | undefined)[],
 ): void {
   const channel = useChannel()
   const { deviceId, id: managerId } = manager
   const [watcher] = useState(() => `${WATCH_PREFIX}:${++watchSeq}`)
   const wanted = JSON.stringify({
-    queries: pages.map(({ filter, limit }) => managerIssueQuery(managerId, filter, limit)),
+    queries: pages.map(({ filter, limit, scope }) => ({
+      ...managerIssueQuery(managerId, filter, limit),
+      ...scope,
+    })),
     ids: [...new Set(ids.filter((id): id is string => Boolean(id)))].sort(),
   })
   useEffect(() => {

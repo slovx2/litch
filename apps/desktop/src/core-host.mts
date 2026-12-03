@@ -241,8 +241,8 @@ function createHost(): Core | MockCore {
         : {}),
       // 按四类控制台写的验收关掉经理 issue（设备服务较旧时的样子）
       ...(process.env.LITCH_MOCK_MANAGER_ISSUES === '0' ? { managerIssues: false } : {}),
-      // issue 第二版的模拟示例（与预览同一份）
-      ...(process.env.LITCH_MOCK_MANAGER_ISSUE_V2 === '1' ? { managerIssueV2: true } : {}),
+      // issue 第二版的模拟示例（与预览同一份）：默认打开；验第一版看板（旧设备的样子）时设 0
+      ...(process.env.LITCH_MOCK_MANAGER_ISSUE_V2 === '0' ? {} : { managerIssueV2: true }),
       ...organizer,
     })
   }

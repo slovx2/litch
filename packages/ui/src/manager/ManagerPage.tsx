@@ -32,6 +32,7 @@ import { useT } from '../app/appearance.ts'
 import { reasonOf } from '../app/errors.ts'
 import { Icon } from '../app/icons.tsx'
 import { useKey, useServices } from '../app/services.tsx'
+import { showToast } from '../app/toasts.tsx'
 import { ExternalInbox, useInboxSummary } from '../external/Inbox.tsx'
 import { ManagerRecovery, recoveryInManagerHeader } from '../external/ManagerRecovery.tsx'
 import { reasonText } from '../external/Preview.tsx'
@@ -53,7 +54,22 @@ import { ManagerFeaturesContext, useManagerBoard } from './data.ts'
 import { DiscussionPaneContext } from './discussion-pane.ts'
 import { idleCompactLabel } from './idle-compact-label.ts'
 import { IssueOrderSelect } from './issue-order.tsx'
-import { useIssueCounts, useIssueWatch, useManagerIssues } from './issues/data.ts'
+import { IssueCaptureContext } from './issue-v2/capture.ts'
+import {
+  type IssueV2Context,
+  IssueV2Ctx,
+  issueV2Supported,
+  useIssueV2Commands,
+} from './issue-v2/data.ts'
+import {
+  IssueBoardBody,
+  type IssueBoardTab,
+  IssueTabs,
+  issueBoardMemory,
+  TAB_KIND,
+} from './issue-v2/IssueBoard.tsx'
+import { QuickCapture } from './issue-v2/QuickCapture.tsx'
+import { useIssueCommands, useIssueCounts, useIssueWatch, useManagerIssues } from './issues/data.ts'
 import { IssueConsole, type IssuePreset } from './issues/IssueConsole.tsx'
 import { ManagerForm } from './ManagerForm.tsx'
 import { ManagerRules } from './ManagerRules.tsx'
@@ -74,6 +90,7 @@ import type { BoardReference } from './references.ts'
 /** 放在应用导航层，离开经理视图后仍能恢复看板页签和设置页。 */
 export interface ManagerPageLocation {
   tab:
+    | 'issues'
     | 'overview'
     | 'decisions'
     | 'items'
@@ -209,6 +226,20 @@ export function ManagerPage({
   const [issuePreset, setIssuePreset] = useState<IssuePreset | null>(null)
   /** 类别分段右端的位置：issue 页签的“新建 issue”放进来，和筛选分开 */
   const [issueAction, setIssueAction] = useState<HTMLDivElement | null>(null)
+  // issue 第二版（设备声明了 litchManagerIssueV2）：看板换成 issue 页签 + 条目页分组；旧设备照旧显示第一版
+  const v2 = issueMode && issueV2Supported(view)
+  const v2Memory = issueBoardMemory(manager.deviceId, manager.id)
+  const v2Commands = useIssueV2Commands(manager)
+  const v2IssueCommands = useIssueCommands(manager, issues.discussions === true)
+  const [v2Open, setV2OpenState] = useState(v2Memory.open)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 换经理时取那位经理记着的详情
+  useEffect(() => setV2OpenState(v2Memory.open), [manager.deviceId, manager.id])
+  const setV2Open = (id: typeof v2Open) => {
+    v2Memory.open = id
+    setV2OpenState(id)
+  }
+  /** 刚记下的 issue：列表里那一行闪一下，另出一条应用提示（带“打开”） */
+  const [v2Fresh, setV2Fresh] = useState<NonNullable<typeof v2Open> | null>(null)
   const presetIssues = (patch: IssuePreset['patch']) => {
     reading.ordinary = true
     renderCategory((value) => value + 1)
@@ -216,8 +247,31 @@ export function ManagerPage({
     setBoardLayout({ open: true })
     onLocation({ ...location, tab: 'inbox', narrow: 'board' })
   }
+  /** 第二版：打开 issue 详情（列表行、组头 ↗、“属于 X-n”、编号跳转、提示条） */
+  const openIssueV2 = (id: NonNullable<typeof v2Open>) => {
+    setOutside(null)
+    setV2Open(id)
+    setBoardLayout({ open: true })
+    onLocation({ ...location, tab: 'issues', narrow: 'board', settings: false })
+  }
   const openReference = (ref: BoardReference | 'overview') => {
     setOutside(null)
+    // 第二版：X-n 进详情；D/R/P/S 到所在的条目页，由控制台定位（类型不对时它会切页签）
+    if (v2 && ref !== 'overview') {
+      if (ref.startsWith('X-')) {
+        openIssueV2(ref as NonNullable<typeof v2Open>)
+        return
+      }
+      const kindTab = ({ D: 'decisions', R: 'requests', P: 'reports', S: 'suggestions' } as const)[
+        ref[0] as 'D'
+      ]
+      if (kindTab) {
+        setBoardLayout({ open: true })
+        setIssueTarget(ref)
+        onLocation({ ...location, tab: kindTab, narrow: 'board', settings: false })
+        return
+      }
+    }
     if (ref === 'overview') {
       setBoardLayout({ open: true })
       onLocation({ ...location, tab: 'overview', narrow: 'board', settings: false })
@@ -478,6 +532,44 @@ export function ManagerPage({
         }
       : undefined
   const consoleTab = ['inbox', 'decisions', 'requests', 'suggestions', 'reports'].includes(tab)
+  // 第二版的页签：旧位置（控制台、概览、事项）都落在 issue 页签
+  const v2Tab: IssueBoardTab = (
+    ['issues', 'decisions', 'suggestions', 'requests', 'reports', 'lines'] as const
+  ).includes(tab as IssueBoardTab)
+    ? (tab as IssueBoardTab)
+    : 'issues'
+  /** 外部页签（GitHub、飞书、审批）正显示着：第一版只在控制台页签里，第二版任何页签都行 */
+  const outsideShownNow = outsideOn && (consoleTab || v2)
+  const v2Captured = (id: NonNullable<typeof v2Open>) => {
+    setV2Fresh(id)
+    showToast({
+      id: 'issue-captured',
+      lifeMs: 4000,
+      text: (say) => say('iv2.captured', { id }),
+      action: { label: (say) => say('iv2.toast.open'), run: () => openIssueV2(id) },
+    })
+  }
+  /** 对话输入框“发成 issue”的这次尝试：失败后原样重试沿用幂等键 */
+  const composerAttempt = useRef<{ text: string; key: string } | null>(null)
+  const captureFromComposer = async (text: string) => {
+    if (composerAttempt.current?.text !== text)
+      composerAttempt.current = { text, key: crypto.randomUUID() }
+    try {
+      const result = await v2Commands.capture(text, 'composer', composerAttempt.current.key)
+      composerAttempt.current = null
+      v2Captured(result.id)
+      return true
+    } catch (cause) {
+      const reason = reasonOf(cause, t)
+      showToast({
+        id: 'issue-captured',
+        lifeMs: 6000,
+        tone: 'err',
+        text: (say) => say('iv2.capture.failed', { reason }),
+      })
+      return false
+    }
+  }
   const readOnly = manager.status !== 'active'
   const readOnlyText = t(manager.status === 'ending' ? 'manager.endingNote' : 'manager.readOnly')
   const disabled = readOnly || device?.connection !== 'online'
@@ -491,6 +583,66 @@ export function ManagerPage({
     } finally {
       setBusy(false)
     }
+  }
+  // GitHub、飞书、审批页签（设备接了外部来源才出现）：两版看板共用
+  const outsideTabs = (
+    <>
+      {external ? (
+        <button
+          type="button"
+          data-inbox-tab="github"
+          key="github"
+          aria-pressed={github}
+          onClick={() => {
+            setOutside('github')
+            if (!v2 && tab !== 'inbox') setTab('inbox')
+          }}
+        >
+          {t('ext.inbox.tab')}
+          {githubPending ? <span className="pill wait">{githubPending}</span> : null}
+        </button>
+      ) : null}
+      {feishuBound ? (
+        <button
+          type="button"
+          data-inbox-tab="feishu"
+          key="feishu"
+          aria-pressed={feishu}
+          onClick={() => {
+            setOutside('feishu')
+            if (!v2 && tab !== 'inbox') setTab('inbox')
+          }}
+        >
+          {t('feishu.title')}
+          {feishuQueued ? <span className="pill wait">{feishuQueued}</span> : null}
+        </button>
+      ) : null}
+      {reviewsShown ? (
+        <button
+          type="button"
+          data-inbox-tab="reviews"
+          key="reviews"
+          aria-pressed={reviews}
+          onClick={() => {
+            setOutside('reviews')
+            if (!v2 && tab !== 'inbox') setTab('inbox')
+          }}
+        >
+          {t('feishu.review.tab')}
+          {reviewsSummary.pending ? (
+            <span className="pill wait">{reviewsSummary.pending}</span>
+          ) : null}
+        </button>
+      ) : null}
+    </>
+  )
+  const v2Context: IssueV2Context = {
+    manager,
+    view: view?.issuesV2 ?? null,
+    commands: v2Commands,
+    disabled,
+    reason: readOnly ? readOnlyText : t('manager.offline'),
+    open: openIssueV2,
   }
   if (settings && !readOnly) {
     return (
@@ -516,532 +668,565 @@ export function ManagerPage({
     )
   }
   return (
-    <section
-      className="mg-page"
-      data-manager="session"
-      data-manager-id={manager.id}
-      data-manager-status={manager.status}
-      data-narrow={narrow}
-      data-board-open={layout.open}
-      ref={page}
-      style={
-        {
-          '--mg-board-width': `${layout.width}px`,
-          '--mg-chat-min': `${CHAT_MIN}px`,
-          '--mg-grip-width': `${BOARD_GRIP}px`,
-        } as CSSProperties
-      }
-    >
-      <header className="mg-title">
-        <span className="pill mute">{t('manager.manager')}</span>
-        <b className="ell grow">{manager.name}</b>
-        <button
-          type="button"
-          className="btn ghost mg-board-toggle"
-          data-act="manager-board-toggle"
-          title={!layout.open && attention > 0 ? attentionTitle : undefined}
-          aria-expanded={layout.open}
-          aria-controls={`manager-board-${manager.id}`}
-          onClick={() => setBoardLayout({ open: !layout.open })}
-        >
-          {t(layout.open ? 'manager.hideBoard' : 'manager.showBoard')}
-          {!layout.open && attention ? (
-            <span className="pill wait" title={attentionTitle}>
-              {t('manager.pending', { n: attention })}
-            </span>
+    <IssueV2Ctx.Provider value={v2Context}>
+      <section
+        className="mg-page"
+        data-manager="session"
+        data-manager-id={manager.id}
+        data-manager-status={manager.status}
+        data-narrow={narrow}
+        data-board-open={layout.open}
+        ref={page}
+        style={
+          {
+            '--mg-board-width': `${layout.width}px`,
+            '--mg-chat-min': `${CHAT_MIN}px`,
+            '--mg-grip-width': `${BOARD_GRIP}px`,
+          } as CSSProperties
+        }
+      >
+        <header className="mg-title">
+          <span className="pill mute">{t('manager.manager')}</span>
+          <b className="ell grow">{manager.name}</b>
+          {v2 && manager.status === 'active' ? (
+            <QuickCapture
+              deviceId={manager.deviceId}
+              managerId={manager.id}
+              commands={v2Commands}
+              disabled={disabled}
+              reason={t('manager.offline')}
+              onCaptured={v2Captured}
+            />
           ) : null}
-        </button>
-        {manager.status === 'active' ? (
-          <>
-            <ResetManager manager={manager} disabled={disabled} />
+          <button
+            type="button"
+            className="btn ghost mg-board-toggle"
+            data-act="manager-board-toggle"
+            title={!layout.open && attention > 0 ? attentionTitle : undefined}
+            aria-expanded={layout.open}
+            aria-controls={`manager-board-${manager.id}`}
+            onClick={() => setBoardLayout({ open: !layout.open })}
+          >
+            {t(layout.open ? 'manager.hideBoard' : 'manager.showBoard')}
+            {!layout.open && attention ? (
+              <span className="pill wait" title={attentionTitle}>
+                {t('manager.pending', { n: attention })}
+              </span>
+            ) : null}
+          </button>
+          {manager.status === 'active' ? (
+            <>
+              <ResetManager manager={manager} disabled={disabled} />
+              <button
+                type="button"
+                className="btn ghost"
+                data-act="manager-settings"
+                disabled={disabled}
+                title={disabled ? t('manager.offline') : undefined}
+                onClick={() => setSettings(true)}
+              >
+                {t('manager.settings')}
+              </button>
+              <button
+                type="button"
+                className="btn ghost"
+                data-act="manager-end"
+                disabled={disabled}
+                title={disabled ? t('manager.offline') : undefined}
+                onClick={() => setEnding(true)}
+              >
+                {t('manager.end')}
+              </button>
+            </>
+          ) : (
+            <span className="dim">{t(`manager.${manager.status}`)}</span>
+          )}
+        </header>
+        {ending && !readOnly ? (
+          <div className="mg-end" role="alert">
+            <span className="grow">{t('manager.endNote')}</span>
             <button
               type="button"
               className="btn ghost"
-              data-act="manager-settings"
-              disabled={disabled}
-              title={disabled ? t('manager.offline') : undefined}
-              onClick={() => setSettings(true)}
+              disabled={busy}
+              onClick={() => setEnding(false)}
             >
-              {t('manager.settings')}
+              {t('manager.cancel')}
             </button>
-            <button
-              type="button"
-              className="btn ghost"
-              data-act="manager-end"
-              disabled={disabled}
-              title={disabled ? t('manager.offline') : undefined}
-              onClick={() => setEnding(true)}
-            >
+            <button type="button" className="btn" disabled={busy} onClick={() => void end()}>
               {t('manager.end')}
             </button>
-          </>
-        ) : (
-          <span className="dim">{t(`manager.${manager.status}`)}</span>
-        )}
-      </header>
-      {ending && !readOnly ? (
-        <div className="mg-end" role="alert">
-          <span className="grow">{t('manager.endNote')}</span>
-          <button
-            type="button"
-            className="btn ghost"
-            disabled={busy}
-            onClick={() => setEnding(false)}
-          >
-            {t('manager.cancel')}
-          </button>
-          <button type="button" className="btn" disabled={busy} onClick={() => void end()}>
-            {t('manager.end')}
-          </button>
-          {failure ? <p className="err">{failure}</p> : null}
-        </div>
-      ) : null}
-      <div className="mg-narrow seg">
-        {(['chat', 'board'] as const).map((key) => (
-          <button
-            type="button"
-            key={key}
-            title={key === 'board' ? attentionTitle : undefined}
-            aria-pressed={narrow === key}
-            onClick={() => setNarrow(key)}
-          >
-            {t(`manager.${key}`)}
-            {key === 'board' && attention ? ` · ${t('manager.pending', { n: attention })}` : ''}
-          </button>
-        ))}
-      </div>
-      <div className="mg-chat">
-        <SessionTodo deviceId={manager.deviceId} sessionId={manager.threadId} />
-        <Transcript
-          deviceId={manager.deviceId}
-          sessionId={manager.threadId}
-          onOpen={onOpen}
-          footer={readOnly ? <p className="mg-readonly">{readOnlyText}</p> : undefined}
-        />
-      </div>
-      <BoardGrip page={page} />
-      <section
-        id={`manager-board-${manager.id}`}
-        className="mg-board"
-        aria-label={t('manager.board')}
-      >
-        <div className="side-tabs">
-          <div className="side-tablist" role="tablist">
-            {(['inbox', 'overview', 'items'] as const).map((key) => (
-              <button
-                type="button"
-                role="tab"
-                className="side-tab"
-                key={key}
-                data-board-tab={key}
-                aria-selected={
-                  key === tab ||
-                  (key === 'inbox' &&
-                    ['decisions', 'requests', 'suggestions', 'reports'].includes(tab))
-                }
-                onClick={() => setTab(key)}
-              >
-                {t(`manager.${key}`)}
-                {counts[key] ? (
-                  <span className={key === 'inbox' ? 'pill wait' : 'pill mute'}>{counts[key]}</span>
-                ) : null}
-              </button>
-            ))}
+            {failure ? <p className="err">{failure}</p> : null}
           </div>
-          {/* GitHub 投递受阻：页签行右侧一枚提示，悬停看全文。恢复的就是本经理时，
-              入口是页头的“刷新经理”，这里不再放第二个 */}
-          {githubBlocked?.recovery ? (
-            <span
-              className="mg-board-alert"
-              role="status"
-              title={reasonText(t, githubBlocked.reason)}
+        ) : null}
+        <div className="mg-narrow seg">
+          {(['chat', 'board'] as const).map((key) => (
+            <button
+              type="button"
+              key={key}
+              title={key === 'board' ? attentionTitle : undefined}
+              aria-pressed={narrow === key}
+              onClick={() => setNarrow(key)}
             >
-              <Icon name="info" small />
-              <span className="ell">{reasonText(t, githubBlocked.reason)}</span>
-              {recoveryInManagerHeader(manager, githubBlocked.recovery) ? null : (
-                <ManagerRecovery
-                  deviceId={manager.deviceId}
-                  recovery={githubBlocked.recovery}
-                  disabled={disabled}
-                />
-              )}
-            </span>
-          ) : null}
-          {/* 已有内容时的后台重读：页签栏底边一条细进度条，不挡内容、不拦操作 */}
-          {refreshing ? (
-            <span
-              className="mg-refreshing"
-              role="progressbar"
-              aria-label={t('manager.refreshing')}
-            />
-          ) : null}
+              {t(`manager.${key}`)}
+              {key === 'board' && attention ? ` · ${t('manager.pending', { n: attention })}` : ''}
+            </button>
+          ))}
         </div>
-        {consoleTab ? (
-          <div className="mg-inbox-bar">
-            <div className="mg-inbox-tabs seg" ref={inboxTabs}>
-              {(['decisions', 'suggestions', 'requests', 'reports'] as const).map((kind) => (
-                <button
-                  type="button"
-                  data-inbox-tab={kind}
-                  data-board-tab={kind}
-                  key={kind}
-                  aria-pressed={
-                    !outsideOn &&
-                    (issueMode ? issueKind === CATEGORY_KIND[kind] : activeTab === kind)
-                  }
-                  onClick={() => openInbox(kind)}
-                >
-                  {t(`manager.${kind}`)}
-                  {counts[kind] ? <span className="pill wait">{counts[kind]}</span> : null}
-                </button>
-              ))}
-              {issueMode ? (
-                <button
-                  type="button"
-                  data-inbox-tab="issues"
-                  key="issues"
-                  aria-pressed={!outsideOn && issueKind === 'ordinary'}
-                  onClick={() => pickIssueKind('ordinary')}
-                >
-                  {t('issue.tab')}
-                  {issueBadge ? <span className="pill wait">{issueBadge}</span> : null}
-                </button>
-              ) : null}
-              {external ? (
-                <button
-                  type="button"
-                  data-inbox-tab="github"
-                  key="github"
-                  aria-pressed={github}
-                  onClick={() => {
-                    setOutside('github')
-                    if (tab !== 'inbox') setTab('inbox')
-                  }}
-                >
-                  {t('ext.inbox.tab')}
-                  {githubPending ? <span className="pill wait">{githubPending}</span> : null}
-                </button>
-              ) : null}
-              {feishuBound ? (
-                <button
-                  type="button"
-                  data-inbox-tab="feishu"
-                  key="feishu"
-                  aria-pressed={feishu}
-                  onClick={() => {
-                    setOutside('feishu')
-                    if (tab !== 'inbox') setTab('inbox')
-                  }}
-                >
-                  {t('feishu.title')}
-                  {feishuQueued ? <span className="pill wait">{feishuQueued}</span> : null}
-                </button>
-              ) : null}
-              {reviewsShown ? (
-                <button
-                  type="button"
-                  data-inbox-tab="reviews"
-                  key="reviews"
-                  aria-pressed={reviews}
-                  onClick={() => {
-                    setOutside('reviews')
-                    if (tab !== 'inbox') setTab('inbox')
-                  }}
-                >
-                  {t('feishu.review.tab')}
-                  {reviewsSummary.pending ? (
-                    <span className="pill wait">{reviewsSummary.pending}</span>
-                  ) : null}
-                </button>
-              ) : null}
-            </div>
-            {issueMode ? (
-              <div className="mg-inbox-act" ref={setIssueAction} data-inbox-action />
+        <div className="mg-chat">
+          <SessionTodo deviceId={manager.deviceId} sessionId={manager.threadId} />
+          <IssueCaptureContext.Provider value={v2 && !disabled ? captureFromComposer : null}>
+            <Transcript
+              deviceId={manager.deviceId}
+              sessionId={manager.threadId}
+              onOpen={onOpen}
+              footer={readOnly ? <p className="mg-readonly">{readOnlyText}</p> : undefined}
+            />
+          </IssueCaptureContext.Provider>
+        </div>
+        <BoardGrip page={page} />
+        <section
+          id={`manager-board-${manager.id}`}
+          className="mg-board"
+          aria-label={t('manager.board')}
+        >
+          <div className="side-tabs" data-iv2-board={v2 || undefined}>
+            {v2 ? (
+              <IssueTabs
+                tab={outsideOn ? null : v2Tab}
+                onTab={(next) => {
+                  setOutside(null)
+                  // 再点 issue 页签回到列表
+                  if (next === 'issues' && v2Tab === 'issues' && !outsideOn) setV2Open(null)
+                  setTab(next)
+                }}
+                manager={manager}
+                suggestions={suggestions}
+                extra={outsideTabs}
+              />
+            ) : (
+              <div className="side-tablist" role="tablist">
+                {(['inbox', 'overview', 'items'] as const).map((key) => (
+                  <button
+                    type="button"
+                    role="tab"
+                    className="side-tab"
+                    key={key}
+                    data-board-tab={key}
+                    aria-selected={
+                      key === tab ||
+                      (key === 'inbox' &&
+                        ['decisions', 'requests', 'suggestions', 'reports'].includes(tab))
+                    }
+                    onClick={() => setTab(key)}
+                  >
+                    {t(`manager.${key}`)}
+                    {counts[key] ? (
+                      <span className={key === 'inbox' ? 'pill wait' : 'pill mute'}>
+                        {counts[key]}
+                      </span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            )}
+            {/* GitHub 投递受阻：页签行右侧一枚提示，悬停看全文。恢复的就是本经理时，
+              入口是页头的“刷新经理”，这里不再放第二个 */}
+            {githubBlocked?.recovery ? (
+              <span
+                className="mg-board-alert"
+                role="status"
+                title={reasonText(t, githubBlocked.reason)}
+              >
+                <Icon name="info" small />
+                <span className="ell">{reasonText(t, githubBlocked.reason)}</span>
+                {recoveryInManagerHeader(manager, githubBlocked.recovery) ? null : (
+                  <ManagerRecovery
+                    deviceId={manager.deviceId}
+                    recovery={githubBlocked.recovery}
+                    disabled={disabled}
+                  />
+                )}
+              </span>
+            ) : null}
+            {/* 已有内容时的后台重读：页签栏底边一条细进度条，不挡内容、不拦操作 */}
+            {refreshing ? (
+              <span
+                className="mg-refreshing"
+                role="progressbar"
+                aria-label={t('manager.refreshing')}
+              />
             ) : null}
           </div>
-        ) : null}
-        {disabled ? (
-          <p className="mg-readonly">{readOnly ? readOnlyText : t('manager.offline')}</p>
-        ) : missing.length ? (
-          <p className="mg-readonly" data-old-device role="note">
-            {t('manager.oldDevice', {
-              items: missing
-                .map((key) => t(`manager.feature.${key}`))
-                .join(t('manager.feature.join')),
-            })}
-          </p>
-        ) : null}
-        <div className="mg-body" ref={boardBody}>
-          {github && consoleTab ? (
-            <ExternalInbox
-              manager={manager}
-              disabled={disabled}
-              onOpenIssue={(id) => openReference(id as BoardReference)}
-            />
-          ) : null}
-          {feishu && consoleTab ? <FeishuInbox key={manager.id} manager={manager} /> : null}
-          {reviews && consoleTab ? (
-            <Reviews key={manager.id} manager={manager} online={device?.connection === 'online'} />
-          ) : null}
-          {/* 有上次的内容时，读取出错只在顶上提示一行，内容照常显示 */}
-          {outsideOn && consoleTab ? null : error && !shown ? (
-            <p className="err" role="alert">
-              {reasonOf(error, t)}
-            </p>
-          ) : view?.available === false ? (
-            <p>{t('manager.unavailable')}</p>
-          ) : view?.loadError && !shown ? (
-            <p role="alert">
-              {view.loadError}{' '}
-              <button
-                type="button"
-                onClick={() => {
-                  void channel
-                    .command('managers.board.refresh', {
-                      deviceId: manager.deviceId,
-                      managerId: manager.id,
-                    })
-                    .catch(() => {})
-                }}
-              >
-                {t('manager.paging.retry')}
-              </button>
-            </p>
-          ) : !board || !pages ? (
-            <p>{t('manager.loading')}</p>
-          ) : (
-            <DiscussionPaneContext.Provider value={talkContext}>
-              {error || view.loadError ? (
-                <p className="err" role="alert">
-                  {error ? reasonOf(error, t) : view.loadError}{' '}
-                  {error ? null : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void channel
-                          .command('managers.board.refresh', {
-                            deviceId: manager.deviceId,
-                            managerId: manager.id,
-                          })
-                          .catch(() => {})
-                      }}
-                    >
-                      {t('manager.paging.retry')}
-                    </button>
-                  )}
-                </p>
+          {consoleTab && !v2 ? (
+            <div className="mg-inbox-bar">
+              <div className="mg-inbox-tabs seg" ref={inboxTabs}>
+                {(['decisions', 'suggestions', 'requests', 'reports'] as const).map((kind) => (
+                  <button
+                    type="button"
+                    data-inbox-tab={kind}
+                    data-board-tab={kind}
+                    key={kind}
+                    aria-pressed={
+                      !outsideOn &&
+                      (issueMode ? issueKind === CATEGORY_KIND[kind] : activeTab === kind)
+                    }
+                    onClick={() => openInbox(kind)}
+                  >
+                    {t(`manager.${kind}`)}
+                    {counts[kind] ? <span className="pill wait">{counts[kind]}</span> : null}
+                  </button>
+                ))}
+                {issueMode ? (
+                  <button
+                    type="button"
+                    data-inbox-tab="issues"
+                    key="issues"
+                    aria-pressed={!outsideOn && issueKind === 'ordinary'}
+                    onClick={() => pickIssueKind('ordinary')}
+                  >
+                    {t('issue.tab')}
+                    {issueBadge ? <span className="pill wait">{issueBadge}</span> : null}
+                  </button>
+                ) : null}
+                {outsideTabs}
+              </div>
+              {issueMode ? (
+                <div className="mg-inbox-act" ref={setIssueAction} data-inbox-action />
               ) : null}
-              <ManagerFeaturesContext.Provider value={features}>
-                <RelationsContext.Provider value={{ board, manager }}>
-                  <BoardReferencesContext.Provider
-                    value={{
-                      deferred: Boolean(view.paging),
-                      ids: new Set<BoardReference>([
-                        ...(board.posts ?? []).map((post) => post.id),
-                        ...(board.requests ?? []).map((request) => request.id),
-                        ...board.items.map((item) => item.id),
-                        ...board.decisions.map((decision) => decision.id),
-                        // 普通 issue（X-n）：已读到的列表行和详情
-                        ...Object.values(issues.pages).flatMap((one) =>
-                          one.entries.map((head) => head.id as BoardReference),
-                        ),
-                        ...(Object.keys(issues.details) as BoardReference[]),
-                      ]),
-                      previews: new Map([
-                        ...board.items.map(
-                          (i) =>
-                            [
-                              i.id,
-                              { title: i.title, status: t(`manager.status.${i.status}`) },
-                            ] as const,
-                        ),
-                        ...board.decisions.map(
-                          (d) =>
-                            [
-                              d.id,
-                              {
-                                title: d.title,
-                                status: t(
-                                  d.status === 'open'
-                                    ? 'manager.open'
-                                    : d.status === 'answered'
-                                      ? 'manager.answered'
-                                      : 'manager.closed',
-                                ),
-                              },
-                            ] as const,
-                        ),
-                        ...(board.requests ?? []).map(
-                          (r) =>
-                            [
-                              r.id,
-                              { title: r.title, status: t(`manager.request.${r.status}`) },
-                            ] as const,
-                        ),
-                        ...(board.posts ?? [])
-                          .filter((p) => p.kind === 'report' || p.kind === 'suggestion')
-                          .map(
-                            (p) =>
+            </div>
+          ) : null}
+          {disabled ? (
+            <p className="mg-readonly">{readOnly ? readOnlyText : t('manager.offline')}</p>
+          ) : missing.length ? (
+            <p className="mg-readonly" data-old-device role="note">
+              {t('manager.oldDevice', {
+                items: missing
+                  .map((key) => t(`manager.feature.${key}`))
+                  .join(t('manager.feature.join')),
+              })}
+            </p>
+          ) : null}
+          <div className="mg-body" ref={boardBody}>
+            {github && (consoleTab || v2) ? (
+              <ExternalInbox
+                manager={manager}
+                disabled={disabled}
+                onOpenIssue={(id) => openReference(id as BoardReference)}
+              />
+            ) : null}
+            {feishu && (consoleTab || v2) ? (
+              <FeishuInbox key={manager.id} manager={manager} />
+            ) : null}
+            {reviews && (consoleTab || v2) ? (
+              <Reviews
+                key={manager.id}
+                manager={manager}
+                online={device?.connection === 'online'}
+              />
+            ) : null}
+            {/* 有上次的内容时，读取出错只在顶上提示一行，内容照常显示 */}
+            {outsideShownNow ? null : error && !shown ? (
+              <p className="err" role="alert">
+                {reasonOf(error, t)}
+              </p>
+            ) : view?.available === false ? (
+              <p>{t('manager.unavailable')}</p>
+            ) : view?.loadError && !shown ? (
+              <p role="alert">
+                {view.loadError}{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void channel
+                      .command('managers.board.refresh', {
+                        deviceId: manager.deviceId,
+                        managerId: manager.id,
+                      })
+                      .catch(() => {})
+                  }}
+                >
+                  {t('manager.paging.retry')}
+                </button>
+              </p>
+            ) : !board || !pages ? (
+              <p>{t('manager.loading')}</p>
+            ) : (
+              <DiscussionPaneContext.Provider value={talkContext}>
+                {error || view.loadError ? (
+                  <p className="err" role="alert">
+                    {error ? reasonOf(error, t) : view.loadError}{' '}
+                    {error ? null : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void channel
+                            .command('managers.board.refresh', {
+                              deviceId: manager.deviceId,
+                              managerId: manager.id,
+                            })
+                            .catch(() => {})
+                        }}
+                      >
+                        {t('manager.paging.retry')}
+                      </button>
+                    )}
+                  </p>
+                ) : null}
+                <ManagerFeaturesContext.Provider value={features}>
+                  <RelationsContext.Provider value={{ board, manager }}>
+                    <BoardReferencesContext.Provider
+                      value={{
+                        deferred: Boolean(view.paging),
+                        ids: new Set<BoardReference>([
+                          ...(board.posts ?? []).map((post) => post.id),
+                          ...(board.requests ?? []).map((request) => request.id),
+                          ...board.items.map((item) => item.id),
+                          ...board.decisions.map((decision) => decision.id),
+                          // 普通 issue（X-n）：已读到的列表行和详情
+                          ...Object.values(issues.pages).flatMap((one) =>
+                            one.entries.map((head) => head.id as BoardReference),
+                          ),
+                          ...(Object.keys(issues.details) as BoardReference[]),
+                        ]),
+                        previews: new Map([
+                          ...board.items.map(
+                            (i) =>
                               [
-                                p.id,
+                                i.id,
+                                { title: i.title, status: t(`manager.status.${i.status}`) },
+                              ] as const,
+                          ),
+                          ...board.decisions.map(
+                            (d) =>
+                              [
+                                d.id,
                                 {
-                                  title: p.title,
-                                  status:
-                                    p.kind === 'report'
-                                      ? t(p.unread ? 'manager.reportUnread' : 'manager.reportRead')
-                                      : '',
+                                  title: d.title,
+                                  status: t(
+                                    d.status === 'open'
+                                      ? 'manager.open'
+                                      : d.status === 'answered'
+                                        ? 'manager.answered'
+                                        : 'manager.closed',
+                                  ),
                                 },
                               ] as const,
                           ),
-                      ]),
-                      open: openReference,
-                    }}
-                  >
-                    {issueMode && consoleTab ? (
-                      <IssueConsole
-                        manager={manager}
-                        kind={issueKind}
-                        onKind={pickIssueKind}
-                        view={{ ...view, board }}
-                        issues={issues}
-                        disabled={disabled}
-                        reason={t(readOnly ? 'issue.readOnly' : 'issue.offline')}
-                        target={issueTarget}
-                        preset={issuePreset}
-                        actionSlot={issueAction}
-                        onLocated={issueLocated}
-                        onOrdinaryTotal={setOrdinaryTotal}
-                        onOpenItem={openReference}
-                        onSuggestionSource={onSuggestionSource}
-                      />
-                    ) : view.paging ? (
-                      <PagedBoard
-                        manager={manager}
-                        view={{ ...view, board, paging: view.paging }}
-                        tab={activeTab}
-                        disabled={disabled}
-                        target={pagingTarget}
-                        onLocated={() => setPagingTarget(null)}
-                        onSuggestionSource={onSuggestionSource}
-                        overviewCounts={overviewCounts}
-                        onInbox={openInbox}
-                        overviewIssues={overviewIssues}
-                      />
-                    ) : (
-                      <>
-                        {/* 排序在列表头右端：决策放在状态切换那一行（Decisions），其他三类一行细的列表头 */}
-                        {activeTab === 'suggestions' ||
-                        activeTab === 'requests' ||
-                        activeTab === 'reports' ? (
-                          <div className="mg-list-head">
-                            <IssueOrderSelect />
-                          </div>
-                        ) : null}
-                        {/* 答复区保持挂载，切页签不丢提交状态；本地草稿独立持久化。 */}
-                        {activeTab === 'suggestions' ? (
-                          <ManagerSuggestions
-                            posts={board.posts ?? []}
-                            manager={manager}
-                            onOpen={onSuggestionSource}
-                          />
-                        ) : null}
-                        {activeTab === 'requests' ? (
-                          <Requests
-                            posts={board.posts ?? []}
-                            manager={manager}
-                            requests={board.requests ?? []}
-                            disabled={disabled || responding}
-                            target={requestTarget}
-                            onLocated={requestLocated}
-                          />
-                        ) : null}
-                        {tab === 'overview' ? (
-                          <Overview
-                            situation={pages.overview.situation}
-                            counts={overviewCounts}
-                            onOpen={openInbox}
-                            issues={overviewIssues}
-                            compacted={
-                              manager.idleCompactLast
-                                ? idleCompactLabel(manager.idleCompactLast, t)
-                                : undefined
-                            }
-                          />
-                        ) : null}
-                        {tab === 'items' || tab === 'lines' ? (
-                          <BoardPanels
-                            pages={pages}
-                            deviceId={manager.deviceId}
-                            tab={tab}
-                            target={itemTarget}
-                            onLocated={itemLocated}
-                          />
-                        ) : null}
-                        {activeTab === 'reports' ? (
-                          <Reports
-                            manager={manager}
-                            posts={(board.posts ?? []).filter((p) => p.kind === 'report')}
-                            disabled={disabled}
-                          />
-                        ) : null}
-                        <Decisions
-                          posts={board.posts ?? []}
-                          manager={manager}
-                          onBusy={setResponding}
-                          decisions={board.decisions}
-                          changes={board.changes}
-                          requests={board.requests ?? []}
-                          groups={pages.decisions}
-                          disabled={disabled}
-                          visible={activeTab === 'decisions'}
-                          target={decisionTarget}
-                          onLocated={decisionLocated}
+                          ...(board.requests ?? []).map(
+                            (r) =>
+                              [
+                                r.id,
+                                { title: r.title, status: t(`manager.request.${r.status}`) },
+                              ] as const,
+                          ),
+                          ...(board.posts ?? [])
+                            .filter((p) => p.kind === 'report' || p.kind === 'suggestion')
+                            .map(
+                              (p) =>
+                                [
+                                  p.id,
+                                  {
+                                    title: p.title,
+                                    status:
+                                      p.kind === 'report'
+                                        ? t(
+                                            p.unread
+                                              ? 'manager.reportUnread'
+                                              : 'manager.reportRead',
+                                          )
+                                        : '',
+                                  },
+                                ] as const,
+                            ),
+                        ]),
+                        open: openReference,
+                      }}
+                    >
+                      {v2 ? (
+                        <IssueBoardBody
+                          tab={v2Tab}
+                          detail={v2Open}
+                          onBack={() => setV2Open(null)}
+                          fresh={v2Fresh}
+                          triage={
+                            external && githubPending
+                              ? { count: githubPending, open: () => setOutside('github') }
+                              : null
+                          }
+                          pages={pages}
+                          issueCommands={v2IssueCommands}
+                          onItem={(id) => openReference(id as BoardReference)}
+                          renderConsole={(kind, scope) => (
+                            <IssueConsole
+                              key={scope.embedded ? `needs:${kind}` : kind}
+                              manager={manager}
+                              kind={kind}
+                              onKind={(next) => {
+                                const nextTab = (
+                                  Object.entries(TAB_KIND) as [IssueBoardTab, ManagerIssueKind][]
+                                ).find(([, one]) => one === next)?.[0]
+                                if (nextTab && nextTab !== v2Tab) setTab(nextTab)
+                              }}
+                              view={{ ...view, board }}
+                              issues={issues}
+                              disabled={disabled}
+                              reason={t(readOnly ? 'issue.readOnly' : 'issue.offline')}
+                              target={scope.embedded ? null : issueTarget}
+                              preset={null}
+                              onLocated={issueLocated}
+                              onOpenItem={openReference}
+                              onSuggestionSource={onSuggestionSource}
+                              v2={scope}
+                            />
+                          )}
                         />
-                      </>
-                    )}
-                    {/* 经理设定放在概览末尾，完整显示；顶栏的“设置”和卡上的“编辑”打开同一份表单 */}
-                    {tab === 'overview' ? (
-                      <ManagerRules
-                        manager={manager}
-                        onEdit={
-                          manager.status === 'active' && !disabled
-                            ? () => setSettings(true)
-                            : undefined
-                        }
-                      />
-                    ) : null}
-                  </BoardReferencesContext.Provider>
-                </RelationsContext.Provider>
-              </ManagerFeaturesContext.Provider>
-            </DiscussionPaneContext.Provider>
-          )}
-        </div>
-        {talk ? (
-          <DiscussionPane
-            issue={talk.startsWith('issue:')}
-            id={talk.replace(/^issue:/, '')}
-            title={
-              issues.details[talk.replace(/^issue:/, '') as keyof typeof issues.details]?.title ??
-              board?.posts?.find((post) => post.id === talk)?.title ??
-              board?.decisions.find((decision) => decision.id === talk)?.title ??
-              board?.requests?.find((request) => request.id === talk)?.title ??
-              ''
-            }
-            onHost={setTalkHost}
-            onBack={() => {
-              const card =
-                cardOf(talk) ??
-                page.current?.querySelector<HTMLElement>(
-                  `[data-issue="${CSS.escape(talk.replace(/^issue:/, ''))}"]`,
-                )
-              card?.scrollIntoView({ block: 'nearest' })
-              card?.focus({ preventScroll: true })
-            }}
-            onClose={dismissTalk}
-          />
-        ) : null}
+                      ) : issueMode && consoleTab ? (
+                        <IssueConsole
+                          manager={manager}
+                          kind={issueKind}
+                          onKind={pickIssueKind}
+                          view={{ ...view, board }}
+                          issues={issues}
+                          disabled={disabled}
+                          reason={t(readOnly ? 'issue.readOnly' : 'issue.offline')}
+                          target={issueTarget}
+                          preset={issuePreset}
+                          actionSlot={issueAction}
+                          onLocated={issueLocated}
+                          onOrdinaryTotal={setOrdinaryTotal}
+                          onOpenItem={openReference}
+                          onSuggestionSource={onSuggestionSource}
+                        />
+                      ) : view.paging ? (
+                        <PagedBoard
+                          manager={manager}
+                          view={{ ...view, board, paging: view.paging }}
+                          tab={activeTab}
+                          disabled={disabled}
+                          target={pagingTarget}
+                          onLocated={() => setPagingTarget(null)}
+                          onSuggestionSource={onSuggestionSource}
+                          overviewCounts={overviewCounts}
+                          onInbox={openInbox}
+                          overviewIssues={overviewIssues}
+                        />
+                      ) : (
+                        <>
+                          {/* 排序在列表头右端：决策放在状态切换那一行（Decisions），其他三类一行细的列表头 */}
+                          {activeTab === 'suggestions' ||
+                          activeTab === 'requests' ||
+                          activeTab === 'reports' ? (
+                            <div className="mg-list-head">
+                              <IssueOrderSelect />
+                            </div>
+                          ) : null}
+                          {/* 答复区保持挂载，切页签不丢提交状态；本地草稿独立持久化。 */}
+                          {activeTab === 'suggestions' ? (
+                            <ManagerSuggestions
+                              posts={board.posts ?? []}
+                              manager={manager}
+                              onOpen={onSuggestionSource}
+                            />
+                          ) : null}
+                          {activeTab === 'requests' ? (
+                            <Requests
+                              posts={board.posts ?? []}
+                              manager={manager}
+                              requests={board.requests ?? []}
+                              disabled={disabled || responding}
+                              target={requestTarget}
+                              onLocated={requestLocated}
+                            />
+                          ) : null}
+                          {tab === 'overview' ? (
+                            <Overview
+                              situation={pages.overview.situation}
+                              counts={overviewCounts}
+                              onOpen={openInbox}
+                              issues={overviewIssues}
+                              compacted={
+                                manager.idleCompactLast
+                                  ? idleCompactLabel(manager.idleCompactLast, t)
+                                  : undefined
+                              }
+                            />
+                          ) : null}
+                          {tab === 'items' || tab === 'lines' ? (
+                            <BoardPanels
+                              pages={pages}
+                              deviceId={manager.deviceId}
+                              tab={tab}
+                              target={itemTarget}
+                              onLocated={itemLocated}
+                            />
+                          ) : null}
+                          {activeTab === 'reports' ? (
+                            <Reports
+                              manager={manager}
+                              posts={(board.posts ?? []).filter((p) => p.kind === 'report')}
+                              disabled={disabled}
+                            />
+                          ) : null}
+                          <Decisions
+                            posts={board.posts ?? []}
+                            manager={manager}
+                            onBusy={setResponding}
+                            decisions={board.decisions}
+                            changes={board.changes}
+                            requests={board.requests ?? []}
+                            groups={pages.decisions}
+                            disabled={disabled}
+                            visible={activeTab === 'decisions'}
+                            target={decisionTarget}
+                            onLocated={decisionLocated}
+                          />
+                        </>
+                      )}
+                      {/* 经理设定放在概览末尾，完整显示；顶栏的“设置”和卡上的“编辑”打开同一份表单 */}
+                      {tab === 'overview' ? (
+                        <ManagerRules
+                          manager={manager}
+                          onEdit={
+                            manager.status === 'active' && !disabled
+                              ? () => setSettings(true)
+                              : undefined
+                          }
+                        />
+                      ) : null}
+                    </BoardReferencesContext.Provider>
+                  </RelationsContext.Provider>
+                </ManagerFeaturesContext.Provider>
+              </DiscussionPaneContext.Provider>
+            )}
+          </div>
+          {talk ? (
+            <DiscussionPane
+              issue={talk.startsWith('issue:')}
+              id={talk.replace(/^issue:/, '')}
+              title={
+                issues.details[talk.replace(/^issue:/, '') as keyof typeof issues.details]?.title ??
+                board?.posts?.find((post) => post.id === talk)?.title ??
+                board?.decisions.find((decision) => decision.id === talk)?.title ??
+                board?.requests?.find((request) => request.id === talk)?.title ??
+                ''
+              }
+              onHost={setTalkHost}
+              onBack={() => {
+                const card =
+                  cardOf(talk) ??
+                  page.current?.querySelector<HTMLElement>(
+                    `[data-issue="${CSS.escape(talk.replace(/^issue:/, ''))}"]`,
+                  )
+                card?.scrollIntoView({ block: 'nearest' })
+                card?.focus({ preventScroll: true })
+              }}
+              onClose={dismissTalk}
+            />
+          ) : null}
+        </section>
       </section>
-    </section>
+    </IssueV2Ctx.Provider>
   )
 }
 
