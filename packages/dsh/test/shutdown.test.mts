@@ -101,15 +101,10 @@ async function stage(
 test('等 dsh 收场的时限：平时比 dsh 自己的上限长，被信号要求退出时比主进程给运行时的时限短', () => {
   // dsh 收到结束信号后给自己 5 秒，到点自己退出
   assert.ok(EXIT_TIMING.graceMs > 5000)
-  // 主进程停运行时：给进程组发结束信号，等这么久就整组强杀
+  // 比较两端的时限；Unix 先发结束信号、宽限到点才强杀由 Go 用例验证。
   const serve = readFileSync(resolve('cmd/codex-harness-adapter/serve.go'), 'utf8')
-  // 宽限写在 runtimeStopGrace 上，stopRuntimeProcess 先发结束信号、到点才强杀
   const wait = /var runtimeStopGrace = (\d+) \* time\.Second/.exec(serve)
-  const stop =
-    /func stopRuntimeProcess\([\s\S]{0,200}?hostplatform\.Terminate\(process\)[\s\S]{0,200}?time\.After\(grace\)/.test(
-      serve,
-    )
-  assert.ok(wait && stop, '主进程停运行时的写法变了，这里的核对要跟着改')
+  assert.ok(wait, '没有找到主进程给运行时的停机宽限')
   assert.ok(EXIT_TIMING.signalledGraceMs < Number(wait[1]) * 1000)
   assert.ok(EXIT_TIMING.hangupWaitMs < EXIT_TIMING.signalledGraceMs)
 })
