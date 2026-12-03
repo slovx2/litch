@@ -9,7 +9,6 @@ import {
 } from '../../../protocol/src/manager-issues.mjs'
 import { ChannelError } from '../channel/protocol.mjs'
 import type { ManagerBoardView } from '../model-manager.mjs'
-import type { ManagerIssueItemQuery } from '../model-manager-issue-v2.mjs'
 import { type ManagerIssuesView, managerIssueQueryKey } from '../model-manager-issues.mjs'
 import { managerIssuePending } from '../projection/manager-public-issues.mjs'
 import { copyValue } from '../value.mjs'
@@ -234,7 +233,7 @@ export class MockManagerIssues {
     this.refreshCache(key, records, issue)
     return true
   }
-  private page(key: string, records: Map<string, ManagerIssue>, q: ManagerIssueItemQuery) {
+  private page(key: string, records: Map<string, ManagerIssue>, q: ManagerIssueQuery) {
     const now = Date.now()
     const waiting = q.waiting?.length ? q.waiting : null
     const member = (id: string) =>

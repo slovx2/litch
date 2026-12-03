@@ -143,17 +143,6 @@ export type ManagerIssueRef = Pick<ManagerIssueHeadV2, 'id' | 'title' | 'state' 
   outcome?: ManagerIssueHeadV2['outcome']
 }
 
-/** 条目页（issues/list）按 issue 筛选和分组的参数；协议补上后与 ManagerIssueQuery 同形。 */
-export interface ManagerIssueItemQuery extends ManagerIssueQuery {
-  /** 归属或相关到它的条目；none 是无归属的 */
-  issue?: ManagerIssueNumber | 'none'
-  /** 按归属 issue 分组，组序取组内第一条在现有排序下的位置 */
-  groupBy?: 'issue'
-}
-/** 条目页的行：带归属（第二版设备才有） */
-export type ManagerIssueItemHead = ManagerIssueHead &
-  Partial<ManagerIssueMembership> & { issueTitle?: string | null }
-
 export const emptyIssueGroup = (): ManagerIssueGroupView => ({
   entries: [],
   total: 0,

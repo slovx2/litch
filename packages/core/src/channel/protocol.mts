@@ -497,7 +497,7 @@ export interface Commands
     ManagerIssueV2Commands {
   /** 条目页（决策、请你做、建议、报告）：第二版设备上可带 issue 筛选与 groupBy，旧设备上核心去掉这两项 */
   'managers.issues.list': {
-    params: import('../model-manager-issue-v2.mjs').ManagerIssueItemQuery & {
+    params: import('../../../protocol/src/manager-issues.mjs').ManagerIssueQuery & {
       deviceId: string
       manual?: boolean
     }

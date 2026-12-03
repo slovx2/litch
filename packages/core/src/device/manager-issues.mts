@@ -4,7 +4,6 @@ import {
   type ManagerIssueRequests,
   MANAGER_ISSUE_METHOD as METHOD,
 } from '../../../protocol/src/manager-issues.mjs'
-import type { ManagerIssueItemQuery } from '../model-manager-issue-v2.mjs'
 import type { ManagerIssuesView } from '../model-manager-issues.mjs'
 import { managerIssueQueryKey } from '../model-manager-issues.mjs'
 import {
@@ -270,8 +269,7 @@ export class ManagerIssueCache {
         (!features.issueDiscussions || !features.issueWaiting || !features.issueV2) &&
         method === METHOD.list
       ) {
-        const { discussionsOnly, waiting, issue, groupBy, ...query } =
-          params as ManagerIssueItemQuery
+        const { discussionsOnly, waiting, issue, groupBy, ...query } = params as ManagerIssueQuery
         // 旧设备没有“下一步在谁”：待处理、进行中退回按状态分（statuses 本来就带着）
         const reply = await this.host.request(METHOD.list, {
           ...query,
