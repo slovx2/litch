@@ -318,16 +318,15 @@ test('改归属：未归类的决策挂到 issue 后，未归类组和目标 iss
   assert.equal(f.mock.membership('local', 'm1', 'D-17').issueTitle, '设备离线重连')
 })
 
-test('组头编号：没见过的一拍内批量补读（各一页未结束与已结束），仍缺的按编号搜，再缺的刷新前不重读', async () => {
+test('组头编号：没见过的一拍内按 ids 一次取，超过上限分批；没有的刷新前不重读', async () => {
   const f = fixture()
   f.mock.refs('local', 'm1', ['X-8', 'X-12'])
   f.mock.refs('local', 'm1', ['X-999', 'X-12'])
   await f.settle()
-  const queries = calls(f, M.query).map((one) => one.params as { scope: string; text?: string })
-  // 两个调用合进一批：未结束、已结束各一页，再为 X-999 各搜一次
+  // 两个调用合进一次请求
   assert.deepEqual(
-    queries.map((one) => `${one.scope}:${one.text ?? ''}`),
-    ['open:', 'ended:', 'open:X-999', 'ended:X-999'],
+    calls(f, M.query).map((one) => (one.params as { ids?: string[] }).ids),
+    [['X-8', 'X-12', 'X-999']],
   )
   assert.equal(f.view().refs['X-8']?.state, 'ended')
   assert.equal(f.view().refs['X-12']?.title, '登录后跳回首页')
@@ -335,7 +334,17 @@ test('组头编号：没见过的一拍内批量补读（各一页未结束与�
   // 已经问过的编号不再读；刷新时没读到的再试一次
   f.mock.refs('local', 'm1', ['X-999', 'X-8'])
   await f.settle()
-  assert.equal(calls(f, M.query).length, 4)
+  assert.equal(calls(f, M.query).length, 1)
+  // 一次超过 50 个分批取
+  const many = Array.from({ length: 60 }, (_, i) => `X-${1000 + i}`)
+  f.mock.refs('local', 'm1', many)
+  await f.settle()
+  assert.deepEqual(
+    calls(f, M.query)
+      .slice(1)
+      .map((one) => (one.params as { ids?: string[] }).ids?.length),
+    [50, 10],
+  )
   // 列表头随通知变：重开 X-8 后 refs 跟着变成未结束
   await f.run('managers.issue.reopen', { id: 'X-8', idempotencyKey: 'r1' })
   await f.settle()

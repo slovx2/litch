@@ -4,6 +4,7 @@
 // 写入（结束、重开、合并）先按写完的样子画，回包后落下设备给的列表头，失败原样恢复。
 import {
   isManagerIssueNumber,
+  MANAGER_ISSUE_IDS_MAX,
   type ManagerIssueCaptureParams,
   type ManagerIssueCloseParams,
   type ManagerIssueHeadV2,
@@ -60,10 +61,6 @@ export const IDLE_DETAILS = 64
 const KNOWN_HEADS = 2000
 /** view.refs 至多给多少个编号 */
 const REF_IDS = 500
-/** 补读编号时各读多少条最近更新的未结束、已结束 */
-const REF_BATCH = 100
-/** 之后仍缺的至多按编号搜几个 */
-const REF_SEARCH = 5
 
 type GroupKey = ManagerIssueOpenState | 'ended'
 interface ListEntry {
@@ -414,8 +411,8 @@ export class ManagerIssueV2Cache {
 
   /**
    * 看板数据里出现的编号（managerIssueRefIds）：新出现的进 view.refs；没见过列表头的攒在同一拍里批量补读。
-   * 补读先各读一页最近更新的未结束和已结束（REF_BATCH 条），仍缺的按编号搜（至多 REF_SEARCH 个），
-   * 再缺的记作没有，重连或刷新前不再读。只在有新编号时发布。
+   * 补读按编号一次取（issues/query 的 ids，每批至多 MANAGER_ISSUE_IDS_MAX 个），设备没有的记作没有，
+   * 重连或刷新前不再读。只在有新编号时发布。
    */
   refs(ids: readonly string[]) {
     let added = false
@@ -452,37 +449,22 @@ export class ManagerIssueV2Cache {
   }
 
   private async readRefs(wanted: string[], mine: number) {
-    const missing = () => wanted.filter((id) => !this.headOf(id))
-    const recent = await Promise.all(
-      (['open', 'ended'] as const).map((scope) =>
+    const batches: ManagerIssueNumber[][] = []
+    for (let at = 0; at < wanted.length; at += MANAGER_ISSUE_IDS_MAX)
+      batches.push(wanted.slice(at, at + MANAGER_ISSUE_IDS_MAX) as ManagerIssueNumber[])
+    const results = await Promise.all(
+      batches.map((ids) =>
         this.host.request(METHOD.query, {
           managerId: this.managerId,
-          scope,
+          scope: 'open',
           order: 'updated',
-          limit: REF_BATCH,
+          ids,
         }),
       ),
     )
     if (mine !== this.epoch) return
-    for (const result of recent) this.remember(result.entries.map(projectIssueHeadV2))
-    const searched = await Promise.all(
-      missing()
-        .slice(0, REF_SEARCH)
-        .flatMap((id) =>
-          (['open', 'ended'] as const).map((scope) =>
-            this.host.request(METHOD.query, {
-              managerId: this.managerId,
-              scope,
-              order: 'updated',
-              text: id,
-              limit: 5,
-            }),
-          ),
-        ),
-    )
-    if (mine !== this.epoch) return
-    for (const result of searched) this.remember(result.entries.map(projectIssueHeadV2))
-    for (const id of missing()) this.absent.add(id)
+    for (const result of results) this.remember(result.entries.map(projectIssueHeadV2))
+    for (const id of wanted) if (!this.headOf(id)) this.absent.add(id)
   }
 
   // ---------- 详情与时间线 ----------

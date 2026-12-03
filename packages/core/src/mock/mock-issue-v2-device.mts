@@ -8,6 +8,7 @@ import {
   legacyIssueStatus,
   MANAGER_ISSUE_CAPTURE_TITLE_LIMIT,
   MANAGER_ISSUE_DETAIL_EVENTS,
+  MANAGER_ISSUE_IDS_MAX,
   MANAGER_ISSUE_STALE_EVENT_KINDS,
   MANAGER_ISSUE_TALK_EVENT_KINDS,
   type ManagerIssueContents,
@@ -279,6 +280,16 @@ export class FakeIssueDevice {
     for (const { head } of rows) {
       counts[head.state]++
       if (head.capture && !head.capture.triaged) counts.untriaged++
+    }
+    // 按编号批量取：忽略其余筛选与分页，不论结束与否，按给出的顺序返回存在的
+    if (p.ids) {
+      if (p.ids.length > MANAGER_ISSUE_IDS_MAX)
+        throw new ChannelError('invalid', `ids takes at most ${MANAGER_ISSUE_IDS_MAX} issues.`)
+      const entries = p.ids.flatMap((id) => {
+        const issue = this.issues.get(id)
+        return issue ? [this.head(issue, now)] : []
+      })
+      return { entries, total: entries.length, nextCursor: null, counts, now }
     }
     const scoped = rows.filter(({ head }) =>
       p.scope === 'ended'
