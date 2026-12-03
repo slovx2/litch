@@ -19,18 +19,23 @@ import type { Selection } from '../app/App.tsx'
 import type { ManagersRoute } from '../app/actions.ts'
 import { useT } from '../app/appearance.ts'
 import { nameOf } from '../app/device.ts'
-import { reasonOf } from '../app/errors.ts'
+import { reasonOf, whyNot } from '../app/errors.ts'
 import { InfoTip } from '../app/InfoTip.tsx'
 import { useKey, useServices } from '../app/services.tsx'
 import { showToast } from '../app/toasts.tsx'
 import { EFFORT_TEXT } from '../composer/efforts.ts'
 import { useProjectPermission } from '../composer/project-permission.ts'
-import { SettingsBar, useComposeOptions, useNewSessionDefaults } from '../composer/SettingsBar.tsx'
+import {
+  SettingsBar,
+  useComposeOptionsQuery,
+  useNewSessionDefaults,
+} from '../composer/SettingsBar.tsx'
 import { ManagerGithub } from '../external/Assignments.tsx'
 import { PathPicker } from '../path-picker/PathPicker.tsx'
 import {
   MANAGER_FORM_STEPS,
   type ManagerFormStep,
+  managerCatalogsForStep,
   managerFieldStep,
   managerStepError,
   managerTabTarget,
@@ -129,13 +134,30 @@ export function ManagerForm({
     'aria-describedby': error && errorField === field ? 'manager-form-error' : undefined,
   })
   const environment = manager ? draft : fitManagerHarness(draft, device)
-  const options = useComposeOptions(deviceId, environment.harness || undefined)
-  const lineOptions = useComposeOptions(
+  const ownQuery = useComposeOptionsQuery(deviceId, environment.harness || undefined)
+  const lineQuery = useComposeOptionsQuery(
     deviceId,
     environment.dispatch.harness ?? environment.harness,
   )
+  const options = ownQuery.options
+  const lineOptions = lineQuery.options
   const form = manager ? draft : fitManagerModels(environment, options, lineOptions)
-  const optionsLoading = !manager && (!options || !lineOptions)
+  const harnessReady = (harness: string) =>
+    device?.harnesses.some((entry) => entry.id === harness && entry.state === 'ready') === true
+  const ownReady = harnessReady(form.harness)
+  const lineReady = harnessReady(form.dispatch.harness ?? form.harness)
+  const needed = managerCatalogsForStep(step, Boolean(manager), {
+    own: ownReady,
+    line: lineReady,
+  }).map((key) => (key === 'own' ? ownQuery : lineQuery))
+  const optionsBlocked = needed.some((query) => !query.options)
+  const optionsFailed = needed.filter((query) => query.failure)
+  const catalogError = optionsFailed[0]?.failure
+  const loadingTitle = catalogError
+    ? t('manager.optionsFailed', { reason: whyNot(catalogError.cause, t) })
+    : optionsBlocked
+      ? t('manager.optionsLoading')
+      : undefined
   const sameHarness = !form.dispatch.harness || form.dispatch.harness === form.harness
   const lineModel = lineOptions?.models.find((entry) =>
     form.dispatch.model
@@ -160,12 +182,10 @@ export function ManagerForm({
     setError('')
   }
   const save = async () => {
-    if (busy || disabled || (step === 'dispatch' && optionsLoading)) return
+    if (busy || disabled || optionsBlocked) return
     const issue = managerStepError(manager ? 'dispatch' : step, {
       cwd,
-      harnessReady: Boolean(
-        device?.harnesses.some((entry) => entry.id === form.harness && entry.state === 'ready'),
-      ),
+      harnessReady: ownReady,
       maxRunningLines: form.dispatch.maxRunningLines,
     })
     if (issue) {
@@ -189,8 +209,7 @@ export function ManagerForm({
     }
     // 编辑时运行环境只读（该页签只能改空闲压缩），不复核经理自身的模型选择。
     if (manager ? step === 'dispatch' : step !== 'basic') {
-      const harness = step === 'runtime' ? form.harness : (form.dispatch.harness ?? form.harness)
-      if (!device?.harnesses.some((entry) => entry.id === harness && entry.state === 'ready')) {
+      if (!(step === 'runtime' ? ownReady : lineReady)) {
         showError(t('manager.harnessRequired'), step === 'runtime' ? 'harness' : 'dispatch.harness')
         return
       }
@@ -199,10 +218,7 @@ export function ManagerForm({
         step === 'runtime' ? form.model : (form.dispatch.model ?? (sameHarness ? form.model : null))
       const effort = step === 'runtime' ? form.effort : form.dispatch.effort
       const prefix = step === 'runtime' ? '' : 'dispatch.'
-      if (!catalog) {
-        showError(t('manager.optionsLoading'), `${prefix}model`)
-        return
-      }
+      if (!catalog) return
       const selected = managerSelectionIssue(
         catalog.models.map((entry) => ({ ...entry, efforts: entry.efforts.map((one) => one.id) })),
         model,
@@ -500,6 +516,7 @@ export function ManagerForm({
                 {t('manager.model')}
                 <select
                   {...fieldProps('model')}
+                  disabled={!options}
                   value={form.model ?? ''}
                   onChange={(event) => change({ model: event.target.value || null, effort: null })}
                 >
@@ -531,6 +548,7 @@ export function ManagerForm({
                 {t('manager.effort')}
                 <select
                   {...fieldProps('effort')}
+                  disabled={!options}
                   value={form.effort ?? ''}
                   onChange={(event) => change({ effort: event.target.value || null })}
                 >
@@ -589,6 +607,7 @@ export function ManagerForm({
               {t('manager.lineModel')}
               <select
                 {...fieldProps('dispatch.model')}
+                disabled={!lineOptions}
                 value={form.dispatch.model ?? ''}
                 onChange={(event) =>
                   change({
@@ -622,6 +641,7 @@ export function ManagerForm({
               {t('manager.lineEffort')}
               <select
                 {...fieldProps('dispatch.effort')}
+                disabled={!lineOptions}
                 value={form.dispatch.effort ?? ''}
                 onChange={(event) =>
                   change({
@@ -719,6 +739,19 @@ export function ManagerForm({
             {error}
           </p>
         ) : null}
+        {!disabled && catalogError ? (
+          <button
+            type="button"
+            className="btn ghost"
+            title={loadingTitle}
+            disabled={busy}
+            onClick={() => {
+              for (const query of optionsFailed) query.retry()
+            }}
+          >
+            {t('manager.optionsRetry')}
+          </button>
+        ) : null}
         <span className="grow" />
         <button type="button" className="btn ghost" disabled={busy} onClick={onCancel}>
           {t('manager.cancel')}
@@ -740,14 +773,8 @@ export function ManagerForm({
         <button
           type="submit"
           className="btn primary"
-          disabled={busy || disabled || (!manager && step === 'dispatch' && optionsLoading)}
-          title={
-            disabled
-              ? t('manager.offline')
-              : optionsLoading
-                ? t('manager.optionsLoading')
-                : undefined
-          }
+          disabled={busy || disabled || optionsBlocked}
+          title={disabled ? t('manager.offline') : loadingTitle}
         >
           {t(
             manager

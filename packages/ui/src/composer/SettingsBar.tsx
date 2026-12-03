@@ -68,6 +68,11 @@ export function useComposeOptions(
   harness?: string,
   sessionId?: string,
 ): ComposeOptions | null {
+  return useComposeOptionsQuery(deviceId, harness, sessionId).options
+}
+
+/** 经理向导必须等清单；区分仍在查询和查询失败，失败后可重查。 */
+export function useComposeOptionsQuery(deviceId: string, harness?: string, sessionId?: string) {
   const { channel } = useServices()
   const device = useKey<DeviceView>(keys.device(deviceId))
   // 能问的时候才问：设备连着，要问的那个 harness 也没有掉线
@@ -78,9 +83,14 @@ export function useComposeOptions(
   const key = composeOptionsKey(deviceId, harness, sessionId, settings, meta)
   const source = `${deviceId}\n${harness ?? ''}\n${sessionId ?? ''}`
   const [asked, setAsked] = useState<{ key: string; value: ComposeOptions } | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const [failure, setFailure] = useState<{ key: string; cause: unknown; attempt: number } | null>(
+    null,
+  )
   useEffect(() => {
     if (!reachable) return
     const controller = new AbortController()
+    setFailure(null)
     channel
       .command(
         'device.composeOptions',
@@ -95,18 +105,26 @@ export function useComposeOptions(
         }
         setAsked({ key, value })
       })
-      // 问不到就不显示选择器，发消息不受影响
-      .catch(() => {
-        if (freshAgy && !controller.signal.aborted) setAsked(null)
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return
+        if (freshAgy) setAsked(null)
+        setFailure({ key, cause, attempt })
       })
     return () => controller.abort()
-  }, [channel, deviceId, harness, sessionId, key, source, reachable, freshAgy])
+  }, [channel, deviceId, harness, sessionId, key, source, reachable, freshAgy, attempt])
   // 刚换了 harness、新的那份还没问回来：不拿上一个 harness 的清单顶着
-  return asked?.key === key
-    ? asked.value
-    : freshAgy
-      ? null
-      : (known.get(key) ?? (!reachable ? lastKnown.get(source) : null) ?? null)
+  const options =
+    asked?.key === key
+      ? asked.value
+      : freshAgy
+        ? null
+        : (known.get(key) ?? (!reachable ? lastKnown.get(source) : null) ?? null)
+  return {
+    options,
+    failure:
+      !options && reachable && failure?.key === key && failure.attempt === attempt ? failure : null,
+    retry: () => setAttempt((was) => was + 1),
+  }
 }
 
 /**

@@ -2,15 +2,24 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { tsImport } from 'tsx/esm/api'
 
-const { managerFieldStep, managerStepError, managerTabTarget } = await tsImport(
-  '../src/manager/form-steps.ts',
-  import.meta.url,
-)
+const { managerCatalogsForStep, managerFieldStep, managerStepError, managerTabTarget } =
+  await tsImport('../src/manager/form-steps.ts', import.meta.url)
 
 const invalid = { cwd: '', harnessReady: false, maxRunningLines: 0 }
 
 test('经理新建：基本信息可全空，不提前校验运行环境和任务分配', () => {
   assert.equal(managerStepError('basic', invalid), null)
+})
+
+test('经理向导只等待本步骤会用到且可查询的模型清单', () => {
+  const ready = { own: true, line: true }
+  assert.deepEqual(managerCatalogsForStep('basic', false, ready), [])
+  assert.deepEqual(managerCatalogsForStep('runtime', false, ready), ['own'])
+  assert.deepEqual(managerCatalogsForStep('dispatch', false, ready), ['own', 'line'])
+  assert.deepEqual(managerCatalogsForStep('runtime', true, ready), [])
+  assert.deepEqual(managerCatalogsForStep('dispatch', true, ready), ['line'])
+  assert.deepEqual(managerCatalogsForStep('runtime', false, { ...ready, own: false }), [])
+  assert.deepEqual(managerCatalogsForStep('dispatch', true, { ...ready, line: false }), [])
 })
 
 test('经理运行环境：目录与可用 harness 缺一不可，不校验下一步的并行数', () => {

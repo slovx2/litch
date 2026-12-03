@@ -8,6 +8,18 @@ export const MANAGER_FORM_STEPS = [
 ] as const
 export type ManagerFormStep = (typeof MANAGER_FORM_STEPS)[number]['id']
 
+/** 只等当前步骤实际会用到的清单。不可用的 harness 由字段校验说明原因。 */
+export function managerCatalogsForStep(
+  step: ManagerFormStep,
+  editing: boolean,
+  ready: { own: boolean; line: boolean },
+): Array<'own' | 'line'> {
+  const catalogs: Array<'own' | 'line'> = []
+  if (!editing && step !== 'basic' && ready.own) catalogs.push('own')
+  if (step === 'dispatch' && ready.line) catalogs.push('line')
+  return catalogs
+}
+
 export function managerStepError(
   step: ManagerFormStep,
   input: { cwd: string; harnessReady: boolean; maxRunningLines: number },
