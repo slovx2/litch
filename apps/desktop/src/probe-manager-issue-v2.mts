@@ -117,9 +117,14 @@ export async function managerIssueV2Probe() {
   assert(done.disabled && done.title, '还有待处理条目时“完成”应禁用并说明原因')
   key(done, { key: 'Escape' })
   assert(detail.isConnected, '详情不该被菜单关掉')
+  await until('X-12 的外部一节', () => one('[data-iv2-detail="X-12"] [data-iv2-external]'))
   await click('[data-act="iv2-back"]')
   await until('回到列表', () => rows().length > 0)
-  passed.push('详情需要你与菜单禁用原因')
+  await click('[data-iv2-issue="X-15"]')
+  await until('X-15 的飞书线程', () => one('[data-iv2-detail="X-15"] [data-iv2-feishu]'))
+  await click('[data-act="iv2-back"]')
+  await until('回到列表', () => rows().length > 0)
+  passed.push('详情需要你、菜单禁用原因、外部来源与飞书线程')
 
   // ---------- ⌘I 快速记录：输入法组字中的回车不提交；回车提交后列表高亮新的一条 ----------
   key(window, mod({ key: 'i', code: 'KeyI', isComposing: true }))
@@ -198,13 +203,19 @@ export async function managerIssueV2Probe() {
   await until('按 issue 平铺', () => !one('[data-iv2-group]') && cards() > 0)
   await click('[data-act="iv2-only-clear"]')
   await until('回到分组', () => all('[data-iv2-group]').length > 1)
-  passed.push('条目页分组、折叠与 issue 筛选')
+  assert(one(`[data-iv2-group="${owned}"] .iv2-dot`), `${owned} 的组头没有核心给的状态点`)
+  passed.push('条目页分组、组头状态、折叠与 issue 筛选')
 
   // ---------- 工作线页：同样按 issue 分组 ----------
   await click('[data-iv2-tab="lines"]')
   await until('工作线页', () => one('[data-iv2-lines] [data-iv2-toolbar="items"]'))
-  assert(one('[data-iv2-lines] [data-iv2-group]'), '工作线页没有分组')
-  passed.push('工作线页分组')
+  const lineGroups = all('[data-iv2-lines] [data-iv2-group]').map((head) => head.dataset.iv2Group)
+  assert(
+    lineGroups.some((name) => name !== 'none'),
+    `工作线页没有按 issue 分组：${lineGroups.join(',')}`,
+  )
+  assert(one('[data-iv2-lines] [data-iv2-related]'), '工作线页缺“相关于”标记')
+  passed.push('工作线页按 issue 分组与“相关于”')
 
   // ---------- 经理输入框：⌘↵ 发成 issue，成功后输入框清空 ----------
   const composer = await until('经理输入框', () =>

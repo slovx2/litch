@@ -14,6 +14,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import type { ManagerBoardTopicView, ManagerView } from '../../../../core/src/model-manager.mts'
+import type { ManagerIssueRef } from '../../../../core/src/model-manager-issue-v2.mts'
 import { pagedDraftBoard } from '../../../../core/src/projection/manager-drafts.mts'
 import {
   type ManagerIssueFilter,
@@ -98,6 +99,8 @@ export interface IssueConsoleV2 {
   embedded?: boolean
   /** 收起的组（按设备 + 经理 + 页签记住） */
   collapsed?: ReadonlySet<string>
+  /** 核心收集的 issue 标题与状态（组头的状态点用） */
+  refs?: Readonly<Record<string, ManagerIssueRef>>
   /** 组头一行 */
   groupHead?(row: Extract<ManagerItemRow<ManagerIssueHead>, { kind: 'group' }>): ReactNode
   /** 代替筛选栏的一行工具栏，拿控制台的筛选条件 */
@@ -605,12 +608,13 @@ export function IssueConsole({
       ) : visible.length ? (
         <>
           {v2?.grouped && !v2.issue && !linkedHead
-            ? groupManagerItemsByIssue(visible as ManagerIssueHead[], v2.collapsed).map((row) =>
-                row.kind === 'group' ? (
-                  <Fragment key={groupKey(row.issue)}>{v2.groupHead?.(row)}</Fragment>
-                ) : (
-                  card(row.head)
-                ),
+            ? groupManagerItemsByIssue(visible as ManagerIssueHead[], v2.collapsed, v2.refs).map(
+                (row) =>
+                  row.kind === 'group' ? (
+                    <Fragment key={groupKey(row.issue)}>{v2.groupHead?.(row)}</Fragment>
+                  ) : (
+                    card(row.head)
+                  ),
               )
             : visible.map(card)}
           <footer className="mg-issue-foot">

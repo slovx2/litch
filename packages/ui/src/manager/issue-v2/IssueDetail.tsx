@@ -13,6 +13,7 @@ import { useT } from '../../app/appearance.ts'
 import { ago } from '../../app/format.ts'
 import { Icon } from '../../app/icons.tsx'
 import { IssueExternal } from '../../external/IssueExternal.tsx'
+import { ExternalLink } from '../../transcript/ExternalLink.tsx'
 import { BoardMarkdown } from '../BoardMarkdown.tsx'
 import type { IssueCommands } from '../issues/data.ts'
 import { useIssueV2, useIssueV2Watch } from './data.ts'
@@ -276,10 +277,37 @@ export function IssueDetail({
           </ul>
         </details>
       ) : null}
-      {issue.externalRefs?.length || contents?.noReply.length ? (
+      {issue.externalRefs?.length || contents?.feishuThreads.length || contents?.noReply.length ? (
         <section className="iv2-sec" data-iv2-external>
           <h3>{t('iv2.sec.external')}</h3>
           <IssueExternal manager={manager} issue={issue} />
+          {contents?.feishuThreads.length ? (
+            <div className="ext-row" data-iv2-feishu>
+              <span className="ext-refs-label">{t('iv2.source.feishu')}</span>
+              {contents.feishuThreads.map((thread) =>
+                thread.url ? (
+                  <ExternalLink
+                    key={thread.threadKey}
+                    href={thread.url}
+                    openInSystem
+                    className="ext-text-link"
+                  >
+                    <span className="mono">{thread.chatId}</span>
+                  </ExternalLink>
+                ) : (
+                  <span key={thread.threadKey} className="mono dim" title={thread.threadKey}>
+                    {thread.chatId}
+                  </span>
+                ),
+              )}
+              <span className="grow" />
+              {issue.missingResultReply ? (
+                <span className="iv2-tag" data-reply-owed title={t('iv2.reply.owed.tip')}>
+                  {t('iv2.reply.owed')}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
           {contents?.noReply.map((one) => (
             <p key={one.ref} className="dim">
               {t('iv2.noReply', { ref: one.ref, reason: one.reason })}
