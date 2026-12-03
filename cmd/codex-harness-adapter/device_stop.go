@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -24,7 +25,7 @@ import (
 //   4  带了 --if-idle 而服务不闲（"busy"）：没有停，busy 里逐条是原因（control_service.go 的 busyReason）
 //   5  有服务在运行，但没法请它停（"unsupported"）：它不认识停止的请求（比这条命令出现得早），
 //      或者它的控制通道连不上。没有动它
-//   1  别的：答应了停却迟迟没有退出、参数错误、被中断。这时标准输出是空的
+//   1  别的：无法确认收尾完成、答应了停却迟迟没有退出、参数错误、被中断。这时标准输出是空的
 //
 // 停的办法是经控制通道请它自己停（service.stop），不按进程号发信号。控制通道的套接字在只有属主能进的
 // 状态目录里，只有拿着设备锁的那个进程才去监听它，所以答话的一定是拿着锁的那一个；
@@ -127,7 +128,8 @@ func deviceStop(ctx context.Context, c configuration) error {
 	defer connection.Close()
 	stop := context.AfterFunc(ctx, func() { _ = connection.Close() })
 	defer stop()
-	reply, known, err := requestServiceStop(connection, c.ifIdle, c.resumeAfterRestart)
+	reader := bufio.NewReaderSize(connection, 64*1024)
+	reply, known, err := requestServiceStop(connection, reader, c.ifIdle, c.resumeAfterRestart)
 	if err != nil {
 		if ctx.Err() != nil {
 			return errors.New(tr("已中断", "interrupted"))
@@ -145,7 +147,7 @@ func deviceStop(ctx context.Context, c configuration) error {
 			"Not stopped: the service is busy (%s). Try again when it is idle; without --if-idle it is stopped anyway, interrupting whatever is in progress",
 		), describeBusy(reply.Busy)))
 	}
-	if err := awaitServiceExit(ctx, c, connection, reply.PID); err != nil {
+	if err := awaitServiceExit(ctx, c, connection, reader, reply); err != nil {
 		return err
 	}
 	result.Result = stopResultStopped
@@ -184,8 +186,10 @@ func dialServiceControl(ctx context.Context, c configuration) (connection net.Co
 }
 
 // 发 service.stop，等它的应答。known 为 false：对面答的是 error，它不认识这个请求。
-func requestServiceStop(connection net.Conn, ifIdle bool, resume bool) (reply stopReply, known bool, err error) {
-	request, err := json.Marshal(map[string]any{"id": 1, "method": "service.stop", "params": map[string]any{"ifIdle": ifIdle, "resumeAfterRestart": resume}})
+func requestServiceStop(connection net.Conn, reader *bufio.Reader, ifIdle bool, resume bool) (reply stopReply, known bool, err error) {
+	request, err := json.Marshal(map[string]any{"id": 1, "method": "service.stop", "params": map[string]bool{
+		"ifIdle": ifIdle, "resumeAfterRestart": resume, "reportCleanup": true,
+	}})
 	if err != nil {
 		return reply, false, err
 	}
@@ -194,7 +198,6 @@ func requestServiceStop(connection net.Conn, ifIdle bool, resume bool) (reply st
 	if _, err := connection.Write(append(request, '\n')); err != nil {
 		return reply, false, err
 	}
-	reader := bufio.NewReaderSize(connection, 64*1024)
 	for {
 		line, err := readControlLine(reader)
 		if err != nil {
@@ -234,7 +237,8 @@ func requestServiceStop(connection net.Conn, ifIdle bool, resume bool) (reply st
 // 等答应了停的那份服务退出。它收场的次序是：运行时、设备进程、控制通道（这条连接到这里才断）、设备锁、进程退出。
 // 所以连接断了之后，设备锁放了或者进程没了，任何一样都说明它收完了；两样分开看，是因为各有看不准的时候：
 // 锁可能转眼被紧跟着起来的新服务拿走，进程号也可能留着一个还没被收走的僵尸。
-func awaitServiceExit(ctx context.Context, c configuration, connection net.Conn, pid int) error {
+func awaitServiceExit(ctx context.Context, c configuration, connection net.Conn, reader *bufio.Reader, reply stopReply) error {
+	pid := reply.PID
 	deadline := time.Now().Add(deviceStopTimeout)
 	late := func() error {
 		return fmt.Errorf(tr(
@@ -242,18 +246,28 @@ func awaitServiceExit(ctx context.Context, c configuration, connection net.Conn,
 			"the service (process %d) agreed to stop but did not exit within %s. Run device-stop again to see whether it has exited",
 		), pid, deviceStopTimeout)
 	}
-	closed := make(chan struct{})
-	go func() {
-		defer close(closed)
-		_ = connection.SetReadDeadline(deadline)
-		buffer := make([]byte, 4096)
-		for {
-			if _, err := connection.Read(buffer); err != nil {
-				return
+	_ = connection.SetReadDeadline(deadline)
+	var stopped *bool
+	for {
+		line, err := readControlLine(reader)
+		if err != nil {
+			break
+		}
+		if reply.CleanupPending {
+			var frame struct {
+				Method string `json:"method"`
+				Params struct {
+					Stopped *bool `json:"stopped"`
+				} `json:"params"`
+			}
+			if json.Unmarshal(line, &frame) == nil && frame.Method == stopCleanupMethod && frame.Params.Stopped != nil {
+				stopped = frame.Params.Stopped
 			}
 		}
-	}()
-	<-closed
+	}
+	if ctx.Err() != nil {
+		return errors.New(tr("已中断", "interrupted"))
+	}
 	for hostplatform.Running(pid) && deviceLockHeld(c) {
 		if err := pause(ctx, deadline, 50*time.Millisecond); err != nil {
 			if errors.Is(err, context.DeadlineExceeded) {
@@ -262,9 +276,21 @@ func awaitServiceExit(ctx context.Context, c configuration, connection net.Conn,
 			return errors.New(tr("已中断", "interrupted"))
 		}
 	}
-	// 锁先放、进程后退：再等一小会儿让它退干净，等不到也不算失败。
+	// 锁先放、进程后退。Unix 可能暂时仍看见已退出但没收走的进程，Windows 能确认进程是否退出。
 	grace := time.Now().Add(deviceStopExitGrace)
 	for hostplatform.Running(pid) && pause(ctx, grace, 20*time.Millisecond) == nil {
+	}
+	if reply.CleanupPending && (stopped == nil || !*stopped) {
+		return fmt.Errorf(tr(
+			"未能确认设备进程已退出。请查看日志 %s",
+			"Could not confirm that the device process exited. See the log at %s",
+		), c.deviceLog())
+	}
+	if runtime.GOOS == "windows" && reply.CleanupPending && hostplatform.Running(pid) {
+		return fmt.Errorf(tr(
+			"常驻服务（进程 %d）已释放设备锁，但进程仍在运行",
+			"The service (process %d) released the device lock but is still running",
+		), pid)
 	}
 	return nil
 }

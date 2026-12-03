@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -15,6 +16,10 @@ const testCLIEnvironment = "CHA_TEST_RUN_AS_CLI"
 var detectDsh, detectOpencode, detectCodex = dshInstalled, opencodeInstalled, codexInstalled
 
 func TestMain(m *testing.M) {
+	if os.Getenv(testTaskkillFailureEnv) == "1" && strings.EqualFold(filepath.Base(os.Args[0]), "taskkill.exe") {
+		_, _ = os.Stderr.WriteString("错误: 拒绝访问\n")
+		os.Exit(1)
+	}
 	// 测试要把命令行当成真的进程来跑时（device-start、device-proxy），用测试程序自己顶替。
 	if os.Getenv(testCLIEnvironment) == "1" {
 		dshInstalled = func(configuration) bool { return false }

@@ -88,6 +88,9 @@ type controlServer struct {
 	facts *serviceFacts
 	// 让整个服务停下来。
 	shutdown func()
+	// 只记明确要求收尾结果的连接，和关闭状态一起由 mu 保护。
+	stopWaiters    []stopWaiter
+	stopFinalizing bool
 	// 问了设备进程、还在等它答的事（control_service.go）。
 	asks    map[int]*pendingAsk
 	nextAsk int
@@ -140,7 +143,7 @@ func openControlServer(ctx context.Context, c configuration, manager *harnessMan
 	return server, nil
 }
 
-func (s *controlServer) close() {
+func (s *controlServer) close(cleanupErr error) {
 	if s == nil {
 		return
 	}
@@ -154,6 +157,7 @@ func (s *controlServer) close() {
 	// 正在装的任务随服务停下（连它起的进程一起），等它收完尾
 	s.installs.wait()
 	_ = s.listener.Close()
+	s.finishStopWaiters(cleanupErr == nil)
 	s.mu.Lock()
 	for connection := range s.peers {
 		_ = connection.Close()

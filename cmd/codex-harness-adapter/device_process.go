@@ -8,10 +8,17 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/slovx2/litch/internal/hostplatform"
+)
+
+const (
+	deviceProcessStopGrace  = 5 * time.Second
+	deviceProcessStopFailed = "stop-failed"
 )
 
 // 设备进程的启动命令行是定死的接口，packages/device/src/args.mts 照同一份解析：
@@ -40,7 +47,7 @@ func (d *deviceService) command(upstreams []configuration) *exec.Cmd {
 	return process
 }
 
-// runOnce 跑一次设备进程，直到它退出或者 ctx 结束，返回前保证进程已经收掉。
+// runOnce 跑一次设备进程，直到它退出或者 ctx 结束。无法确认退出时返回 stop-failed，不能再拉起一份。
 // wasReady 表示它到过就绪；reason 是没能一直跑下去的原因分类。
 func (d *deviceService) runOnce(ctx context.Context, upstreams []configuration, onReady func()) (wasReady bool, reason string, err error) {
 	c := d.c
@@ -80,27 +87,48 @@ func (d *deviceService) runOnce(ctx context.Context, upstreams []configuration, 
 		watchDeviceOutput(reader, log, ready)
 	}()
 	// 日志要等读输出的那一头停了才能关。
-	defer func() { _ = reader.Close(); <-drained }()
-	cleanup, err := hostplatform.Track(process)
-	if err != nil {
-		_ = hostplatform.Kill(process)
-		_ = process.Wait()
-		fmt.Fprintf(log, "无法管理设备进程: %v\n", err)
-		return false, "start-failed", err
+	defer func() {
+		if reason == deviceProcessStopFailed {
+			// 仍活着的进程可能持有写端，不能再同步等日志读取和管道关闭。
+			go func() { _ = reader.Close() }()
+			return
+		}
+		_ = reader.Close()
+		<-drained
+	}()
+	cleanup, trackErr := hostplatform.Track(process)
+	if trackErr != nil {
+		cleanup = func() {}
 	}
-	defer cleanup()
+	closeGroup := sync.OnceFunc(cleanup)
+	defer closeGroup()
 	done := make(chan struct{})
 	var waitErr error
 	go func() { waitErr = process.Wait(); close(done) }()
 	defer func() {
-		_ = hostplatform.Terminate(process)
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			_ = hostplatform.Kill(process)
-			<-done
+		force := process.Process.Kill
+		var terminate func() error
+		if runtime.GOOS == "windows" {
+			// 关 Job 先收整个进程树；用 Go 持有的子进程句柄兜底，不依赖 taskkill 的权限。
+			closeGroup()
+		} else if trackErr == nil {
+			terminate = func() error { return hostplatform.Terminate(process) }
+			force = func() error { return hostplatform.Kill(process) }
+		}
+		stopErr := reapDeviceProcess(done, terminate, force, deviceProcessStopGrace)
+		if stopErr == nil && process.ProcessState == nil {
+			stopErr = waitErr
+		}
+		if stopErr != nil {
+			reason = deviceProcessStopFailed
+			err = fmt.Errorf(tr("未能确认设备进程 %d 已退出: %w", "could not confirm that device process %d exited: %w"), process.Process.Pid, stopErr)
+			fmt.Fprintln(log, err)
 		}
 	}()
+	if trackErr != nil {
+		fmt.Fprintf(log, "无法管理设备进程: %v\n", trackErr)
+		return false, "start-failed", trackErr
+	}
 	exited := func() error {
 		if waitErr != nil {
 			return waitErr
@@ -127,6 +155,37 @@ func (d *deviceService) runOnce(ctx context.Context, upstreams []configuration, 
 	case <-done:
 		fmt.Fprintf(log, "设备进程已退出: %v\n", exited())
 		return true, "exited", exited()
+	}
+}
+
+func reapDeviceProcess(done <-chan struct{}, terminate, force func() error, grace time.Duration) error {
+	var termErr error
+	if terminate != nil {
+		termErr = terminate()
+		if termErr == nil && waitDeviceProcess(done, grace) {
+			return nil
+		}
+	}
+	select {
+	case <-done:
+		return nil
+	default:
+	}
+	forceErr := force()
+	if waitDeviceProcess(done, grace) {
+		return nil
+	}
+	return errors.Join(context.DeadlineExceeded, termErr, forceErr)
+}
+
+func waitDeviceProcess(done <-chan struct{}, grace time.Duration) bool {
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
 	}
 }
 

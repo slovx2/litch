@@ -51,20 +51,23 @@ func start(ctx context.Context, c configuration) error {
 		go keepLogs(deviceContext, c)
 	}
 	control := device.openControl(deviceContext, manager, shutdown)
-	deviceStopped := make(chan struct{})
+	deviceStopped := make(chan error, 1)
 	go func() {
-		defer close(deviceStopped)
-		device.run(deviceContext, stage)
+		cleanupErr := device.run(deviceContext, stage)
+		deviceStopped <- cleanupErr
+		if cleanupErr != nil {
+			shutdown()
+		}
 	}()
 	err := supervise(ctx, entries, func(ctx context.Context, entry configuration) error {
 		return manager.run(ctx, entry.harness)
 	})
 	// 入口全部结束（被中断、被请停，或者一个都不剩、聚合面也给不出来）后，设备进程和控制通道一并收掉，最后才放设备锁。
 	stopDevice()
-	<-deviceStopped
-	control.close()
+	cleanupErr := <-deviceStopped
+	control.close(cleanupErr)
 	device.release()
-	return err
+	return errors.Join(err, cleanupErr)
 }
 
 // startStage 记着一次 start 的进度：哪些运行时起来了，SSH 入口能不能开始。

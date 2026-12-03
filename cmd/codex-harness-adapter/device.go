@@ -216,10 +216,10 @@ func (d *deviceService) release() {
 
 // run 跑到 ctx 结束。无论走哪条路都要放行 SSH 入口，设备进程出问题不能卡住它们。
 // 设备锁不在这里放，见 release。
-func (d *deviceService) run(ctx context.Context, stage *startStage) {
+func (d *deviceService) run(ctx context.Context, stage *startStage) error {
 	defer stage.release()
 	if d.lock == nil {
-		return
+		return nil
 	}
 	c := d.c
 	if reason, message := d.unavailable(); reason != "" {
@@ -228,11 +228,11 @@ func (d *deviceService) run(ctx context.Context, stage *startStage) {
 		stage.release()
 		// 设备锁继续拿着：device-start 据此知道这里有服务在管，只是给不了聚合面，不会另起一份。
 		<-ctx.Done()
-		return
+		return nil
 	}
 	select {
 	case <-ctx.Done():
-		return
+		return nil
 	case <-stage.settled:
 	case <-time.After(deviceSettleWait):
 	}
@@ -247,8 +247,11 @@ func (d *deviceService) run(ctx context.Context, stage *startStage) {
 			fmt.Printf(tr("聚合面就绪: %s\n", "Aggregate endpoint ready: %s\n"), c.deviceSocket())
 			stage.release()
 		})
+		if reason == deviceProcessStopFailed {
+			return err
+		}
 		if ctx.Err() != nil {
-			return
+			return nil
 		}
 		if wasReady && time.Since(started) >= deviceStableAfter {
 			delay = deviceRestartDelay
@@ -266,9 +269,10 @@ func (d *deviceService) run(ctx context.Context, stage *startStage) {
 		stage.release()
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-time.After(delay):
 		}
 		delay = min(delay*2, deviceRestartLimit)
 	}
+	return nil
 }
