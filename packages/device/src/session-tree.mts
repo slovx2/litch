@@ -1897,15 +1897,10 @@ export class SessionTree {
     if (lineage) thread.litchLineage = lineage
     const queued = this.queuedNotes(thread.id)
     if (queued.length) thread.litchQueuedNotes = queued
-    const tools = this.store.tools(thread.id)
+    const tools = this.store.toolHeads(thread.id)
     if (tools) {
       thread.litchToolNamespaces = tools.flatMap((spec) =>
-        isObject(spec) &&
-        spec.type === 'namespace' &&
-        typeof spec.name === 'string' &&
-        spec.name.startsWith('litch_')
-          ? [spec.name]
-          : [],
+        spec.type === 'namespace' && spec.name.startsWith('litch_') ? [spec.name] : [],
       )
     }
   }
