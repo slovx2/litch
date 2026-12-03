@@ -124,6 +124,22 @@ export interface FeishuCapability {
   publish?: { state: 'pending_review' | 'published' | 'unknown'; versionId?: string; at: number }
 }
 
+/**
+ * 经理收到飞书消息时给原消息加的表情回应（飞书 emoji_type，大小写照飞书）；'none' 不加。
+ * 应用没设过时用 FEISHU_DEFAULT_ACK_REACTION（敲键盘）。
+ */
+export const FEISHU_ACK_REACTIONS = [
+  'Typing',
+  'OnIt',
+  'OneSecond',
+  'Get',
+  'OK',
+  'THUMBSUP',
+  'none',
+] as const
+export type FeishuAckReaction = (typeof FEISHU_ACK_REACTIONS)[number]
+export const FEISHU_DEFAULT_ACK_REACTION: FeishuAckReaction = 'Typing'
+
 export interface FeishuApp {
   appId: string
   revision: number
@@ -141,6 +157,8 @@ export interface FeishuApp {
   createdAt: number
   /** 待批的私聊配对数（还没过期的） */
   pendingPairings?: number
+  /** 收到消息时加的表情（已按默认补齐）；旧设备服务不带 */
+  ackReaction?: FeishuAckReaction
 }
 
 export type FeishuRegistrationState =
@@ -413,6 +431,7 @@ export interface FeishuAppUpdateParams {
   expectedRevision: number
   managerId?: string | null
   enabled?: boolean
+  ackReaction?: FeishuAckReaction
 }
 
 export interface FeishuRequests {

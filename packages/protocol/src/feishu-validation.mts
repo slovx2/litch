@@ -1,5 +1,6 @@
 // litchFeishu 入站参数的形状校验，设备与核心共用。凭据、归属和权限仍由设备核验。
 import {
+  FEISHU_ACK_REACTIONS,
   FEISHU_APP_ID,
   FEISHU_BOT_NAME_MAX,
   FEISHU_CHAT_ID,
@@ -59,6 +60,7 @@ const botName: Check = (value) =>
   str(FEISHU_BOT_NAME_MAX)(value) && (value as string).trim().length > 0
 const secret = str(FEISHU_SECRET_MAX)
 const chatId = pattern(FEISHU_CHAT_ID)
+const ackReaction: Check = (value) => (FEISHU_ACK_REACTIONS as readonly unknown[]).includes(value)
 const speech: Check = (value) => value === 'free' || value === 'approval'
 const inboxId = pattern(/^FI-[1-9][0-9]{0,15}$/)
 const INBOX_STATUSES = new Set(['queued', 'notified', 'processed'])
@@ -112,7 +114,7 @@ const checks = {
   }),
   [FEISHU_METHOD.appUpdate]: obj(
     { appId, expectedRevision: revision },
-    { managerId: nullable(logicalId), enabled: bool },
+    { managerId: nullable(logicalId), enabled: bool, ackReaction },
   ),
   [FEISHU_METHOD.appRemove]: obj({ appId, expectedRevision: revision }),
   [FEISHU_METHOD.appCheck]: obj({ appId }),

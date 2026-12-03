@@ -1,5 +1,6 @@
 // 模拟核心里的飞书来源：每台在线设备一份应用列表，创建向导两秒后自动完成。样例全是虚构的名字和 ID。
 import type {
+  FeishuAckReaction,
   FeishuApp,
   FeishuBinding,
   FeishuChat,
@@ -45,6 +46,7 @@ const sampleApp = (now: number, managerId: string | null): FeishuApp => ({
   creatorOpenId: 'ou_mock_owner',
   createdAt: now - 86_400 * 3,
   pendingPairings: 1,
+  ackReaction: 'Typing',
 })
 
 const sampleMembers: FeishuMember[] = [
@@ -806,6 +808,9 @@ export function createMockFeishu(clock: Clock, devices: () => DeviceView[], fill
               ...app,
               revision: app.revision + 1,
               ...(managerId === undefined ? {} : { managerId }),
+              ...(args.ackReaction === undefined
+                ? {}
+                : { ackReaction: args.ackReaction as FeishuAckReaction }),
               enabled,
               connection: enabled
                 ? app.connection.state === 'stopped'

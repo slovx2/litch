@@ -1,25 +1,31 @@
-import type { FeishuInboxEntry } from '../../../protocol/src/feishu.mjs'
+import type { FeishuAckReaction, FeishuInboxEntry } from '../../../protocol/src/feishu.mjs'
 import { type FeishuApi, FeishuApiError } from './api.mjs'
 import type { FeishuInbox } from './inbox.mjs'
 
 const pathFor = (entry: FeishuInboxEntry) =>
   `/open-apis/im/v1/messages/${encodeURIComponent(entry.messageId)}/reactions`
 
-/** 只给入箱消息做最佳努力的回应；不等待 HTTP，不走发件或审批。 */
+/** 发回应要的：应用的接口和它设的表情（'none' 不加） */
+export interface FeishuReactionTarget {
+  api: FeishuApi
+  emoji: FeishuAckReaction
+}
+
+/** 只给入箱消息做最佳努力的回应；不等待 HTTP，不走发件或审批。表情按应用的设置，默认敲键盘。 */
 export class FeishuInboxReactions {
   private readonly adding = new Map<string, Promise<void>>()
   private readonly inbox: FeishuInbox
-  private readonly api: (entry: FeishuInboxEntry) => FeishuApi | null
+  private readonly target: (entry: FeishuInboxEntry) => FeishuReactionTarget | null
   private readonly log: (message: string) => void
   private closed = false
 
   constructor(
     inbox: FeishuInbox,
-    api: (entry: FeishuInboxEntry) => FeishuApi | null,
+    target: (entry: FeishuInboxEntry) => FeishuReactionTarget | null,
     log: (message: string) => void,
   ) {
     this.inbox = inbox
-    this.api = api
+    this.target = target
     this.log = log
   }
 
@@ -28,9 +34,10 @@ export class FeishuInboxReactions {
   }
 
   queued(entry: FeishuInboxEntry): void {
-    const pending = this.run(entry, 'add', async (api) => {
+    const pending = this.run(entry, 'add', async ({ api, emoji }) => {
+      if (emoji === 'none') return
       const data = await api.data<{ reaction_id?: string }>('POST', pathFor(entry), {
-        body: { reaction_type: { emoji_type: 'OK' } },
+        body: { reaction_type: { emoji_type: emoji } },
         timeoutMs: 5000,
       })
       if (!data?.reaction_id) throw new Error('missing reaction_id')
@@ -43,7 +50,8 @@ export class FeishuInboxReactions {
     // 先改库里的收件状态。处理很快时仍等正在发送的回应拿到 ID，再移除。
     const pending = this.adding.get(entry.inboxId) ?? Promise.resolve()
     void pending.then(() =>
-      this.run(entry, 'remove', async (api) => {
+      // 去掉的是当初加上的那个（按记下的 ID），中途改了表情设置也不影响
+      this.run(entry, 'remove', async ({ api }) => {
         const id = this.inbox.reactionId(entry)
         if (!id) return
         await api.call('DELETE', `${pathFor(entry)}/${encodeURIComponent(id)}`, { timeoutMs: 5000 })
@@ -55,12 +63,12 @@ export class FeishuInboxReactions {
   private async run(
     entry: FeishuInboxEntry,
     action: 'add' | 'remove',
-    request: (api: FeishuApi) => Promise<void>,
+    request: (target: FeishuReactionTarget) => Promise<void>,
   ): Promise<void> {
     if (this.closed) return
     try {
-      const api = this.api(entry)
-      if (api) await request(api)
+      const target = this.target(entry)
+      if (target) await request(target)
     } catch (error) {
       // 能力结果可能还没更新；飞书确认缺权限时也静默跳过。
       if (error instanceof FeishuApiError && error.kind === 'permission') return

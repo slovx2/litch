@@ -3,6 +3,7 @@
 // 这条连接不是设备管理员（admin 为 false）时写操作都不可点，页首写明原因。
 import type { DeviceView } from '@litch/core'
 import { useCallback, useEffect, useState } from 'react'
+import { FEISHU_ACK_REACTIONS, type FeishuAckReaction } from '../../../protocol/src/feishu.mts'
 import { useT } from '../app/appearance.ts'
 import { Confirm } from '../app/Confirm.tsx'
 import { InfoTip } from '../app/InfoTip.tsx'
@@ -65,7 +66,11 @@ export function AppPage({
     return () => document.removeEventListener('keydown', onKey)
   }, [onBack])
 
-  const update = async (patch: { managerId?: string | null; enabled?: boolean }) => {
+  const update = async (patch: {
+    managerId?: string | null
+    enabled?: boolean
+    ackReaction?: FeishuAckReaction
+  }) => {
     if (!app) return
     const result = await act.run(() =>
       channel.command('feishu.app.update', {
@@ -203,6 +208,29 @@ export function AppPage({
                     <span className="ext-row-meta">{t('feishu.app.noManagers')}</span>
                   ) : null}
                 </Field>
+                {/* 旧设备服务不带这一项：不显示，免得改了被拒 */}
+                {app.ackReaction ? (
+                  <Field label={t('feishu.app.ackReaction')}>
+                    <select
+                      className="ext-select modal-select"
+                      aria-label={t('feishu.app.ackReaction')}
+                      data-feishu-ack-reaction
+                      value={app.ackReaction}
+                      title={denied}
+                      disabled={!writable}
+                      onChange={(event) =>
+                        void update({ ackReaction: event.target.value as FeishuAckReaction })
+                      }
+                    >
+                      {FEISHU_ACK_REACTIONS.map((one) => (
+                        <option key={one} value={one}>
+                          {t(`feishu.ack.${one}`)}
+                        </option>
+                      ))}
+                    </select>
+                    <InfoTip text={t('feishu.app.ackReactionNote')} />
+                  </Field>
+                ) : null}
               </section>
               <AppCapability deviceId={device.id} app={app} block={block} onApp={setFresh} />
               <AppChats deviceId={device.id} appId={app.appId} block={block} />

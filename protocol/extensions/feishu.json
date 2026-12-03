@@ -118,7 +118,8 @@
           "appId": { "$ref": "#/definitions/AppId" },
           "expectedRevision": { "$ref": "#/definitions/Revision" },
           "managerId": { "oneOf": [{ "$ref": "#/definitions/LogicalId" }, { "type": "null" }] },
-          "enabled": { "type": "boolean" }
+          "enabled": { "type": "boolean" },
+          "ackReaction": { "$ref": "#/definitions/AckReaction" }
         }
       },
       "result": { "$ref": "#/definitions/AppResult" }
@@ -848,8 +849,13 @@
         "capability": { "oneOf": [{ "$ref": "#/definitions/Capability" }, { "type": "null" }] },
         "creatorOpenId": { "type": "string", "maxLength": 128 },
         "createdAt": { "$ref": "#/definitions/Timestamp" },
-        "pendingPairings": { "type": "integer", "minimum": 0, "maximum": 1000 }
+        "pendingPairings": { "type": "integer", "minimum": 0, "maximum": 1000 },
+        "ackReaction": { "$ref": "#/definitions/AckReaction" }
       }
+    },
+    "AckReaction": {
+      "description": "经理收到消息时给原消息加的表情回应（飞书 emoji_type）；none 不加。没设过时设备用 Typing。",
+      "enum": ["Typing", "OnIt", "OneSecond", "Get", "OK", "THUMBSUP", "none"]
     },
     "Connection": {
       "type": "object",

@@ -7,6 +7,9 @@ import { WebSocket, WebSocketServer } from 'ws'
 import { REACTION_SCOPE } from '../src/feishu/permissions.mjs'
 import { decodeFrame, encodeFrame, type Frame, header } from './feishu-fake-frame.mjs'
 
+/** 飞书表情列表（emoji_type）里设置页给的那几个 */
+const FAKE_EMOJI_TYPES = new Set(['Typing', 'OnIt', 'OneSecond', 'Get', 'OK', 'THUMBSUP'])
+
 export interface FakeMember {
   openId: string
   name: string
@@ -698,7 +701,8 @@ export class FakeFeishu {
         if (!this.messages.some((message) => message.message_id === messageId))
           return reply({ code: 230011 }, 404)
         const emoji = (json().reaction_type as { emoji_type?: string } | undefined)?.emoji_type
-        if (emoji !== 'OK') return reply({ code: 230001 }, 400)
+        // 飞书只认它表情列表里的 emoji_type（大小写照列表）
+        if (!emoji || !FAKE_EMOJI_TYPES.has(emoji)) return reply({ code: 230001 }, 400)
         const reactionId = `reaction-${messageId}-${app.appId}`
         this.reactions.set(reactionId, { messageId, appId: app.appId, emoji })
         return ok({ reaction_id: reactionId, reaction_type: { emoji_type: emoji } })
