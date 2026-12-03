@@ -18,7 +18,10 @@ const object = (properties: Record<string, unknown>, required: string[]) => ({
   required,
   additionalProperties: false,
 })
-const issueNumber = (description: string) => ({ ...ISSUE_NUMBER, description })
+const issueNumber = (description: string) => ({
+  ...ISSUE_NUMBER,
+  description: `${description} Format X-n, such as X-12.`,
+})
 const LINKS = {
   type: 'array',
   items: object(
