@@ -11,6 +11,7 @@ import {
   MANAGER_ISSUE_V2_METHOD as V2,
 } from '../../protocol/src/manager-issue-v2.mjs'
 import { MANAGER_ISSUE_METHOD as M } from '../../protocol/src/manager-issues.mjs'
+import { issueDeliveryHints } from '../src/manager-issue-tools.mjs'
 import { treeRig, until } from './tree-kit.mjs'
 
 const BASE = ['harness', 'litchManager', 'litchManagerIssues', 'litchManagerPaging']
@@ -483,4 +484,20 @@ test('issues/list 与 objects/list：第二版连接按 issue 筛选与分组、
       groupBy: 'issue',
     }),
   )
+})
+
+test('现状过时的搭车提示：本次投递涉及的 X-n 排在最前，其余按过时早晚', async (t) => {
+  const { env, managerId, ok } = await setup()
+  t.after(() => env.close())
+  for (const title of ['一', '二', '三'])
+    await ok('issue_create', { title, summary: `${title}的现状` })
+  // 依次过时：X-1 最早，X-3 最晚
+  for (const issue of ['X-1', 'X-2', 'X-3'])
+    await ok('add', { ...decision(`${issue} 的决策`), issue })
+  const managers = env.device.managers
+  const [plain] = issueDeliveryHints(managers, managerId)
+  assert.match(String(plain), /Summaries out of date: X-1 .*X-2 .*X-3 /)
+  const delivery = managers.issues.enqueue(managerId, 'X-3', '关于 X-3 的事件')
+  const [ordered] = issueDeliveryHints(managers, managerId, delivery)
+  assert.match(String(ordered), /Summaries out of date: X-3 .*X-1 .*X-2 /)
 })

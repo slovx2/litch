@@ -211,8 +211,21 @@ export function issueSummary(owner: DeviceManagers, managerId: string) {
  * 投递给经理的事件末尾搭车的提示：现状过时的未结束 X-n（按过时时长，最早过时的在前）、未整理的快速记录（按时间）。
  * 不单独唤醒；没有就返回空数组。
  */
-export function issueDeliveryHints(owner: DeviceManagers, managerId: string): string[] {
+export function issueDeliveryHints(
+  owner: DeviceManagers,
+  managerId: string,
+  deliveryId?: string,
+): string[] {
   const db = owner.store.db
+  // 本次投递涉及的 X-n 排在最前，其余按过时早晚
+  const involved = new Set(
+    deliveryId
+      ? db
+          .prepare('SELECT issue_id FROM issue_deliveries WHERE delivery_id=?')
+          .all(deliveryId)
+          .map((row) => String(row.issue_id))
+      : [],
+  )
   const ctx = owner.issueIndex.context(managerId)
   const stale = db
     .prepare(
@@ -234,7 +247,12 @@ export function issueDeliveryHints(owner: DeviceManagers, managerId: string): st
         .filter((event) => event.kind !== 'comment' || event.actor.kind === 'user')
       return first ? [{ id, because: managerIssueEventBrief(first), at: first.at }] : []
     })
-    .sort((a, b) => a.at - b.at || Number(a.id.slice(2)) - Number(b.id.slice(2)))
+    .sort(
+      (a, b) =>
+        Number(involved.has(b.id)) - Number(involved.has(a.id)) ||
+        a.at - b.at ||
+        Number(a.id.slice(2)) - Number(b.id.slice(2)),
+    )
   const untriaged = db
     .prepare(
       `SELECT issue_id, json_extract(head,'$.title') AS title, json_extract(head,'$.capture.at') AS at

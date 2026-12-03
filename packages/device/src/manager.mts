@@ -1384,7 +1384,7 @@ export class DeviceManagers {
       }
       // 现状过时、未整理快速记录的提示搭在事件末尾（结束请求不带）
       if (parsed.event && parsed.event.kind !== 'manager-end') {
-        const hints = issueDeliveryHints(this, id)
+        const hints = issueDeliveryHints(this, id, event.id)
         if (hints.length) text = `${text}\n\n${hints.join('\n')}`
       }
       let sent: boolean
