@@ -157,7 +157,9 @@ function openProxy(
       // 地址只是个占位：真正的连接就是这条 ssh 的标准输入输出
       socket = new WebSocket('ws://remote.invalid/', {
         createConnection: () => stream as never,
-        perMessageDeflate: false,
+        // 对面的设备服务接受才生效（旧版不接受就不压缩）。远程链路慢时 MiB 级的会话恢复应答
+        // 会把后面的小应答一起堵住，压缩后通常小几倍；本机套接字不用
+        perMessageDeflate: { threshold: 1024 },
         maxPayload: MAX_PAYLOAD,
       })
       const opened = socket
