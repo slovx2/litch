@@ -52,7 +52,9 @@ test('add、report、todo_add 带归属参数；add 只剩决策和请你做，�
     const props = tool(name).inputSchema.properties
     assert.ok(props.issue && props.newIssue && props.relatedIssues, name)
     assert.deepEqual(props.newIssue.required, ['title'])
-    assert.equal(props.issue.pattern, '^X-[1-9][0-9]*$')
+    // 编号格式写在说明里，由设备校验（Codex 会丢掉 pattern）
+    assert.equal(props.issue.pattern, undefined)
+    assert.match(props.issue.description, /X-12/)
   }
   const todo = tool('todo_add').inputSchema
   assert.ok(todo.properties.issue && todo.properties.newIssue)

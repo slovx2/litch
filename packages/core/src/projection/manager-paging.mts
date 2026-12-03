@@ -2,8 +2,9 @@ import { type ManagerChange, managerRequestStatus } from '../../../protocol/src/
 import type { ManagerPageKind, ManagerPageQuery } from '../../../protocol/src/manager-paging.mjs'
 import type { ManagerBoardView } from '../model-manager.mjs'
 
-export const managerPageKey = (query: ManagerPageQuery) =>
-  `${query.kind}/${query.status}/${query.order}`
+/** 按 issue 筛选、分组（第二版）各成一页；没带时与原来同一个键 */
+export const managerPageKey = (query: ManagerPageQuery & { issue?: string; groupBy?: 'issue' }) =>
+  `${query.kind}/${query.status}/${query.order}${query.issue ? `/issue:${query.issue}` : ''}${query.groupBy ? '/byIssue' : ''}`
 export const managerPageStates: Record<ManagerPageKind, readonly [string, ...string[]]> = {
   decision: ['open', 'answered', 'closed', 'ignored', 'all'],
   request: ['open', 'replied', 'delivered', 'ignored', 'cancelled', 'all'],

@@ -1,0 +1,249 @@
+// issue 第二版（71 号设计）给界面的显示数据。协议时间是秒，这里一律投影成毫秒（含嵌套的时间线、待办、现状）。
+// 界面经 managerBoard 订阅读 issuesV2，经 managers.issues.* / managers.issue.* 命令读写，不直接发协议请求。
+import type {
+  ManagerIssueCaptureParams,
+  ManagerIssueCloseParams,
+  ManagerIssueContents,
+  ManagerIssueHeadV2,
+  ManagerIssueListCounts,
+  ManagerIssueListOrder,
+  ManagerIssueMembership,
+  ManagerIssueMergeParams,
+  ManagerIssueMoveParams,
+  ManagerIssueNumber,
+  ManagerIssueOpenState,
+  ManagerIssueRelateParams,
+  ManagerIssueReopenParams,
+  ManagerIssueSource,
+  ManagerIssueTimelinePage,
+  ManagerIssueUnassignedEntry,
+  ManagerIssueWriteResult,
+} from '../../protocol/src/manager-issue-v2.mjs'
+import type {
+  ManagerIssue,
+  ManagerIssueHead,
+  ManagerIssueQuery,
+} from '../../protocol/src/manager-issues.mjs'
+
+export type {
+  ManagerIssueCaptureMark,
+  ManagerIssueContents,
+  ManagerIssueEvent,
+  ManagerIssueEventKind,
+  ManagerIssueHeadV2,
+  ManagerIssueLine,
+  ManagerIssueListCounts,
+  ManagerIssueListOrder,
+  ManagerIssueMembership,
+  ManagerIssueNeed,
+  ManagerIssueNumber,
+  ManagerIssueOpenState,
+  ManagerIssueOutcome,
+  ManagerIssueSource,
+  ManagerIssueState,
+  ManagerIssueStateWhy,
+  ManagerIssueTimelinePage,
+  ManagerIssueUnassignedEntry,
+  ManagerIssueWait,
+  ManagerTodo,
+} from '../../protocol/src/manager-issue-v2.mjs'
+
+/** 列表的分组：三个未结束状态、已结束、不属于任何 issue。顺序即显示顺序（外部待分拣由外部来源的话题给）。 */
+export type ManagerIssueGroup = ManagerIssueOpenState | 'ended' | 'none'
+export const MANAGER_ISSUE_GROUPS: readonly ManagerIssueGroup[] = [
+  'waiting',
+  'stuck',
+  'active',
+  'none',
+  'ended',
+]
+export const MANAGER_ISSUE_OPEN_GROUPS: readonly ManagerIssueOpenState[] = [
+  'waiting',
+  'stuck',
+  'active',
+]
+
+/**
+ * 列表筛选（按设备 + 经理记住，见 managers.issues.query）。字段与 issues/query 同义：
+ * states 只作用于三个未结束分组（已结束组照常显示）；其余筛选对未结束、已结束都生效。
+ */
+export interface ManagerIssueFilter {
+  states?: ManagerIssueOpenState[]
+  needs?: 'any' | 'owned' | 'relatedOnly'
+  sources?: (ManagerIssueSource | 'none')[]
+  relatedTo?: ManagerIssueNumber
+  untriaged?: true
+  /** 2–100 字符才发给设备；更短的当作没有搜索 */
+  text?: string
+  order?: ManagerIssueListOrder
+}
+
+export interface ManagerIssueGroupView {
+  /** 已加载的行，设备给的顺序；通知就地挪动过的行在下次刷新时校正位置 */
+  entries: ManagerIssueHeadV2[]
+  /** 设备给的命中数（“再显示 30 条（共 N）”） */
+  total: number
+  nextCursor: string | null
+  /** 已结束组展开前、未归类组没有内容时为 false */
+  loaded: boolean
+}
+
+export interface ManagerIssueUnassignedView {
+  entries: ManagerIssueUnassignedEntry[]
+  total: number
+  /** 其中需要你处理的数量（组头“需要你 n”） */
+  needs: number
+  nextCursor: string | null
+  loaded: boolean
+}
+
+export interface ManagerIssueListView {
+  /** 当前生效的筛选（规范化后的；order 缺省 attention） */
+  filter: ManagerIssueFilter
+  groups: Record<ManagerIssueOpenState | 'ended', ManagerIssueGroupView>
+  /** 不属于任何 issue：与筛选无关，每个经理一份 */
+  none: ManagerIssueUnassignedView
+  /** 设备算的计数；还没读到为 null。needsYou 是 issue 页签角标 */
+  counts: ManagerIssueListCounts | null
+  /** 设备判闲置用的时间（毫秒） */
+  now: number | null
+  /** 显示的是缓存（换筛选、断线、回到看板），后台正在或等着重读 */
+  stale: boolean
+}
+
+export interface ManagerIssueDetailView {
+  /** issue/read 的 issue（含第二版字段、评论、讨论），时间已投影 */
+  issue: ManagerIssue
+  contents: ManagerIssueContents | null
+  /** 有人在看时收到变动会重读；没人看时记成过期，下次打开先显示再重读 */
+  stale: boolean
+}
+
+export interface ManagerIssueTimelineView {
+  all?: ManagerIssueTimelinePage
+  talk?: ManagerIssueTimelinePage
+}
+
+export interface ManagerIssueV2View {
+  list: ManagerIssueListView
+  details: Record<string, ManagerIssueDetailView>
+  timelines: Record<string, ManagerIssueTimelineView>
+  /** 正在读的：list、group:<分组>、detail:X-n、timeline:X-n:<all|talk> */
+  loading: string[]
+  /** 写入在途的 X-n（结束、重开、合并……），界面据此禁用对应按钮 */
+  writing: string[]
+  error: string | null
+}
+
+/** 条目页（issues/list）按 issue 筛选和分组的参数；协议补上后与 ManagerIssueQuery 同形。 */
+export interface ManagerIssueItemQuery extends ManagerIssueQuery {
+  /** 归属或相关到它的条目；none 是无归属的 */
+  issue?: ManagerIssueNumber | 'none'
+  /** 按归属 issue 分组，组序取组内第一条在现有排序下的位置 */
+  groupBy?: 'issue'
+}
+/** 条目页的行：带归属（第二版设备才有） */
+export type ManagerIssueItemHead = ManagerIssueHead &
+  Partial<ManagerIssueMembership> & { issueTitle?: string | null }
+
+export const emptyIssueGroup = (): ManagerIssueGroupView => ({
+  entries: [],
+  total: 0,
+  nextCursor: null,
+  loaded: false,
+})
+
+export function emptyIssueList(filter: ManagerIssueFilter): ManagerIssueListView {
+  return {
+    filter,
+    groups: {
+      waiting: emptyIssueGroup(),
+      stuck: emptyIssueGroup(),
+      active: emptyIssueGroup(),
+      ended: emptyIssueGroup(),
+    },
+    none: { entries: [], total: 0, needs: 0, nextCursor: null, loaded: false },
+    counts: null,
+    now: null,
+    stale: false,
+  }
+}
+
+export function emptyIssueV2View(filter: ManagerIssueFilter): ManagerIssueV2View {
+  return {
+    list: emptyIssueList(filter),
+    details: {},
+    timelines: {},
+    loading: [],
+    writing: [],
+    error: null,
+  }
+}
+
+type Device = { deviceId: string }
+
+/**
+ * 第二版的界面命令（设备没声明 litchManagerIssueV2 时都回 unsupported）。读的结果落进看板话题的 issuesV2，
+ * 写的回包里的列表头时间已是毫秒，界面不必等通知就能显示。
+ */
+export interface ManagerIssueV2Commands {
+  /** 打开 issue 列表或换筛选：给 filter 就换掉按设备 + 经理记住的筛选；不给用记住的。断线时只换筛选、显示缓存 */
+  'managers.issues.query': {
+    params: Device & { managerId: string; filter?: ManagerIssueFilter; manual?: boolean }
+    result: Record<string, never>
+  }
+  /** “再显示 30 条”；ended、none 第一次调用是展开时的首读（已结束按需加载） */
+  'managers.issues.more': {
+    params: Device & { managerId: string; group: ManagerIssueGroup }
+    result: Record<string, never>
+  }
+  /** issue 选择器：未结束的，最近更新在前，按编号或标题搜；结果不进缓存，翻页传上一页的 nextCursor */
+  'managers.issues.search': {
+    params: Device & { managerId: string; text?: string; cursor?: string }
+    result: { entries: ManagerIssueHeadV2[]; total: number; nextCursor: string | null }
+  }
+  /** 正看着哪些 issue 的详情（整组替换，空数组是不看了）；在看的收到变动就重读 */
+  'managers.issue.watch': {
+    params: Device & { managerId: string; watcher: string; ids: ManagerIssueNumber[] }
+    result: null
+  }
+  /** 时间线：首读或 more 往更早翻；talk 只要评论和问答。详情首读已带最近 20 条“全部” */
+  'managers.issue.timeline': {
+    params: Device & {
+      managerId: string
+      id: ManagerIssueNumber
+      filter?: 'all' | 'talk'
+      more?: boolean
+    }
+    result: Record<string, never>
+  }
+  /** 快速记录：idempotencyKey 由界面每次提交生成、失败重试时沿用；不给时核心生成（重试不去重） */
+  'managers.issue.capture': {
+    params: Device &
+      Omit<ManagerIssueCaptureParams, 'idempotencyKey'> & {
+        idempotencyKey?: string
+      }
+    result: { id: ManagerIssueNumber; created: boolean; head: ManagerIssueHeadV2 }
+  }
+  'managers.issue.close': {
+    params: Device & ManagerIssueCloseParams
+    result: ManagerIssueWriteResult
+  }
+  'managers.issue.reopen': {
+    params: Device & ManagerIssueReopenParams
+    result: ManagerIssueWriteResult
+  }
+  'managers.issue.merge': {
+    params: Device & ManagerIssueMergeParams
+    result: ManagerIssueWriteResult
+  }
+  /** 改归属（条目、待办、线；从“不属于任何 issue”移出也走它） */
+  'managers.issue.move': {
+    params: Device & ManagerIssueMoveParams
+    result: ManagerIssueWriteResult
+  }
+  'managers.issue.relate': {
+    params: Device & ManagerIssueRelateParams
+    result: ManagerIssueWriteResult
+  }
+}

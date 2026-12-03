@@ -38,8 +38,13 @@ export interface ManagerIssuesView {
   loading: string[]
   error: string | null
 }
-export function managerIssueQueryKey(query: ManagerIssueQuery): string {
+export function managerIssueQueryKey(
+  query: ManagerIssueQuery & { issue?: string; groupBy?: 'issue' },
+): string {
+  // 第二版条目页的 issue 筛选与分组各成一页；没带时键与原来相同
+  const scoped = query.issue || query.groupBy ? [query.issue ?? null, query.groupBy ?? null] : []
   return JSON.stringify([
+    ...scoped,
     query.kinds ?? ['ordinary'],
     query.statuses ?? [],
     query.authors ?? [],

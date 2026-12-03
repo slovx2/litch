@@ -81,6 +81,7 @@ export function handleDevLink(url: string, services: Services | null): BootMode 
     const mode = params.get('mode')
     testScenario.terminalAudit = false
     testScenario.controlled = mode === 'mock' && params.get('controlled') === '1'
+    testScenario.issueV2 = mode === 'mock' && params.get('issueV2') === '1'
     return mode === 'mock' || mode === 'fixture' || mode === 'stored' ? mode : null
   }
   if (!services || !navigationRef.isReady()) return 'later'

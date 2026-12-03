@@ -4,6 +4,7 @@ import {
   type ManagerIssueRequests,
   MANAGER_ISSUE_METHOD as METHOD,
 } from '../../../protocol/src/manager-issues.mjs'
+import type { ManagerIssueItemQuery } from '../model-manager-issue-v2.mjs'
 import type { ManagerIssuesView } from '../model-manager-issues.mjs'
 import { managerIssueQueryKey } from '../model-manager-issues.mjs'
 import {
@@ -265,12 +266,19 @@ export class ManagerIssueCache {
     try {
       // 每次发送（包括重连后的缓存刷新）都按当前能力裁剪，不能只在 UI 隐藏入口。
       const features = this.host.features()
-      if ((!features.issueDiscussions || !features.issueWaiting) && method === METHOD.list) {
-        const { discussionsOnly, waiting, ...query } = params as ManagerIssueQuery
+      if (
+        (!features.issueDiscussions || !features.issueWaiting || !features.issueV2) &&
+        method === METHOD.list
+      ) {
+        const { discussionsOnly, waiting, issue, groupBy, ...query } =
+          params as ManagerIssueItemQuery
         // 旧设备没有“下一步在谁”：待处理、进行中退回按状态分（statuses 本来就带着）
         const reply = await this.host.request(METHOD.list, {
           ...query,
           ...(features.issueWaiting && waiting ? { waiting } : {}),
+          // 旧设备不认识按 issue 筛选与分组：去掉再发，缓存仍按原查询存
+          ...(features.issueV2 && issue ? { issue } : {}),
+          ...(features.issueV2 && groupBy ? { groupBy } : {}),
           ...(features.issueDiscussions && discussionsOnly ? { discussionsOnly } : {}),
           ...(!features.issueDiscussions && discussionsOnly ? { kinds: ['ordinary'] } : {}),
         })
