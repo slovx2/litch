@@ -65,6 +65,8 @@ export class DeviceExternalRpc {
       return params
     }
     const service = this.service
+    if (!(await service.available()))
+      throw new ProtocolError(-32000, 'external_private_acl_unavailable')
     const { store, configuration, secrets, authorization, outbox } = service
     try {
       switch (key) {

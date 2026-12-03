@@ -148,6 +148,12 @@ On Windows, the device page and Codex details offer **Repair permissions** for t
 
 Windows can reject Codex's `app-server-control` startup-lock directory before it binds Litch's separate socket. Administrator access does not bypass this check. The maintenance script previews by default, requires explicit paths and `-Apply`, backs up four ACL versions, and restricts only an idle startup-lock directory to its current user. It refuses active locks, links, foreign owners and unexpected contents; it never changes the whole Codex home recursively.
 
+### Windows 设备已连接，但 GitHub 外部来源或飞书不可用
+
+如果返回 `external_private_acl_unavailable`，在该设备的 `logs/device.log` 查看无法保护的目录及原因。设备仍可处理会话；受影响的功能会在私有目录可用前拒绝读写凭据。修复日志中指出的路径或权限后重启设备服务。不要放宽凭据目录的访问权限。
+
+If GitHub external sources or Feishu returns `external_private_acl_unavailable` on a connected Windows device, check its `logs/device.log` for the directory and reason. Sessions remain available; the affected feature refuses credential access until its private directory can be protected. Resolve the reported path or permission problem, then restart the device service. Keep the credential directory private.
+
 ### 记住的访问权限读取失败
 
 旧设备服务不支持权限记忆时，桌面和手机静默使用当前选择，不显示错误或重试入口。支持记忆的设备暂时读取失败时，重连或重新打开页面会自动重读；读取成功前，新建对话保留手动选择，未选择则使用 harness 默认权限，不把默认值写回记忆。新建时保存失败可显示一次轻提示，不阻断创建。已有对话继续使用当前权限；需要确认的完全访问仍须确认。输入框底栏保持单行，不展示权限记忆状态。

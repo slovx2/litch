@@ -34,6 +34,7 @@ import { ExternalLinkService } from './mandate-link.mjs'
 import { ExternalGithubOutbox } from './outbox.mjs'
 import { ExternalGithubRead } from './outbox-read.mjs'
 import { ExternalGithubSecrets } from './secrets.mjs'
+import { preparePrivateStorage } from './secrets-files.mjs'
 import { GithubGhAuthorizationService } from './secrets-gh-authorization.mjs'
 
 export interface DeviceExternalOptions {
@@ -79,6 +80,8 @@ export class DeviceExternalService {
   private readonly reconcilingAt = new Map<string, number>()
   private timer?: NodeJS.Timeout
   private closed = false
+  private starting?: Promise<boolean>
+  private active = false
   private knownConfiguration = -1
 
   readonly options: DeviceExternalOptions
@@ -91,7 +94,6 @@ export class DeviceExternalService {
     this.sendFixture = fixture && githubWriterForLoopbackTest(fixture.github)
     const shared = { ...(this.sendFixture ? { send: this.sendFixture } : {}), now: this.now }
     this.secrets = new ExternalGithubSecrets(this.store, stateDirectory, shared)
-    this.secrets.sweep()
     this.configuration = new ExternalDeviceConfiguration(this.store, this.secrets)
     this.agent = options.deviceSocket
       ? new DeviceAgentLaunch({
@@ -102,6 +104,7 @@ export class DeviceExternalService {
           store: this.store,
           secrets: this.secrets,
           configuration: this.configuration,
+          log: options.log,
         })
       : null
     const { snapshot: configuration, assignmentForManager } = this.configuration
@@ -224,10 +227,30 @@ export class DeviceExternalService {
   }
 
   start(): void {
-    this.dispatch.recover()
-    this.timer = setInterval(() => this.tick(), 1000)
-    this.timer.unref()
-    this.tick()
+    if (this.starting || this.closed) return
+    this.starting = preparePrivateStorage(
+      this.secrets.prepare(),
+      this.authorization.prepare(),
+      this.outbox.prepareStorage(),
+    )
+      .then(() => {
+        if (this.closed) return false
+        this.secrets.sweep()
+        this.dispatch.recover()
+        this.active = true
+        this.timer = setInterval(() => this.tick(), 1000)
+        this.timer.unref()
+        this.tick()
+        return true
+      })
+      .catch((error: unknown) => {
+        this.options.log(`GitHub 外部来源未启动：${String(error)}`)
+        return false
+      })
+  }
+
+  async available(): Promise<boolean> {
+    return (await this.starting) === true && !this.closed
   }
 
   configurationChanged(resetPoll = true): void {
@@ -334,7 +357,7 @@ export class DeviceExternalService {
 
   /** 经理处在无人值守（unattended.mts 的 externalUnattended）；服务关了不算 */
   unattended(managerId: string): boolean {
-    return !this.closed && externalUnattended(this.store.config, managerId)
+    return this.active && !this.closed && externalUnattended(this.store.config, managerId)
   }
 
   canDeliver(manager: Manager, sourceId: string): boolean {
@@ -397,6 +420,7 @@ export class DeviceExternalService {
   }
 
   async managerTool(turn: ExternalManagerTurn, tool: string, input: unknown) {
+    if (!(await this.available())) throw new Error('external_private_acl_unavailable')
     this.mandates.requireManager(turn)
     if (tool !== 'external_read' && tool !== 'external_write')
       return this.tools.call(turn, tool, input)
@@ -564,6 +588,7 @@ export class DeviceExternalService {
     this.stopSecrets()
     const noAgentUsers = (await this.agent?.close()) ?? true
     await this.authorization.close()
+    await this.starting
     await Promise.allSettled([...this.running.values()])
     await this.managedCli.retire(noAgentUsers)
   }

@@ -160,7 +160,10 @@ async function main(): Promise<void> {
   })
   let listeners: Listener[] = []
   try {
-    await device.external?.agent?.start().catch(() => log('GitHub 凭据注入入口不可用'))
+    // 在首个回合可以执行命令前放好 shim；凭据和发件目录各自在后台准备。
+    await device.external?.agent
+      ?.start()
+      .catch((error: unknown) => log(`GitHub 凭据注入入口不可用：${String(error)}`))
     if (control) {
       control.start()
       if (!(await control.ready(CONTROL_READY_MS)))

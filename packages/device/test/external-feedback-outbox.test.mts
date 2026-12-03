@@ -74,6 +74,7 @@ test('固定反馈按经理身份新增并编辑同一评论；经理工具不�
       injectCredentials: false,
     }),
   })
+  await outbox.prepareStorage()
   for (const action of ['ack_comment_create', 'ack_comment_update', 'reaction_add']) {
     assert.throws(
       () =>
@@ -132,7 +133,7 @@ test('创建和编辑丢失回执时均只对账；确认前不会另建评论�
   await f.outbox.tick()
   assert.equal(f.store.queue.outboxRecord(created)?.state, 'unknown')
   assert.equal(f.store.queue.outboxRecord(updated)?.attempts, 0)
-  const restart = f.newOutbox()
+  const restart = await f.newOutbox()
   await restart.tick()
   assert.equal(f.store.queue.outboxRecord(created)?.state, 'unknown')
   visible = true
@@ -140,7 +141,7 @@ test('创建和编辑丢失回执时均只对账；确认前不会另建评论�
   await restart.tick()
   assert.equal(f.store.queue.outboxRecord(created)?.receipt?.verifiedBy, 'lookup')
   assert.equal(f.store.queue.outboxRecord(updated)?.state, 'unknown')
-  await f.newOutbox().tick()
+  await (await f.newOutbox()).tick()
   assert.equal(f.store.queue.outboxRecord(updated)?.receipt?.verifiedBy, 'lookup')
   assert.equal(f.store.queue.outboxRecord(updated)?.receipt?.objectId, '71')
   assert.deepEqual(
@@ -177,7 +178,7 @@ test('同一条评论的同一个反应幂等；GitHub 已存在的 200 可直�
     'skipped',
   )
   await f.outbox.tick()
-  const restarted = f.newOutbox()
+  const restarted = await f.newOutbox()
   assert.equal(await restarted.enqueueFeedback(reaction), 'queued')
   await restarted.tick()
   assert.equal(f.store.queue.outboxRecord(operation(reaction))?.receipt?.objectId, '809')
@@ -277,7 +278,7 @@ test('仓库开关禁用反馈；行内 review 反应丢回执后只查原评论
   assert.equal(await f.outbox.enqueueFeedback(reaction), 'queued')
   await f.outbox.tick()
   assert.equal(f.store.queue.outboxRecord(operation(reaction))?.state, 'unknown')
-  await f.newOutbox().tick()
+  await (await f.newOutbox()).tick()
   assert.equal(f.store.queue.outboxRecord(operation(reaction))?.receipt?.verifiedBy, 'lookup')
   assert.equal(f.requests.filter((req) => req.method === 'POST').length, 1)
 })

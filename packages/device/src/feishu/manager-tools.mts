@@ -80,6 +80,7 @@ export class FeishuManagerTools {
     try {
       const manager =
         this.host.manager(call) ?? refuse('Only an active manager may use litch_feishu.')
+      if (!(await this.feishu.available())) refuse('Feishu private storage is unavailable.')
       const app =
         this.feishu.appForManager(manager.id) ??
         refuse('No Feishu app is assigned to this manager.')

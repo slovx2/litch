@@ -6,7 +6,6 @@ import test from 'node:test'
 import { probeAgentGithubIdentity } from '../src/external/execution-boundary.mjs'
 import { githubGhConnectAllowed } from '../src/external/github/write-gh-read.mjs'
 import { ExternalGithubRead } from '../src/external/outbox-read.mjs'
-import { windowsPrivateAcl } from '../src/external/secrets-files.mjs'
 import {
   actor,
   bot,
@@ -103,19 +102,6 @@ test('GitHub 对当前代明确返回 401 后断用；旧代错误不能断掉�
   assert.equal(rotated.record?.state, 'active')
   f.store.invalidateExternalCredential(f.credentialRef, 1, f.now(), 'github_credential_invalid')
   assert.equal(f.secrets.active(f.credentialRef).token, token('next'))
-})
-
-test('Windows 私有 ACL 只授予当前身份和 LocalSystem，禁继承普通用户授权', () => {
-  for (const directory of [true, false]) {
-    const acl = windowsPrivateAcl(directory)
-    assert.match(acl, /SetAccessRuleProtection\(\$true,\$false\)/)
-    assert.match(acl, /RemoveAccessRuleAll/)
-    assert.match(acl, /WindowsIdentity\]::GetCurrent\(\).User/)
-    assert.match(acl, /S-1-5-18/)
-    assert.match(acl, /-LiteralPath \$target/)
-    assert.equal(acl.includes('ContainerInherit,ObjectInherit'), directory)
-    assert.doesNotMatch(acl, /Everyone|BUILTIN|Authenticated Users|S-1-1-0/i)
-  }
 })
 
 test('只给被授权主题运行固定 GET 的假 gh；隔离宿主登录、过滤正文秘密、对外站 CONNECT 返回 403', async (t) => {

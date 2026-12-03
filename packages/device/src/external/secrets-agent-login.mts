@@ -98,12 +98,14 @@ export class GithubAgentLoginService {
   private readonly server: Server
   private readonly unsubscribe: () => void
 
-  private constructor(options: ServiceOptions) {
+  private constructor(
+    options: ServiceOptions,
+    root: ExternalPrivateFiles,
+    credentialSlots: string,
+  ) {
     this.options = options
-    this.root = new ExternalPrivateFiles(join(options.stateDirectory, 'external-agent-gh'))
-    this.credentialSlots = new ExternalPrivateFiles(
-      join(this.root.directory, 'credential-slots'),
-    ).directory
+    this.root = root
+    this.credentialSlots = credentialSlots
     this.adapter = adapterCliPath()
     if (!this.adapter) throw new Error('external_agent_command_missing')
     // 设备状态锁已由 H 持有；重启后旧句柄无法再用。
@@ -124,7 +126,11 @@ export class GithubAgentLoginService {
         : isAbsolute(options.callbackPath))
     )
       throw new Error('external_agent_github_paths_invalid')
-    const service = new GithubAgentLoginService(options)
+    const root = new ExternalPrivateFiles(join(options.stateDirectory, 'external-agent-gh'))
+    await root.prepare()
+    const slots = new ExternalPrivateFiles(root.path('credential-slots'))
+    await slots.prepare()
+    const service = new GithubAgentLoginService(options, root, slots.directory)
     try {
       await new Promise<void>((resolve, reject) => {
         service.server.once('error', reject)
@@ -161,7 +167,7 @@ export class GithubAgentLoginService {
     if (resolution.state === 'host' || !/^\d{1,3}$/.test(raw) || Number(raw) > 100)
       return { env, resolution, dispose() {} }
     const key = randomBytes(32).toString('hex')
-    const files = new ExternalPrivateFiles(this.root.path(`launch-${key}`))
+    const files = this.root.child(`launch-${key}`)
     const launch: Launch = { actor, files, configs: new Map() }
     const node = this.options.nodePath ?? process.execPath
     const shell = shellQuoteGithubHelper
@@ -288,7 +294,7 @@ export class GithubAgentLoginService {
     const cached = launch.configs.get(ref)
     const directory =
       credential.metadata.credentialKind === 'oauth' ? `oauth-${ref}` : `owner-${ownerId}`
-    const files = cached?.files ?? new ExternalPrivateFiles(launch.files.path(directory))
+    const files = cached?.files ?? launch.files.child(directory)
     const version = `${credential.metadata.credentialRef}/${credential.metadata.generation}`
     if (cached?.version !== version) {
       const { botLogin, token } = credential
