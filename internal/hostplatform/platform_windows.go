@@ -97,6 +97,21 @@ func DefaultShell() string {
 func ShellPath(path string) string { return filepath.ToSlash(path) }
 
 func Protect(path string) error {
+	return protect(path, false)
+}
+
+func ProtectOwnedDirectory(path string) error {
+	stat, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !stat.IsDir() || stat.Sys().(*syscall.Win32FileAttributeData).FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return fmt.Errorf("not a regular directory")
+	}
+	return protect(path, true)
+}
+
+func protect(path string, setOwner bool) error {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return err
@@ -109,7 +124,13 @@ func Protect(path string) error {
 	if err != nil {
 		return err
 	}
-	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
+	info := windows.SECURITY_INFORMATION(windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION)
+	var owner *windows.SID
+	if setOwner {
+		info |= windows.OWNER_SECURITY_INFORMATION
+		owner = user.User.Sid
+	}
+	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, info, owner, nil, acl, nil)
 }
 
 // 聚合面在 Windows 上是命名管道，名字由设备进程的状态目录决定。

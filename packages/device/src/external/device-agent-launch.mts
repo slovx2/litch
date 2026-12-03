@@ -35,7 +35,9 @@ export class DeviceAgentLaunch {
     store: ExternalStore
     secrets: ExternalGithubSecrets
     configuration: ExternalDeviceConfiguration
+    log: (message: string) => void
   }
+  private commandStart?: Promise<void>
   private login: GithubAgentLoginService | null = null
   private starting: Promise<GithubAgentLoginService | null> | null = null
   private closed = false
@@ -49,19 +51,25 @@ export class DeviceAgentLaunch {
     this.server = createServer((socket) => this.serve(socket))
   }
 
-  async start(): Promise<void> {
+  start(): Promise<void> {
+    return (this.commandStart ??= this.startCommand())
+  }
+
+  private async startCommand(): Promise<void> {
     const { deviceSocket, stateDirectory } = this.options
     const adapter = adapterCliPath()
     if (!adapter) throw new Error('external_agent_command_missing')
     const path = deviceGithubEnvironmentSocket(deviceSocket)
-    if (!windows) rmSync(path, { force: true })
-    await this.listen(path)
     const files = new ExternalPrivateFiles(join(stateDirectory, 'external-agent-gh', 'command'))
+    await files.prepare()
+    if (this.closed) return
     for (const tool of ['gh', 'git', 'lark-cli'] as const) {
       const name = windows ? `${tool}.cmd` : tool
       files.write(name, agentCommandShim(files.directory, tool, adapter))
       if (!windows) chmodSync(files.path(name), 0o700)
     }
+    if (!windows) rmSync(path, { force: true })
+    await this.listen(path)
   }
 
   refresh(): void {
@@ -103,7 +111,10 @@ export class DeviceAgentLaunch {
       })
       return this.login
     })()
-      .catch(() => null)
+      .catch((error: unknown) => {
+        this.options.log(`GitHub 凭据注入不可用：${String(error)}`)
+        return null
+      })
       .finally(() => {
         this.starting = null
       })
@@ -292,6 +303,7 @@ export class DeviceAgentLaunch {
     this.closed = true
     const safeToRetire = !this.unknownUsers && this.leases.size === 0 && this.probes === 0
     for (const socket of this.sockets) socket.destroy()
+    await this.commandStart?.catch(() => {})
     if (this.server.listening)
       await new Promise<void>((resolve) => this.server.close(() => resolve()))
     for (const id of this.leases.keys()) this.release(id)

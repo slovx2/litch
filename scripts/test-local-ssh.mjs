@@ -147,13 +147,19 @@ async function runHarness(harness, port) {
       clearTimeout(timer)
       reject(new Error(`SSH 提前退出 ${code}: ${errors}`))
     })
-    service.stdout.on('data', (data) => {
-      if (data.toString().includes('SSH 就绪')) {
+    service.stdout.on('data', () => {
+      if (serviceOutput.includes('SSH 就绪')) {
         clearTimeout(timer)
         resolve()
       }
     })
   })
+  // SSH 在聚合面起不来时也能继续提供服务，所以两条就绪消息都要检查。
+  if (!/^聚合面就绪:/m.test(serviceOutput)) {
+    const log = await readFile(join(root, 'state', 'logs', 'device.log'), 'utf8').catch(() => '')
+    assert.fail(`设备聚合面未就绪：${errors}\n${log}`)
+  }
+  console.log(`${harness}: 设备聚合面就绪 PASS`)
   const alias = `codex-harness-adapter-${harness === 'pi' ? 'pi' : 'claude'}`
   const sshArgs = ['-F', config, '-o', 'BatchMode=yes', alias]
   const version = spawnSync(sshCommand, ['-v', ...sshArgs, 'codex --version'], {

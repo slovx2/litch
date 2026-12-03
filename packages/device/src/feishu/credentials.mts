@@ -13,6 +13,10 @@ export class FeishuCredentials {
     this.files = new ExternalPrivateFiles(join(stateDirectory, FEISHU_CREDENTIALS_DIRECTORY))
   }
 
+  prepare(): Promise<void> {
+    return this.files.prepare()
+  }
+
   read(appId: string, generation: number): string | null {
     const text = this.files.read(key(appId, generation))
     if (text === null) return null

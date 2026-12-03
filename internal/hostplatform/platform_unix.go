@@ -35,6 +35,9 @@ func DefaultShell() string {
 }
 func ShellPath(path string) string { return path }
 func Protect(path string) error    { return nil }
+func ProtectOwnedDirectory(string) error {
+	return errors.New("Windows private ACL is unavailable on this platform")
+}
 
 // 聚合面的套接字固定在设备进程的状态目录里。
 func DeviceSocketPath(directory string) string { return directory + "/device.sock" }

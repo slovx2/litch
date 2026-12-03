@@ -252,6 +252,8 @@ export async function externalFixture(t: TestContext, handler?: Mock) {
       now,
       assignmentForManager: () => ({ identityId: bot, repoIds: [subject.repoId] }),
     })
+  const outbox = newOutbox()
+  await outbox.prepareStorage()
   return {
     ...mock,
     clock,
@@ -265,6 +267,6 @@ export async function externalFixture(t: TestContext, handler?: Mock) {
     addIntake,
     request,
     newOutbox,
-    outbox: newOutbox(),
+    outbox,
   }
 }

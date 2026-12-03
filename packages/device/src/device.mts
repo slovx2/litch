@@ -1616,7 +1616,7 @@ export class DeviceServer {
     this.closed = true
     this.stopAutostartWatch()
     const externalClose = this.external?.close()
-    this.feishu?.close()
+    const feishuClose = this.feishu?.close()
     this.resumeTools.close()
     this.restart.close()
     this.nativeBackground.close()
@@ -1643,6 +1643,7 @@ export class DeviceServer {
     await this.chrome?.close()
     await this.attachments.close()
     await externalClose
+    await feishuClose
     await this.managers.close()
     this.worktreeLife?.stop()
     this.titles.close()

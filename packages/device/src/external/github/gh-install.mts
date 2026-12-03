@@ -161,7 +161,7 @@ export class ManagedGithubCli {
     let temp: string | undefined
     try {
       if (!this.initialized) {
-        new ExternalPrivateFiles(root)
+        await new ExternalPrivateFiles(root).prepare()
         const child = relative(await realpath(this.stateDirectory), await realpath(root))
         if (child !== join('tools', 'github-cli'))
           throw new Error('managed root outside state directory')

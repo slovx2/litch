@@ -89,6 +89,10 @@ export class GithubGhAuthorizationService {
     this.options = options
     this.now = options.now ?? managerNow
     this.root = new ExternalPrivateFiles(join(options.stateDirectory, 'external-gh-logins'))
+  }
+
+  async prepare(): Promise<void> {
+    await this.root.prepare()
     // 设备状态锁下，上一进程遗留目录不可能仍属于本进程的有效登录。
     for (const key of this.root.keys())
       if (/^attempt-[0-9a-f-]{36}$/.test(key))
@@ -102,8 +106,9 @@ export class GithubGhAuthorizationService {
         async (ghPath) => {
           if (job.state?.state === 'preparing')
             this.transition(job, { state: 'preparing', phase: 'device_code' })
-          const directory = this.root.path(`attempt-${job.id}`)
-          const files = new ExternalPrivateFiles(directory)
+          await this.root.prepare()
+          const files = this.root.child(`attempt-${job.id}`)
+          const directory = files.directory
           try {
             await runGithubGhDeviceLogin({
               ghPath,

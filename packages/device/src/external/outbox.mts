@@ -93,6 +93,10 @@ export class ExternalGithubOutbox {
     })
   }
 
+  prepareStorage(): Promise<void> {
+    return this.payloads.prepare()
+  }
+
   /** 只消费 C 已随入箱或投递事务持久化的固定动作，不注册成经理工具。 */
   async enqueueFeedback(input: GithubFeedbackIntent): Promise<FeedbackEnqueueResult> {
     return this.feedback.enqueue(input)

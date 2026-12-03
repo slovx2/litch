@@ -37,6 +37,8 @@ export class DeviceFeishuRpc {
       return params
     }
     const service = this.service
+    if (!(await service.available()))
+      throw new ProtocolError(-32000, 'external_private_acl_unavailable')
     switch (method) {
       case M.appList:
         args(method)
