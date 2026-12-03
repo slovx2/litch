@@ -9,6 +9,8 @@ export function consoleCardsFixture(mock: CoreHost) {
   const board = boards[0]
   if (!original || !board?.requests?.[0]) throw new Error('缺少模拟经理请求')
   const manager = { ...original, cwd: '/project' }
+  const fileText = '隔离文件预览'
+  const fileBytes = new TextEncoder().encode(fileText)
   const links = [
     { kind: 'file', target: '/outside/STORE.md', label: '上架准备' },
     { kind: 'file', target: '/outside/folder', label: '目录' },
@@ -207,13 +209,28 @@ export function consoleCardsFixture(mock: CoreHost) {
           : {
               kind: 'text',
               path: params.path,
-              text: '隔离文件预览',
-              bytes: 18,
+              text: fileText,
+              bytes: fileBytes.length,
               language: 'markdown',
               lossy: false,
             }
-      if (name === 'files.list' && params.path.startsWith('/outside'))
-        return { path: params.path, entries: [{ name: 'STORE.md', kind: 'file' }], total: 1 }
+      if (
+        name === 'files.preview' &&
+        params.root === '/outside' &&
+        params.path === '/outside/STORE.md'
+      )
+        return {
+          kind: 'ready',
+          path: params.path,
+          format: params.format,
+          dataBase64: btoa(String.fromCharCode(...fileBytes)),
+          bytes: fileBytes.length,
+        }
+      if (name === 'files.list' && params.path.startsWith('/outside')) {
+        const entries = [{ name: 'STORE.md', kind: 'file' }]
+        if (params.path === '/outside') entries.unshift({ name: 'folder', kind: 'dir' })
+        return { path: params.path, entries, total: entries.length }
+      }
 
       if (name === 'files.resolve') {
         const path = params.ref.path

@@ -315,10 +315,27 @@ try {
         ),
         'true',
       )
+      const filePanel = '.side:not([hidden]) [role="tabpanel"][data-tab="files"]'
+      assert.equal(await read(`!!document.querySelector(${JSON.stringify(filePanel)})`), false)
       await click('[data-relation-target="/outside/STORE.md"]')
+      await wait(`${filePanel} .fv-tab[data-path="/outside/STORE.md"] [aria-selected="true"]`)
       assert.equal(await read('window.__consoleCards.file().active'), '/outside/STORE.md')
+      await until(
+        () =>
+          read(
+            `document.querySelector(${JSON.stringify(filePanel)})?.textContent.includes('隔离文件预览')`,
+          ),
+        '桌面文件面板显示 Markdown 内容',
+      )
+      // 从关闭的面板再打开目录，确保目录链接也能打开面板。
+      await click('.side [data-tool="hide"]')
       await click('[data-relation-target="/outside/folder"]')
+      await wait(
+        `${filePanel} [role="treeitem"][data-path="/outside/folder"][aria-selected="true"][aria-expanded="true"]`,
+      )
       assert.equal(await read('window.__consoleCards.file().revealDirectory'), true)
+      await wait(`${filePanel} [role="treeitem"][data-path="/outside/folder/STORE.md"]`)
+      await click('.side [data-tool="hide"]')
       for (const [path, message] of [
         ['/missing', '文件或目录不存在'],
         ['/offline', '设备未连接'],
