@@ -231,8 +231,11 @@ export function ComposeBox({
   onStop,
   stopping = false,
   onError,
+  asIssue,
   testID = 'composer',
 }: {
+  /** 经理页：更多菜单里“发成 issue”；只收文字，带附件时置灰 */
+  asIssue?: ((text: string) => Promise<void>) | undefined
   inputRef?: RefObject<TextInput | null>
   draft: Draft
   placeholder: string
@@ -443,6 +446,29 @@ export function ComposeBox({
       testID: entry.testID,
       onPress: entry.open,
     })),
+    ...(asIssue
+      ? [
+          {
+            label: t('mgr.x.composer'),
+            testID: `${testID}-as-issue`,
+            ...(!draft.text.trim()
+              ? { disabled: t('mgr.x.composer.empty') }
+              : draft.images.length || draft.files.length
+                ? { disabled: t('mgr.x.composer.files') }
+                : {}),
+            onPress: () => {
+              const text = draft.text
+              void asIssue(text).then(
+                () => {
+                  if (draft.text === text) draft.setText('')
+                  onError(null)
+                },
+                (cause) => onError(cause instanceof Error ? cause.message : String(cause)),
+              )
+            },
+          },
+        ]
+      : []),
     ...(config.plan
       ? [
           {

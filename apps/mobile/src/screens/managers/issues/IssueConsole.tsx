@@ -24,6 +24,7 @@ import {
   boardPageMemory,
   managerBoardMemory,
 } from '../../../../../../packages/core/src/manager-board-memory.mts'
+import type { ManagerIssueItemHead } from '../../../../../../packages/core/src/model-manager-issue-v2.mts'
 import {
   MANAGER_ISSUE_ATTENTION_FILTERS,
   type ManagerIssueFilter,
@@ -35,6 +36,10 @@ import {
   managerIssuePreset,
   supportedManagerIssueFilter,
 } from '../../../../../../packages/core/src/projection/manager-issue-list.mts'
+import {
+  groupManagerItemsByIssue,
+  managerItemIssueMark,
+} from '../../../../../../packages/core/src/projection/manager-issue-v2-rows.mts'
 import {
   type ManagerIssueHead,
   type ManagerIssueKind,
@@ -48,13 +53,17 @@ import {
 import { useChannel } from '../../../shell/services'
 import { useT } from '../../../ui/i18n'
 import { Button } from '../../../ui/kit/controls'
-import { IconButton } from '../../../ui/kit/Icon'
+import { Icon, IconButton } from '../../../ui/kit/Icon'
 import { useTheme } from '../../../ui/theme'
 import { DiscussionDrawer } from '../DiscussionDrawer'
 import { Issue } from '../Issue'
 import { IssueContext } from '../IssueRelations'
+import type { IssueV2Commands } from '../issue-v2/data'
+import { type PickedIssue, PickerSheet } from '../issue-v2/PickerSheet'
 import {
   type IssueCommands,
+  type ItemScope,
+  itemPageKey,
   type ManagerIssuesState,
   useIssueCommands,
   useIssueCounts,
@@ -85,6 +94,23 @@ const memory = new Map<
   { kind: ManagerIssueKind; filters: Partial<Record<ManagerIssueKind, ManagerIssueFilter>> }
 >()
 
+/** 第二版条目页按设备 + 经理 + 页签记住：按哪个 issue 筛、分不分组、收起了哪些组 */
+interface ItemView {
+  issue: PickedIssue
+  grouped: boolean
+  collapsed: string[]
+}
+const itemViews = new Map<string, ItemView>()
+const ITEM_VIEW: ItemView = { issue: null, grouped: true, collapsed: [] }
+
+/** 第二版设备上的条目页：页签就是类型；按 issue 分组、按 issue 筛（选择器在 issue-v2/PickerSheet） */
+export interface ItemsV2 {
+  kind: Exclude<ManagerIssueKind, 'ordinary'>
+  commands: IssueV2Commands
+  /** 组头右侧的箭头、卡上的“属于 X-n”：进 issue 详情 */
+  onOpenIssue(id: string): void
+}
+
 /** 概览摘要点进来时带的过滤；version 变了才套用 */
 export interface IssuePreset {
   patch: Partial<ManagerIssueFilter>
@@ -106,6 +132,7 @@ export function useIssueConsole({
   onLocate,
   active = true,
   onQuery,
+  v2,
 }: {
   manager: ManagerView
   board: ManagerBoardView | null
@@ -121,6 +148,7 @@ export function useIssueConsole({
   onLocate?(): void
   active?: boolean
   onQuery?(memory: BoardPageMemory, ready: boolean): void
+  v2?: ItemsV2
 }): { header: ReactNode; body: ReactNode; overlays: ReactNode; open(id: string): void } {
   const t = useT()
   const theme = useTheme()
@@ -130,7 +158,25 @@ export function useIssueConsole({
   const [saved, setSaved] = useState(
     () => memory.get(key) ?? { kind: 'decision' as ManagerIssueKind, filters: {} },
   )
-  const kind = saved.kind
+  const kind = v2?.kind ?? saved.kind
+  const viewKey = `${key}:${kind}`
+  const [itemView, setItemViewState] = useState<ItemView>(() => itemViews.get(viewKey) ?? ITEM_VIEW)
+  useEffect(() => setItemViewState(itemViews.get(viewKey) ?? ITEM_VIEW), [viewKey])
+  const setItemView = (patch: Partial<ItemView>) => {
+    const next = { ...(itemViews.get(viewKey) ?? ITEM_VIEW), ...patch }
+    itemViews.set(viewKey, next)
+    setItemViewState(next)
+  }
+  const [picking, setPicking] = useState(false)
+  // 按某个 issue 筛时不分组（组头只有一个）；“无 issue”同理
+  const grouped = Boolean(v2) && itemView.grouped && itemView.issue === null
+  const scope: ItemScope | undefined = v2
+    ? {
+        ...(itemView.issue ? { issue: itemView.issue } : {}),
+        ...(grouped ? { groupBy: 'issue' as const } : {}),
+      }
+    : undefined
+  const scopeKey = JSON.stringify(scope ?? null)
   const [linked, setLinked] = useState<string | null>(null)
   const located = useRef(false)
   // 保持默认条件引用，分页结果不能触发 list effect 再读首屏。
@@ -169,11 +215,14 @@ export function useIssueConsole({
   const [creating, setCreating] = useState(false)
   const [sheet, setSheet] = useState<string | null>(null)
   const [error, setError] = useState('')
-  const page = issues.pages[managerIssuePageKey(manager.id, filter)]
+  const page =
+    issues.pages[
+      v2 ? itemPageKey(manager.id, filter, scope) : managerIssuePageKey(manager.id, filter)
+    ]
   const reading = boardPageMemory(
     managerBoardMemory(manager.deviceId, manager.id),
     `mobile-issues:${kind}`,
-    managerIssueFilterKey(filter),
+    `${managerIssueFilterKey(filter)}${v2 ? scopeKey : ''}`,
   )
   useLayoutEffect(() => {
     // issue 控制台替代了旧 PagedBoard，同样必须交还滚动恢复；加载/错误本身也是可显示的内容。
@@ -205,16 +254,22 @@ export function useIssueConsole({
   )
   const attention = useIssueCounts(manager, issues, MANAGER_ISSUE_ATTENTION_FILTERS)
   // 在看的：当前列表页、半屏抽屉里的那条、定位到的那条
-  useIssueWatch(manager, [{ filter }], [linked, sheet])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scope 按 scopeKey 比较
+  const scoped = useMemo(() => scope, [scopeKey])
+  useIssueWatch(manager, [{ filter, ...(scoped ? { scope: scoped } : {}) }], [linked, sheet])
   const list = useCallback(
     (cursor?: string, manual = false) =>
       void commands
-        .list(filter, { ...(cursor ? { cursor } : {}), ...(manual ? { manual: true } : {}) })
+        .list(filter, {
+          ...(cursor ? { cursor } : {}),
+          ...(manual ? { manual: true } : {}),
+          ...(scoped ? { scope: scoped } : {}),
+        })
         .then(
           () => setError(''),
           (cause) => setError(cause instanceof Error ? cause.message : String(cause)),
         ),
-    [commands, filter],
+    [commands, filter, scoped],
   )
   useEffect(() => {
     if (issues.supported) list()
@@ -267,7 +322,62 @@ export function useIssueConsole({
       </Pressable>
     )
   }
-  const header = (
+  const issueLabel =
+    itemView.issue === null
+      ? t('mgr.x.pick.all')
+      : itemView.issue === 'none'
+        ? t('mgr.x.pick.none')
+        : t('mgr.x.filter.issue', { id: itemView.issue })
+  // 第二版：一行两个按钮，左边按 issue 筛（选择器），右边“筛选”（现有抽屉：状态、排序、分组）
+  const header = v2 ? (
+    <View style={[styles.v2Head, { borderBottomColor: c.line1 }]}>
+      <Pressable
+        accessibilityRole="button"
+        testID="items-issue-filter"
+        onPress={() => setPicking(true)}
+        style={({ pressed }) => [
+          styles.v2Button,
+          {
+            flexShrink: 1,
+            borderRadius: radius.m,
+            borderColor: itemView.issue === null ? c.line2 : c.accent,
+            backgroundColor: pressed ? c.press : 'transparent',
+          },
+        ]}
+      >
+        <Text
+          numberOfLines={1}
+          style={{ flexShrink: 1, color: c.ink2, fontSize: font.size.meta + 1 }}
+        >
+          {issueLabel}
+        </Text>
+        <Icon name="caret" size={12} color={c.ink3} />
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        aria-label={
+          activeFilters ? t('issue.filter.applied', { n: activeFilters }) : t('issue.filter.title')
+        }
+        testID="issue-filter-open"
+        onPress={() => setFiltering(true)}
+        style={({ pressed }) => [
+          styles.v2Button,
+          {
+            marginLeft: 'auto',
+            borderRadius: radius.m,
+            borderColor: activeFilters ? c.accent : c.line2,
+            backgroundColor: pressed ? c.press : 'transparent',
+          },
+        ]}
+      >
+        <Icon name="filter" size={14} color={activeFilters ? c.accent : c.ink2} />
+        <Text style={{ color: activeFilters ? c.accent : c.ink2, fontSize: font.size.meta + 1 }}>
+          {t('issue.filter.title')}
+          {activeFilters ? ` ${activeFilters}` : ''}
+        </Text>
+      </Pressable>
+    </View>
+  ) : (
     <View>
       <View style={styles.categories}>
         <ScrollView
@@ -352,6 +462,7 @@ export function useIssueConsole({
           ) : null}
         </View>
         <IssueMetaLine head={head} comments={issue?.discussion.comments.length ?? 0} />
+        {v2 ? <ItemIssueMark head={head} grouped={grouped} onOpen={v2.onOpenIssue} /> : null}
         <IssueWaitLine head={head} />
         {head.preview ? (
           <Text numberOfLines={2} style={{ color: c.ink2, fontSize: font.size.body - 1 }}>
@@ -361,6 +472,8 @@ export function useIssueConsole({
       </Pressable>
     )
   }
+  /** 组头键的计数：跨页时同一组的组头会再出现一次 */
+  const seen: Record<string, number> = {}
   // 编号可能在后续分页；定位补入同一筛选结果，关抽屉不移除，翻页读到后自然去重。
   const entries = page?.entries ?? []
   const linkedHead = linkedIssue?.kind === kind ? managerIssueHead(linkedIssue) : null
@@ -391,7 +504,32 @@ export function useIssueConsole({
     ) : visible.length ? (
       <View style={styles.list} testID="issue-list">
         {failure}
-        {visible.map(card)}
+        {grouped
+          ? groupManagerItemsByIssue(
+              visible as ManagerIssueItemHead[],
+              new Set(itemView.collapsed),
+            ).map((row) =>
+              row.kind === 'item' ? (
+                card(row.head)
+              ) : (
+                <ItemGroupHead
+                  key={`group:${row.issue}:${(seen[row.issue] = (seen[row.issue] ?? 0) + 1)}`}
+                  issue={row.issue}
+                  title={row.title}
+                  count={row.count}
+                  collapsed={row.collapsed}
+                  onToggle={() =>
+                    setItemView({
+                      collapsed: row.collapsed
+                        ? itemView.collapsed.filter((one) => one !== row.issue)
+                        : [...itemView.collapsed, row.issue],
+                    })
+                  }
+                  onOpen={v2 ? v2.onOpenIssue : () => {}}
+                />
+              ),
+            )
+          : visible.map(card)}
         <Text
           testID="issue-total"
           style={{ color: c.ink3, fontSize: font.size.meta, textAlign: 'center' }}
@@ -429,8 +567,26 @@ export function useIssueConsole({
     )
   const overlays = (
     <>
+      {picking && v2 ? (
+        <PickerSheet
+          commands={v2.commands}
+          title={t('mgr.x.pick.title')}
+          fixed="filter"
+          value={itemView.issue}
+          onPick={(issue) => setItemView({ issue })}
+          onClose={() => setPicking(false)}
+        />
+      ) : null}
       {filtering ? (
         <IssueFilterDrawer
+          {...(v2
+            ? {
+                grouped: {
+                  value: itemView.grouped,
+                  onChange: (value: boolean) => setItemView({ grouped: value }),
+                },
+              }
+            : {})}
           discussions={issues.discussions === true}
           kind={kind}
           filter={filter}
@@ -727,6 +883,94 @@ function NewIssueDrawer({
   )
 }
 
+/** 条目页的组头：三角加编号标题，点了收起或展开；右侧“n 项”和单独的箭头进 issue 详情 */
+function ItemGroupHead({
+  issue,
+  title,
+  count,
+  collapsed,
+  onToggle,
+  onOpen,
+}: {
+  issue: string
+  title: string | null
+  count: number
+  collapsed: boolean
+  onToggle(): void
+  onOpen(id: string): void
+}) {
+  const t = useT()
+  const { c, font, hit } = useTheme()
+  const none = issue === 'none'
+  return (
+    <View style={[styles.groupHead, { minHeight: hit }]} testID={`items-group:${issue}`}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: !collapsed }}
+        testID={`items-group-toggle:${issue}`}
+        onPress={onToggle}
+        style={styles.groupToggle}
+      >
+        <Icon name={collapsed ? 'forward' : 'caret'} size={12} color={c.ink3} />
+        {none ? null : (
+          <Text style={{ color: c.ink3, fontFamily: font.mono, fontSize: 12 }}>{issue}</Text>
+        )}
+        <Text
+          numberOfLines={1}
+          style={{ flexShrink: 1, color: c.ink, fontSize: font.size.meta + 2, fontWeight: '600' }}
+        >
+          {none ? t('mgr.x.none') : (title ?? issue)}
+        </Text>
+      </Pressable>
+      <Text style={{ color: c.ink3, fontSize: font.size.meta }}>
+        {t('mgr.x.group.count', { n: count })}
+      </Text>
+      {none ? null : (
+        <IconButton
+          icon="forward"
+          size={16}
+          label={t('mgr.x.group.open', { id: issue })}
+          testID={`items-group-open:${issue}`}
+          onPress={() => onOpen(issue)}
+        />
+      )}
+    </View>
+  )
+}
+
+/** 卡头下的小标记：分组时只标“相关于 X-k”，平铺或按 issue 筛时标“属于 X-n”；点了进那个 issue */
+function ItemIssueMark({
+  head,
+  grouped,
+  onOpen,
+}: {
+  head: ManagerIssueHead
+  grouped: boolean
+  onOpen(id: string): void
+}) {
+  const t = useT()
+  const { c, font } = useTheme()
+  const mark = managerItemIssueMark(head as ManagerIssueItemHead, grouped)
+  if (!mark) return null
+  const link = (id: string, label: string) => (
+    <Pressable
+      key={`${label}:${id}`}
+      accessibilityRole="link"
+      hitSlop={6}
+      testID={`items-mark:${head.id}:${id}`}
+      onPress={() => onOpen(id)}
+    >
+      <Text style={{ color: c.accent, fontSize: font.size.meta }}>{label}</Text>
+    </Pressable>
+  )
+  return (
+    <View style={styles.markRow}>
+      {mark.owner ? link(mark.owner, t('mgr.x.belongs', { id: mark.owner })) : null}
+      {mark.related.map((id) => link(id, t('mgr.x.relatedTo', { id })))}
+    </View>
+  )
+}
+
 const styles = StyleSheet.create({
   hidden: { display: 'none' },
   empty: {
@@ -751,6 +995,25 @@ const styles = StyleSheet.create({
   },
   pillNarrow: { paddingHorizontal: 7 },
   list: { gap: 8, padding: 12 },
+  v2Head: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  v2Button: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+  },
+  groupHead: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
+  groupToggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
+  markRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   card: { borderWidth: 1, padding: 12, gap: 4 },
   cardHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   dot: { width: 8, height: 8, borderRadius: 4, marginTop: 7 },

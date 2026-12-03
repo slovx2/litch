@@ -19,6 +19,8 @@ import { useTheme } from '../../../ui/theme'
 import { BoardActionScrollView, CardActionArea, CardActions } from '../CardActions'
 import { Issue } from '../Issue'
 import { IssueContext } from '../IssueRelations'
+import { issueV2On } from '../issue-v2/data'
+import { IssueDetailScreen } from '../issue-v2/IssueDetailScreen'
 import { useIssueCommands, useIssueWatch, useManagerIssues } from './data'
 import {
   IssueComposer,
@@ -31,7 +33,17 @@ import { useIssueSeen } from './issue-seen'
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ManagerIssue'>
 
-export function ManagerIssueScreen({ route, navigation }: Props) {
+/** 设备有 issue 第二版时 X-n 打开第二版详情（issue-v2/IssueDetailScreen），其余照旧 */
+export function ManagerIssueScreen(props: Props) {
+  const { deviceId, managerId, id } = props.route.params
+  const replica = useReplica()
+  useEffect(() => replica.openManagerBoard(deviceId, managerId), [replica, deviceId, managerId])
+  const view = useKey<ManagerBoardTopicView>(keys.managerBoard(deviceId, managerId))
+  if (issueV2On(view) && id.startsWith('X-')) return <IssueDetailScreen {...props} />
+  return <ManagerIssueV1 {...props} />
+}
+
+function ManagerIssueV1({ route, navigation }: Props) {
   const { deviceId, managerId, id } = route.params
   const t = useT()
   const { c, font } = useTheme()

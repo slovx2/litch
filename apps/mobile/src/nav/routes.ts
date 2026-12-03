@@ -13,6 +13,8 @@ export type RootStackParamList = {
     managerId: string
     tab?: ManagerTab
     issue?: string
+    /** 打开就拉起快速记录（设备有 issue 第二版时） */
+    capture?: boolean
   }
   /** 经理 issue 的完整讨论页：原帖、状态与跟进、关联、评论时间线和输入框（从控制台抽屉或卡片进来） */
   ManagerIssue: { deviceId: string; managerId: string; id: string }
@@ -94,4 +96,20 @@ export type RootStackParamList = {
 }
 
 export type RouteName = keyof RootStackParamList
-export type ManagerTab = 'chat' | 'console' | 'github' | 'feishu' | 'reviews' | 'lines' | 'overview'
+/**
+ * 经理页的页签。设备有 issue 第二版时是 issues（issue 列表）和四个条目页 decision/suggestion/request/report，
+ * 没有 console、overview；旧设备是 console（含四类）和 overview。两边的名字互相换算，见 ManagerConsoleScreen。
+ */
+export type ManagerTab =
+  | 'chat'
+  | 'console'
+  | 'github'
+  | 'feishu'
+  | 'reviews'
+  | 'lines'
+  | 'overview'
+  | 'issues'
+  | 'decision'
+  | 'suggestion'
+  | 'request'
+  | 'report'

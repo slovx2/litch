@@ -20,14 +20,17 @@ import { startScrollNudge } from './preview/nudge.web.ts'
 import { SuggestionDetailPreview } from './preview/SuggestionDetail.web.tsx'
 import { sceneById } from './preview/scenes.web.ts'
 import { previewOrganizerFiles, seedOrganizer } from './shell/organizer-file.web.ts'
+import { testScenario } from './shell/test-clock'
 
 const params = new URLSearchParams(location.search)
 const inFrame = params.has('app')
 // 要在 App 读设置、读本机分组之前写好
 if (inFrame) {
   applyPrefs(params)
-  const groups = sceneById(params.get('scene'))?.localGroups
-  if (groups) seedOrganizer('mock', groups)
+  const scene = sceneById(params.get('scene'))
+  if (scene?.localGroups) seedOrganizer('mock', scene.localGroups)
+  // 第二版 issue 示例要在模拟核心起来之前打开
+  if (scene?.issueV2) testScenario.issueV2 = true
   if (params.get('scene') === 'local-workspace')
     Object.assign(window, { __localOrganizerFiles: () => previewOrganizerFiles('mock') })
 }
