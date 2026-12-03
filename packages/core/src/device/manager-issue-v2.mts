@@ -287,8 +287,10 @@ export class ManagerIssueV2Cache {
         now: latest ? latest.now * 1000 : list.now,
         stale: false,
       }
+      if (latest) this.noneCounts(latest.counts)
       this.emit()
-      if (latest && (latest.counts.none > 0 || this.none.loaded)) await this.loadNone(false, mine)
+      // 没展开过的“不属于任何 issue”只要计数里的条数和需要你；展开过的照原样重读
+      if (this.none.loaded) await this.loadNone(false, mine)
     })()
     return this.track(token, run, mine)
   }
@@ -349,9 +351,16 @@ export class ManagerIssueV2Cache {
         counts: result.counts,
         now: result.now * 1000,
       }
+      this.noneCounts(result.counts)
       this.emit()
     })()
     return this.track(token, run, mine)
+  }
+
+  /** 计数带来的“不属于任何 issue”条数与需要你：组还没展开（没读条目）时就用它 */
+  private noneCounts(counts: ManagerIssueListResult['counts']) {
+    if (this.none.loaded) return
+    this.none = { ...this.none, total: counts.none, needs: counts.noneNeeds ?? 0 }
   }
 
   private loadNone(more: boolean, mine = this.epoch): Promise<void> {
@@ -690,6 +699,7 @@ export class ManagerIssueV2Cache {
     if (mine !== this.epoch) return
     const entry = this.current()
     entry.list = { ...entry.list, counts: result.counts, now: result.now * 1000 }
+    this.noneCounts(result.counts)
     this.emit()
   }
 

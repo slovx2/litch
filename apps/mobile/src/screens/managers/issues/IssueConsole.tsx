@@ -24,7 +24,6 @@ import {
   boardPageMemory,
   managerBoardMemory,
 } from '../../../../../../packages/core/src/manager-board-memory.mts'
-import type { ManagerIssueItemHead } from '../../../../../../packages/core/src/model-manager-issue-v2.mts'
 import {
   MANAGER_ISSUE_ATTENTION_FILTERS,
   type ManagerIssueFilter,
@@ -506,7 +505,7 @@ export function useIssueConsole({
         {failure}
         {grouped
           ? groupManagerItemsByIssue(
-              visible as ManagerIssueItemHead[],
+              visible as ManagerIssueHead[],
               new Set(itemView.collapsed),
             ).map((row) =>
               row.kind === 'item' ? (
@@ -950,7 +949,7 @@ function ItemIssueMark({
 }) {
   const t = useT()
   const { c, font } = useTheme()
-  const mark = managerItemIssueMark(head as ManagerIssueItemHead, grouped)
+  const mark = managerItemIssueMark(head as ManagerIssueHead, grouped)
   if (!mark) return null
   const link = (id: string, label: string) => (
     <Pressable

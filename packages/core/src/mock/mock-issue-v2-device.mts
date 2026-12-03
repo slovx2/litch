@@ -264,12 +264,15 @@ export class FakeIssueDevice {
     const rows = [...this.issues.values()]
       .map((issue) => ({ issue, head: this.head(issue, now) }))
       .filter(({ head, issue }) => this.matches(head, issue, p))
+    const unassigned = this.unassignedEntries()
     const counts: ManagerIssueListCounts = {
       waiting: 0,
       stuck: 0,
       active: 0,
       ended: 0,
-      none: this.unassignedEntries().length,
+      none: unassigned.length,
+      noneNeeds: unassigned.filter((one) => one.kind === 'object' || one.kind === 'lineRequest')
+        .length,
       untriaged: 0,
       needsYou: this.needsYou(),
     }

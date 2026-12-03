@@ -9,15 +9,15 @@ import {
 } from '@litch/core'
 import { type ReactNode, useState } from 'react'
 import type { ManagerView } from '../../../../core/src/model-manager.mts'
-import type {
-  ManagerIssueItemHead,
-  ManagerIssueNumber,
-} from '../../../../core/src/model-manager-issue-v2.mts'
+import type { ManagerIssueNumber } from '../../../../core/src/model-manager-issue-v2.mts'
 import {
   groupManagerItemsByIssue,
   type ManagerItemGroupKey,
 } from '../../../../core/src/projection/manager-issue-v2-rows.mts'
-import type { ManagerIssueKind } from '../../../../protocol/src/manager-issues.mts'
+import type {
+  ManagerIssueHead,
+  ManagerIssueKind,
+} from '../../../../protocol/src/manager-issues.mts'
 import { useT } from '../../app/appearance.ts'
 import { Icon } from '../../app/icons.tsx'
 import { LineCard } from '../BoardPanels.tsx'
@@ -226,7 +226,7 @@ function ItemTab({
         toolbar: (filter, onFilter) => (
           <ItemToolbar only={only} onOnly={setOnly} filter={filter} onFilter={onFilter} />
         ),
-        mark: (head: ManagerIssueItemHead) => (
+        mark: (head: ManagerIssueHead) => (
           <ItemIssueMark
             head={head}
             grouped={grouped}

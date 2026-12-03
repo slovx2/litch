@@ -14,7 +14,6 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import type { ManagerBoardTopicView, ManagerView } from '../../../../core/src/model-manager.mts'
-import type { ManagerIssueItemHead } from '../../../../core/src/model-manager-issue-v2.mts'
 import { pagedDraftBoard } from '../../../../core/src/projection/manager-drafts.mts'
 import {
   type ManagerIssueFilter,
@@ -30,7 +29,11 @@ import {
   type ManagerItemRow,
 } from '../../../../core/src/projection/manager-issue-v2-rows.mts'
 import type { ManagerIssueNumber } from '../../../../protocol/src/manager-issue-v2.mts'
-import type { ManagerIssueId, ManagerIssueKind } from '../../../../protocol/src/manager-issues.mts'
+import type {
+  ManagerIssueHead,
+  ManagerIssueId,
+  ManagerIssueKind,
+} from '../../../../protocol/src/manager-issues.mts'
 import type { Selection } from '../../app/App.tsx'
 import { useT } from '../../app/appearance.ts'
 import { reasonOf } from '../../app/errors.ts'
@@ -96,11 +99,11 @@ export interface IssueConsoleV2 {
   /** 收起的组（按设备 + 经理 + 页签记住） */
   collapsed?: ReadonlySet<string>
   /** 组头一行 */
-  groupHead?(row: Extract<ManagerItemRow<ManagerIssueItemHead>, { kind: 'group' }>): ReactNode
+  groupHead?(row: Extract<ManagerItemRow<ManagerIssueHead>, { kind: 'group' }>): ReactNode
   /** 代替筛选栏的一行工具栏，拿控制台的筛选条件 */
   toolbar?(filter: ManagerIssueFilter, onChange: (filter: ManagerIssueFilter) => void): ReactNode
   /** 卡头编号旁的“属于 X-n / 相关于 X-k” */
-  mark(head: ManagerIssueItemHead): ReactNode
+  mark(head: ManagerIssueHead): ReactNode
 }
 
 /** 第二版的查询范围：按 issue 筛选时平铺（带“属于”标记），看全部时按 issue 分组 */
@@ -391,7 +394,7 @@ export function IssueConsole({
         onTalk={() =>
           talkId === head.id ? pane?.close() : pane?.open(`${ISSUE_PANE_PREFIX}${head.id}`)
         }
-        marker={v2?.mark(head as ManagerIssueItemHead)}
+        marker={v2?.mark(head as ManagerIssueHead)}
         onToggle={() => {
           if (embedded) {
             const next = new Set(folded)
@@ -602,13 +605,12 @@ export function IssueConsole({
       ) : visible.length ? (
         <>
           {v2?.grouped && !v2.issue && !linkedHead
-            ? groupManagerItemsByIssue(visible as ManagerIssueItemHead[], v2.collapsed).map(
-                (row) =>
-                  row.kind === 'group' ? (
-                    <Fragment key={groupKey(row.issue)}>{v2.groupHead?.(row)}</Fragment>
-                  ) : (
-                    card(row.head)
-                  ),
+            ? groupManagerItemsByIssue(visible as ManagerIssueHead[], v2.collapsed).map((row) =>
+                row.kind === 'group' ? (
+                  <Fragment key={groupKey(row.issue)}>{v2.groupHead?.(row)}</Fragment>
+                ) : (
+                  card(row.head)
+                ),
               )
             : visible.map(card)}
           <footer className="mg-issue-foot">

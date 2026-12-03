@@ -68,10 +68,17 @@ test('打开列表：三个未结束分组各读一页，已结束不读，计�
   assert.equal(view.list.counts?.untriaged, 1)
   // 需要你按对象去重：D-15、D-16、R-1、D-17（未归类）、不挂 issue 的线带出的建议和审批
   assert.equal(view.list.counts?.needsYou, 6)
-  assert.equal(view.list.none.loaded, true)
+  // “不属于任何 issue”没展开：条数与需要你取自计数，不读条目
+  assert.equal(calls(f, M.unassigned).length, 0)
+  assert.equal(view.list.none.loaded, false)
+  assert.equal(view.list.none.total, 6)
   assert.equal(view.list.none.needs, 3)
+  await f.run('managers.issues.more', { group: 'none' })
+  await f.settle()
+  assert.equal(calls(f, M.unassigned).length, 1)
+  assert.equal(f.view().list.none.needs, 3)
   assert.deepEqual(
-    view.list.none.entries.map((one) => one.kind),
+    f.view().list.none.entries.map((one) => one.kind),
     ['object', 'object', 'todo', 'line', 'line', 'lineRequest'],
   )
   // 时间投影成毫秒
@@ -285,8 +292,18 @@ test('详情：在看的读一次并随通知重读；时间线往更早翻；�
 })
 
 test('改归属：未归类的决策挂到 issue 后，未归类组和目标 issue 的需要你都变', async () => {
+  // 没展开时：计数跟着变
+  const g = fixture()
+  await g.run('managers.issues.query')
+  await g.settle()
+  await g.run('managers.issue.move', { object: 'D-17', to: 'X-14' })
+  await g.settle()
+  assert.deepEqual([g.view().list.none.total, g.view().list.none.needs], [5, 2])
+  assert.equal(calls(g, M.unassigned).length, 0)
+  // 展开过：条目照原样重读
   const f = fixture()
   await f.run('managers.issues.query')
+  await f.run('managers.issues.more', { group: 'none' })
   await f.settle()
   assert.ok(
     f.view().list.none.entries.some((one) => one.kind === 'object' && one.head.id === 'D-17'),
