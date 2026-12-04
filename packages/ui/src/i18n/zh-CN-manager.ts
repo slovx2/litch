@@ -226,7 +226,7 @@ export const zhManager = {
   'manager.blocked': '受阻事项',
   'manager.yours': '待用户处理',
   'manager.loading': '正在读取看板…',
-  'manager.refreshing': '正在更新看板',
+  'manager.refreshing': '正在刷新',
   'manager.unavailable': '设备未提供经理功能',
   'manager.offline': '设备未连接，暂时无法修改',
   'manager.optionsLoading': '正在加载模型与强度',
