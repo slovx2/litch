@@ -452,7 +452,18 @@ export async function harnessSettingsProbe(): Promise<HarnessSettingsProbe> {
   const wakeSetting = await until('Codex 后台登记设置', () =>
     one('[data-hc-key="litch.backgroundWake"]'),
   )
-  const backgroundRequirement = text(wakeSetting)
+  const wakeHelp = await until('后台登记的说明按钮', () =>
+    one<HTMLButtonElement>('[data-info-tip]', wakeSetting),
+  )
+  wakeHelp.click()
+  const wakeHelpId = wakeHelp.getAttribute('aria-describedby') ?? ''
+  const backgroundRequirement = text(
+    await until('后台登记的版本说明', () => {
+      const tip = document.getElementById(wakeHelpId)
+      return tip?.matches(':popover-open') ? tip : null
+    }),
+  )
+  wakeHelp.click()
   const wakeSwitch = wakeSetting.querySelector<HTMLButtonElement>('[role="switch"]')
   const backgroundEditable = !!wakeSwitch && !wakeSwitch.disabled
   await click('账号标签', () => tabButton('accounts'))

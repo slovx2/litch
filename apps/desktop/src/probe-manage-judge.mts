@@ -23,8 +23,8 @@ export function judgeMockManage(probe: MockManageProbe): string[] {
   same(
     probe.deviceActs,
     [
-      // 只有 codex 的那台多一个“重新检查”：装上设备服务之后点它，重新连一次就换过去
-      'nas:rename+edit+remove+recheck',
+      // 只有 Codex 的那台可打开设备服务安装指南，重新检查的操作在指南里。
+      'nas:rename+edit+remove+install-service-guide',
       'gpu:reconnect+rename+edit+remove',
       'local:',
       'build:rename+edit+remove',

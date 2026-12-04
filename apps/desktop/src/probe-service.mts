@@ -34,7 +34,7 @@ export interface MockServiceProbe {
   busyText: string
   busyReasons: string[]
   retryLabel: string
-  /** 默认开着但合得上，合上之后不自己弹开（合上之后>再点开） */
+  /** 忙碌提示始终可见，详细信息可单独开合 */
   busyFolds: string
   /** 点了“现在再试一次”：按钮（不能再点:上面的字） */
   retrying: string
@@ -110,20 +110,21 @@ export async function mockServiceProbe(): Promise<MockServiceProbe> {
     await until(`${deviceId} 的详情`, () => one(`[data-detail="${deviceId}"]`))
   }
   const section = () => one('[data-detail] [data-sec="service"]')
+  const foldOf = () => one<HTMLButtonElement>('.svc-more .fold', section() ?? document)
+  const expanded = () => foldOf()?.getAttribute('aria-expanded')
   const head = () => {
     const found = section()
     if (!found) return '没有这一节'
     return [
-      found.dataset.open,
+      expanded(),
       found.dataset.notice ?? '没有要说的',
       text(one('.mng-sum', found)),
       text(one('[data-service-pill]', found)),
     ].join(':')
   }
-  const foldOf = () => one<HTMLButtonElement>('.fold', section() ?? document)
   const unfold = async () => {
     await until('“设备服务”一节', section)
-    if (section()?.dataset.open !== 'true') foldOf()?.click()
+    if (expanded() !== 'true') foldOf()?.click()
     await until('这一节点开', () => one('[data-sec="service"] .mng-sec-body'))
   }
   const fact = (name: string) => one(`[data-sec="service"] [data-fact="${name}"]`)
@@ -211,22 +212,23 @@ export async function mockServiceProbe(): Promise<MockServiceProbe> {
   await frame()
   const sidebarJump = [
     one<HTMLElement>('[data-detail]')?.dataset.detail,
-    section()?.dataset.open,
+    expanded(),
     (document.activeElement as HTMLElement | null)?.dataset.act ?? '没有',
   ].join(':')
   await openDetail('local')
   await until('没换成的说明', () => note('busy'))
   const busyHead = head()
   const busyText = text(note('busy'))
+  await unfold()
   const busyReasons = reasons()
   const retryLabel = text(retryButton())
   foldOf()?.click()
-  await until('合上', () => section()?.dataset.open === 'false')
+  await until('合上详细信息', () => expanded() === 'false' && !one('[data-service-details]'))
   await sleep(200)
-  const folded = section()?.dataset.open
-  foldOf()?.click()
-  await until('再点开', () => note('busy'))
-  const busyFolds = `${folded}>${section()?.dataset.open}`
+  const folded = expanded()
+  const busyStaysVisible = Boolean(note('busy') && retryButton())
+  await unfold()
+  const busyFolds = `${folded}>${expanded()}:${busyStaysVisible}`
 
   // ---- 三、现在再试一次：回合还停着，照旧没换，原因换成现在的 ----
   // 记下点之前和之后的样子：CI 上偶发等不到时，失败信息里能看出是没点到、被拒还是一闪而过
@@ -284,13 +286,19 @@ export async function mockServiceProbe(): Promise<MockServiceProbe> {
     await openDetail('local')
     await until('“设备服务”一节', section)
     const shown = head()
-    await unfold()
-    const box = one('[data-sec="service"] .svc-note')
+    const steps = one<HTMLButtonElement>('[data-sec="service"] [data-act="service-steps"]')
+    steps?.click()
+    const box = steps ? await until('手动处理的对话框', () => one('[data-service-steps]')) : null
     scenes[words] = [
       shown,
       box ? all('.cfail-cmd code', box).map(text).join(' && ') : '',
       box ? text(one('.cfail-detail', box)) : '',
     ].join('｜')
+    if (box) {
+      const modal = box.closest('dialog')
+      modal?.close()
+      await until('关掉手动处理的对话框', () => !one('[data-service-steps]'))
+    }
   }
   await openList()
 
@@ -356,7 +364,7 @@ export async function serviceProbe(): Promise<ServiceProbe> {
     root.querySelector<E>(selector)
   const text = (element: Element | null | undefined) => element?.textContent?.trim() ?? ''
 
-  // 从设备列表重新进一次本机的详情：这一节平时是收着的，要看它刚打开时的样子
+  // 从设备列表重新进本机详情，确认状态可见、详细信息默认合上。
   if (one('[data-detail]')) one<HTMLButtonElement>('[data-detail] [data-act="back"]')?.click()
   else if (!one('.devp-item')) {
     one<HTMLButtonElement>('.sb-settings')?.click()
@@ -378,7 +386,7 @@ export async function serviceProbe(): Promise<ServiceProbe> {
     one<HTMLElement>('[data-detail] [data-sec="service"]'),
   )
   const head = [
-    section.dataset.open,
+    one('.svc-more .fold', section)?.getAttribute('aria-expanded'),
     section.dataset.notice ?? '没有要说的',
     text(one('.mng-sum', section)),
     text(one('[data-service-pill]', section)),
@@ -420,13 +428,13 @@ export function judgeMockService(probe: MockServiceProbe): string[] {
   // 平时：看得到版本，这一节收着，没有说明，列表行上没有记号
   same(probe.flagsBefore, [], '平时设备列表的行上不该有服务的记号')
   same(probe.sidebarBefore, [], '平时侧栏设备行上不该有服务的记号')
-  same(probe.localHead, 'false:没有要说的:0.7.0:', '本机平时“设备服务”一节的样子不对')
+  same(probe.localHead, 'false:没有要说的:0.7.0:运行正常', '本机平时“设备服务”一节的样子不对')
   same(
     probe.localFacts,
     '0.7.0｜0.7.0｜bundled:应用自带的适配器｜true｜有启动时间｜有进程号',
     '本机的设备服务没有摆全（版本｜应用自带｜来源｜按需拉起｜启动时间｜进程号）',
   )
-  same(probe.remoteHead, 'false:没有要说的:0.7.0:', '远程设备“设备服务”一节的样子不对')
+  same(probe.remoteHead, 'false:没有要说的:0.7.0:运行正常', '远程设备“设备服务”一节的样子不对')
   same(
     probe.remoteFacts,
     '0.7.0｜没有这一行｜path:/home/dev/.local/share/codex-harness-adapter/0.7.0/libexec｜false｜有启动时间｜有进程号',
@@ -443,18 +451,15 @@ export function judgeMockService(probe: MockServiceProbe): string[] {
   same(probe.sidebarBusy, ['local'], '旧而忙没换时，侧栏里只有本机那一行该有记号')
   same(
     probe.sidebarJump,
-    'local:true:service-retry',
-    '点侧栏的记号没有进本机详情、打开“设备服务”一节、把焦点放到“立即重试”上',
+    'local:false:service-retry',
+    '点侧栏的记号没有进本机详情并把焦点放到“立即重试”',
   )
   same(
     probe.busyHead,
-    'true:busy:0.6.0:比应用自带的版本旧',
-    '旧而忙没换时这一节没有自己开着，或者标题行不对',
+    'false:busy:0.6.0:等待换上 0.7.0',
+    '旧而忙时状态应直接可见，详细信息默认合上',
   )
-  must(
-    probe.busyText.includes('0.6.0') && probe.busyText.includes('0.7.0'),
-    `没换成的说明里没有两边的版本：${probe.busyText}`,
-  )
+  must(probe.busyText.length > 0, '详细信息合上时也应显示忙碌摘要')
   same(
     kinds(probe.busyReasons),
     ['activeTurns', 'deviceProcesses', 'clients'],
@@ -466,17 +471,17 @@ export function judgeMockService(probe: MockServiceProbe): string[] {
     `有回合在跑的那一条没说是哪个 harness：${probe.busyReasons[0]}`,
   )
   same(probe.retryLabel, '立即重试', '没有“立即重试”')
-  same(probe.busyFolds, 'false>true', '这一节合不上，或者合上之后自己弹开了（合上之后>再点开）')
+  same(probe.busyFolds, 'false>true:true', '详细信息应能开合，忙碌提示和重试按钮保持可见')
 
   // 再试一次，回合还停着
   same(probe.retrying, 'true:正在重新连接…', '点了“现在再试一次”之后按钮的样子不对（不能再点:字）')
   same(probe.stillToast, '设备服务仍在忙碌，本次仍未更新', '还不闲时再试，没有说结果')
   same(kinds(probe.stillReasons), ['activeTurns'], '再试之后原因没有换成现在的')
-  same(probe.stillHead, 'true:busy:0.6.0:比应用自带的版本旧', '还不闲时再试，这一节不该变')
+  same(probe.stillHead, 'true:busy:0.6.0:等待换上 0.7.0', '还不闲时再试，已展开的详细信息不该合上')
 
   // 闲了再试：换上了
   must(probe.doneToast.includes('0.7.0'), `换成之后的提示没说换成了哪版：${probe.doneToast}`)
-  same(probe.replacedHead, 'true:replaced:0.7.0:已从 0.6.0 更新', '换上新版之后这一节的标题行不对')
+  same(probe.replacedHead, 'false:replaced:0.7.0:已从 0.6.0 更新', '换上新版后的标题行不对')
   must(
     probe.replacedText.includes('0.6.0 → 0.7.0'),
     `换上新版的那句话没说从哪版到哪版：${probe.replacedText}`,
@@ -489,7 +494,7 @@ export function judgeMockService(probe: MockServiceProbe): string[] {
   const [front = '', frontCommands = ''] = (probe.scenes.服务是前台的 ?? '').split('｜')
   same(
     front,
-    'true:foreground:0.6.0:比应用自带的版本旧',
+    'false:foreground:0.6.0:比应用自带的版本旧',
     '前台的或者有服务管理器管着的，这一节不对',
   )
   same(
@@ -498,19 +503,19 @@ export function judgeMockService(probe: MockServiceProbe): string[] {
     '前台的或者有服务管理器管着的，没有给该怎么换的命令',
   )
   const [old = '', oldCommands = '', oldSaid = ''] = (probe.scenes.服务太旧 ?? '').split('｜')
-  same(old, 'true:unsupported:未报告版本:比应用自带的版本旧', '太旧、停不了的，这一节不对')
+  same(old, 'false:unsupported:未报告版本:比应用自带的版本旧', '太旧、停不了的，这一节不对')
   same(oldCommands, 'ps -p 4821 -o command= && kill 4821', '太旧、停不了的，没有给手工结束的命令')
   must(oldSaid.includes('4821'), `太旧、停不了的，没有带命令行的原话：${oldSaid}`)
   const [stuck = '', stuckCommands = '', stuckSaid = ''] = (probe.scenes.服务没停成 ?? '').split(
     '｜',
   )
-  same(stuck, 'true:failed:0.6.0:比应用自带的版本旧', '去停了没停成的，这一节不对')
+  same(stuck, 'false:failed:0.6.0:比应用自带的版本旧', '去停了没停成的，这一节不对')
   same(stuckCommands, '', '去停了没停成的，不该给命令')
   must(stuckSaid.includes('没有退出'), `去停了没停成的，没有带命令行的原话：${stuckSaid}`)
   same(
     probe.scenes.服务比应用新,
-    'false:没有要说的:0.8.0:｜｜',
-    '比应用自带的新：只显示版本，不打扰',
+    'false:没有要说的:0.8.0:运行正常｜｜',
+    '比应用自带的新：显示版本与状态，没有升级提示',
   )
   same(
     probe.sceneFlags,
@@ -526,8 +531,8 @@ export function judgeService(probe: ServiceProbe): string[] {
   const [open = '', notice = '', version = '', pill = ''] = probe.head.split(':')
   same(
     [open, notice, pill],
-    ['false', '没有要说的', ''],
-    '真的设备服务：这一节平时该收着、没有要说的',
+    ['false', '没有要说的', '运行正常'],
+    '真的设备服务：状态可见，不显示升级提示，详细信息默认合上',
   )
   const [shown = '', bundled = '', origin = '', detached = '', started = '', pid = ''] =
     probe.facts.split('｜')

@@ -40,9 +40,9 @@ export async function serviceGrow(aliases: ServiceAliases, opening: string): Pro
   }
   /** 正开着的那台设备的详情。每次现找：设备换了模式，这一页会重画 */
   const detail = () => one('[data-detail]')
-  const within = (selector: string) => {
+  const within = <E extends Element = HTMLElement>(selector: string): E | null => {
     const page = detail()
-    return page ? one(selector, page) : null
+    return page ? one<E>(selector, page) : null
   }
   const peer = () => within('.devp-facts dd[data-peer]')?.dataset.peer ?? ''
 
@@ -60,8 +60,14 @@ export async function serviceGrow(aliases: ServiceAliases, opening: string): Pro
   )
   one<HTMLButtonElement>('.devp-row', mine)?.click()
   await until('它的详情', detail)
-  const box = await until('“只有 codex”的提示', () => within('[data-peer-hint="codex"]'))
+  await until('“只有 codex”的提示', () => within('[data-peer-hint="codex"]'))
   const factPeer = peer()
+  ;(
+    await until('安装设备服务的入口', () =>
+      within<HTMLButtonElement>('[data-act="install-service-guide"]'),
+    )
+  ).click()
+  const box = await until('安装设备服务的对话框', () => one('[data-peer-guide="codex"]'))
   const hint = text(box)
   const hintCommand = text(one('.cfail-cmd code', box))
 
@@ -73,7 +79,7 @@ export async function serviceGrow(aliases: ServiceAliases, opening: string): Pro
     if (now && rechecked[rechecked.length - 1] !== now) rechecked.push(now)
   })
   watch.observe(document.body, { subtree: true, childList: true, attributes: true })
-  ;(await until('“重新检查”', () => within('[data-act="recheck"]'))).click()
+  ;(await until('“重新检查”', () => one<HTMLButtonElement>('[data-act="recheck"]', box))).click()
   await until(
     '又连了一次，回到已连接',
     () => rechecked.length >= 3 && pill().includes('ok') && within('[data-peer-hint="codex"]'),

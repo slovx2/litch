@@ -361,7 +361,7 @@ export async function mockManageProbe(modelRankingEnabled: boolean): Promise<Moc
     ...all('[data-sec="group"]', page).map(
       (entry) => `${entry.dataset.group}：${text(one('.mng-sum', entry))}`,
     ),
-    `环境文件：${text(one('.env-inherited > .fold .dim', page))}`,
+    `环境文件：${text(one('.env-inherited-head > .fold .dim', page))}`,
   ]
   const folds = all('.fold', page)
   const foldsReachable =
@@ -417,7 +417,9 @@ export async function mockManageProbe(modelRankingEnabled: boolean): Promise<Moc
   collectControls()
   const unknown = row('harness.dsh.wakeSchedule') as HTMLElement
   const unknownNote = text(one('.form-note', one('.mng-unknown', unknown) as HTMLElement))
-  const unknownEditable = Boolean(one('input, select, button', unknown))
+  const unknownEditable = Boolean(
+    one('input, select, textarea, button:not([data-info-tip])', unknown),
+  )
   await openRuntime('claude-code')
   collectControls()
   const envSecret = one('[data-env="ANTHROPIC_API_KEY"]') as HTMLElement

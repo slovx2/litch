@@ -255,14 +255,16 @@ try {
     assert.equal(daemonPid(), pid, '服务不该跟着没了')
   })
 
-  await check('ssh 假死：心跳在一分钟内发现并断开，卡住的 ssh 被结束，服务不受影响', async () => {
-    const started = Date.now()
+  await check('ssh 假死但主机仍可达：等满慢响应宽限才断开，只结束卡住的 ssh', async () => {
     // 让那条 ssh 停住不动：连接还在，但什么都不再传
-    const { lines } = await hold(aliases.ok, () => signalSsh('SIGSTOP'))
+    const { lines, closedAfterMs } = await hold(aliases.ok, () => signalSsh('SIGSTOP'))
     const closed = lines.find((line) => line.closed)
     assert.ok(closed, JSON.stringify(lines))
-    assert.match(closed.closed, /^connect\.heartbeat/)
-    assert.ok(Date.now() - started < 60_000, '发现得太慢了')
+    assert.equal(closed.closed, 'connect.unresponsive {"seconds":60}')
+    assert.ok(
+      closedAfterMs !== null && closedAfterMs >= 55_000 && closedAfterMs < 90_000,
+      `报断开过早或过晚：${closedAfterMs} 毫秒`,
+    )
     assert.equal(sshCount(), 0, '卡住的 ssh 还留着')
     assert.equal(daemonPid(), pid, '服务不该跟着没了')
     // 之后照样连得上
