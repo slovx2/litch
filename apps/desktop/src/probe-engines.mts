@@ -42,7 +42,8 @@ export interface DeviceSeen {
 export async function enginesDevice(place: EnginesPlace, wanted: string[]): Promise<DeviceSeen> {
   const files = (window as unknown as { __filesKit: FilesKit }).__filesKit
   const { one, all, text, until, frame, write } = files
-  const block = (id: string) => one(`[data-harness-block="${id}"]`)
+  const device = '[data-detail="local"]'
+  const block = (id: string) => one(`${device} [data-harness-block="${id}"]`)
 
   // ---- 一、设备详情：要走的那几个 harness 都可用 ----
   one<HTMLButtonElement>('.sb-settings')?.click()
@@ -58,14 +59,31 @@ export async function enginesDevice(place: EnginesPlace, wanted: string[]): Prom
   await until('管理数据', () => one('[data-manage-state="ready"]'), 60_000)
   // 等不到也往下走：哪个没起来照实记在结果里，由判定去说
   await files.seen(() => wanted.every((id) => block(id)?.dataset.state === 'ready'), 60_000)
-  const harnesses = all('[data-harness-block]').map((entry) => ({
+  const harnesses = all(`${device} [data-harness-block]`).map((entry) => ({
     id: entry.dataset.harnessBlock ?? '',
     name: text(one('.mng-h-name', entry)),
-    badge: text(one('.mng-h-head .chip', entry)),
-    version: text(one('.mng-h-ver', entry)),
+    badge: text(one('.mng-h-link .chip', entry)),
+    version: '',
     state: entry.dataset.state ?? '',
-    said: text(one('[data-harness-state]', entry)),
+    said: text(one('.mng-h-summary', entry)),
   }))
+  // 设备详情的行只显示状态。版本号在每个 harness 自己的运行设置里。
+  for (const harness of harnesses) {
+    if (!wanted.includes(harness.id) || harness.state !== 'ready') continue
+    ;(
+      await until(`${harness.id} 设置入口`, () =>
+        one<HTMLButtonElement>('[data-act="harness-settings"]', block(harness.id)),
+      )
+    ).click()
+    const page = `.hc-page[data-hc="${harness.id}"]`
+    const version = () => one(`${page} [data-runtime-settings] .mng-h-ver`)
+    await files.seen(version, 10_000)
+    harness.version = text(version())
+    ;(
+      await until('返回设备详情', () => one<HTMLButtonElement>(`${page} [data-act="hc-back"]`))
+    ).click()
+    await until('设备详情里的 harness 列表', () => block(harness.id))
+  }
 
   // ---- 二、给三家共用的工作目录建一个项目：新建会话时选它，会话的工作目录就是它 ----
   const local = () => one('.dev-group')
