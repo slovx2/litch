@@ -488,8 +488,8 @@ export class SessionTree {
     return this.active.has(threadId)
   }
 
-  /** 统一并发口径：运行回合、待答、后台任务和已排定的接续各占一位。 */
-  occupiesSlot(threadId: string): boolean {
+  /** 经理配额按回合和待答计数；启动占位由派线入口另计。 */
+  occupiesTurnSlot(threadId: string): boolean {
     const status = this.managers?.lines.snapshots.get(threadId)?.status
     return (
       this.isActive(threadId) ||
@@ -497,7 +497,14 @@ export class SessionTree {
       (isObject(status) &&
         (status.type === 'active' ||
           (Array.isArray(status.activeFlags) && status.activeFlags.length > 0))) ||
-      this.pendingRequests(threadId).length > 0 ||
+      this.pendingRequests(threadId).length > 0
+    )
+  }
+
+  /** 普通会话树还把后台任务和已排定的接续计入并发。 */
+  occupiesSlot(threadId: string): boolean {
+    return (
+      this.occupiesTurnSlot(threadId) ||
       this.host.backgroundRunning(threadId) > 0 ||
       this.host.continuationPending?.(threadId) === true
     )

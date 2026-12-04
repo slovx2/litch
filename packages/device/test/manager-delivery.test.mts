@@ -59,8 +59,7 @@ test('经理配额：并发 start 只有一项占位成功，不创建悬空会�
       wakesOnFinish: false,
     }
     env.device.background.reportedChanged(background)
-    await assert.rejects(startChild(env.device.sessionTree, threadId, spec, 'model'), /limit 1/)
-    env.device.background.reportedChanged({ ...background, tasks: [] })
+    assert.equal(env.device.managers.manager(manager.id).runningLines, 0)
     const original = env.pi.handlers['thread/start']
     assert.ok(original)
     env.pi.handlers['thread/start'] = () => {
@@ -70,7 +69,6 @@ test('经理配额：并发 start 只有一项占位成功，不创建悬空会�
     env.pi.handlers['thread/start'] = original
     const next = await startChild(env.device.sessionTree, threadId, spec, 'model')
     assert.ok(next.threadId)
-    // 后台任务和等待输入也占名额，已有运行不因调低限制被打断。
     assert.equal(env.device.managers.manager(manager.id).runningLines, 1)
   } finally {
     await env.close()

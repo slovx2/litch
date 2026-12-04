@@ -1399,8 +1399,13 @@ export class DeviceServer {
                 this.sessionTree.prepareQuestionInput(method, params),
               unattended: (method, params) =>
                 unattendedReply((id) => this.sessionTree.unattended(id), method, params),
-              reserveTurn: async (threadId) => {
-                const hold = await reserveSessionWork(this.sessionTree, threadId, threadId)
+              reserveTurn: async (threadId, backgroundWake) => {
+                const hold = await reserveSessionWork(
+                  this.sessionTree,
+                  threadId,
+                  threadId,
+                  backgroundWake,
+                )
                 return () => hold.release()
               },
               turnStarted: (harness, threadId, turn) =>
@@ -1561,8 +1566,8 @@ export class DeviceServer {
             ? this.nativeBackground.prepare(link.harness, method, params)
             : params
         const result = link.native
-          ? await this.nativeBackground.request(method, ready, (value) =>
-              request(method, value, guarded),
+          ? await this.nativeBackground.request(method, ready, (value, backgroundWake) =>
+              request(method, value, backgroundWake ? { ...guarded, backgroundWake } : guarded),
             )
           : method === 'thread/resume' &&
               isObject(ready) &&

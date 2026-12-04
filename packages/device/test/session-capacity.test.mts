@@ -8,6 +8,9 @@ import {
 } from '../../protocol/src/manager.mjs'
 import { reserveSessionWork } from '../src/session-capacity.mjs'
 import { startChild } from '../src/session-start.mjs'
+import { isObject } from '../src/wire.mjs'
+import { codexRig, sentTo } from './codex-kit.mjs'
+import { codexThread, FakeCodex } from './fake-codex.mjs'
 import { brief, parent, treeRig, until } from './tree-kit.mjs'
 
 const spec = {
@@ -120,7 +123,9 @@ for (const managerLimit of [null, 10, 25]) {
 }
 
 for (const managerLimit of [null, 8]) {
-  for (const state of ['waiting', 'background', 'continuation'] as const) {
+  for (const state of managerLimit === null
+    ? (['waiting', 'background', 'continuation'] as const)
+    : (['waiting'] as const)) {
     test(`并发计数：${managerLimit === null ? '普通' : '经理'} ${state} 占槽、空闲释放，现有工作不重复计数`, async () => {
       const env = treeRig()
       try {
@@ -174,6 +179,118 @@ for (const managerLimit of [null, 8]) {
   }
 }
 
+test('经理后台接续：等待不占槽，满额可唤醒，开始后照常计数并拒绝新线', async () => {
+  const fake = new FakeCodex()
+  fake.cliVersion = '0.166.0'
+  const createThread = fake.handlers['thread/start']
+  assert.ok(createThread)
+  fake.handlers['thread/start'] = (params, connection) => {
+    const result = createThread(params, connection)
+    assert.ok(isObject(result) && isObject(result.thread))
+    const { id } = result.thread
+    const saved = fake.threads.find((thread) => thread.id === id)
+    assert.ok(saved)
+    const thread = codexThread(fake.threads.length, saved.updatedAt, {
+      cwd: saved.cwd,
+      status: { type: 'idle' },
+      dynamicTools: saved.dynamicTools,
+    })
+    Object.assign(saved, thread)
+    return { ...result, thread }
+  }
+  const resumeThread = fake.handlers['thread/resume']
+  assert.ok(resumeThread)
+  fake.handlers['thread/resume'] = (params, connection) => {
+    const result = resumeThread(params, connection)
+    assert.ok(isObject(result))
+    return { ...result, activePermissionProfile: ':workspace' }
+  }
+  const startTurn = fake.handlers['turn/start']
+  assert.ok(startTurn)
+  fake.handlers['turn/start'] = (params, connection) => {
+    const result = startTurn(params, connection)
+    if (params.turnTrigger === 'litch.backgroundTask') {
+      assert.ok(isObject(result) && isObject(result.turn))
+      result.turn.id = 'background-wake'
+    }
+    return result
+  }
+  const env = codexRig({ fake })
+  try {
+    const client = env.connect()
+    await client.initialize(['harness', 'litchManager', 'backgroundTasks', 'nativeBackgroundWake'])
+    const { manager, threadId } = await client.call(MANAGER_METHOD.create, {
+      cwd: env.stateDir,
+      harness: 'codex',
+      model: null,
+      effort: null,
+      name: '经理',
+      scope: '测试',
+      template: 'blank',
+      rules: '',
+      firstTask: '',
+      dispatch: { ...MANAGER_DEFAULT_DISPATCH, maxRunningLines: 1, worktree: false },
+      contact: { ...MANAGER_DEFAULT_CONTACT },
+    })
+    const tree = env.device.sessionTree
+    const { threadId: lineId } = await startChild(tree, threadId, spec, 'user')
+    const turnId = tree.activeTurn(lineId)
+    assert.ok(turnId)
+    const item = { id: 'job', type: 'commandExecution', command: '有限任务', processId: '123' }
+    fake.handlers['thread/backgroundTerminals/list'] = () => ({
+      data: [{ itemId: item.id, processId: item.processId }],
+    })
+    fake.notify('item/started', {
+      threadId: lineId,
+      turnId,
+      item: { ...item, status: 'inProgress' },
+    })
+    const watched = await env.device.nativeBackground.tool({
+      harness: 'codex',
+      threadId: lineId,
+      turnId,
+      callId: 'watch-job',
+      namespace: 'litch_background',
+      tool: 'watch',
+      arguments: { session_id: item.processId, purpose: '读取结果' },
+    })
+    assert.equal(watched.success, true, JSON.stringify(watched))
+    fake.notify('turn/completed', {
+      threadId: lineId,
+      turn: { id: turnId, status: 'completed', items: [] },
+    })
+    await until(
+      () => !tree.isActive(lineId) && env.device.background.running(lineId) === 1,
+      '回合结束，后台任务仍在运行',
+    )
+    const runningLines = () => env.device.managers.manager(manager.id).runningLines
+    assert.equal(runningLines(), 0)
+    assert.equal(env.device.managers.board(manager.id).lines[0]?.running, false)
+    await startChild(tree, threadId, spec, 'user')
+    assert.equal(runningLines(), 1)
+    await assert.rejects(startChild(tree, threadId, spec, 'user'), /capacity: 1.*limit 1/)
+    await client.call('thread/resume', { threadId: lineId })
+    const blocked = await client.fails('turn/start', {
+      threadId: lineId,
+      input: [],
+      turnTrigger: 'litch.backgroundTask',
+      __litchWakeEpoch: 0,
+    })
+    assert.match(blocked.message, /capacity: 1.*limit 1/)
+    fake.notify('item/completed', {
+      threadId: lineId,
+      turnId,
+      item: { ...item, status: 'completed', exitCode: 0, aggregatedOutput: '完成' },
+    })
+    await until(() => tree.activeTurn(lineId) === 'background-wake', '原生后台完成后接续')
+    assert.equal(runningLines(), 2)
+    assert.equal(sentTo(fake, 'turn/start').at(-1)?.turnTrigger, 'litch.backgroundTask')
+    await assert.rejects(startChild(tree, threadId, spec, 'user'), /capacity: 2.*limit 1/)
+  } finally {
+    await env.close()
+  }
+})
+
 test('普通会话树：24 槽包括根，恢复根回合也不能绕过整树上限', async () => {
   const env = treeRig()
   try {
@@ -219,6 +336,9 @@ test('经理：已建成但首回合失败的工作线继续占槽，恢复该�
     await assert.rejects(startChild(tree, threadId, spec, 'user'), /Manager workline capacity: 1/)
     const child = tree.store.childrenOf(threadId)[0]
     assert.ok(child)
+    const manager = env.device.managers.store.forThread(threadId)
+    assert.ok(manager)
+    assert.equal(env.device.managers.manager(manager.id).runningLines, 1)
     await client.call('turn/start', {
       threadId: child.threadId,
       input: [{ type: 'text', text: '重试' }],

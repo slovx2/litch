@@ -45,6 +45,14 @@ import {
   type Wire,
 } from './wire.mjs'
 
+interface EngineRequestOptions {
+  timeoutMs?: number
+  beforeSend?(): void
+  restartable?: boolean
+  /** 仅由设备验证过的后台完成投递设置，不从协议参数取值。 */
+  backgroundWake?: boolean
+}
+
 export interface EngineLink {
   readonly harness: string
   /** 握手之后取到的声明（runtime/info 的形状）。拿不到是 null */
@@ -58,11 +66,7 @@ export interface EngineLink {
    * timeoutMs 不给用开连接时定的默认时限。restartable 仅由已授权的子会话和经理事件设置，
    * 设备据此持久登记计划重启恢复；定时任务、目标、收尾和恢复消息自身不得设置。
    */
-  request(
-    method: string,
-    params: unknown,
-    options?: { timeoutMs?: number; beforeSend?(): void; restartable?: boolean },
-  ): Promise<any>
+  request(method: string, params: unknown, options?: EngineRequestOptions): Promise<any>
   /** 收通知；返回取消订阅 */
   onNotification(listener: (method: string, params: any) => void): () => void
   /** 对面发来、要答复的请求（设备工具的调用除外）：只给看，不由订阅者答（claimRequests 之后由调用方答）。返回取消订阅 */
@@ -112,7 +116,7 @@ export interface EngineLinkOptions {
     params: Record<string, unknown>,
   ): { params: Record<string, unknown>; accepted(): void } | null
   /** 设备级运行配额：在 turn/start 发送前占位，应答或失败后释放。 */
-  reserveTurn?(threadId: string): Promise<() => void>
+  reserveTurn?(threadId: string, backgroundWake: boolean): Promise<() => void>
   turnStarted?(harness: string, threadId: string, turn: Record<string, unknown>): void
   harness: string
   connect: Connector
@@ -422,7 +426,9 @@ export async function connectEngineLink(options: EngineLinkOptions): Promise<Eng
           method === 'turn/start' && isObject(ready) && typeof ready.threadId === 'string'
             ? ready.threadId
             : null
-        const release = threadId ? await options.reserveTurn?.(threadId) : undefined
+        const release = threadId
+          ? await options.reserveTurn?.(threadId, requestOptions?.backgroundWake === true)
+          : undefined
         try {
           assertOpen()
           const questions = isObject(ready) ? options.prepareQuestionInput?.(method, ready) : null

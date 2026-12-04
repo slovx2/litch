@@ -85,6 +85,9 @@ export class ManagerLines {
     }
   }
   lines(managerId: string): ManagerLine[] {
+    const starting = new Set(this.tree.store.childStarts().map((hold) => hold.threadId))
+    for (const entry of this.reserved.values())
+      if (entry.managerId === managerId && entry.threadId) starting.add(entry.threadId)
     return this.children(managerId).map((child) => {
       const thread = this.snapshots.get(child.threadId)
       const state = isObject(thread?.status) ? thread.status.type : thread?.status
@@ -93,7 +96,7 @@ export class ManagerLines {
           ? thread.status.activeFlags
           : []
       const waiting = this.tree.pendingRequests(child.threadId).length > 0 || flags.length > 0
-      const running = this.tree.occupiesSlot(child.threadId)
+      const running = this.tree.occupiesTurnSlot(child.threadId) || starting.has(child.threadId)
       const worktree =
         this.tree.host.worktrees?.forThread(child.threadId) ??
         (typeof thread?.cwd === 'string' ? this.tree.host.worktrees?.containing(thread.cwd) : null)
@@ -149,6 +152,7 @@ export class ManagerLines {
   async reserve(
     parentId: string,
     threadId: string | null,
+    backgroundWake = false,
   ): Promise<{ bind(id: string): void; release(): void }> {
     const noop = { bind: () => {}, release: () => {} }
     const manager = this.managerFor(parentId)
@@ -161,12 +165,12 @@ export class ManagerLines {
       )
     if (threadId && [...this.reserved.values()].some((entry) => entry.threadId === threadId))
       return noop
-    await this.refresh(manager.id)
+    if (!backgroundWake) await this.refresh(manager.id)
     // 等读取结束后再同步计数并占位，两个并发 start 不能同时穿过上限。
-    if (this.store.manager(manager.id)?.status !== 'active')
+    const current = this.store.manager(manager.id)
+    if (current?.status !== 'active')
       throw new ManagerError('managerEnded', 'This manager has ended.')
     const lines = this.lines(manager.id)
-    if (threadId && lines.some((line) => line.threadId === threadId && line.running)) return noop
     const occupied = new Set(lines.filter((line) => line.running).map((line) => line.threadId))
     for (const hold of this.tree.store.childStarts())
       if (this.managerFor(hold.parentId)?.id === manager.id) occupied.add(hold.threadId)
@@ -178,9 +182,9 @@ export class ManagerLines {
     }
     if (threadId && occupied.has(threadId)) return noop
     const running = occupied.size + unnamed
-    const limit =
-      this.store.manager(manager.id)?.dispatch.maxRunningLines ?? manager.dispatch.maxRunningLines
-    if (running >= limit)
+    const limit = current.dispatch.maxRunningLines
+    // 已登记的后台任务可以继续；接续回合从发送开始仍占位。
+    if (running >= limit && !backgroundWake)
       throw new ManagerError(
         'lineLimitReached',
         `Manager workline capacity: ${running} running or starting lines (limit ${limit}, dispatch.maxRunningLines). Finish or stop a line before starting more work.`,

@@ -737,7 +737,7 @@ export class NativeBackgroundWake {
   async request(
     method: string,
     params: unknown,
-    send: (params: unknown) => Promise<any>,
+    send: (params: unknown, backgroundWake?: boolean) => Promise<any>,
   ): Promise<any> {
     if (!isObject(params)) return send(params)
     this.input(method, params, false)
@@ -800,7 +800,7 @@ export class NativeBackgroundWake {
       }
       let result: any
       try {
-        result = await send(plain)
+        result = await send(plain, !steer && batchId !== undefined)
       } catch (error) {
         // 原生明确拒绝意味着未接纳；超时或断线保留 unknown，不能再送一份。
         if (steer && batchId && steerRejected(error))

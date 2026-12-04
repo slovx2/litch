@@ -115,7 +115,7 @@ export function managerSessionRules(maxRunningLines: number, taskCards = true): 
   return [
     'Manager sessions (Litch). For in-scope work the user requested or approved, call litch_sessions.start with initiation "user_asked" directly, including event turns. Scope alone does not authorize self-discovered work. Raise out-of-scope work as a board decision first.',
     CODEX_WAIT_RULE,
-    `Keep at most ${maxRunningLines} lines running across your entire subtree, including starting sessions, waiting approvals, background work and pending continuations (each line counts once). This configured limit replaces the ordinary 8/24 concurrency limits. The device rejects starts or new turns, including resumes and send, beyond this limit; finish or stop an existing line first.`,
+    `Keep at most ${maxRunningLines} lines running across your entire subtree when dispatching new work. Starting lines, active turns, and lines waiting for approval or user input count once each. A line only waiting for a background task or its completion delivery frees its slot. The background task can wake that line at capacity; the new turn counts once it starts, so occupancy can briefly exceed the limit. This limit replaces the ordinary 8/24 limits. The device blocks new lines and other new turns, including resumes and send, while at or above capacity.`,
     'Do not call wrap_up. ' +
       (taskCards
         ? 'For self-discovered work the user has not requested or approved, such as incidental findings in line reports, review improvements or optional follow-ups, call start with initiation "propose" and a full brief: the card appears in the board Suggestions tab and starts a line only when the user clicks Start. Do not leave it only as a todo; drop any corresponding todo with a reason that references the card. Never replace already-authorized direct delegation with a card. '
@@ -202,7 +202,7 @@ export function managerSettingsRules(
       ? 'Use separate worktrees for work lines that modify code by default.'
       : 'By default, work lines that modify code share the working folder; serialize overlapping changes.',
     'This worktree setting is a default, not a requirement. Choose per task: use a separate worktree for independent changes or a separate branch, and share the folder when the task calls for it. When worktree is omitted, use this setting’s default; pass worktree: true or false explicitly to override it for a line.',
-    `At most ${dispatch.maxRunningLines} work lines may run concurrently.`,
+    `At most ${dispatch.maxRunningLines} work lines may occupy slots when dispatching work. Background task wakeups can continue at capacity.`,
     dispatch.merge === 'manager'
       ? 'After acceptance, the manager merges the work line into the main branch under project rules.'
       : 'The user merges work lines; report which work lines have passed acceptance and are ready to merge.',

@@ -372,7 +372,7 @@ Defaults: worklines inherit the manager's harness/model/effort, share its folder
 merged by the manager; separate worktrees are off, maximum running worklines is **4**, desktop
 notifications are on, and unanswered decisions wait indefinitely. Changing workline harness without
 choosing a model or effort uses that harness's defaults. Workline concurrency includes the entire
-subtree; approvals and background work also occupy slots.
+subtree. A workline that is only waiting for a background task frees its slot.
 
 “代码修改使用独立工作树”只设置默认做法，开、关均不限制经理按任务选择。
 独立改动或需要单独分支时，经理可为该线指定工作树；需要共享目录时也可单独关闭。
@@ -989,9 +989,13 @@ On desktop and mobile, board file links open in the file viewer on the manager's
 
 ### 工作线并发上限
 
-经理的 `dispatch.maxRunningLines` 是整个经理子树的并发上限，替代普通会话的直接子会话 8 条、整树 24 条默认保护；不计经理自身。新建工作线、恢复后开始新回合、`send` 唤起已结束的工作线执行同一检查。启动中、运行回合、等待审批或输入、后台任务、待接续都占一个名额，同一工作线只计一次；插话不重复占位，仅加载历史不占位。非经理会话仍使用 8/24 的默认上限；深度和单回合直接启动次数限制不变。超限错误会显示限制来源、当前数量和上限。
+经理的 `dispatch.maxRunningLines` 是整个经理子树的并发上限，替代普通会话的直接子会话 8 条、整树 24 条默认保护。启动中、运行回合、等待审批或用户输入的工作线各占一个名额，不计经理自身；插话不重复占位，仅加载历史不占位。回合结束后只等后台任务或等待投递后台结果的工作线会腾出名额。后台任务完成时，即使满额也能唤醒原工作线；接续回合开始后计入并发，数量可能暂时超过上限。
 
-A manager's `dispatch.maxRunningLines` replaces the ordinary 8-direct-child / 24-session-tree concurrency defaults for its entire subtree, excluding the manager itself. Starting a line, starting a new turn after resume, and waking an idle line with `send` share the same check. Starting sessions, active turns, waiting approvals or input, background work, and pending continuations each occupy one slot per line. Steering an active turn adds no slot; loading history alone adds none. Ordinary sessions retain the 8/24 defaults. Depth and per-turn direct-start limits still apply. Capacity errors identify the limit, current occupancy, and maximum.
+满额时仍不能新建工作线、恢复后开新回合或用 `send` 唤起空闲工作线。超限错误会显示当前数量和上限。普通会话仍使用 8/24 默认上限；深度和单回合直接启动次数限制不变。
+
+A manager's `dispatch.maxRunningLines` replaces the ordinary 8-direct-child / 24-session-tree defaults for its entire subtree. Starting worklines, active turns, and worklines waiting for approval or user input each take one slot. The manager, steering an active turn, and loading history take no extra slots. Once a turn ends, a workline waiting only for background work or delivery of its result frees its slot. Background completion can wake that workline at capacity. The resumed turn counts once it starts, so the number of active lines can briefly exceed the limit.
+
+At capacity, starting a new workline, opening a new turn after resuming, and waking an idle workline with `send` are still blocked. The error shows the current count and limit. Ordinary sessions retain the 8/24 defaults, and the limits on depth and direct starts per turn still apply.
 
 
 “请你做”请求可以选择“忽略”，填写选填理由后确认。忽略会移出待处理并进入“已忽略”分栏，经理会收到答复事件，明确知道您不准备做这件事；忽略不代表完成，也不同于经理取消。原有完成按钮和文字回复仍可使用，已处理请求可通过修改回复更新结果。旧设备不支持忽略时，入口禁用并提示升级设备服务。
