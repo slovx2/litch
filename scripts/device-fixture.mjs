@@ -46,6 +46,8 @@
 //   不带这个开关时各个运行时里没有项目，聚合面上的工作区是空的，要客户端自己建。
 //   不能和 --managed 一起用：那时设备进程是主进程一开始就拉起来的，导入发生在造数据之前。
 //
+// 带 --project-candidates 时，演示项目放到仓库的 .artifacts/；项目候选按产品规则不列系统临时目录。
+//
 // 提醒收尾（设备设置 sessions.wrapUpReminder）缺省关：假模型平时不调 litch_sessions.wrap_up，开着的话每个用户回合后面
 // 都多一个提醒回合。要看提醒时带环境变量 LITCH_FIXTURE_WRAP_UP_REMINDER=1（带 --managed 时写进设置，不带时是设备进程的
 // 启动参数 --wrap-up-reminder）。
@@ -134,13 +136,20 @@ if (!base) {
   process.exit(1)
 }
 const root = mkdtempSync(join(base, 'litch-dx-'))
+const projectRoot = process.argv.includes('--project-candidates')
+  ? (() => {
+      const artifacts = join(repo, '.artifacts')
+      mkdirSync(artifacts, { recursive: true })
+      return mkdtempSync(join(artifacts, 'device-fixture-'))
+    })()
+  : root
 // 相当于真实布局里的状态目录（~/.codex-harness-adapter）：<home>/<harness>/runtime.sock、<home>/device/device.sock
 const home = join(root, 'h')
 const dirs = {
   userHome: join(root, 'home'),
-  app: join(root, 'work/app'),
-  web: join(root, 'work/app/web'),
-  notes: join(root, 'notes'),
+  app: join(projectRoot, 'work/app'),
+  web: join(projectRoot, 'work/app/web'),
+  notes: join(projectRoot, 'notes'),
   // 带 --engines 时才用：三个引擎各走一遍用的工作目录，是一个 git 仓库
   ...(threeEngines ? { tri: join(root, 'work/tri') } : {}),
 }
@@ -393,6 +402,7 @@ async function cleanup(code, detail) {
   model.closeAllConnections()
   model.close()
   removeCodexSocket()
+  if (projectRoot !== root) rmSync(projectRoot, { recursive: true, force: true })
   rmSync(root, { recursive: true, force: true })
   process.exit(code)
 }

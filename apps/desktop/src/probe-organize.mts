@@ -90,7 +90,7 @@ export async function organizeProbe(second: string): Promise<OrganizeProbe> {
     return pop
   }
   const dialog = () => one<HTMLDialogElement>('dialog.ws-dialog[open]')
-  const submit = () => one<HTMLButtonElement>('.ws-dialog .btn.primary')
+  const submit = () => one<HTMLButtonElement>('button[type="submit"]', dialog() ?? undefined)
   const color = (wire: string) =>
     one<HTMLButtonElement>(`.ws-colors button[aria-label="${wire}"]`)?.click()
   /** 打开“添加项目”，等目录那一栏出来 */
@@ -101,10 +101,18 @@ export async function organizeProbe(second: string): Promise<OrganizeProbe> {
   }
   const name = async (words: string) =>
     write(await until('名字那一栏', () => one<HTMLInputElement>('#ws-name')), words)
-  const send = async () => {
+  const send = async (what: string) => {
     await frame()
-    submit()?.click()
-    await until('对话框关掉', () => !dialog())
+    const button = await until(`${what}的提交按钮`, () => dialog() && submit())
+    if (button.disabled) throw new Error(`${what}的提交按钮不可用：${text(dialog())}`)
+    button.click()
+    await until(`${what}的对话框关掉`, () => {
+      const current = dialog()
+      if (!current) return true
+      const failure = one('.modal-note.err', current)
+      if (failure) throw new Error(`${what}：${text(failure)}`)
+      return false
+    })
   }
 
   // 夹具里的会话：前两个是第一个 harness 的，后两个是第二个的；最后一个的目录不在 work/app 下
@@ -127,7 +135,10 @@ export async function organizeProbe(second: string): Promise<OrganizeProbe> {
   const roots = await until('候选的目录', () => {
     // 候选一行分两段显示（目录名、上级目录），完整路径在 title 上
     const found = all('.ws-dialog .ws-root[title]').map((entry) => entry.title)
-    return found.length > 0 ? found : null
+    return found.some((root) => root.endsWith('/work/app')) &&
+      found.some((root) => root.endsWith('/work/app/web'))
+      ? found
+      : null
   })
   seen.candidates = roots.join('|')
   const app = roots.find((root) => root.endsWith('/work/app')) ?? ''
@@ -138,7 +149,7 @@ export async function organizeProbe(second: string): Promise<OrganizeProbe> {
   await until('候选填进了目录那一栏', () => one<HTMLInputElement>('#ws-root')?.value === app)
   await name('应用')
   color('blue')
-  await send()
+  await send('添加应用项目')
   await until('新的项目出现在侧栏里', () => workspaceLine('应用'))
   const appKey = keyOf('应用')
   await until('目录在它下面的会话归了进去', () => groupOf(LIST) === appKey)
@@ -154,7 +165,7 @@ export async function organizeProbe(second: string): Promise<OrganizeProbe> {
   // ---- 三、再加一个目录更深的：落在两个项目里的会话归到更深的那个 ----
   write(await adding(), `${app}/web`)
   await name('网页')
-  await send()
+  await send('添加网页项目')
   await until('第二个项目', () => workspaceLine('网页'))
   const webKey = keyOf('网页')
   const deepest =
@@ -205,7 +216,7 @@ export async function organizeProbe(second: string): Promise<OrganizeProbe> {
   await until('改名与颜色的对话框', dialog)
   await name('应用（改）')
   color('red')
-  await send()
+  await send('修改应用项目')
   await until('行上是新的名字', () => workspaceLine('应用（改）'))
   const edited =
     dotOf('应用（改）').includes('red') && keyOf('应用（改）') === appKey && !workspaceLine('应用')

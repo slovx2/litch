@@ -155,7 +155,7 @@ function startRemote() {
  */
 function startDevice(managed) {
   return new Promise((resolve, reject) => {
-    const args = ['scripts/device-fixture.mjs', ...(managed ? ['--managed'] : [])]
+    const args = ['scripts/device-fixture.mjs', managed ? '--managed' : '--project-candidates']
     const child = spawn(process.execPath, args, {
       cwd: repo,
       stdio: ['pipe', 'pipe', 'pipe'],
