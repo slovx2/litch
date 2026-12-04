@@ -42,6 +42,7 @@ export const enManagerIssueV2 = {
   'iv2.lines.running': '{n} lines running',
   'iv2.untriaged': 'To triage',
   'iv2.untriaged.tip': 'Quick capture the manager hasn’t triaged yet',
+  'iv2.filter.untriaged.tip': 'Only captures the manager hasn’t triaged yet',
   'iv2.latest': 'Latest: {text}',
   'iv2.unverified': '{n} unverified',
   'iv2.none.group': 'Not in any issue',
@@ -143,7 +144,6 @@ export const enManagerIssueV2 = {
   'iv2.filter.clear': 'Clear all',
   'iv2.filters': 'Filters',
   'iv2.search': 'Search number, title, summary…',
-  'iv2.more': 'Show 30 more ({total} total)',
   'iv2.move': 'Move to…',
   'iv2.none.tip':
     'Items, to-dos and lines with no issue found during migration, plus suggestions and requests from lines the manager kept outside any issue',
@@ -170,7 +170,6 @@ export const enManagerIssueV2 = {
   'iv2.comment.send': 'Send',
   'iv2.line.failed': 'Failed',
   'iv2.back': 'All issues',
-  'iv2.summary': 'Summary',
   'iv2.stale': '{n} updates since',
   'iv2.ended.reason': 'Closed because: {reason}',
   'iv2.sec.needs': 'Needs you',

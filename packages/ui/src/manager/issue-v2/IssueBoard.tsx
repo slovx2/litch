@@ -19,14 +19,13 @@ import type {
   ManagerIssueKind,
 } from '../../../../protocol/src/manager-issues.mts'
 import { useT } from '../../app/appearance.ts'
-import { Icon } from '../../app/icons.tsx'
-import { LineCard } from '../BoardPanels.tsx'
 import type { IssueCommands } from '../issues/data.ts'
 import type { IssueConsoleV2 } from '../issues/IssueConsole.tsx'
 import { groupKeys, type IssuePick, useIssueV2 } from './data.ts'
 import { IssueDetail } from './IssueDetail.tsx'
 import { IssueList } from './IssueList.tsx'
 import { ItemToolbar } from './ItemToolbar.tsx'
+import { BoardLineCard } from './LineCard.tsx'
 import { ItemIssueMark, StateDot } from './parts.tsx'
 import './issue-v2.css'
 
@@ -146,7 +145,7 @@ export function GroupHead({ row, onToggle }: { row: ManagerItemGroupRow; onToggl
         <b className="ell grow" title={issue === 'none' ? t('iv2.none.tip') : undefined}>
           {name}
         </b>
-        <span className="dim iv2-group-n">{t('iv2.items', { n: count })}</span>
+        <span className="dim">{t('iv2.items', { n: count })}</span>
       </button>
       {issue === 'none' ? null : (
         <button
@@ -157,7 +156,7 @@ export function GroupHead({ row, onToggle }: { row: ManagerItemGroupRow; onToggl
           aria-label={t('iv2.group.open', { id: issue })}
           onClick={() => open(issue)}
         >
-          <Icon name="next" small />
+          ↗
         </button>
       )}
     </div>
@@ -264,7 +263,7 @@ function LinesTab({ pages }: { pages: ManagerBoardPages }) {
         row.kind === 'group' ? (
           <GroupHead key={groupKey(row.issue)} row={row} onToggle={() => toggle(row.issue)} />
         ) : (
-          <LineCard
+          <BoardLineCard
             key={row.head.threadId}
             line={row.head}
             deviceId={manager.deviceId}

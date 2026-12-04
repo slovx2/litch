@@ -169,7 +169,6 @@ export function IssuePickerPanel({
             {value === special.key ? <Check /> : null}
           </button>
         ))}
-        {fixed.length && shown.length ? <hr className="iv2-pick-sep" /> : null}
         {shown.map((head, i) => {
           const at = fixed.length + i
           return (
