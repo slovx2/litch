@@ -28,7 +28,7 @@ On desktop, Enlarge opens the same viewer as in conversations: fit the whole dia
 
 - 进入经理页默认落在 issue 列表；对话在页签最后。
 - 列表顶上是搜索框，下面一行三个状态按钮“等你 n / 卡住 n / 进行中 n”，单选，再点一次回到全部；两行滚动时吸在顶上。需要你、来源、相关这几项筛选只在桌面有。
-- 快速记录：顶栏右侧强调色的“＋”拉起约占屏高 85% 的底部弹层（可拖到全屏），打开即弹键盘，底部只有“新建 issue”；下拉或点外侧关闭。草稿同样按设备和经理存在本机。提交后顶部提示“已记为 X-n”，点它进详情。
+- 快速记录：顶栏右侧强调色的“＋”拉起约占屏高 85% 的底部弹层（可拖到全屏），打开即弹键盘，底部只有“新建 issue”；下拉、点 ✕ 或点外侧关闭。草稿同样按设备和经理存在本机。提交后底部提示“已记为 X-n”，列表里这一条加粗框，点提示进详情。
 - 详情整屏显示；完成、放弃、重开、合并到…在右上角 ⋯ 里，不能结束时菜单项写明原因；评论框在页底。
 - 决策、建议、请你做、报告页顶上一行两个按钮：左边“全部 issue”打开底部弹层选 issue（可搜索，也可选“无 issue”），右边“筛选”打开原有的底部抽屉（状态、排序，另有“按 issue 分组”开关）。
 - 工作线页同样按归属 issue 分组，顶上只有“全部 issue”选择器（选一个 issue 时也列出与它相关的线）。各页组头在编号前标出该 issue 的状态。
@@ -48,7 +48,7 @@ On the phone:
 
 - Opening a manager lands on the issue list; Chat is the last tab.
 - The list has a search box with three state buttons below it — Waiting on you n, Stuck n, In progress n. Pick one to show only that state; tap it again for all. Both rows stay pinned while scrolling. Needs you, Source and Related filters are desktop only.
-- **Quick capture**: the accent **+** in the header opens a bottom sheet about 85% of the screen tall (drag up for full screen) with the keyboard up and a single **New issue** button. Swipe down or tap outside to close. The draft is kept per device and manager. After submitting, a "Saved as X-n" banner appears at the top; tap it to open the issue.
+- **Quick capture**: the accent **+** in the header opens a bottom sheet about 85% of the screen tall (drag up for full screen) with the keyboard up and a single **New issue** button. Swipe down, tap ✕ or tap outside to close. The draft is kept per device and manager. After submitting, a "Saved as X-n" banner appears at the bottom and the new row is outlined; tap the banner to open the issue.
 - Issue details open full screen. Done, Drop, Reopen and Merge into… are in the ⋯ menu, which states why ending is unavailable; the comment box is at the bottom.
 - Decisions, Suggestions, For you and Reports have two buttons on top: **All issues** opens a searchable bottom sheet to pick an issue (or **No issue**), and **Filters** opens the existing drawer with Status, Sort and a **Group by issue** switch.
 - Lines are grouped by owning issue too, with only the **All issues** picker on top (picking an issue also lists lines related to it). Group headers on every tab show the issue's state before its number.

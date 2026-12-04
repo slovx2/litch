@@ -36,7 +36,7 @@ export const SCENES: Scene[] = [
     id: 'manager-issues-v2',
     group: '经理',
     name: 'issue 列表（第二版）',
-    note: '搜索框下三个状态数量按钮（单选、再点回全部）；等你、卡住、进行中各自“再显示 30 条”；“不属于任何 issue”默认收起，点开可归到 issue；“已结束”点开才读。右上角＋快速记录',
+    note: '搜索框下三个状态数量按钮（单选、再点回全部）；等你、卡住、进行中各自“加载更多”；“不属于任何 issue”默认收起，点开可归到 issue；“已结束”点开才读。右上角＋快速记录',
     issueV2: true,
     steps: [nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'issues' })],
   },
@@ -55,7 +55,7 @@ export const SCENES: Scene[] = [
     id: 'manager-issue-v2-capture',
     group: '经理',
     name: '快速记录（第二版）',
-    note: '约 85% 屏高的底部弹层，只新建 issue；草稿按设备 + 经理存本机，提交后顶部提示“已记为 X-n”，3 秒后经理整理',
+    note: '约 85% 屏高的底部弹层，只新建 issue；草稿按设备 + 经理存本机，提交后底部提示“已记为 X-n”、新行加粗框，3 秒后经理整理',
     issueV2: true,
     steps: [
       nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'issues', capture: true }),

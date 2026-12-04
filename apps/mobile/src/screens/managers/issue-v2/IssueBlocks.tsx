@@ -70,50 +70,54 @@ export function IssueBlocks({
   const [staleOpen, setStaleOpen] = useState(false)
   const staleBy = contents?.staleBy ?? []
   const capture = issue.capture
+  const untriaged = Boolean(capture && !capture.triaged)
   return (
     <View style={styles.blocks} testID={`iv2-detail:${id}`}>
       <View style={styles.head}>
         <StateChip state={state} outcome={issue.outcome} label={label} />
-        <Text style={{ color: c.ink, fontSize: font.size.title + 2, fontWeight: '600' }}>
+        <Text
+          style={{
+            color: untriaged ? c.ink3 : c.ink,
+            fontSize: 20,
+            fontWeight: '600',
+            fontStyle: untriaged ? 'italic' : 'normal',
+          }}
+        >
           {issue.title}
         </Text>
+        {/* 现状一段话，末尾跟着小字“经理 · 时间”；过时时再跟“之后有 n 条更新”，点开列出 */}
         {issue.summary ? (
-          <View style={styles.summary}>
-            <Text style={{ color: c.ink2, fontSize: font.size.body - 1, lineHeight: 21 }}>
-              {issue.summary.text}
+          <Text style={{ color: c.ink2, fontSize: 14 }}>
+            {issue.summary.text}{' '}
+            <Text style={{ color: c.ink3, fontSize: 12 }}>
+              {t('mgr.x.summary.by', { ago: shortAgo(issue.summary.at, now, t) })}
             </Text>
-            <View style={styles.summaryMeta}>
-              <Text style={{ color: c.ink3, fontSize: font.size.meta }}>
-                {t('mgr.x.summary.by', { ago: shortAgo(issue.summary.at, now, t) })}
+            {staleBy.length ? (
+              <Text
+                accessibilityRole="button"
+                accessibilityState={{ expanded: staleOpen }}
+                onPress={() => setStaleOpen(!staleOpen)}
+                testID="iv2-stale"
+                style={{ color: c.wait, fontSize: 12 }}
+              >
+                {' · '}
+                {t('mgr.x.stale', { n: staleBy.length })} {staleOpen ? '▾' : '▸'}
               </Text>
-              {staleBy.length ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: staleOpen }}
-                  hitSlop={8}
-                  onPress={() => setStaleOpen(!staleOpen)}
-                  testID="iv2-stale"
-                >
-                  <Text style={{ color: c.wait, fontSize: font.size.meta }}>
-                    {t('mgr.x.stale', { n: staleBy.length })} {staleOpen ? '▾' : '▸'}
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
-          </View>
+            ) : null}
+          </Text>
         ) : null}
         {staleOpen
           ? staleBy.map((event) => {
               const line = eventLine(event, t)
               return (
-                <Text key={event.seq} style={{ color: c.ink3, fontSize: font.size.meta }}>
+                <Text key={event.seq} style={{ color: c.ink3, fontSize: 12 }}>
                   · {line.who} {line.text}
                 </Text>
               )
             })
           : null}
         {issue.wait && state === 'stuck' ? (
-          <Text style={{ color: overdue ? c.wait : c.ink3, fontSize: font.size.meta }}>
+          <Text style={{ color: overdue ? c.wait : c.ink3, fontSize: 12 }}>
             {t('mgr.x.wait.until', {
               what: issue.wait.what,
               when: shortAgo(issue.wait.checkAt, Math.max(now, issue.wait.checkAt), t),
@@ -121,19 +125,22 @@ export function IssueBlocks({
           </Text>
         ) : null}
         {capture && capture.raw.trim() !== issue.title.trim() && !compact ? (
-          <View style={[styles.raw, { borderLeftColor: c.line3, backgroundColor: c.sunken }]}>
-            <Text style={{ color: c.ink3, fontSize: font.size.meta }}>
-              {t('mgr.x.capture.raw')}
-            </Text>
-            <Text style={{ color: c.ink2, fontSize: font.size.meta + 1 }}>{capture.raw}</Text>
-          </View>
+          <Text
+            style={[
+              styles.raw,
+              { color: c.ink2, fontSize: font.size.meta, borderLeftColor: c.line3 },
+              { backgroundColor: c.sunken },
+            ]}
+          >
+            {capture.raw}
+          </Text>
         ) : null}
         {issue.mergedInto ? (
           <Pressable
             accessibilityRole="link"
             onPress={() => links.onOpenIssue(issue.mergedInto ?? '')}
           >
-            <Text style={{ color: c.accent, fontSize: font.size.meta + 1 }}>
+            <Text style={{ color: c.accent, fontSize: font.size.meta }}>
               {t('mgr.x.mergedInto', { id: issue.mergedInto })} ↗
             </Text>
           </Pressable>
@@ -141,7 +148,7 @@ export function IssueBlocks({
       </View>
       {contents?.needs.length ? (
         <View style={styles.needs} testID="iv2-needs">
-          <Text style={{ color: c.wait, fontSize: font.size.meta + 1, fontWeight: '600' }}>
+          <Text style={{ color: c.wait, fontSize: font.size.meta, fontWeight: '600' }}>
             {t('mgr.x.sec.needs')} · {contents.needs.length}
           </Text>
           <NeedCards manager={manager} view={view} needs={contents.needs} links={links} />
@@ -160,8 +167,8 @@ export function IssueBlocks({
   )
 }
 
-/** 需要你：条目用控制台的卡片；分页看板里卡片的完整内容要另读 board.detail */
-function NeedCards({
+/** 需要你（以及详情里的报告）：条目用控制台的卡片；分页看板里卡片的完整内容要另读 board.detail */
+export function NeedCards({
   manager,
   view,
   needs,
@@ -227,8 +234,9 @@ function NeedCards({
                 accessibilityRole="link"
                 hitSlop={6}
                 onPress={() => links.onOpenIssue(owner)}
+                style={styles.owner}
               >
-                <Text style={{ color: c.accent, fontSize: font.size.meta }}>
+                <Text style={{ color: c.accent, fontSize: 12 }}>
                   {t('mgr.x.belongs', { id: owner })} ↗
                 </Text>
               </Pressable>
@@ -260,13 +268,12 @@ function NeedCards({
 }
 
 const styles = StyleSheet.create({
-  blocks: { gap: 18 },
-  head: { gap: 8 },
-  summary: { gap: 2 },
-  summaryMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
-  raw: { gap: 2, padding: 8, borderLeftWidth: 2 },
-  needs: { gap: 8 },
+  blocks: { gap: 16 },
+  head: { gap: 6 },
+  raw: { padding: 8, borderLeftWidth: 2 },
+  needs: { gap: 10 },
   need: { gap: 4 },
+  owner: { alignSelf: 'flex-end' },
   card: { marginHorizontal: -12, marginVertical: -8 },
   lineNeed: {
     flexDirection: 'row',

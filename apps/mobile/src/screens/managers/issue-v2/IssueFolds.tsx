@@ -1,4 +1,4 @@
-// issue 详情底部折叠的几块：工作线、报告、经理待办（只读）、外部、相关。默认收起，标题带数量。
+// issue 详情底部折叠的几块：工作线（线卡）、报告（照旧的报告卡）、经理待办（只读）、外部、相关。默认收起，标题带数量。
 import { type ReactNode, useState } from 'react'
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native'
 import type { ManagerIssueContents } from '../../../../../../packages/core/src/model-manager-issue-v2.mts'
@@ -8,11 +8,11 @@ import { Icon } from '../../../ui/kit/Icon'
 import { useTheme } from '../../../ui/theme'
 import { IssueExternal } from '../external/IssueExternal'
 import type { IssueLinks } from './IssueBlocks'
-import { feishuLink, stateTint } from './labels'
+import { feishuLink } from './labels'
 import { StateMark } from './parts'
 
 function Fold({ title, children, testID }: { title: string; children: ReactNode; testID: string }) {
-  const { c, font, hit } = useTheme()
+  const { c, font } = useTheme()
   const [open, setOpen] = useState(false)
   return (
     <View style={styles.fold}>
@@ -21,14 +21,68 @@ function Fold({ title, children, testID }: { title: string; children: ReactNode;
         accessibilityState={{ expanded: open }}
         testID={testID}
         onPress={() => setOpen(!open)}
-        style={[styles.foldHead, { minHeight: hit - 8, borderTopColor: c.line1 }]}
+        style={styles.foldHead}
       >
-        <Text style={{ color: c.ink2, fontSize: font.size.meta + 1, fontWeight: '600' }}>
+        <Text style={{ color: c.ink2, fontSize: font.size.meta, fontWeight: '600' }}>
           {open ? '▾' : '▸'} {title}
         </Text>
       </Pressable>
-      {open ? <View style={styles.foldBody}>{children}</View> : null}
+      {open ? children : null}
     </View>
+  )
+}
+
+type Line = ManagerIssueContents['lines'][number]
+
+/** 一条工作线：标题和状态，下面分支与领先提交数、最近回报；点开进线的会话 */
+function LineCard({ line, onOpen }: { line: Line; onOpen(): void }) {
+  const t = useT()
+  const { c, font, radius } = useTheme()
+  const tint = line.failed ? c.err : line.running ? c.wire.blue : c.ink3
+  const branch = [line.branch, line.ahead ? t('mgr.x.line.ahead', { n: line.ahead }) : null]
+    .concat(line.merged ? t('mgr.x.line.merged') : null)
+    .filter(Boolean)
+    .join(' · ')
+  return (
+    <Pressable
+      accessibilityRole="link"
+      testID={`iv2-line:${line.threadId}`}
+      onPress={onOpen}
+      style={({ pressed }) => [
+        styles.line,
+        {
+          borderRadius: radius.m,
+          borderColor: line.failed ? c.err : c.line1,
+          backgroundColor: pressed ? c.sunken : c.raised,
+        },
+      ]}
+    >
+      <View style={styles.lineHead}>
+        <Text
+          numberOfLines={1}
+          style={{ flex: 1, color: c.ink, fontSize: font.size.body - 1, fontWeight: '600' }}
+        >
+          {line.title}
+        </Text>
+        <Text style={{ color: tint, fontSize: 12 }}>
+          {t(
+            line.failed
+              ? 'mgr.x.line.failed'
+              : line.running
+                ? 'mgr.x.line.running'
+                : 'mgr.x.line.idle',
+          )}
+        </Text>
+      </View>
+      {branch ? (
+        <Text style={{ color: c.ink3, fontFamily: font.mono, fontSize: 12 }}>{branch}</Text>
+      ) : null}
+      {line.reportPreview ? (
+        <Text numberOfLines={3} style={{ color: c.ink2, fontSize: font.size.meta }}>
+          {line.reportPreview}
+        </Text>
+      ) : null}
+    </Pressable>
   )
 }
 
@@ -36,10 +90,13 @@ export function IssueFolds({
   issue,
   contents,
   links,
+  renderReports,
 }: {
   issue: ManagerIssue
   contents: ManagerIssueContents
   links: IssueLinks
+  /** 报告用控制台的报告卡（与“需要你”同一套）；不给时退回一行链接 */
+  renderReports?(reports: ManagerIssueContents['reports']): ReactNode
 }) {
   const t = useT()
   const { c, font } = useTheme()
@@ -50,59 +107,18 @@ export function IssueFolds({
     (issue.intakeMandates?.length ?? 0) +
     contents.feishuThreads.length +
     contents.noReply.length
-  const meta = { color: c.ink3, fontSize: font.size.meta }
-  const row = (key: string, onPress: (() => void) | null, children: ReactNode) => (
-    <Pressable
-      key={key}
-      accessibilityRole={onPress ? 'link' : undefined}
-      disabled={!onPress}
-      onPress={onPress ?? undefined}
-      style={({ pressed }) => [styles.row, pressed ? { backgroundColor: c.press } : null]}
-    >
-      {children}
-    </Pressable>
-  )
+  const meta = { color: c.ink3, fontSize: 12 }
   return (
-    <View>
+    <View style={styles.folds}>
       {contents.lines.length ? (
         <Fold title={t('mgr.x.sec.lines', { n: contents.lines.length })} testID="iv2-fold:lines">
-          {contents.lines.map((line) =>
-            row(line.threadId, () => links.onOpenSession(line.threadId, line.title), [
-              <View
-                key="dot"
-                style={[
-                  styles.dot,
-                  {
-                    backgroundColor: line.failed ? c.err : line.running ? c.wire.blue : c.line2,
-                  },
-                ]}
-              />,
-              <View key="text" style={styles.grow}>
-                <Text numberOfLines={1} style={{ color: c.ink, fontSize: font.size.body - 1 }}>
-                  {line.title}
-                </Text>
-                <Text numberOfLines={1} style={meta}>
-                  {[
-                    t(
-                      line.failed
-                        ? 'mgr.x.line.failed'
-                        : line.running
-                          ? 'mgr.x.line.running'
-                          : 'mgr.x.line.idle',
-                    ),
-                    line.branch,
-                    line.ahead ? t('mgr.x.line.ahead', { n: line.ahead }) : null,
-                    line.merged ? t('mgr.x.line.merged') : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </Text>
-              </View>,
-              <Text key="go" style={{ color: c.accent }}>
-                ↗
-              </Text>,
-            ]),
-          )}
+          {contents.lines.map((line) => (
+            <LineCard
+              key={line.threadId}
+              line={line}
+              onOpen={() => links.onOpenSession(line.threadId, line.title)}
+            />
+          ))}
         </Fold>
       ) : null}
       {contents.reports.length ? (
@@ -110,31 +126,29 @@ export function IssueFolds({
           title={t('mgr.x.sec.reports', { n: contents.reports.length })}
           testID="iv2-fold:reports"
         >
-          {contents.reports.map((report) =>
-            row(report.id, () => links.onOpenItem(report.id), [
-              <Text key="id" style={[meta, { fontFamily: font.mono }]}>
-                {report.id}
-              </Text>,
-              <Text
-                key="title"
-                numberOfLines={1}
-                style={[styles.grow, { color: c.ink, fontSize: font.size.body - 1 }]}
-              >
-                {report.title}
-              </Text>,
-              <Text key="go" style={{ color: c.accent }}>
-                ↗
-              </Text>,
-            ]),
-          )}
+          {renderReports
+            ? renderReports(contents.reports)
+            : contents.reports.map((report) => (
+                <Pressable
+                  key={report.id}
+                  accessibilityRole="link"
+                  onPress={() => links.onOpenItem(report.id)}
+                  style={styles.row}
+                >
+                  <Text style={[meta, { fontFamily: font.mono }]}>{report.id}</Text>
+                  <Text numberOfLines={1} style={[styles.grow, { color: c.ink, fontSize: 14 }]}>
+                    {report.title}
+                  </Text>
+                </Pressable>
+              ))}
         </Fold>
       ) : null}
       {contents.todos.length ? (
         <Fold title={t('mgr.x.sec.todos', { done, total: counted.length })} testID="iv2-fold:todos">
-          {contents.todos.map((todo) =>
-            row(todo.id, null, [
+          <Text style={meta}>{t('mgr.x.todo.tip')}</Text>
+          {contents.todos.map((todo) => (
+            <View key={todo.id} style={styles.todo}>
               <View
-                key="box"
                 style={[
                   styles.box,
                   {
@@ -143,28 +157,27 @@ export function IssueFolds({
                     backgroundColor: todo.state === 'done' ? c.ok : 'transparent',
                   },
                 ]}
-              />,
+              />
               <Text
-                key="title"
                 style={[
                   styles.grow,
                   {
                     color: todo.state === 'open' ? c.ink : c.ink3,
-                    fontSize: font.size.body - 1,
+                    fontSize: font.size.meta,
                     textDecorationLine: todo.state === 'dropped' ? 'line-through' : 'none',
                   },
                 ]}
               >
                 {todo.title}
-              </Text>,
-              <Text key="owner" numberOfLines={1} style={meta}>
+              </Text>
+              <Text numberOfLines={1} style={{ color: c.ink3, fontSize: font.size.small }}>
                 {lineOf(todo.owner) === null
                   ? t('mgr.x.todo.manager')
                   : (contents.lines.find((line) => line.threadId === lineOf(todo.owner))?.title ??
                     t('mgr.x.kind.line'))}
-              </Text>,
-            ]),
-          )}
+              </Text>
+            </View>
+          ))}
         </Fold>
       ) : null}
       {external ? (
@@ -172,26 +185,25 @@ export function IssueFolds({
           <IssueExternal issue={issue} />
           {contents.feishuThreads.map((thread) => {
             const url = feishuLink(thread.url)
-            return row(
-              thread.threadKey,
-              url ? () => void Linking.openURL(url).catch(() => {}) : null,
-              [
-                <Text key="source" style={{ color: c.ink3, fontSize: font.size.meta }}>
-                  {t('mgr.x.source.feishu')}
-                </Text>,
+            return (
+              <Pressable
+                key={thread.threadKey}
+                accessibilityRole={url ? 'link' : undefined}
+                disabled={!url}
+                onPress={() => {
+                  if (url) void Linking.openURL(url).catch(() => {})
+                }}
+                style={styles.feishu}
+              >
+                <Text style={meta}>{t('mgr.x.source.feishu')}</Text>
                 <Text
-                  key="chat"
                   numberOfLines={1}
-                  style={{
-                    flexShrink: 1,
-                    color: url ? c.accent : c.ink2,
-                    fontSize: font.size.meta + 1,
-                  }}
+                  style={{ flexShrink: 1, color: url ? c.accent : c.ink2, fontSize: 14 }}
                 >
                   {thread.chatId}
-                </Text>,
-                url ? <Icon key="open" name="external" size={12} color={c.accent} /> : null,
-              ],
+                </Text>
+                {url ? <Icon name="external" size={12} color={c.accent} /> : null}
+              </Pressable>
             )
           })}
           {issue.missingResultReply ? (
@@ -206,27 +218,21 @@ export function IssueFolds({
       ) : null}
       {contents.related.length || contents.mergedFrom.length ? (
         <Fold title={t('mgr.x.sec.related')} testID="iv2-fold:related">
-          {contents.related.map((other) =>
-            row(other.id, () => links.onOpenIssue(other.id), [
-              <StateMark key="mark" state={other.state} />,
-              <Text key="id" style={[meta, { fontFamily: font.mono }]}>
-                {other.id}
-              </Text>,
-              <Text
-                key="title"
-                numberOfLines={1}
-                style={[styles.grow, { color: c.ink, fontSize: font.size.body - 1 }]}
-              >
+          {contents.related.map((other) => (
+            <Pressable
+              key={other.id}
+              accessibilityRole="button"
+              accessibilityLabel={`${other.id} ${other.title} · ${t(`mgr.x.state.${other.state}`)}`}
+              onPress={() => links.onOpenIssue(other.id)}
+              style={styles.row}
+            >
+              <StateMark state={other.state} />
+              <Text style={[meta, { fontFamily: font.mono }]}>{other.id}</Text>
+              <Text numberOfLines={1} style={[styles.grow, { color: c.ink, fontSize: 14 }]}>
                 {other.title}
-              </Text>,
-              <Text
-                key="state"
-                style={{ color: stateTint(other.state, c), fontSize: font.size.meta }}
-              >
-                {t(`mgr.x.state.${other.state}`)}
-              </Text>,
-            ]),
-          )}
+              </Text>
+            </Pressable>
+          ))}
           {contents.mergedFrom.length ? (
             <Text style={meta}>
               {t('mgr.x.mergedFrom', {
@@ -244,11 +250,14 @@ const lineOf = (owner: ManagerIssueContents['todos'][number]['owner']) =>
   owner.kind === 'line' ? owner.threadId : null
 
 const styles = StyleSheet.create({
-  fold: { gap: 4 },
-  foldHead: { justifyContent: 'center', borderTopWidth: StyleSheet.hairlineWidth },
-  foldBody: { gap: 2, paddingBottom: 8 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 },
+  folds: { gap: 16 },
+  fold: { gap: 8 },
+  foldHead: { minHeight: 32, justifyContent: 'center' },
+  line: { gap: 4, padding: 10, borderWidth: 1 },
+  lineHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 },
+  todo: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  feishu: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   grow: { flex: 1, minWidth: 0 },
-  dot: { width: 8, height: 8, borderRadius: 4 },
   box: { width: 12, height: 12, borderWidth: 1.5, borderRadius: 2 },
 })

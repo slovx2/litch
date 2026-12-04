@@ -1,14 +1,14 @@
 // 快速记录（71 号 8.5、8.6）：经理页顶栏“＋”拉起的大底部弹层（约 85% 屏高，可拖到全屏），
-// 多行输入自增高、打开即弹键盘；底部只有“新建 issue”主按钮，只建新 issue。下拉或点外侧关闭。
+// 多行输入占满弹层、打开即弹键盘；底部只有“新建 issue”主按钮，只建新 issue。下拉、✕ 或点外侧关闭。
 // 草稿按设备 + 经理存本机（与会话输入框草稿同一存储），关掉再开、重启都在，提交成功才清空；失败留着并显示原因。
 import { useEffect, useRef, useState } from 'react'
-import { StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native'
+import { StyleSheet, Text, TextInput, View } from 'react-native'
 import type { ManagerIssueNumber } from '../../../../../../packages/core/src/model-manager-issue-v2.mts'
 import { draftKey, loadDraft, saveDraft } from '../../../detail/composer/drafts'
 import { useT } from '../../../ui/i18n'
 import { Button } from '../../../ui/kit/controls'
 import { useTheme } from '../../../ui/theme'
-import { DiscussionDrawer } from '../DiscussionDrawer'
+import { BottomSheet } from './BottomSheet'
 import { errorText, type IssueV2Commands, once } from './data'
 
 const RATIO = 0.85
@@ -35,7 +35,6 @@ export function CaptureSheet({
 }) {
   const t = useT()
   const { c, font, radius } = useTheme()
-  const { height } = useWindowDimensions()
   const storeKey = captureDraftKey(deviceId, managerId)
   const [text, setText] = useState(() => loadDraft(storeKey))
   const [busy, setBusy] = useState(false)
@@ -65,69 +64,63 @@ export function CaptureSheet({
     }
   }
   return (
-    <DiscussionDrawer
-      visible
-      id=""
+    <BottomSheet
       title={t('mgr.x.capture')}
-      backLabel={t('app.cancel')}
-      testID="iv2-capture-sheet"
-      stickToEnd={false}
       ratio={RATIO}
+      handle
+      testID="iv2-capture-sheet"
       onClose={onClose}
-      onBack={onClose}
-      footer={
-        <View style={styles.foot}>
-          {error || disabled ? (
-            <Text
-              accessibilityRole={error ? 'alert' : undefined}
-              style={[styles.reason, { color: error ? c.err : c.ink3, fontSize: font.size.meta }]}
-            >
-              {error || disabled}
-            </Text>
-          ) : (
-            <View style={styles.reason} />
-          )}
-          <Button
-            label={t('mgr.x.capture')}
-            busy={busy}
-            disabled={empty || Boolean(disabled)}
-            testID="iv2-capture-submit"
-            onPress={() => void submit()}
-          />
-        </View>
-      }
     >
-      <TextInput
-        ref={input}
-        value={text}
-        onChangeText={(value) => {
-          setText(value)
-          saveDraft(storeKey, value)
-        }}
-        multiline
-        placeholder={t('mgr.x.capture.placeholder')}
-        placeholderTextColor={c.ink3}
-        accessibilityLabel={t('mgr.x.capture')}
-        testID="iv2-capture-input"
-        textAlignVertical="top"
-        style={[
-          styles.input,
-          {
-            minHeight: Math.max(160, Math.round(height * RATIO) - 190),
-            color: c.ink,
-            borderColor: c.line2,
-            borderRadius: radius.s,
-            backgroundColor: c.sunken,
-            fontSize: font.size.body,
-          },
-        ]}
-      />
-    </DiscussionDrawer>
+      <View style={styles.body}>
+        <TextInput
+          ref={input}
+          value={text}
+          onChangeText={(value) => {
+            setText(value)
+            saveDraft(storeKey, value)
+          }}
+          multiline
+          placeholder={t('mgr.x.capture.placeholder')}
+          placeholderTextColor={c.ink3}
+          accessibilityLabel={t('mgr.x.capture')}
+          testID="iv2-capture-input"
+          textAlignVertical="top"
+          style={[
+            styles.input,
+            {
+              color: c.ink,
+              borderColor: c.line2,
+              borderRadius: radius.m,
+              backgroundColor: c.sunken,
+            },
+          ]}
+        />
+        {error ? (
+          <Text accessibilityRole="alert" style={[styles.error, { color: c.err }]}>
+            {error}
+          </Text>
+        ) : null}
+      </View>
+      <View style={styles.foot}>
+        <Text style={[styles.reason, { color: c.ink3, fontSize: font.size.meta }]}>
+          {disabled ?? ''}
+        </Text>
+        <Button
+          label={t('mgr.x.capture')}
+          busy={busy}
+          disabled={empty || Boolean(disabled)}
+          testID="iv2-capture-submit"
+          onPress={() => void submit()}
+        />
+      </View>
+    </BottomSheet>
   )
 }
 
 const styles = StyleSheet.create({
-  input: { borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10 },
-  foot: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  body: { flex: 1, paddingHorizontal: 12 },
+  input: { flex: 1, padding: 12, borderWidth: 1, fontSize: 16, lineHeight: 24 },
+  error: { paddingTop: 6, fontSize: 13 },
+  foot: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, paddingBottom: 24 },
   reason: { flex: 1 },
 })

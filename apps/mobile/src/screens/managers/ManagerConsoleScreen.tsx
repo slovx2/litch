@@ -543,6 +543,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
     commands: v2Commands,
     active: v2On && tab === 'issues' && focused,
     disabled: readOnlyReason,
+    fresh: captured,
     onOpen: openIssueDetail,
     onOpenItem: (id) => openIssue(id),
   })
