@@ -6,7 +6,12 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { auditIOSReview } from './audit-ios-review.mjs'
-import { checkProfile, readProfile, withInstalledProfile } from './ios-profile.mjs'
+import {
+  checkProfile,
+  readProfile,
+  readSigningEntitlements,
+  withInstalledProfile,
+} from './ios-profile.mjs'
 
 const root = resolve(fileURLToPath(new URL('../../..', import.meta.url)))
 const mobile = join(root, 'apps/mobile')
@@ -145,19 +150,11 @@ function buildArchive(env, signingProfile) {
     stdio: ['ignore', 'pipe', 'pipe'],
     encoding: 'utf8',
   })
-  const parseXML = (xml) =>
-    JSON.parse(
-      run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'], mobile, {
-        input: xml,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        encoding: 'utf8',
-      }),
-    )
   const profile = readProfile(join(app, 'embedded.mobileprovision'))
   checkProfile(profile, team)
   assert.equal(profile.UUID, signingProfile.UUID, '导出描述文件被替换')
   assert.equal(profile.certificateSHA1, signingProfile.certificateSHA1, '导出证书被替换')
-  verifyApp(plist(join(app, 'Info.plist')), parseXML(entitlementXML), profile, {
+  verifyApp(plist(join(app, 'Info.plist')), readSigningEntitlements(entitlementXML), profile, {
     team,
     build,
     version,

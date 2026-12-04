@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { exportPlist, releaseOptions, verifyApp } from '../../apps/mobile/scripts/archive-ios.mjs'
-import { checkProfile, parseProfilePlist } from '../../apps/mobile/scripts/ios-profile.mjs'
+import {
+  checkProfile,
+  parseProfilePlist,
+  readSigningEntitlements,
+} from '../../apps/mobile/scripts/ios-profile.mjs'
 
 const env = {
   LITCH_IOS_TEAM_ID: 'ABCD123456',
@@ -77,6 +81,7 @@ test('原生 plutil：商店描述文件只含一张证书，允许省略设备�
   <key>Entitlements</key><dict>
     <key>get-task-allow</key><false/>
     <key>application-identifier</key><string>ABCD123456.dev.litch.app</string>
+    <key>unrelated-binary-entitlement</key><data>YWJj</data>
   </dict>
   <key>TeamIdentifier</key><array><string>ABCD123456</string></array>
   <key>ExpirationDate</key><date>2099-01-01T00:00:00Z</date>
@@ -99,6 +104,24 @@ test('原生 plutil：商店描述文件只含一张证书，允许省略设备�
   assert.throws(() => read('<key>ProvisionsAllDevices</key><true/>'), /企业/)
   assert.throws(() => read('<key>ProvisionsAllDevices</key><string>invalid</string>'))
   read('<key>ProvisionsAllDevices</key><false/>')
+})
+
+test('原生 plutil：只提取签名校验需要的权限字段', { skip: process.platform !== 'darwin' }, () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>com.apple.developer.team-identifier</key><string>ABCD123456</string>
+  <key>application-identifier</key><string>ABCD123456.dev.litch.app</string>
+  <key>keychain-access-groups</key><array><string>ABCD123456.dev.litch.app</string></array>
+  <key>get-task-allow</key><false/>
+  <key>unrelated-binary-entitlement</key><data>YWJj</data>
+</dict></plist>`
+  assert.deepEqual(readSigningEntitlements(xml), {
+    'com.apple.developer.team-identifier': 'ABCD123456',
+    'application-identifier': 'ABCD123456.dev.litch.app',
+    'keychain-access-groups': ['ABCD123456.dev.litch.app'],
+    'get-task-allow': false,
+  })
+  assert.throws(() => readSigningEntitlements(xml.replace('<false/>', '<string>false</string>')))
 })
 
 test('IPA 校验拒绝错误团队、开发签名、ad-hoc、企业、过期和错版本', () => {

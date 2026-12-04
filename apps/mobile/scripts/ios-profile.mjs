@@ -11,8 +11,8 @@ export function readProfile(path) {
   return parseProfilePlist(xml)
 }
 
-export function parseProfilePlist(xml) {
-  const field = (key, { format = 'json', expect, optional = false } = {}) => {
+function plistReader(xml) {
+  return (key, { format = 'json', expect, optional = false } = {}) => {
     try {
       const args = ['-extract', key, format, ...(expect ? ['-expect', expect] : []), '-o', '-', '-']
       const value = execFileSync('/usr/bin/plutil', args, {
@@ -34,21 +34,47 @@ export function parseProfilePlist(xml) {
       throw error
     }
   }
-  const raw = { format: 'raw' }
+}
+
+const raw = { format: 'raw' }
+const readString = (field, key) => field(key, { ...raw, expect: 'string' })
+const readBool = (field, key, optional = false) => {
+  const value = field(key, { ...raw, expect: 'bool', optional })
+  return value === undefined ? undefined : JSON.parse(value)
+}
+
+// 描述文件和签名可能带有 plist 专有类型。读取要核对的字段，避免把整份权限字典转成 JSON。
+export function readSigningEntitlements(xml) {
+  const field = plistReader(xml)
+  return {
+    'com.apple.developer.team-identifier': readString(
+      field,
+      'com\\.apple\\.developer\\.team-identifier',
+    ),
+    'application-identifier': readString(field, 'application-identifier'),
+    'get-task-allow': readBool(field, 'get-task-allow'),
+    'keychain-access-groups': field('keychain-access-groups', { expect: 'array' }),
+  }
+}
+
+export function parseProfilePlist(xml) {
+  const field = plistReader(xml)
   assert.equal(
     field('DeveloperCertificates', { ...raw, expect: 'array' }),
     '1',
     '专用描述文件必须只绑定一张证书',
   )
-  const allDevices = field('ProvisionsAllDevices', { ...raw, expect: 'bool', optional: true })
   return {
-    UUID: field('UUID', raw),
-    Name: field('Name', raw),
-    Entitlements: field('Entitlements'),
-    TeamIdentifier: field('TeamIdentifier'),
-    ExpirationDate: field('ExpirationDate', raw),
+    UUID: readString(field, 'UUID'),
+    Name: readString(field, 'Name'),
+    Entitlements: {
+      'get-task-allow': readBool(field, 'Entitlements.get-task-allow'),
+      'application-identifier': readString(field, 'Entitlements.application-identifier'),
+    },
+    TeamIdentifier: field('TeamIdentifier', { expect: 'array' }),
+    ExpirationDate: field('ExpirationDate', { ...raw, expect: 'date' }),
     ProvisionedDevices: field('ProvisionedDevices', { expect: 'array', optional: true }),
-    ProvisionsAllDevices: allDevices === undefined ? undefined : JSON.parse(allDevices),
+    ProvisionsAllDevices: readBool(field, 'ProvisionsAllDevices', true),
     certificateSHA1: createHash('sha1')
       .update(Buffer.from(field('DeveloperCertificates.0', { ...raw, expect: 'data' }), 'base64'))
       .digest('hex')
