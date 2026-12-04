@@ -8,34 +8,49 @@ import { join } from 'node:path'
 
 export function readProfile(path) {
   const xml = execFileSync('/usr/bin/security', ['cms', '-D', '-i', path], { encoding: 'utf8' })
-  const field = (key, format = 'json', optional = false) => {
+  return parseProfilePlist(xml)
+}
+
+export function parseProfilePlist(xml) {
+  const field = (key, { format = 'json', expect, optional = false } = {}) => {
     try {
-      const value = execFileSync('/usr/bin/plutil', ['-extract', key, format, '-o', '-', '-'], {
+      const args = ['-extract', key, format, ...(expect ? ['-expect', expect] : []), '-o', '-', '-']
+      const value = execFileSync('/usr/bin/plutil', args, {
         input: xml,
         encoding: 'utf8',
         stdio: ['pipe', 'pipe', 'pipe'],
       })
       return format === 'json' ? JSON.parse(value) : value.trim()
     } catch (error) {
-      if (optional && String(error.stderr).includes('No value at that key path')) return undefined
+      // 托管 Xcode 镜像的 plutil 会把缺字段诊断写到 stdout。
+      const absent = `No value at that key path or invalid key path: ${key}`
+      if (
+        optional &&
+        error.status === 1 &&
+        [error.stdout, error.stderr].some((output) => String(output).trimEnd().endsWith(absent))
+      ) {
+        return undefined
+      }
       throw error
     }
   }
+  const raw = { format: 'raw' }
   assert.equal(
-    field('DeveloperCertificates.1', 'raw', true),
-    undefined,
+    field('DeveloperCertificates', { ...raw, expect: 'array' }),
+    '1',
     '专用描述文件必须只绑定一张证书',
   )
+  const allDevices = field('ProvisionsAllDevices', { ...raw, expect: 'bool', optional: true })
   return {
-    UUID: field('UUID', 'raw'),
-    Name: field('Name', 'raw'),
+    UUID: field('UUID', raw),
+    Name: field('Name', raw),
     Entitlements: field('Entitlements'),
     TeamIdentifier: field('TeamIdentifier'),
-    ExpirationDate: field('ExpirationDate', 'raw'),
-    ProvisionedDevices: field('ProvisionedDevices', 'json', true),
-    ProvisionsAllDevices: field('ProvisionsAllDevices', 'json', true),
+    ExpirationDate: field('ExpirationDate', raw),
+    ProvisionedDevices: field('ProvisionedDevices', { expect: 'array', optional: true }),
+    ProvisionsAllDevices: allDevices === undefined ? undefined : JSON.parse(allDevices),
     certificateSHA1: createHash('sha1')
-      .update(Buffer.from(field('DeveloperCertificates.0', 'raw'), 'base64'))
+      .update(Buffer.from(field('DeveloperCertificates.0', { ...raw, expect: 'data' }), 'base64'))
       .digest('hex')
       .toUpperCase(),
   }

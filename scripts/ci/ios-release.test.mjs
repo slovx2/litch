@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { exportPlist, releaseOptions, verifyApp } from '../../apps/mobile/scripts/archive-ios.mjs'
-import { checkProfile } from '../../apps/mobile/scripts/ios-profile.mjs'
+import { checkProfile, parseProfilePlist } from '../../apps/mobile/scripts/ios-profile.mjs'
 
 const env = {
   LITCH_IOS_TEAM_ID: 'ABCD123456',
@@ -63,6 +63,42 @@ test('分发描述文件拒绝错误团队、包名、证书和非商店分发',
   assert.match(xml, /<key>signingStyle<\/key><string>manual<\/string>/)
   assert.ok(xml.includes(signingProfile.UUID))
   assert.ok(xml.includes(signingProfile.certificateSHA1))
+})
+
+test('原生 plutil：商店描述文件只含一张证书，允许省略设备和企业分发字段', {
+  skip: process.platform !== 'darwin',
+}, () => {
+  const cert = '<data>YWJj</data>'
+  const profile = (certs = cert, extra = '') => `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>UUID</key><string>${signingProfile.UUID}</string>
+  <key>Name</key><string>Store test</string>
+  <key>DeveloperCertificates</key><array>${certs}</array>
+  <key>Entitlements</key><dict>
+    <key>get-task-allow</key><false/>
+    <key>application-identifier</key><string>ABCD123456.dev.litch.app</string>
+  </dict>
+  <key>TeamIdentifier</key><array><string>ABCD123456</string></array>
+  <key>ExpirationDate</key><date>2099-01-01T00:00:00Z</date>
+  ${extra}
+</dict></plist>`
+  const parsed = parseProfilePlist(profile())
+  checkProfile(parsed, env.LITCH_IOS_TEAM_ID)
+  assert.equal(parsed.certificateSHA1, 'A9993E364706816ABA3E25717850C26C9CD0D89D')
+  assert.equal(parsed.ProvisionedDevices, undefined)
+  assert.equal(parsed.ProvisionsAllDevices, undefined)
+  for (const certs of ['', cert + cert]) {
+    assert.throws(() => parseProfilePlist(profile(certs)), /必须只绑定一张证书/)
+  }
+  const read = (extra) =>
+    checkProfile(parseProfilePlist(profile(cert, extra)), env.LITCH_IOS_TEAM_ID)
+  assert.throws(
+    () => read('<key>ProvisionedDevices</key><array><string>device</string></array>'),
+    /ad-hoc/,
+  )
+  assert.throws(() => read('<key>ProvisionsAllDevices</key><true/>'), /企业/)
+  assert.throws(() => read('<key>ProvisionsAllDevices</key><string>invalid</string>'))
+  read('<key>ProvisionsAllDevices</key><false/>')
 })
 
 test('IPA 校验拒绝错误团队、开发签名、ad-hoc、企业、过期和错版本', () => {
