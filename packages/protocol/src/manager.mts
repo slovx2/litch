@@ -222,7 +222,7 @@ export interface ManagerLine {
   harness: string
   cwd: string
   status: 'running' | 'idle' | 'waiting' | 'error'
-  /** 当前回合和后台任务是否占着并发名额。等待审批也为 true。 */
+  /** 是否因启动、运行回合或等待用户而占用经理配额。 */
   running: boolean
   startedAt: number | null
   elapsedSeconds: number | null

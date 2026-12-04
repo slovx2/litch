@@ -39,11 +39,12 @@ export async function reserveSessionWork(
   tree: SessionTree,
   parentId: string,
   threadId: string | null,
+  backgroundWake = false,
 ): Promise<{ bind(id: string): void; release(): void }> {
   // 所有回合仍先经过原有异步配额入口，不能按角色提前短路。
   // EngineLink 在等待结束、真正发送前复查停止票与重启屏障。
   const manager = tree.managers?.lines.managerFor(parentId)
-  const managerReservation = await tree.managers?.lines.reserve(parentId, threadId)
+  const managerReservation = await tree.managers?.lines.reserve(parentId, threadId, backgroundWake)
   // 经理子树以配置的工作线限额覆盖普通会话的 8/24 并发保护。
   if (manager) return managerReservation ?? noop
   const parents = sessionParents(tree)
