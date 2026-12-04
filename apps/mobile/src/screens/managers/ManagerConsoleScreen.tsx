@@ -82,7 +82,7 @@ import {
 } from './ManagerOverview'
 import { PagedBoard } from './PagedBoard'
 import { issueCounts, managerRowState, orderedIssues } from './presentation'
-import { RefreshBar } from './RefreshBar'
+import { RefreshDot } from './RefreshDot'
 import { useManagerReset } from './use-reset'
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ManagerConsole'>
@@ -800,7 +800,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
             }}
           />
         ) : null}
-        <RefreshBar
+        <RefreshDot
           active={
             tab !== 'chat' &&
             !outside &&
