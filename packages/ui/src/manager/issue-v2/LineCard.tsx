@@ -12,14 +12,14 @@ import { idleCompactLabel } from '../idle-compact-label.ts'
 
 type T = ReturnType<typeof useT>
 
-/** 分支一行：分支名 · 领先几个提交 · 是否已合并 */
+/** 分支一行：分支名 · 几个提交（领先基线的） · 是否已合并 */
 function branchText(
   t: T,
   line: Pick<ManagerIssueLine, 'branch' | 'ahead' | 'merged'>,
 ): string | null {
   if (!line.branch) return null
   const parts = [line.branch]
-  if (line.ahead) parts.push(`+${line.ahead}`)
+  if (line.ahead) parts.push(t('iv2.line.commits', { n: line.ahead }))
   if (line.merged !== null) parts.push(t(line.merged ? 'manager.merged' : 'manager.unmerged'))
   return parts.join(' · ')
 }
@@ -94,7 +94,13 @@ export function BoardLineCard({
       title={line.title}
       running={line.status === 'running'}
       failed={line.status === 'error'}
-      status={t(`manager.${line.status}`)}
+      status={
+        line.status === 'running'
+          ? t('iv2.line.running')
+          : line.status === 'error'
+            ? t('iv2.line.failed')
+            : t(`manager.${line.status}`)
+      }
       harness={
         <span className="chip" title={nameOf(device, line.harness, t)}>
           {badgeOf(device, line.harness)}
@@ -131,7 +137,13 @@ export function IssueLineCard({ line, deviceId }: { line: ManagerIssueLine; devi
       title={line.title}
       running={line.running}
       failed={line.failed}
-      status={line.failed ? t('iv2.line.failed') : t(`manager.${line.status}`)}
+      status={
+        line.failed
+          ? t('iv2.line.failed')
+          : line.status === 'running'
+            ? t('iv2.line.running')
+            : t(`manager.${line.status}`)
+      }
       branch={branchText(t, line)}
       report={line.reportPreview}
       notes={

@@ -228,7 +228,7 @@ export function pickText(
   issueTitle: string | null,
 ): { text: string; title: string } {
   if (value === null) return { text: allText, title: '' }
-  if (value === 'none') return { text: t('iv2.none.group'), title: '' }
+  if (value === 'none') return { text: t('iv2.picker.none'), title: '' }
   return {
     text: `${prefix}${t('iv2.colon')}${value}`,
     title: issueTitle ? `${value} ${issueTitle}` : value,
@@ -298,10 +298,10 @@ export function IssuePicker({
   const specials: Special[] = filter
     ? [
         { key: null, text: t('iv2.filter.all') },
-        { key: 'none', text: t('iv2.none.group') },
+        { key: 'none', text: t('iv2.picker.none') },
       ]
     : none
-      ? [{ key: 'none', text: t('iv2.none.group') }]
+      ? [{ key: 'none', text: t('iv2.picker.none') }]
       : []
   const close = () => {
     setOpen(false)
