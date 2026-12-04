@@ -1,4 +1,4 @@
-// 侧栏验收：顶上“更多”里的“永远显示活动对话”。对着模拟核心：本机的 litch 里 s1（Claude Code）在跑，
+// 侧栏验收：顶上“更多”里的“始终显示活动对话”。对着模拟核心：本机的 litch 里 s1（Claude Code）在跑，
 // s3、docs-site 里的 s7（Pi）没看过，s2（Claude Code）在等审批。只看 DSH 的时候，开关开着这几个照样列出，关着只剩等人的。
 // 开关默认开；前面的筛选验收量的是原来的筛法，开始前先用 activeSet 关上，量完这一段再打开。
 // 和别的验收一样，下面的函数会被原样送进页面里执行，不能引用函数外面的东西。
@@ -28,6 +28,7 @@ export async function activeSet(on: boolean): Promise<void> {
 export interface ActiveSeen {
   /** 菜单里的开关：写的什么、开始时（前面关上了）勾没勾 */
   label: string
+  help: string
   checkedAtStart: string | null
   /** 只看 DSH、开关关着时本机下面的会话标题 */
   off: string[]
@@ -54,10 +55,15 @@ export async function activeSeen(): Promise<ActiveSeen> {
   }
   await until('侧栏里的会话', () => kit.titles('local').length > 0, 10_000)
   one<HTMLButtonElement>('.sb-more > .ibtn')?.click()
-  await until('“更多”的菜单', () => option(), 5000)
-  const label = text(one('b', option() ?? undefined))
-  const checkedAtStart = option()?.getAttribute('aria-checked') ?? null
-  kit.press(option() ?? document.body, 'Escape')
+  const item = await until('“更多”的菜单', option, 5000)
+  const caption = one('b', item)?.cloneNode(true) as HTMLElement | undefined
+  // 说明是 aria-describedby 引用的独立浮层，不算开关名称。
+  const helpId = item.getAttribute('aria-describedby')
+  const help = text(helpId ? document.getElementById(helpId) : null)
+  if (helpId) caption?.querySelector(`#${CSS.escape(helpId)}`)?.remove()
+  const label = text(caption)
+  const checkedAtStart = item.getAttribute('aria-checked')
+  kit.press(item, 'Escape')
   await kit.seen(() => !option(), 3000)
 
   await filterTo('dsh')
@@ -75,7 +81,7 @@ export async function activeSeen(): Promise<ActiveSeen> {
     (JSON.parse(localStorage.getItem('litch.sidebar') ?? '{}') as { showActive?: boolean })
       .showActive ?? null
   await filterTo(null)
-  return { label, checkedAtStart, off, on, saved }
+  return { label, help, checkedAtStart, off, on, saved }
 }
 
 export function judgeActive(seen: ActiveSeen): string[] {
@@ -85,6 +91,7 @@ export function judgeActive(seen: ActiveSeen): string[] {
   }
   const { running, unread, waiting, own } = ACTIVE_TITLES
   must(seen.label === '始终显示活动对话', `“更多”里的开关写的是：${seen.label}`)
+  must(seen.help === '筛选时仍显示进行中、未读和待处理的对话', `活动对话开关的说明：${seen.help}`)
   must(seen.checkedAtStart === 'false', `前面关上了的开关没跟着变：${seen.checkedAtStart}`)
   must(
     seen.off.includes(own) &&
