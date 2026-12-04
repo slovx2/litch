@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { statSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
+import { BACKGROUND_TASKS_NOTIFICATION } from '../../protocol/src/background-tasks.mjs'
 import { FEISHU_TOOLS_NAMESPACE } from '../../protocol/src/client-tools-feishu.mjs'
 import { FEISHU_NOTIFICATION, FEISHU_METHOD as M } from '../../protocol/src/feishu.mjs'
 import {
@@ -17,6 +18,7 @@ import { FEISHU_SCOPES, REACTION_SCOPE } from '../src/feishu/permissions.mjs'
 import { FakeEngine, resultOf } from './fake-engine.mjs'
 import type { FakeMessage } from './feishu-fake.mjs'
 import { FeishuFakeHarness } from './feishu-harness.mjs'
+import { settle } from './helpers.mjs'
 import { until } from './tree-kit.mjs'
 
 const APP = 'cli_0123456789abcdef'
@@ -26,11 +28,13 @@ const BOB = 'ou_bob'
 
 async function setup(t: TestContext) {
   let clock = Math.floor(Date.now() / 1000)
+  const log: string[] = []
   const pi = new FakeEngine('pi')
   const h = await FeishuFakeHarness.start(t, {
     upstreams: { pi },
     now: () => clock,
     wakeTickMs: 10,
+    log: (line) => log.push(line),
   })
   const app = h.fake.addApp({ appId: APP })
   for (const scope of FEISHU_SCOPES) app.scopes.add(scope)
@@ -107,6 +111,8 @@ async function setup(t: TestContext) {
   return {
     h,
     pi,
+    client,
+    log,
     app,
     feishu,
     manager,
@@ -120,6 +126,148 @@ async function setup(t: TestContext) {
     },
   }
 }
+
+test('飞书 @ 唤醒有长期后台 shell 的空闲经理，同一消息只投一次', async (t) => {
+  const { h, pi, feishu, manager, threadId, say, mention, advance, turnStarts } = await setup(t)
+  const { background, sessionTree: tree } = h.env.device
+  pi.notify(BACKGROUND_TASKS_NOTIFICATION.changed, {
+    threadId,
+    tasks: [{ id: 'long-shell', kind: 'shell', title: '等结果', status: 'running', startedAt: 1 }],
+    wakesOnFinish: true,
+  })
+  pi.end(threadId)
+  await until(() => !tree.isActive(threadId) && background.running(threadId) === 1, '只剩后台')
+  const before = turnStarts().length
+  const message = await say({
+    chatId: TEAM,
+    sender: ALICE,
+    text: '@_user_1 看这里',
+    mentions: [mention],
+  })
+  advance(25)
+  await until(() => feishu.wake.lastDelivered(manager.id) !== null, '送进经理回合')
+  assert.equal(feishu.inbox.list(manager.id, ['notified'])[0]?.messageId, message.message_id)
+  assert.equal(background.running(threadId), 1)
+  pi.end(threadId)
+  // 同一条长连接事件重到，且经过多次队列检查。
+  await h.fake.push(APP, 'im.message.receive_v1', h.fake.receiveEvent(message))
+  await settle(60)
+  assert.equal(turnStarts().length, before + 1)
+  assert.equal(feishu.inbox.list(manager.id, ['queued', 'notified']).length, 1)
+})
+
+test('投递阻塞只记录状态变化：活动回合、待答、重置，解除后送达', async (t) => {
+  const { h, pi, log, feishu, manager, threadId, say, mention, advance, turnStarts } =
+    await setup(t)
+  const { sessionTree: tree, managers } = h.env.device
+  const before = turnStarts().length
+  const reason = async () =>
+    (await h.admin.call(M.inboxList, { managerId: manager.id })).queueReason
+  const waitingLogs = () => log.filter((line) => line.includes('feishu.wake.waiting.'))
+  const privateText = '不可写进设备日志的飞书正文'
+  await say({ chatId: TEAM, sender: ALICE, text: `@_user_1 ${privateText}`, mentions: [mention] })
+  const oldestReceivedAt = feishu.now()
+  advance(25)
+  await h.until(async () => (await reason()) === 'activeTurn')
+  await settle(60)
+  assert.equal(waitingLogs().length, 1)
+  assert.equal(pi.sent('turn/steer').length, 0)
+  assert.equal(turnStarts().length, before)
+
+  pi.end(threadId)
+  const link = await tree.link('pi')
+  tree.pending.add('pi', link, 'item/tool/requestUserInput', { threadId }, 37)
+  await h.until(async () => (await reason()) === 'pendingRequest')
+  assert.equal(turnStarts().length, before)
+
+  const reset = managers.store.reset(manager.id)
+  managers.store.saveReset({
+    managerId: manager.id,
+    oldThreadId: threadId,
+    applied: reset?.applied ?? null,
+    phase: 'waiting',
+  })
+  tree.pending.resolve(link, 37)
+  await h.until(async () => (await reason()) === 'managerReset')
+  await settle(60)
+  assert.equal(turnStarts().length, before)
+  assert.equal(waitingLogs().length, 3)
+
+  await say({ chatId: TEAM, sender: ALICE, text: '@_user_1 再来一条', mentions: [mention] })
+  advance(25)
+  managers.resets.cancel(manager.id)
+  await until(() => turnStarts().length === before + 1, '重置取消后投递')
+  assert.equal(await reason(), undefined)
+  const events = waitingLogs().map((line) => {
+    const match = /feishu\.wake\.waiting\.(\w+) (\{.*\})$/.exec(line)
+    assert.ok(match?.[2])
+    return [match[1], JSON.parse(match[2])] as const
+  })
+  assert.deepEqual(
+    events.map(([event, meta]) => [event, meta.reason, meta.previousReason]),
+    [
+      ['started', 'activeTurn', undefined],
+      ['changed', 'pendingRequest', 'activeTurn'],
+      ['changed', 'managerReset', 'pendingRequest'],
+      ['cleared', null, 'managerReset'],
+    ],
+  )
+  for (const [event, meta] of events) {
+    assert.equal(meta.oldestReceivedAt, oldestReceivedAt)
+    assert.equal(meta.count, event === 'cleared' ? 2 : 1)
+  }
+  assert.ok(log.every((line) => !line.includes(privateText)))
+})
+
+test('用户停止经理后，飞书 @ 留队', async (t) => {
+  const { h, client, pi, manager, threadId, say, mention, advance, turnStarts } = await setup(t)
+  const before = turnStarts().length
+  await client.call('turn/interrupt', { threadId, turnId: pi.current(threadId)?.id })
+  await say({ chatId: TEAM, sender: ALICE, text: '@_user_1 暂时留队', mentions: [mention] })
+  advance(25)
+  await h.until(
+    async () =>
+      (await h.admin.call(M.inboxList, { managerId: manager.id })).queueReason ===
+      'previousTurnCutShort',
+  )
+  assert.equal(turnStarts().length, before)
+})
+
+test('发送前后台结果转为待接续，飞书仍留队，接续回合结束后只投递一次', async (t) => {
+  const { h, pi, feishu, manager, threadId, say, mention, advance, turnStarts } = await setup(t)
+  const tree = h.env.device.sessionTree
+  pi.end(threadId)
+  await until(() => !tree.isActive(threadId), '经理空闲')
+  const link = await tree.link('pi')
+  const request = link.request.bind(link)
+  let pending = false
+  let inject = true
+  tree.host.continuationPending = (id) => id === threadId && pending
+  link.request = (method, params, options) => {
+    if (method === 'turn/start' && inject) {
+      inject = false
+      pending = true
+    }
+    return request(method, params, options)
+  }
+  const before = turnStarts().length
+  await say({ chatId: TEAM, sender: ALICE, text: '@_user_1 与后台同时到', mentions: [mention] })
+  advance(25)
+  await h.until(() => feishu.wake.queueReason(manager.id, APP) === 'continuationPending')
+  assert.equal(turnStarts().length, before)
+  assert.equal(feishu.wake.lastDelivered(manager.id), null, '没有写入未发送的投递')
+  pi.selfTurn(threadId)
+  await until(() => tree.isActive(threadId), '后台接续回合已开始')
+  pending = false
+  await settle(40)
+  assert.equal(pi.sent('turn/steer').length, 0)
+  pi.end(threadId)
+  await until(() => turnStarts().length === before + 1, '接续结束后投递')
+  pi.end(threadId)
+  await settle(60)
+  assert.equal(turnStarts().length, before + 1)
+  assert.equal(feishu.inbox.list(manager.id, ['queued', 'notified'])[0]?.status, 'notified')
+})
 
 test('找机器人才进收件箱并得到表情回应：@ 或回复机器人、发送人在叫醒名单里', async (t) => {
   const { h, app, feishu, manager, say, mention, reacted } = await setup(t)

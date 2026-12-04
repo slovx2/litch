@@ -124,6 +124,21 @@ export class FeishuInbox {
       .map((row) => String(row.manager_id))
   }
 
+  /** 日志按整个应用的队列计数，不受每批投递条数上限影响。 */
+  queuedStats(
+    managerId: string,
+    appId: string,
+  ): { count: number; oldestReceivedAt: number | null } {
+    const row = this.db
+      .prepare(`SELECT count(*) AS count, min(json_extract(body, '$.receivedAt')) AS oldest
+        FROM feishu_inbox WHERE manager_id=? AND status='queued' AND app_id=?`)
+      .get(managerId, appId)
+    return {
+      count: Number(row?.count ?? 0),
+      oldestReceivedAt: typeof row?.oldest === 'number' ? row.oldest : null,
+    }
+  }
+
   /** 改状态；只改给定经理名下、当前在 from 里的那些，返回改了的 */
   transition(
     managerId: string,

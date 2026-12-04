@@ -81,14 +81,15 @@ export interface ExternalDispatchHost {
   configuration: ExternalRoutingPolicy
   feedback?: ExternalFeedback
   /** H 用实时状态区分等待忙碌、显式暂停；C 自己核算额度。 */
-  feedbackWaitReason?(manager: Manager, sourceId: string): FeedbackWaitReason | null
-  prepareDelivery?(manager: Manager, sourceId: string): void
+  feedbackWaitReason?(manager: Manager, sourceId: string, human: boolean): FeedbackWaitReason | null
+  prepareDelivery?(manager: Manager, sourceId: string, human: boolean): void
   /** 最终发送前也要返回真：当前线程、能力确认、停止、审批/答复、后台、归档、重置和重启。 */
-  canDeliver(manager: Manager, sourceId: string): boolean
+  canDeliver(manager: Manager, sourceId: string, human: boolean): boolean
   /** 与会话树共用串行列。先生成请求，再在低层发送钩子调用 beforeSend；null 取消。 */
   send(input: {
     manager: Manager
     sourceId: string
+    human: boolean
     reason: typeof EXTERNAL_WAKE_REASON
     prepare(): PreparedReminder | null
     beforeSend(prepared: PreparedReminder): (PreparedReminder & { deliveryId: string }) | null
@@ -340,8 +341,9 @@ export class ExternalDispatch {
           a.group.availableAt - b.group.availableAt,
       )
       for (const plan of plans) {
-        if (!this.host.canDeliver(manager, plan.group.sourceId)) {
-          this.host.prepareDelivery?.(manager, plan.group.sourceId)
+        const human = plan.category !== 'status'
+        if (!this.host.canDeliver(manager, plan.group.sourceId, human)) {
+          this.host.prepareDelivery?.(manager, plan.group.sourceId, human)
           continue
         }
         const decision = this.admit(plan, at, plans.length)
@@ -352,7 +354,7 @@ export class ExternalDispatch {
           })
           continue
         }
-        return await this.submit(manager, plan.group, plans.length)
+        return await this.submit(manager, plan.group, plans.length, human)
       }
       return false
     } finally {
@@ -427,10 +429,11 @@ export class ExternalDispatch {
     const group = this.store.queue.deliveryGroup(groupId)
     if (!group) return 'queued'
     const manager = this.store.manager.manager(group.managerId)
+    const human = category(group, this.events(group)) !== 'status'
     if (manager) {
-      const reason = this.host.feedbackWaitReason?.(manager, group.sourceId)
+      const reason = this.host.feedbackWaitReason?.(manager, group.sourceId, human)
       if (reason) return reason
-      if (!this.host.canDeliver(manager, group.sourceId)) return 'manager_busy'
+      if (!this.host.canDeliver(manager, group.sourceId, human)) return 'manager_busy'
     }
     const plan = this.queued(group, at, false)
     if (!plan) return 'queued'
@@ -457,6 +460,7 @@ export class ExternalDispatch {
     manager: Manager,
     queued: ExternalDeliveryGroup,
     queuedGroups: number,
+    human: boolean,
   ): Promise<boolean> {
     const { groupId, sourceId } = queued
     let submitted: Plan | undefined
@@ -467,19 +471,24 @@ export class ExternalDispatch {
         current.status !== 'active' ||
         current.threadId !== manager.threadId ||
         current.harness !== manager.harness ||
-        !this.host.canDeliver(current, sourceId)
+        !this.host.canDeliver(current, sourceId, human)
       )
         return null
       const group = this.store.queue.deliveryGroup(groupId)
       if (!group || group.state !== 'queued' || group.availableAt > now) return null
       const plan = this.queued(group, now, update)
-      return plan && this.admit(plan, now, queuedGroups).outcome === 'allowed' ? plan : null
+      return plan &&
+        (plan.category !== 'status') === human &&
+        this.admit(plan, now, queuedGroups).outcome === 'allowed'
+        ? plan
+        : null
     }
     const eventId = `external-${groupId}`
     const result = await this.host
       .send({
         manager,
         sourceId,
+        human,
         reason: EXTERNAL_WAKE_REASON,
         prepare: () => {
           const plan = currentPlan(this.host.now(), false)

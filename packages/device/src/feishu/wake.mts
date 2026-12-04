@@ -35,10 +35,12 @@ export type FeishuSendResult =
   | { outcome: 'confirmed'; turnId: string }
   | { outcome: 'not_sent' | 'unknown' }
 
+type QueuedStats = ReturnType<FeishuInbox['queuedStats']>
+
 export interface FeishuWakeHost {
   manager(managerId: string): Manager | null
-  /** 现在能不能投：经理空闲可投、没在重置、没被用户停下等（同外部投递） */
-  canDeliver(manager: Manager): boolean
+  /** 能投时返回 null，否则给出不含消息内容的原因代码 */
+  deliveryBlock(manager: Manager): string | null
   /** 经理会话里装没装飞书工具 */
   toolsInstalled(manager: Manager): boolean
   /**
@@ -51,6 +53,7 @@ export interface FeishuWakeHost {
     manager: Manager
     prepare(): Prepared | null
     beforeSend(prepared: Prepared): boolean
+    onBlocked(reason: string): void
   }): Promise<FeishuSendResult>
 }
 
@@ -85,6 +88,7 @@ export class FeishuWake {
     chatId: string,
   ) => { name: string; openId: string; since: number } | null = () => null
   private readonly running = new Set<string>()
+  private readonly waiting = new Map<string, QueuedStats & { appId: string; reason: string }>()
   private timer: NodeJS.Timeout | null = null
   private closed = false
 
@@ -109,13 +113,51 @@ export class FeishuWake {
   /** 新条目进来、经理空下来时调一次 */
   tick(): void {
     if (this.closed || !this.host) return
-    for (const managerId of this.options.inbox.queuedManagers()) {
+    const queued = new Set(this.options.inbox.queuedManagers())
+    for (const [managerId, { appId }] of this.waiting)
+      if (!queued.has(managerId) && !this.running.has(managerId))
+        this.recordBlock(managerId, appId, null)
+    for (const managerId of queued) {
       if (this.running.has(managerId)) continue
       this.running.add(managerId)
       void this.attempt(managerId)
-        .catch((error: Error) => this.options.log(`飞书叫醒经理出错：${error.message}`))
+        .catch(() => this.options.log(`feishu.wake.attemptFailed ${JSON.stringify({ managerId })}`))
         .finally(() => this.running.delete(managerId))
     }
+  }
+
+  queueReason(managerId: string, appId: string): string | undefined {
+    const blocked = this.waiting.get(managerId)
+    return blocked?.appId === appId ? blocked.reason : undefined
+  }
+
+  private recordBlock(
+    managerId: string,
+    appId: string,
+    reason: string | null,
+    snapshot?: QueuedStats,
+  ): void {
+    if (this.closed) return
+    const previous = this.waiting.get(managerId)
+    if (previous && previous.appId !== appId) this.recordBlock(managerId, previous.appId, null)
+    const current = this.waiting.get(managerId)
+    if (reason === (current?.reason ?? null)) return
+    const stats = snapshot ?? this.options.inbox.queuedStats(managerId, appId)
+    if (reason) this.waiting.set(managerId, { appId, reason, ...stats })
+    else this.waiting.delete(managerId)
+    const { count, oldestReceivedAt } = stats.count || !current ? stats : current
+    const change = reason ? (current ? 'changed' : 'started') : 'cleared'
+    this.options.log(
+      `feishu.wake.waiting.${change} ${JSON.stringify({
+        managerId,
+        appId,
+        reason,
+        previousReason: current?.reason,
+        count,
+        oldestReceivedAt,
+      })}`,
+    )
+    this.options.changed(managerId, appId)
   }
 
   private queued(managerId: string, appId: string): FeishuInboxEntry[] {
@@ -139,13 +181,20 @@ export class FeishuWake {
     const host = this.host
     const { store, inbox, now } = this.options
     const app = store.appForManager(managerId)
-    if (!host || !app?.enabled) return
+    if (!host) return
+    if (!app) {
+      const waiting = this.waiting.get(managerId)
+      if (waiting) this.recordBlock(managerId, waiting.appId, null)
+      return
+    }
     const entries = this.queued(managerId, app.appId)
-    if (entries.length === 0) return
+    const block = (reason: string | null) => this.recordBlock(managerId, app.appId, reason)
+    if (entries.length === 0) return block(null)
     const at = now()
     const first = Math.min(...entries.map((entry) => entry.receivedAt))
     const last = Math.max(...entries.map((entry) => entry.receivedAt))
     if (at < Math.min(last + QUIET, first + MAX_WAIT)) return
+    if (!app.enabled) return block('appUnavailable')
     if (this.rateLimitedUntil(app.appId, at) !== null) {
       const fresh = entries.filter((entry) => entry.note !== 'rate_limited')
       if (fresh.length > 0) {
@@ -158,12 +207,14 @@ export class FeishuWake {
         )
         this.options.changed(managerId, app.appId)
       }
-      return
+      return block('rateLimited')
     }
     const manager = host.manager(managerId)
-    if (!manager || manager.status !== 'active' || !host.canDeliver(manager)) return
+    if (manager?.status !== 'active') return block('managerInactive')
+    const reason = host.deliveryBlock(manager)
+    if (reason) return block(reason)
     const tools = host.toolsInstalled(manager)
-    if (!tools && host.installTools(manager) === 'pending') return
+    if (!tools && host.installTools(manager) === 'pending') return block('toolsRefreshing')
     const deliveryId = randomUUID()
     const eventId = `feishu-${deliveryId}`
     let submitted: {
@@ -175,15 +226,33 @@ export class FeishuWake {
       const current = this.queued(managerId, app.appId)
       return current.length > 0 ? this.compose(manager, app.appId, current, tools) : null
     }
+    const deliveryBlock = () => {
+      const currentApp = store.appForManager(managerId)
+      if (!currentApp?.enabled || currentApp.appId !== app.appId) return 'appUnavailable'
+      const current = host.manager(managerId)
+      if (current?.status !== 'active') return 'managerInactive'
+      if (current.threadId !== manager.threadId) return 'managerChanged'
+      return host.deliveryBlock(current)
+    }
     const result = await host
       .send({
         manager,
+        onBlocked: block,
         prepare: () => {
           const plan = compose()
           return plan ? { text: plan.text, eventId } : null
         },
-        beforeSend: (prepared) =>
-          store.transaction(() => {
+        beforeSend: (prepared) => {
+          if (this.closed) return false
+          const reason = deliveryBlock()
+          if (reason) {
+            block(reason)
+            return false
+          }
+          const stats = this.queueReason(managerId, app.appId)
+            ? inbox.queuedStats(managerId, app.appId)
+            : undefined
+          const accepted = store.transaction(() => {
             if (submitted) return false
             const plan = compose()
             if (!plan || plan.text !== prepared.text || prepared.eventId !== eventId) return false
@@ -211,7 +280,10 @@ export class FeishuWake {
             this.outcomes?.mark(plan.reported, true)
             submitted = { inboxIds, cursors: previous, reported: plan.reported }
             return true
-          }),
+          })
+          if (accepted) this.recordBlock(managerId, app.appId, null, stats)
+          return accepted
+        },
       })
       .catch((): FeishuSendResult => ({ outcome: 'unknown' }))
     const sent = submitted as {

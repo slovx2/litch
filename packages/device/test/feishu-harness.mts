@@ -26,6 +26,7 @@ export class FeishuFakeHarness {
       managerIdleCompactClock?: () => number
       wakeTickMs?: number
       outboxTickMs?: number
+      log?: (line: string) => void
       extensions?: string[]
       /** 用户身份授权的轮询间隔（毫秒） */
       grantPollMs?: number
@@ -36,6 +37,7 @@ export class FeishuFakeHarness {
     const fake = new FakeFeishu()
     await fake.start()
     const env = rig(options.upstreams ?? {}, options.upstreams ? { needsUserMs: 60 } : {}, {
+      ...(options.log ? { log: options.log } : {}),
       ...(options.managerIdleCompactClock
         ? { managerIdleCompactClock: options.managerIdleCompactClock }
         : {}),

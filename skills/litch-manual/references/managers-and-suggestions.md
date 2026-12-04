@@ -462,7 +462,9 @@ shows its most recent successful compaction, which also appears in the session.
 
 ### 无人值守时不等人 / No waiting while unattended
 
-经理分配了 GitHub 仓库，且对应来源的采集和“自动提醒经理”都开着时，Litch 把这位经理和它的整棵子树（工作线、工作线再派的子会话）当作无人值守。只分配仓库、暂停采集或关闭自动提醒时，仍按有人值守处理；经理结束后也不算。
+经理分配了 GitHub 仓库，且对应来源的采集和“自动提醒经理”都开着时，Litch 把这位经理和它的整棵子树（工作线、工作线再派的子会话）当作无人值守。单独分配仓库不会开启无人值守。经理启用了飞书应用并接入至少一个群，也算无人值守；经理结束后不再适用。
+
+飞书消息和 GitHub 真人发来的评论、评审等提醒会在经理空闲时开启新回合。仅有后台命令在等待时可以照常接收。前台回合、待答请求、用户停止、重置或待接续的后台结果会让提醒继续排队。工作线回报和 GitHub CI 状态等自动提醒仍按原有规则唤醒经理。
 
 无人值守时，凡是要人当场回答的都不再挂起等人，而是立即返回：
 
@@ -474,7 +476,9 @@ shows its most recent successful compaction, which also appears in the session.
 
 说明会告诉 Agent 当前没人可等：经理应在看板上提决策（`litch_manager` 的 `add`，`kind=decision`），工作线应提决策或写进给经理的回报，或换一种不需要提问和审批的做法。工作线的这类请求也不会再挂到经理的待答列表里。有人值守的会话行为不变。旧版桌面端收不到无人值守标记，客户端工具的审批卡仍会照常弹出。
 
-When a manager has GitHub repositories assigned and the matching source has collection and **Notify manager automatically** turned on, Litch treats that manager and its whole subtree (worklines and the sessions they start) as unattended. Assigning repositories alone, pausing collection, turning automatic notification off or ending the manager returns to normal behavior.
+When a manager has GitHub repositories assigned and the matching source has collection and **Notify manager automatically** turned on, Litch treats that manager and its whole subtree (worklines and the sessions they start) as unattended. Assigning repositories alone does not enable unattended mode. An enabled Feishu app with at least one connected group also qualifies. Unattended mode stops when the manager ends.
+
+Feishu messages and GitHub comments or reviews from people start a new turn when the manager is idle, even if a background command is still running. They stay queued during an active turn, a pending request, a user stop, a reset, or a background result waiting to resume the manager. Workline reports and GitHub CI updates still follow their existing wake rules.
 
 While unattended, nothing waits for a person:
 

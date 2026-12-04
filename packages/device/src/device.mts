@@ -1349,18 +1349,15 @@ export class DeviceServer {
     }
     feishu.wake.host = {
       manager: (managerId) => managers.store.manager(managerId),
-      // 同外部投递的准入，另外经理在跑回合时留队（不插话），等回合结束再送
-      canDeliver: (manager) =>
-        !managers.tree.isActive(manager.threadId) &&
-        managers.tree.canDeliverExternal(manager.threadId),
+      deliveryBlock: (manager) => managers.tree.externalDeliveryBlock(manager.threadId, true),
       toolsInstalled: (manager) => installed(manager.id),
       installTools: (manager) => managers.resets.autoRefresh(manager.id),
-      send: async ({ manager, prepare, beforeSend }) => {
+      send: async ({ manager, prepare, beforeSend, onBlocked }) => {
         let turnId: string | undefined
         try {
           await managers.tree.deliverManagerEvent(manager.threadId, '', '', {
             prepare,
-            external: { beforeSend },
+            external: { human: true, beforeSend, onBlocked },
             onStarted: (id) => {
               turnId = id
             },

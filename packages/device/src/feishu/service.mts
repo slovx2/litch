@@ -453,7 +453,12 @@ export class DeviceFeishuService {
     statuses: FeishuInboxStatus[],
     limit: number,
     before?: string,
-  ): { entries: FeishuInboxEntry[]; messages: Record<string, FeishuInboxMessage>; next?: string } {
+  ): {
+    entries: FeishuInboxEntry[]
+    messages: Record<string, FeishuInboxMessage>
+    next?: string
+    queueReason?: string
+  } {
     const beforeSeq = before ? Number(before.slice(3)) : undefined
     const page = this.inbox.list(managerId, statuses, limit + 1, beforeSeq)
     const entries = page.slice(0, limit)
@@ -463,7 +468,16 @@ export class DeviceFeishuService {
       if (message) messages[entry.inboxId] = message
     }
     const last = entries.at(-1)
-    return { entries, messages, ...(page.length > limit && last ? { next: last.inboxId } : {}) }
+    const queueReason = entries
+      .filter(({ status }) => status === 'queued')
+      .map(({ appId }) => this.wake.queueReason(managerId, appId))
+      .find((reason) => reason !== undefined)
+    return {
+      entries,
+      messages,
+      ...(page.length > limit && last ? { next: last.inboxId } : {}),
+      ...(queueReason ? { queueReason } : {}),
+    }
   }
 
   inboxMessage(entry: FeishuInboxEntry): FeishuInboxMessage | null {

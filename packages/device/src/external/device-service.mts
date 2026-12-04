@@ -141,15 +141,18 @@ export class DeviceExternalService {
       configuration,
       feedback: this.feedback,
       now: this.now,
-      feedbackWaitReason: (manager, sourceId) => this.deliveryWaitReason(manager, sourceId),
-      canDeliver: (manager, sourceId) => this.canDeliver(manager, sourceId),
-      prepareDelivery: (manager, sourceId) => this.refreshForDelivery(manager, sourceId),
-      send: async ({ manager, prepare, beforeSend }) => {
+      feedbackWaitReason: (manager, sourceId, human) =>
+        this.deliveryWaitReason(manager, sourceId, human),
+      canDeliver: (manager, sourceId, human) =>
+        this.deliveryWaitReason(manager, sourceId, human) === null,
+      prepareDelivery: (manager, sourceId, human) =>
+        this.refreshForDelivery(manager, sourceId, human),
+      send: async ({ manager, human, prepare, beforeSend }) => {
         let turnId: string | undefined
         try {
           await managers.tree.deliverManagerEvent(manager.threadId, '', '', {
             prepare,
-            external: { beforeSend },
+            external: { human, beforeSend },
             onStarted: (id) => {
               turnId = id
             },
@@ -347,12 +350,18 @@ export class DeviceExternalService {
       : 'identity_unavailable'
   }
 
-  private deliveryWaitReason(manager: Manager, sourceId: string): FeedbackWaitReason | null {
+  private deliveryWaitReason(
+    manager: Manager,
+    sourceId: string,
+    human: boolean,
+  ): FeedbackWaitReason | null {
     const pause = this.sourceWaitReason(sourceId)
     if (pause) return pause
     const ready = this.options.managers.externalReady(manager)
     if (!ready.ready) return ready.reason
-    return this.options.managers.tree.canDeliverExternal(manager.threadId) ? null : 'manager_busy'
+    return this.options.managers.tree.externalDeliveryBlock(manager.threadId, human)
+      ? 'manager_busy'
+      : null
   }
 
   /** 经理处在无人值守（unattended.mts 的 externalUnattended）；服务关了不算 */
@@ -360,21 +369,17 @@ export class DeviceExternalService {
     return this.active && !this.closed && externalUnattended(this.store.config, managerId)
   }
 
-  canDeliver(manager: Manager, sourceId: string): boolean {
-    return this.deliveryWaitReason(manager, sourceId) === null
-  }
-
-  private refreshForDelivery(manager: Manager, sourceId: string): void {
+  private refreshForDelivery(manager: Manager, sourceId: string, human: boolean): void {
     if (this.sourceWaitReason(sourceId)) return
-    this.prepareManagerTools(manager)
+    this.prepareManagerTools(manager, human)
   }
 
   /** 结果回帖提醒也沿用外部投递的升级门禁，不把新工具参数交给旧经理。 */
-  prepareManagerTools(manager: Manager): boolean {
+  prepareManagerTools(manager: Manager, human = false): boolean {
     const { managers } = this.options
     const ready = managers.externalReady(manager)
     if (ready.ready) return true
-    if (ready.action !== 'refresh' || !managers.tree.canDeliverExternal(manager.threadId))
+    if (ready.action !== 'refresh' || managers.tree.externalDeliveryBlock(manager.threadId, human))
       return false
     const saved = managers.store.reset(manager.id)
     // 同一线程的自动刷新只尝试一次；用户取消或失败后留手动入口。
