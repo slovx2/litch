@@ -1250,14 +1250,25 @@ export class SessionTree {
       /** 完成引擎状态/恢复等等待后，在最终发送前同步重建；null 表示事件已失效。 */
       prepare?: () => { text: string; eventId: string } | null
       external?: {
+        human: boolean
+        onBlocked?(reason: string): void
         beforeSend(prepared: { text: string; eventId: string }): unknown
       }
     } = {},
   ): Promise<boolean> {
     let sent = false
+    const externalBlocked = (reason?: string | null): boolean => {
+      const external = options.external
+      if (!external) return false
+      const block = this.externalDeliveryBlock(threadId, external.human) ?? reason
+      if (!block) return false
+      external.onBlocked?.(block)
+      return true
+    }
     const beforeSend = (prepared: { text: string; eventId: string }) => () => {
       if (options.external) {
-        if (!options.external.beforeSend(prepared)) throw new Error('外部提醒已过期或当前不能投递')
+        if (externalBlocked() || !options.external.beforeSend(prepared))
+          throw new Error('外部提醒已过期或当前不能投递')
         return
       }
       if (options.prepare) {
@@ -1272,6 +1283,7 @@ export class SessionTree {
       .catch(() => {})
       .then(async () => {
         if (
+          externalBlocked() ||
           this.closed ||
           (options.automatic && this.host.index.archived(threadId)) ||
           this.host.restarting?.(threadId) ||
@@ -1283,7 +1295,9 @@ export class SessionTree {
         await this.watch(harness, threadId)
         const link = await this.link(harness)
         // 先核对引擎状态，设备重启后不能把正在跑的经理误当空闲。
-        const idle = await this.idle(threadId)
+        const idleReason = await this.idleBlock(threadId)
+        const idle = idleReason === null
+        if (externalBlocked(options.external?.human ? idleReason : null)) return
         if (!idle && !this.active.has(threadId)) {
           const { thread } = await this.read(threadId, true, 1)
           const turns = Array.isArray(thread.turns) ? thread.turns : []
@@ -1292,7 +1306,7 @@ export class SessionTree {
         }
         const running = this.active.get(threadId)
         if (running) {
-          if (options.startOnly) return
+          if (options.startOnly || options.external?.human) return
           if (this.noSteer.has(harness)) return
           const prepared = options.prepare ? options.prepare() : { text, eventId }
           if (!prepared) return
@@ -1326,7 +1340,10 @@ export class SessionTree {
             return
           // 恢复只负责装载线程。起回合时沿用引擎的最新设置，不能把恢复应答里的旧快照再写回去：
           // 应答在途或回合请求排队时，用户仍可能修改型号、强度等参数。
-          await link.request('thread/resume', { threadId, excludeTurns: true })
+          const resumed = await link.request('thread/resume', { threadId, excludeTurns: true })
+          const resumedBusy =
+            options.external?.human && isObject(resumed?.thread) && busy(resumed.thread)
+          if (externalBlocked(resumedBusy ? 'activeTurn' : null)) return
           if (options.automatic && (!this.canAutoWake(threadId) || this.active.has(threadId)))
             return
           const prepared = options.prepare ? options.prepare() : { text, eventId }
@@ -1485,34 +1502,44 @@ export class SessionTree {
   }
 
   /** 自动回合共用的保护；用户答复等有明确授权的经理事件不套此限制。 */
-  private canAutoWake(threadId: string, external = false): boolean {
-    return this.autoWakeBlock(threadId, external) === null
+  private canAutoWake(threadId: string): boolean {
+    return this.autoWakeBlock(threadId) === null
   }
 
-  private autoWakeBlock(threadId: string, external = false): string | null {
-    const manager = this.managers?.store.forThread(threadId)
+  private automaticTurnBlock(threadId: string): string | null {
     if (this.closed) return 'closed'
     if (!this.enabledFor(threadId)) return 'sessionTreeDisabled'
+    const manager = this.managers?.store.forThread(threadId)
     if (manager && manager.status !== 'active') return 'managerInactive'
     if (this.host.index.archived(threadId)) return 'archived'
-    const block = this.managerTurnBlock(threadId)
+    return this.managerTurnBlock(threadId)
+  }
+
+  private autoWakeBlock(threadId: string): string | null {
+    const block = this.automaticTurnBlock(threadId)
     if (block) return block
-    if (!external && this.store.wakes(threadId) >= SESSION_TREE_LIMITS.wakesPerUserMessage)
-      return 'wakeBudget'
+    if (this.store.wakes(threadId) >= SESSION_TREE_LIMITS.wakesPerUserMessage) return 'wakeBudget'
     if (this.cutShort.has(threadId)) return 'previousTurnCutShort'
+    return this.backgroundWakeBlock(threadId)
+  }
+
+  private backgroundWakeBlock(threadId: string): string | null {
     if ((this.host.backgroundWorking?.(threadId) ?? this.host.backgroundRunning(threadId)) > 0)
       return 'parentBackgroundWorking'
     return null
   }
 
-  canDeliverExternal(threadId: string): boolean {
-    return (
-      this.canAutoWake(threadId, true) &&
-      !this.idleCompacts.has(threadId) &&
-      !this.waitingOnUser(threadId) &&
-      !this.userStops.has(threadId) &&
-      !this.host.continuationPending?.(threadId)
-    )
+  externalDeliveryBlock(threadId: string, human: boolean): string | null {
+    const block = this.automaticTurnBlock(threadId)
+    if (block) return block
+    if (this.userStops.has(threadId)) return 'userStopped'
+    if (this.cutShort.has(threadId)) return 'previousTurnCutShort'
+    if (this.idleCompacts.has(threadId)) return 'idleCompacting'
+    if (this.pendingRequests(threadId).length) return 'pendingRequest'
+    if (this.host.continuationPending?.(threadId)) return 'continuationPending'
+    // 真人消息等下一个空闲回合；仍在等待结果的 shell 不占用这个回合。
+    if (human) return this.active.has(threadId) ? 'activeTurn' : null
+    return this.backgroundWakeBlock(threadId)
   }
 
   idleCompactWait(threadId: string, input?: unknown): Promise<void> | undefined {

@@ -362,12 +362,11 @@ test('压缩期间外部事件和工作线回报等到压缩完成；经理固�
     f.advance(51 * minute)
     f.start()
     await until(() => f.attempts() === 1, '进入压缩')
-    assert.equal(f.tree.canDeliverExternal(f.threadId), false)
+    assert.equal(f.tree.externalDeliveryBlock(f.threadId, true), 'idleCompacting')
     let sent = false
     const external = f.tree
       .deliverManagerEvent(f.threadId, '外部待投递提醒', 'external-fixture', {
-        automatic: true,
-        external: { beforeSend: () => f.tree.canDeliverExternal(f.threadId) },
+        external: { human: true, beforeSend: () => true },
       })
       .then((result) => {
         sent = result

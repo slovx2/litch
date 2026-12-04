@@ -13,6 +13,7 @@ import { FakeControl, managed } from '../packages/device/dist/packages/device/te
 import { FakeEngine, resultOf } from '../packages/device/dist/packages/device/test/fake-engine.mjs'
 import { TestClient } from '../packages/device/dist/packages/device/test/helpers.mjs'
 import { brief, until } from '../packages/device/dist/packages/device/test/tree-kit.mjs'
+import { BACKGROUND_TASKS_NOTIFICATION } from '../packages/device/dist/packages/protocol/src/background-tasks.mjs'
 import {
   EXTERNAL_METHOD as E,
   EXTERNAL_SOURCES_EXTENSION,
@@ -583,6 +584,18 @@ else if (args[0] === 'api' || args[0] === 'pr') {
   // 第二条请求来自评论。夹具模拟 👀 推进原评论和议题的更新时间。
   if (pi.running(tid)) pi.end(tid, 'completed', 'Finished mock CI review')
   await until(() => !device.sessionTree.activeTurn(tid), 'CI 回合结束')
+  pi.selfTurn(tid)
+  pi.notify(BACKGROUND_TASKS_NOTIFICATION.changed, {
+    threadId: tid,
+    tasks: [{ id: 'waiting-ci', kind: 'shell', title: '等 CI', status: 'running', startedAt: 1 }],
+    wakesOnFinish: true,
+  })
+  await until(
+    () => device.sessionTree.isActive(tid) && device.background.running(tid) === 1,
+    '经理前后台都在跑',
+  )
+  const startsBeforeComment = pi.sent('turn/start').length
+  const steersBeforeComment = pi.sent('turn/steer').length
   clock.now += 10
   mock.request(12, 'owner', 'Request is in a comment')
   const comment = mock.comment(12, '401')
@@ -594,6 +607,11 @@ else if (args[0] === 'api' || args[0] === 'pr') {
     6500,
   )
   clock.now += 35 // 推过待分拣提醒的 30 秒合并窗口。
+  // 前台仍在跑：设备真实投递服务这一轮留队，不插话。
+  assert.equal(await device.external.dispatch.drain(manager.id), false)
+  assert.equal(pi.sent('turn/start').length, startsBeforeComment)
+  assert.equal(pi.sent('turn/steer').length, steersBeforeComment)
+  pi.end(tid, 'completed', 'Only the background task is left')
   let commentIntake
   await until(
     async () => {
@@ -610,6 +628,13 @@ else if (args[0] === 'api' || args[0] === 'pr') {
     '原评论提醒已送达，同议题的状态评论已更新',
     6500,
   )
+  assert.equal(pi.sent('turn/start').length, startsBeforeComment + 1)
+  assert.equal(device.background.running(tid), 1, '后台 shell 仍在等，真人评论仍送达')
+  pi.notify(BACKGROUND_TASKS_NOTIFICATION.changed, {
+    threadId: tid,
+    tasks: [],
+    wakesOnFinish: true,
+  })
   assert.ok(comment.updated_at > comment.created_at, '反应已推进原评论更新时间')
   assert.equal(comment.body, commentBody)
   const commentRequest = (await final.call(E.inboxGet, { intakeId: commentIntake.intakeId })).intake

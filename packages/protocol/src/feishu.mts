@@ -497,6 +497,8 @@ export interface FeishuRequests {
       entries: FeishuInboxEntry[]
       messages: Record<string, FeishuInboxMessage>
       next?: string
+      /** 本页有未投递条目时，设备最近观测到的阻塞原因代码 */
+      queueReason?: string
     }
   >
   [FEISHU_METHOD.inboxGet]: Request<

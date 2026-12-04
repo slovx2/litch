@@ -57,10 +57,12 @@ App Secret 只保存在设备的私有目录里（只有设备账号能读），
 
 - 已绑定的人私聊机器人，每一条都进经理的飞书收件箱。
 - 已接入群里，叫醒名单里的人 @ 机器人（按 @ 的对象判断，正文里写“@名字”不算）或回复机器人发的消息，这条消息进分配到的经理的飞书收件箱。不在名单里的人 @ 机器人，消息照常记录，不叫醒、不回复。
-- 收件箱按经理攒一批再送：第一条到后，等到最后一条之后 20 秒、或第一条之后 60 秒（先到者为准），合成一组送进经理的回合。经理正在跑回合、等人答复、被停下或重置中时留着，空下来再送。
+- 收件箱按经理攒一批再送：第一条到后，等到最后一条之后 20 秒、或第一条之后 60 秒（先到者为准），合成一组送进经理的新回合。经理仅有后台命令在等待时照常投递。前台回合、待答请求、用户停止、重置或后台结果正在接续时，先留在收件箱，等经理恢复接收后再送。
 - 每个应用每 15 分钟最多自动叫醒 10 次，超了顺延到下一个窗口，收件箱标“限额中”。
 - 对真正进收件箱的消息，机器人立即加上表情回应，默认是“敲键盘”，无需等攒批或唤醒限额。每个飞书应用可在应用设置的“收到消息时的表情”里改成稍等、在办、收到、OK、点赞，或选“不加表情”；桌面和手机都能改，改后对新收到的消息生效。经理标为已处理后，机器人移除自己加的表情。表情不走发言审批；缺少表情权限时跳过，可在应用的能力检查里补申请。
 - 自由发言的群和已绑定私聊，经理先在原会话简短回应，让对方知道已收到，完成后再回结果。审批发言的群，用表情表示已收到；结果仍按原规则审批。
+
+Feishu inbox batches start a new turn when the manager is idle, even if a background command is still running. They stay queued during an active turn, a pending request, a user stop, a reset, or a background result waiting to resume the manager.
 
 For messages that enter the inbox, the bot adds a reaction immediately, even while delivery is batching or rate limited. The default is Typing. Each Feishu app can switch to One second, On it, Got it, OK or Thumbs up, or to No reaction, under **Acknowledgment reaction** in the app settings on desktop or phone; the change applies to newly received messages. It removes its reaction when the manager marks the message processed. Reactions do not require speech approval. If the app lacks the reaction scope, they are skipped; use the app’s capability check to request the missing scope.
 In groups that allow free speech and in bound direct messages, the manager briefly acknowledges the message in the original conversation before starting and replies there with the result. In groups that require approval, the reaction is the acknowledgment and the result still goes through approval.

@@ -327,6 +327,10 @@
             "type": "object",
             "additionalProperties": { "$ref": "#/definitions/InboxMessage" }
           },
+          "queueReason": {
+            "description": "本页有未投递条目时，设备最近观测到的阻塞原因代码",
+            "type": "string"
+          },
           "next": { "$ref": "#/definitions/InboxId" }
         }
       }
