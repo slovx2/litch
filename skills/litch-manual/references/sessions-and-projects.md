@@ -221,7 +221,9 @@ Claude、Pi、OpenCode、ACP、DSH 等入口推断的阶段不用于隐藏文字
 
 新建对话按“执行设备 + 实际目录 + harness”保存访问权限。下次在同一范围新建时预填该档位；换 harness 使用它自己的记录，没有记录就使用它的默认档。未选择项目或目录时，每台设备的每个 harness 独立保存一份“无项目”记录。桌面与手机共用设备上的同一份记录，不跨目录、设备或 harness 沿用。
 
-是否确认听引擎声明：Pi、通用 ACP 等声明免确认的默认完全访问可直接使用，不写入虚假的确认；声明需要确认的完全访问，在该范围确认一次后不再弹，降低默认权限不抹掉此前确认。能力变更导致保存的档位不再受支持时，预填回引擎默认档并提示，不阻断发送；若默认档本身需要确认，仍须确认。旧跨 harness 的权限记录作废，其他设备数据保留。保存失败或设备服务不支持记忆权限时，显示不阻断操作的提示，仍按界面所选档位新建对话。需要确认的完全访问仍需确认；确认无法保存时只对本次新建有效，下次需再次确认。
+主动从菜单切到完全访问时，是否弹确认由引擎的预设决定；已为当前项目确认过的档位仍沿用确认记录。发送按输入框显示的档位执行，预填完全访问或切换项目后不再要求确认。需要确认的档位没有当前项目的确认记录时，不写入该项目的设备记忆。已记住的档位不再受支持时，界面回到引擎默认档并提示。保存失败或设备不支持记忆权限时，仍可按显示的权限发送。
+
+The permission shown in the composer is the permission used when sending. Choosing Full access from the menu still follows the engine’s confirmation rules; the composer does not ask again on send. If a project requires confirmation and has no confirmation on record, sending with Full access does not save it as that project’s remembered permission.
 
 ## 限时允许 / Timed approvals
 

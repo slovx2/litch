@@ -323,8 +323,6 @@ export const en: Record<MessageKey, Entry> = {
     'This device cannot remember access permissions. Your selected access still applies to this session. Update the device service to remember it.',
   'permission.project.saveFailed':
     'Could not save access permissions: {reason}. Your selected access still applies to this session.',
-  'permission.project.confirmFirst':
-    'Select Full access in the permissions menu and confirm, then send again.',
   'permission.project.saving': 'Saving project permission…',
   'permission.project.fallback':
     'This engine no longer supports the saved access level. Its default is selected.',

@@ -325,7 +325,7 @@ export function SettingsBar({
           }
           options={options.permissions.map(permission)}
           onPick={(id) => {
-            void project.save(id, true, !fresh).then((saved) => {
+            void project.save(id, true).then((saved) => {
               if (saved) onChange({ permission: id })
             })
           }}

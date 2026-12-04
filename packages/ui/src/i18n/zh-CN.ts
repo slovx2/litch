@@ -317,7 +317,6 @@ export const zhCN = {
     '此设备无法记住访问权限，本次仍按所选权限新建。升级设备服务后可记住。',
   'permission.project.saveFailed': '未能保存访问权限：{reason}。本次仍按所选权限新建。',
   'permission.project.failedReason': '设备暂时无法处理访问权限设置',
-  'permission.project.confirmFirst': '请在访问权限菜单中选择“完全访问”并确认，然后重新发送。',
   'permission.project.saving': '正在保存项目权限…',
   'permission.project.loading': '正在读取项目权限…',
   'permission.project.unsupported': '当前 harness 不支持项目权限，请选择其他权限或 harness。',
