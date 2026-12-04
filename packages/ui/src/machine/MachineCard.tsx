@@ -392,7 +392,11 @@ export function MachineDeferredCard({ entry }: { entry: MachineDeferredView }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const sending = useRef(false)
-  const answer = async (decision: 'once' | 'timed' | 'always' | 'decline', hours?: number) => {
+  const answer = async (
+    decision: 'once' | 'timed' | 'always' | 'decline',
+    hours?: number,
+    managerTree = false,
+  ) => {
     if (sending.current) return
     sending.current = true
     setBusy(true)
@@ -403,6 +407,7 @@ export function MachineDeferredCard({ entry }: { entry: MachineDeferredView }) {
         id,
         decision,
         ...(hours === undefined ? {} : { hours }),
+        ...(managerTree ? { managerTree } : {}),
       })
     } catch (failure) {
       setError(t('request.failed', { reason: reasonOf(failure, t) }))
@@ -416,7 +421,7 @@ export function MachineDeferredCard({ entry }: { entry: MachineDeferredView }) {
     deviceId,
     sessionId: threadId,
     disabled: busy,
-    grantMachine: (hours) => answer('timed', hours),
+    grantMachine: (hours, managerTree) => answer('timed', hours, managerTree),
     scopedTarget: !!entry.retry,
   })
   return (

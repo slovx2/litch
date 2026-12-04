@@ -9,7 +9,7 @@ import {
   permissionLevel,
   type Replica,
 } from '@litch/core'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { useT } from '../app/appearance.ts'
 
 export function useProjectPermission(
@@ -45,84 +45,66 @@ export function useProjectPermission(
   }
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState<{ key: string; text: string } | null>(null)
-  // 表单内的选择优先于设备记忆；无法保存的确认只允许本次发送，不共享给下一张表单。
-  // 用户在这张表单上亲手选的档按设备和 harness 记，不按项目：选完再换项目，档位不被新项目记的覆盖
-  //（没选过的照新项目记的预填）。完全访问的确认仍按项目，换到没确认过的项目发送前要再确认
+  // 表单内主动选过的档位按设备和 harness 保留；否则按当前项目的记忆预填。
   const scope = JSON.stringify([deviceId, harness])
   const [selection, setSelection] = useState<{
     scope: string
     permission: PermissionLevel
   } | null>(null)
-  const confirmedOnce = useRef<{ key: string; permission: PermissionLevel } | null>(null)
+  const confirmed = (id: string) =>
+    !readError && view?.record?.confirmedPermissions.some((entry) => entry === id) === true
   useEffect(() => {
     if (deviceId && harness) return replica.openProjectPermission(deviceId, path, harness)
   }, [replica, deviceId, path, harness])
   const persist = async (
     id: string | null | undefined,
-    confirmed = false,
-    consume = true,
+    confirmedInMenu = false,
     selected = false,
   ): Promise<string | null> => {
     const permission = permissionLevel(id)
     if (!permission) return null
     const requiresConfirmation =
       options?.permissions.find((preset) => preset.id === permission)?.confirm ?? true
-    confirmed = confirmed && requiresConfirmation
-    const once =
-      confirmedOnce.current?.key === key && confirmedOnce.current.permission === permission
-    if (
-      permission === ':danger-full-access' &&
-      requiresConfirmation &&
-      !confirmed &&
-      !once &&
-      !(!readError && view?.record?.confirmedPermissions.includes(permission))
-    )
-      throw new Error(t('permission.project.confirmFirst'))
-    // 记忆是辅助功能；确认要求已满足后，持久化失败不能阻断按当前档位新建。
+    const confirmedNow = confirmedInMenu && requiresConfirmation
     let notice: string | null = null
     try {
-      if (!deviceId || !harness) return null
-      if (view?.available === false) {
+      if (!deviceId || !harness || view?.available === false) {
         setFailure(null)
         return null
-      } else if (readError && !selected) notice = t('permission.project.readFallback')
-      else
+      }
+      if (readError && !selected) notice = t('permission.project.readFallback')
+      // 发消息按正在显示的档位。没在此项目确认过的完全访问不写进设备记忆，
+      // 也不把按当前档位发送当成用户在菜单里确认。
+      else if (
+        permission !== ':danger-full-access' ||
+        !requiresConfirmation ||
+        confirmedNow ||
+        confirmed(permission)
+      )
         await channel.command('projectPermission.set', {
           deviceId,
           cwd: path,
           harness,
           permission,
-          confirmed: requiresConfirmation && (confirmed || once),
+          confirmed: confirmedNow,
         })
     } catch (error) {
       if ((error as ChannelErrorShape | null)?.code !== 'unsupported')
         notice = t('permission.project.saveFailed', { reason: reason(error) })
-    } finally {
-      if (consume && once) confirmedOnce.current = null
     }
     setFailure(notice ? { key, text: notice } : null)
     return notice
   }
-  const save = async (id: string, confirmed: boolean, consume = false): Promise<boolean> => {
+  const save = async (id: string, confirmedInMenu: boolean): Promise<boolean> => {
     const permission = permissionLevel(id)
     if (!permission) return true
     if (saving) return false
     setSaving(true)
     setFailure(null)
     try {
-      await persist(id, confirmed, false, true)
+      await persist(id, confirmedInMenu, true)
       setSelection({ scope, permission })
-      if (
-        confirmed &&
-        (options?.permissions.find((preset) => preset.id === permission)?.confirm ?? true) &&
-        !consume
-      )
-        confirmedOnce.current = { key, permission }
-      else confirmedOnce.current = null
       return true
-    } catch {
-      setFailure({ key, text: t('permission.project.confirmFirst') })
-      return false
     } finally {
       setSaving(false)
     }
@@ -136,9 +118,7 @@ export function useProjectPermission(
         : readError
           ? null
           : (view?.record?.permission ?? null),
-    confirmed: (id: string) =>
-      (!readError && view?.record?.confirmedPermissions.some((entry) => entry === id) === true) ||
-      (confirmedOnce.current?.key === key && confirmedOnce.current.permission === id),
+    confirmed,
     loading: Boolean(deviceId && harness && !view && !readError),
     saving,
     notice: failure?.key === key ? failure.text : null,

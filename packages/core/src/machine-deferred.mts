@@ -47,7 +47,13 @@ interface Options {
   signing?: MachineApprovalSigner
   signingAvailable?(deviceId: string): boolean
   changed(): void
-  grant(device: string, thread: string, hours: number, valid: () => boolean): Promise<unknown>
+  grant(
+    device: string,
+    thread: string,
+    hours: number,
+    valid: () => boolean,
+    managerTree?: boolean,
+  ): Promise<unknown>
   notify(view: MachineDeferredView): void
   log(line: string): void
 }
@@ -100,6 +106,7 @@ export function createMachineDeferred(host: Options) {
     decision: Decision,
     hours?: number,
     proof?: MachinePhoneAnswer,
+    managerTree?: boolean,
   ): Promise<boolean> => {
     const entry = held.get(id)
     if (
@@ -139,7 +146,7 @@ export function createMachineDeferred(host: Options) {
       if (decision === 'timed' && hours !== undefined && !entry.card.retry) {
         // 授时失败明确结束任务，避免界面误报授时成功。
         try {
-          await host.grant(deviceId, threadId, hours, current)
+          await host.grant(deviceId, threadId, hours, current, managerTree)
         } catch (error) {
           await finish(entry, 'failed', 'Could not grant timed approval. Nothing was started.')
           host.log(`本机操作限时授权失败：${String(error)}`)

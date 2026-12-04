@@ -264,6 +264,7 @@ export function createCore(options: CoreOptions): Core {
     threadId: string,
     hours: number,
     valid: () => boolean = () => true,
+    managerTree = false,
   ) => {
     if (!wiring || !machineOptions || !validTimedApprovalHours(hours))
       throw new ChannelError('invalid', 'Machine approval must be granted on the executing desktop')
@@ -278,11 +279,13 @@ export function createCore(options: CoreOptions): Core {
       hours,
       '',
       desktopName.trim().slice(0, 256),
+      managerTree,
     )
     if (
       grant.threadId !== threadId ||
       grant.category !== 'machine' ||
       grant.scope !== '' ||
+      (!managerTree && grant.managerId !== undefined) ||
       typeof grant.id !== 'string' ||
       !Number.isSafeInteger(grant.expiresAt)
     )
@@ -1265,7 +1268,7 @@ export function createCore(options: CoreOptions): Core {
           return {}
         }
         case 'machine.deferredAnswer': {
-          const { deviceId, id, decision, hours } =
+          const { deviceId, id, decision, hours, managerTree } =
             params as Commands['machine.deferredAnswer']['params']
           if (
             decision !== 'once' &&
@@ -1276,7 +1279,7 @@ export function createCore(options: CoreOptions): Core {
             throw new ChannelError('invalid', 'Invalid machine approval decision')
           if (decision === 'timed' && !validTimedApprovalHours(hours))
             throw new ChannelError('invalid', 'Invalid approval duration')
-          if (!(await wiring?.answerDeferred(deviceId, id, decision, hours)))
+          if (!(await wiring?.answerDeferred(deviceId, id, decision, hours, managerTree)))
             throw new ChannelError('notFound', '该卡片已不存在')
           return {}
         }
@@ -1599,10 +1602,41 @@ export function createCore(options: CoreOptions): Core {
           return deviceOf(deviceId).projectPermissions.set(input)
         }
         case 'timedApproval.grant': {
-          const { deviceId, threadId, category, hours, scope } =
+          const { deviceId, threadId, category, hours, scope, managerTree } =
             params as Commands['timedApproval.grant']['params']
-          if (category === 'machine') return machineGrant(deviceId, threadId, hours)
-          return deviceOf(deviceId).timedApprovals.grant(threadId, category, hours, scope)
+          if (category === 'machine')
+            return machineGrant(deviceId, threadId, hours, undefined, managerTree)
+          return deviceOf(deviceId).timedApprovals.grant(
+            threadId,
+            category,
+            hours,
+            scope,
+            undefined,
+            managerTree,
+          )
+        }
+        case 'timedApproval.resize': {
+          const { deviceId, id, hours } = params as Commands['timedApproval.resize']['params']
+          const { timedApprovals } = deviceOf(deviceId)
+          const current = timedApprovals.lookup(id)
+          if (!current?.managerId) throw new ChannelError('rejected', 'Manager grant unavailable')
+          if (current.category !== 'machine') return timedApprovals.resize(id, hours)
+          if (!wiring || !machineGrants.effective(deviceId, current))
+            throw new ChannelError('rejected', 'Edit this grant on the approving desktop')
+          const limit = options.clock.now() + Math.round(hours * 3_600_000)
+          const updated = await timedApprovals.resize(id, hours)
+          if (
+            updated.id === id &&
+            updated.threadId === current.threadId &&
+            updated.managerId === current.managerId &&
+            timedApprovals.lookup(id) &&
+            machineGrants.effective(deviceId, current)
+          ) {
+            machineGrants.add(deviceId, updated, limit)
+            timedApprovals.refreshView()
+            wiring.timedApprovalsChanged(deviceId)
+          }
+          return updated
         }
         case 'timedApproval.revoke': {
           const { deviceId, id } = params as Commands['timedApproval.revoke']['params']

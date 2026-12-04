@@ -27,6 +27,7 @@ import type { PathPickerRequests } from '../../../protocol/src/path-picker.mjs'
 import { PATH_PICKER_EXTENSION } from '../../../protocol/src/path-picker.mjs'
 import { REVIEWS_EXTENSION, type ReviewsRequests } from '../../../protocol/src/reviews.mjs'
 import {
+  MANAGER_TIMED_APPROVALS_EXTENSION,
   TIMED_APPROVALS_EXTENSION,
   type TimedApprovalRequests,
 } from '../../../protocol/src/timed-approvals.mjs'
@@ -296,6 +297,7 @@ export function createLink(options: LinkOptions): Link {
                 EXTENSION.harnessProjectPermissions,
                 // timedApprovals：声明了才能授予、撤销限时授权，收得到名单变化
                 TIMED_APPROVALS_EXTENSION,
+                MANAGER_TIMED_APPROVALS_EXTENSION,
                 PATH_PICKER_EXTENSION,
                 // sessionTree：声明了，会话对象上才有 Litch 子会话的 litchLineage，才收得到父子关系、提案变了的通知
                 EXTENSION.sessionTree,

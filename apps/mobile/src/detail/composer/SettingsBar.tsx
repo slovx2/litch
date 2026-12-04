@@ -192,7 +192,7 @@ export function useComposeSettings(props: SettingsProps | null): ComposeSettings
   )
   const project = projectPermission ?? ownProject
   const applyPermission = (id: string) => {
-    void project.save(id, true, !fresh).then((saved) => {
+    void project.save(id, true).then((saved) => {
       if (saved) onChange({ permission: id })
     })
   }

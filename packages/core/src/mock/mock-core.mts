@@ -2267,27 +2267,42 @@ export function createMockCore(options: MockCoreOptions): MockCore {
   // 限时授权：授予时把这个会话里同类挂着的卡片收掉，回合照常往下走
   const timed = createMockTimedApprovals({
     now: () => clock.now(),
+    managerRoot(deviceId, threadId) {
+      const mark = managerMark(findSummary(deviceId, threadId))
+      return mark?.role === 'manager' ? mark.managerId : undefined
+    },
+    managerThreads(deviceId) {
+      const own: Record<string, string[]> = {}
+      for (const session of sidebars.get(deviceId)?.sessions ?? []) {
+        const mark = managerMark(session)
+        if (mark?.role === 'line') (own[mark.managerId] ??= []).push(session.id)
+      }
+      return own
+    },
     granted(deviceId, grant) {
-      const key = [...sessions.keys()].find((entry) => {
-        const view = sessions.get(entry)
-        return view?.deviceId === deviceId && view.sessionId === grant.threadId
-      })
-      const view = key ? sessions.get(key) : undefined
-      if (!view) return
-      const hit = view.requests.filter((request) => {
-        const target = timedTargetOf(request)
-        return target?.category === grant.category && target.scope === grant.scope
-      })
-      if (!hit.length) return
-      machineAsks.forEach((_, id) => {
-        if (hit.some((request) => request.id === id)) machineAsks.delete(id)
-      })
-      applySessionOps(
-        view,
-        hit.map((request) => ({ op: 'request.remove', requestId: request.id }) as const),
-      )
-      if (!view.requests.length)
-        updateSummary(view.deviceId, view.sessionId, { status: 'running', waitingFor: null })
+      for (const view of sessions.values()) {
+        if (
+          view.deviceId !== deviceId ||
+          (view.sessionId !== grant.threadId &&
+            (!grant.managerId ||
+              managerMark(findSummary(deviceId, view.sessionId))?.managerId !== grant.managerId))
+        )
+          continue
+        const hit = view.requests.filter((request) => {
+          const target = timedTargetOf(request)
+          return target?.category === grant.category && target.scope === grant.scope
+        })
+        if (!hit.length) continue
+        machineAsks.forEach((_, id) => {
+          if (hit.some((request) => request.id === id)) machineAsks.delete(id)
+        })
+        applySessionOps(
+          view,
+          hit.map((request) => ({ op: 'request.remove', requestId: request.id }) as const),
+        )
+        if (!view.requests.length)
+          updateSummary(view.deviceId, view.sessionId, { status: 'running', waitingFor: null })
+      }
     },
   })
   const permissionView = (deviceId: string, cwd: string, harness: string) => ({
@@ -3084,9 +3099,13 @@ export function createMockCore(options: MockCoreOptions): MockCore {
       if (tuned !== undefined) return tuned
       if (name === 'projectPermission.retry') return undefined
       if (name === 'timedApproval.grant') {
-        const { deviceId, threadId, category, hours, scope } =
+        const { deviceId, threadId, category, hours, scope, managerTree } =
           params as Commands['timedApproval.grant']['params']
-        return timed.grant(deviceId, threadId, category, hours, scope)
+        return timed.grant(deviceId, threadId, category, hours, scope, managerTree)
+      }
+      if (name === 'timedApproval.resize') {
+        const { deviceId, id, hours } = params as Commands['timedApproval.resize']['params']
+        return timed.resize(deviceId, id, hours)
       }
       if (name === 'timedApproval.revoke') {
         const { deviceId, id } = params as Commands['timedApproval.revoke']['params']
@@ -3180,6 +3199,13 @@ export function createMockCore(options: MockCoreOptions): MockCore {
       if (name === 'session.send') {
         const { text, images, extras, now, pending, ...where } =
           params as Commands['session.send']['params']
+        if (
+          text === 'preview manager timed grant' &&
+          managerMark(findSummary(where.deviceId, where.sessionId))?.role === 'manager'
+        ) {
+          timed.grant(where.deviceId, where.sessionId, 'command', 4, '', true)
+          return {}
+        }
         const message = outgoing(text, images, extras)
         const view = reachView(where)
         if (SEND_FAILS.test(text)) throw new ChannelError('remote', '模拟：这条消息没发出去')

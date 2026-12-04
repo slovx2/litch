@@ -1,7 +1,11 @@
 // 审批卡上的“限时允许”：点开一行选时长（几个常用值或自己填），确认后授予这个会话这一类（MCP 再按服务）的限时授权。
 // 授予之后不用再答这张卡片：原生审批由设备一并代答，客户端工具由核心按名单放行，卡片自己消失。
 import {
+  keys,
+  MANAGER_TIMED_APPROVAL_MAX_HOURS,
+  managerMark,
   type RequestView,
+  type SessionSummary,
   TIMED_APPROVAL_MAX_HOURS,
   TIMED_APPROVAL_MIN_HOURS,
   TIMED_APPROVAL_PRESETS,
@@ -13,7 +17,7 @@ import { useAppearance, useT } from '../app/appearance.ts'
 import { useNow } from '../app/clock.ts'
 import { reasonOf } from '../app/errors.ts'
 import { Icon } from '../app/icons.tsx'
-import { useServices } from '../app/services.tsx'
+import { useKey, useServices } from '../app/services.tsx'
 import { timedWhat, untilText, useTimedApprovals } from './timed.ts'
 
 const DEFAULT_HOURS = 4
@@ -23,7 +27,7 @@ interface Props {
   sessionId: string
   request?: RequestView
   /** 异步操作只有用户选中的这张转入后台；授时和单次批准一起交给执行桌面。 */
-  grantMachine?(hours: number): Promise<unknown>
+  grantMachine?(hours: number, managerTree: boolean): Promise<unknown>
   scopedTarget?: boolean
   /** 卡片正在答复别的选项 */
   disabled: boolean
@@ -43,6 +47,10 @@ export function useTimedAllow({
   const now = useNow()
   const { channel } = useServices()
   const view = useTimedApprovals(deviceId)
+  const summary = useKey<SessionSummary>(keys.summary(deviceId, sessionId))
+  const managerTree =
+    !!view?.managerScopes && !scopedTarget && !!summary && managerMark(summary)?.role === 'manager'
+  const max = managerTree ? MANAGER_TIMED_APPROVAL_MAX_HOURS : TIMED_APPROVAL_MAX_HOURS
   const target = request
     ? timedTargetOf(request)
     : grantMachine
@@ -60,19 +68,20 @@ export function useTimedAllow({
   if (!target || !what || (!scopedTarget && !view?.available)) return { button: null, panel: null }
 
   const hours = Number(text)
-  const valid = text.trim() !== '' && validTimedApprovalHours(hours)
+  const valid = text.trim() !== '' && validTimedApprovalHours(hours) && hours <= max
   const grant = () => {
     if (!valid || busy) return
     setBusy(true)
     setError(null)
     const result = grantMachine
-      ? grantMachine(hours)
+      ? grantMachine(hours, managerTree)
       : channel.command('timedApproval.grant', {
           deviceId,
           threadId: sessionId,
           category: target.category,
           ...(target.scope ? { scope: target.scope } : {}),
           hours,
+          ...(managerTree ? { managerTree } : {}),
         })
     result.catch((failure: unknown) => {
       setBusy(false)
@@ -86,7 +95,7 @@ export function useTimedAllow({
       className="btn ghost timed-open"
       disabled={disabled || busy}
       aria-expanded={open}
-      title={t('timed.openTitle', { what })}
+      title={managerTree ? t('timed.managerTitle') : t('timed.openTitle', { what })}
       onClick={() => setOpen(!open)}
     >
       <Icon name="clock" small />
@@ -114,7 +123,7 @@ export function useTimedAllow({
             type="number"
             inputMode="decimal"
             min={TIMED_APPROVAL_MIN_HOURS}
-            max={TIMED_APPROVAL_MAX_HOURS}
+            max={max}
             step={0.5}
             value={text}
             disabled={busy}
@@ -132,13 +141,15 @@ export function useTimedAllow({
           <span>{t('timed.hoursUnit')}</span>
         </label>
         <button type="button" className="btn primary" disabled={!valid || busy} onClick={grant}>
-          {t('timed.confirm', { hours: valid ? hours : '—' })}
+          {t(managerTree ? 'timed.managerConfirm' : 'timed.confirm', {
+            hours: valid ? hours : '—',
+          })}
         </button>
       </div>
       <div className={valid ? 'timed-hint' : 'timed-hint err'}>
         {valid
           ? t('timed.until', { time: untilText(now + hours * 3_600_000, now, lang), what })
-          : t('timed.range', { min: TIMED_APPROVAL_MIN_HOURS, max: TIMED_APPROVAL_MAX_HOURS })}
+          : t('timed.range', { min: TIMED_APPROVAL_MIN_HOURS, max })}
       </div>
       {error ? <div className="timed-hint err">{error}</div> : null}
     </fieldset>

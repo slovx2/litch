@@ -86,6 +86,16 @@ export const SCENES: Scene[] = [
     steps: [nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'chat' })],
   },
   {
+    id: 'manager-timed-allow',
+    group: '经理',
+    name: '工作线 · 经理限时允许',
+    note: '工作线显示经理授予的命令授权；点剩余时长修改，点叉撤销整棵工作线的授权。',
+    steps: [
+      link('litch://test-send?device=local&session=m1&text=preview%20manager%20timed%20grant'),
+      open('local', 'manager-k1'),
+    ],
+  },
+  {
     id: 'manager-reset',
     group: '经理',
     name: '经理接班设置',

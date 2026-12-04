@@ -125,6 +125,10 @@ export {
   validateTaskSchedule,
 } from '../../protocol/src/task-schedule.mjs'
 export {
+  MANAGER_TIMED_APPROVAL_MAX_HOURS,
+  timedApprovalCovers,
+} from '../../protocol/src/timed-approvals.mjs'
+export {
   TOOL_IMAGE_PREFIX,
   TOOL_IMAGES_SETTING,
   type ToolImage,

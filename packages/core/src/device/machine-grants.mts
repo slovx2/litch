@@ -8,6 +8,7 @@ interface Proof {
   id: string
   threadId: string
   expiresAt: number
+  managerId?: string
 }
 
 export interface MachineGrantStore {
@@ -30,6 +31,7 @@ function isProof(value: unknown): value is Proof {
     entry.id.length > 0 &&
     typeof entry.threadId === 'string' &&
     entry.threadId.length > 0 &&
+    (entry.managerId === undefined || typeof entry.managerId === 'string') &&
     typeof entry.expiresAt === 'number' &&
     Number.isSafeInteger(entry.expiresAt)
   )
@@ -63,7 +65,7 @@ export function createMachineGrants(host: Host) {
   }
 
   return {
-    add(deviceId: string, { id, threadId, expiresAt }: Proof, limit: number): void {
+    add(deviceId: string, { id, threadId, expiresAt, managerId }: Proof, limit: number): void {
       const entries = proofs(deviceId)
       for (const [key, entry] of entries)
         if (entry.threadId === threadId || entry.expiresAt <= host.now()) entries.delete(key)
@@ -71,13 +73,24 @@ export function createMachineGrants(host: Host) {
         const first = entries.keys().next().value
         if (first !== undefined) entries.delete(first)
       }
-      entries.set(id, { id, threadId, expiresAt: Math.min(expiresAt, limit) })
+      entries.set(id, {
+        id,
+        threadId,
+        expiresAt: Math.min(expiresAt, limit),
+        ...(managerId ? { managerId } : {}),
+      })
       save(deviceId, entries)
     },
 
     effective(deviceId: string, grant: TimedApproval): TimedApproval | null {
       const entry = proofs(deviceId).get(grant.id)
-      if (!entry || entry.threadId !== grant.threadId || grant.scope !== '') return null
+      if (
+        !entry ||
+        entry.threadId !== grant.threadId ||
+        entry.managerId !== grant.managerId ||
+        grant.scope !== ''
+      )
+        return null
       const expiresAt = Math.min(entry.expiresAt, grant.expiresAt)
       return expiresAt > host.now() ? { ...grant, expiresAt } : null
     },
@@ -85,7 +98,7 @@ export function createMachineGrants(host: Host) {
     mayAuthorize(deviceId: string, threadId: string): boolean {
       const now = host.now()
       for (const entry of proofs(deviceId).values())
-        if (entry.threadId === threadId && entry.expiresAt > now) return true
+        if ((entry.threadId === threadId || entry.managerId) && entry.expiresAt > now) return true
       return false
     },
 
@@ -100,6 +113,7 @@ export function createMachineGrants(host: Host) {
             (grant) =>
               grant.id === id &&
               grant.threadId === entry.threadId &&
+              grant.managerId === entry.managerId &&
               grant.category === 'machine' &&
               grant.scope === '' &&
               timedApprovalActive(grant, host.now()),

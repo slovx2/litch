@@ -651,7 +651,12 @@ export interface Commands
   'timedApproval.grant': {
     params: import('../../../protocol/src/timed-approvals.mjs').TimedApprovalGrantParams & {
       deviceId: string
+      managerTree?: boolean
     }
+    result: import('../../../protocol/src/timed-approvals.mjs').TimedApproval
+  }
+  'timedApproval.resize': {
+    params: { deviceId: string; id: string; hours: number }
     result: import('../../../protocol/src/timed-approvals.mjs').TimedApproval
   }
   /** 撤销一条限时授权，立即生效 */
@@ -1141,6 +1146,7 @@ export interface Commands
       id: string
       decision: 'once' | 'timed' | 'always' | 'decline'
       hours?: number
+      managerTree?: boolean
     }
     result: Record<string, never>
   }

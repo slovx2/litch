@@ -323,8 +323,6 @@ export const en: Record<MessageKey, Entry> = {
     'This device cannot remember access permissions. Your selected access still applies to this session. Update the device service to remember it.',
   'permission.project.saveFailed':
     'Could not save access permissions: {reason}. Your selected access still applies to this session.',
-  'permission.project.confirmFirst':
-    'Select Full access in the permissions menu and confirm, then send again.',
   'permission.project.saving': 'Saving project permission…',
   'permission.project.fallback':
     'This engine no longer supports the saved access level. Its default is selected.',
@@ -2280,6 +2278,13 @@ export const en: Record<MessageKey, Entry> = {
   'timed.category.browser': 'built-in browser sites and downloads',
   'timed.category.chrome': 'Chrome sites',
   'timed.category.mcp': 'MCP tool calls from {server}',
+  'timed.managerTitle': 'Limited time for the manager and all worklines',
+  'timed.managerConfirm': 'Allow manager and worklines for {hours} h',
+  'timed.managerBar': 'Manager allows {what}',
+  'timed.edit': 'Change time limit',
+  'timed.saveDuration': 'Save time limit',
+  'timed.fromNow': 'Hours from now',
+  'timed.managerRevoke': 'Revoke for manager and all worklines',
   'timed.bar': 'Allowing {what}',
   'timed.left': '{left} left',
   'timed.left.hm': '{hours} h {minutes} min',

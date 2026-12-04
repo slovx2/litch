@@ -2,11 +2,14 @@
 // 给界面订阅（按设备），给客户端工具的审批判定（这个会话、这一类此刻放不放行）。
 // 授予、撤销都是用户在界面上的操作，经这里发给设备；设备是唯一的准。
 import {
-  findTimedApproval,
+  MANAGER_TIMED_APPROVAL,
+  MANAGER_TIMED_APPROVAL_MAX_HOURS,
+  type ManagerTimedApprovalList,
   TIMED_APPROVAL,
   type TimedApproval,
   type TimedApprovalCategory,
   type TimedApprovalRequests,
+  timedApprovalCovers,
   validTimedApprovalHours,
 } from '../../../protocol/src/timed-approvals.mjs'
 import { ChannelError } from '../channel/protocol.mjs'
@@ -18,6 +21,8 @@ export interface TimedApprovalsView {
   deviceId: string
   /** 设备支持限时授权（设备信息里列了扩展） */
   available: boolean
+  managerScopes?: boolean
+  managerThreads?: ManagerTimedApprovalList['managerThreads']
   /** 此刻生效的，按到期先后 */
   grants: TimedApproval[]
 }
@@ -26,6 +31,7 @@ interface Host {
   deviceId: string
   online(): boolean
   supported(): boolean
+  managerScopes?(): boolean
   now(): number
   request<M extends keyof TimedApprovalRequests>(
     method: M,
@@ -56,6 +62,7 @@ export type TimedApprovalsStore = ReturnType<typeof createTimedApprovals>
 
 export function createTimedApprovals(host: Host) {
   let grants: TimedApproval[] = []
+  let managerThreads: ManagerTimedApprovalList['managerThreads'] = {}
   let epoch = 0
   let syncing: Promise<void> | null = null
   const sinks = new Set<HostSink>()
@@ -67,6 +74,7 @@ export function createTimedApprovals(host: Host) {
   const view = (): TimedApprovalsView => ({
     deviceId: host.deviceId,
     available: host.supported(),
+    ...(host.managerScopes?.() ? { managerScopes: true, managerThreads } : {}),
     grants: live().flatMap((grant) => project(grant) ?? []),
   })
   const publish = () => {
@@ -82,18 +90,23 @@ export function createTimedApprovals(host: Host) {
     const mine = ++epoch
     if (!host.supported() || !host.online()) {
       // 断线时暂时停用，不把投影的空名单当成设备已经撤销。
+      managerThreads = {}
       replace([], false)
       return
     }
     try {
-      const result = await host.request(TIMED_APPROVAL.list, {})
+      const result = host.managerScopes?.()
+        ? await host.request(MANAGER_TIMED_APPROVAL.list, {})
+        : await host.request(TIMED_APPROVAL.list, {})
       if (mine === epoch) {
         const list = result?.grants
+        managerThreads = (result as ManagerTimedApprovalList)?.managerThreads ?? {}
         replace(Array.isArray(list) ? list : [], Array.isArray(list))
       }
     } catch (error) {
       if (mine !== epoch) return
       host.log?.(`限时授权名单读取失败：${String(error)}`)
+      managerThreads = {}
       replace([], false)
     }
   }
@@ -120,8 +133,20 @@ export function createTimedApprovals(host: Host) {
       scope = '',
     ): TimedApproval | null {
       if (!threadId || !host.supported() || !host.online()) return null
-      const grant = findTimedApproval(grants, threadId, category, host.now(), scope)
-      return grant && project(grant)
+      let inherited: TimedApproval | null = null
+      for (const grant of live()) {
+        if (
+          grant.category !== category ||
+          grant.scope !== scope ||
+          !timedApprovalCovers(grant, threadId, managerThreads)
+        )
+          continue
+        const effective = project(grant)
+        if (!effective) continue
+        if (grant.threadId === threadId) return effective
+        inherited ??= effective
+      }
+      return inherited
     },
     resync() {
       const readout = read()
@@ -133,9 +158,14 @@ export function createTimedApprovals(host: Host) {
     /** 重连后先读最新授权，避免待对账时误出卡或沿用已撤销的授权。 */
     synced: () => syncing,
     refreshView: publish,
+    lookup: (id: string) => live().find((grant) => grant.id === id),
     notification(method: string, params: unknown): boolean {
-      if (method !== TIMED_APPROVAL.changed) return false
-      const list = (params as { grants?: unknown } | null)?.grants
+      if (method !== TIMED_APPROVAL.changed && method !== MANAGER_TIMED_APPROVAL.changed)
+        return false
+      if ((method === MANAGER_TIMED_APPROVAL.changed) !== !!host.managerScopes?.()) return true
+      const received = params as Partial<ManagerTimedApprovalList> | null
+      const list = received?.grants
+      managerThreads = received?.managerThreads ?? {}
       epoch++
       replace(Array.isArray(list) ? (list as TimedApproval[]) : [], Array.isArray(list))
       return true
@@ -146,13 +176,15 @@ export function createTimedApprovals(host: Host) {
       hours: number,
       scope = '',
       machineDesktop?: string,
+      managerTree = false,
     ) {
-      if (!validTimedApprovalHours(hours))
+      const scoped = managerTree && host.managerScopes?.()
+      if (!validTimedApprovalHours(hours) || (scoped && hours > MANAGER_TIMED_APPROVAL_MAX_HOURS))
         throw new ChannelError('invalid', 'Hours out of range', phrase('timedApproval.hoursRange'))
       if (!host.online()) throw failure(new RpcAbortError('closed', 'Device disconnected'))
       if (!host.supported()) throw failure(new RpcError(-32601, 'Timed approvals unavailable'))
       const grant = await host
-        .request(TIMED_APPROVAL.grant, {
+        .request(scoped ? MANAGER_TIMED_APPROVAL.grant : TIMED_APPROVAL.grant, {
           threadId,
           category,
           hours,
@@ -179,6 +211,17 @@ export function createTimedApprovals(host: Host) {
         false,
       )
       return grant
+    },
+    async resize(id: string, hours: number) {
+      if (!validTimedApprovalHours(hours) || hours > MANAGER_TIMED_APPROVAL_MAX_HOURS)
+        throw new ChannelError('invalid', 'Hours out of range', phrase('timedApproval.hoursRange'))
+      if (!host.online()) throw failure(new RpcAbortError('closed', 'Device disconnected'))
+      if (!host.managerScopes?.())
+        throw failure(new RpcError(-32601, 'Timed approvals unavailable'))
+      // 由设备的完整通知刷新。旧的应答不覆盖更新的撤销或到期。
+      return host.request(MANAGER_TIMED_APPROVAL.resize, { id, hours }).catch((error: unknown) => {
+        throw failure(error)
+      })
     },
     async revoke(id: string) {
       if (!host.online()) throw failure(new RpcAbortError('closed', 'Device disconnected'))

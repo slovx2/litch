@@ -15,7 +15,7 @@ import { fixtureEnvironment } from './fixture-environment.mjs'
 const require = createRequire(import.meta.url)
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 
-async function probe() {
+async function probe(unconfirmed) {
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const until = async (label, check) => {
     for (let i = 0; i < 200; i++) {
@@ -46,6 +46,26 @@ async function probe() {
     (button) => button.textContent === 'Later',
   )
   later?.click()
+  if (unconfirmed) {
+    await choose('workspace', 'litch')
+    await choose('permission', ':danger-full-access', true)
+    await choose('workspace', '')
+    const permission = picker('permission').textContent
+    if (permission !== 'Full access') throw new Error(`没有预填完全访问：${permission}`)
+    type('no project full access probe')
+    await until('可发送', () => !document.querySelector('.cmp .send')?.disabled)
+    document.querySelector('.cmp .send').click()
+    const outcome = await until('会话结果', () =>
+      !document.querySelector('.new-hero')
+        ? 'created'
+        : /then send again|confirm it/i.exec(document.body.innerText)?.[0],
+    )
+    const effective =
+      outcome === 'created'
+        ? await until('已建会话所用权限', () => picker('permission')?.textContent)
+        : null
+    return { permission, outcome, effective }
+  }
   await choose('permission', ':danger-full-access', true)
   const full = picker('permission').textContent
   await choose('harness', 'pi')
@@ -57,7 +77,7 @@ async function probe() {
   document.querySelector('.sb-link.new').click()
   await until('再次新建', () => document.querySelector('.new-hero') && picker('permission'))
   const reopened = picker('permission').textContent
-  await choose('harness', 'claude')
+  await choose('harness', 'claude-code')
   await choose('permission', ':read-only')
   await choose('harness', 'pi')
   type('must not escalate')
@@ -70,7 +90,7 @@ async function probe() {
   // Pi 的唯一档位免确认；换回 Claude 仍记着只读，且同范围确认未丢失。
   await choose('permission', ':danger-full-access')
   const piNoConfirmation = !document.querySelector('.pick-ask')
-  await choose('harness', 'claude')
+  await choose('harness', 'claude-code')
   const claudeRemembered = picker('permission').textContent
   await choose('permission', ':danger-full-access')
   const rememberedConfirmation = !document.querySelector('.pick-ask')
@@ -106,7 +126,19 @@ if (process.versions.electron) {
     })
     try {
       await window.loadURL(process.env.LITCH_FIXTURE_PERMISSION_URL)
-      const result = await window.webContents.executeJavaScript(`(${probe.toString()})()`)
+      const unconfirmed = process.argv.includes('--unconfirmed')
+      const result = await window.webContents.executeJavaScript(
+        `(${probe.toString()})(${unconfirmed})`,
+      )
+      if (unconfirmed) {
+        assert.deepEqual(result, {
+          permission: 'Full access',
+          outcome: 'created',
+          effective: 'Full access',
+        })
+        console.log(JSON.stringify(result))
+        return
+      }
       for (const key of ['full', 'cross', 'reopened', 'remoteCross'])
         assert.equal(result[key], 'Full access')
       assert.equal(result.independent.permission, 'Full access')
@@ -169,7 +201,7 @@ if (process.versions.electron) {
     }
     electron = spawn(
       require('../apps/desktop/node_modules/electron'),
-      withChromiumTestArgs([fileURLToPath(import.meta.url)]),
+      withChromiumTestArgs([fileURLToPath(import.meta.url), ...process.argv.slice(2)]),
       {
         cwd: root,
         env,
