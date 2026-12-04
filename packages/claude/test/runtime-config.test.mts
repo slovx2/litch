@@ -35,6 +35,7 @@ import {
   defaultWorkflowTranscriptRoots,
   WorkflowJournalMonitor,
 } from '../src/workflow-subagents.mjs'
+import { deferred } from './fixtures/deferred.mjs'
 
 function nativeTurnContext(overrides: Partial<RuntimeTurnContext> = {}): RuntimeTurnContext {
   return {
@@ -507,6 +508,49 @@ test('native SDK runtime waits for a slightly delayed workflow journal result', 
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('Claude 已决定结束回合时，不再接受插话，即使上一条交付回执还在发', async () => {
+  const runtime = new NativeClaudeRuntime()
+  const sendingReceipt = deferred()
+  const releaseReceipt = deferred()
+  const events: { type: string; messageId?: string; status?: string }[] = []
+  const pending = {
+    context: nativeTurnContext(),
+    toolObservation: new ToolObservation(),
+    input: new NativeTurnInput(),
+    resolved: false,
+    pendingInputs: new Set(['previous']),
+    deferredResult: { success: true, resultText: '最后一段', claudeSessionId: null },
+    handlers: {
+      async onEvent(event: (typeof events)[number]) {
+        events.push(event)
+        if (event.status === 'unknown') {
+          sendingReceipt.resolve()
+          await releaseReceipt.promise
+        }
+      },
+    },
+    resolve() {},
+  }
+  Reflect.get(runtime, 'sessions').set(pending.context.threadId, { turn: pending })
+  const ending = Reflect.get(runtime, 'finishDeferredResult').call(runtime, pending)
+  try {
+    await sendingReceipt.promise
+    await assert.rejects(runtime.steer(pending.context.threadId, '不能进旧回合', 'late'), {
+      code: -32009,
+      message: '原生回合未启动或已结束',
+    })
+  } finally {
+    releaseReceipt.resolve()
+    await ending
+    pending.input.close()
+  }
+  assert.deepEqual(
+    events.filter((event) => event.type === 'input_delivery'),
+    [{ type: 'input_delivery', messageId: 'previous', status: 'unknown' }],
+  )
+  assert.equal(pending.pendingInputs.size, 0)
 })
 
 test('native SDK parent result does not cap workflow runtime at three seconds', async () => {

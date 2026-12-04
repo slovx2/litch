@@ -3178,6 +3178,101 @@ async function pendingDeliveryCase() {
   return { ...env, file, store, session, send, receipt, stop, users, receipts }
 }
 
+for (const order of ['结束通知先到', '引擎正在收尾', '收尾提醒已开始'] as const) {
+  test(`Claude 回合交界：${order}，明确拒绝后把原文发到下一回合`, async (t) => {
+    const env = setup([thread({ id: 'a', turns: [started('before')] })])
+    runtime(env.handlers, 'claude')
+    let reject!: (error: RpcFailure) => void
+    env.handlers['turn/steer'] = (params) => {
+      const request = params as { expectedTurnId: string; clientUserMessageId: string }
+      if (request.expectedTurnId === 'before')
+        return new Promise((_resolve, fail) => (reject = fail))
+      assert.equal(request.expectedTurnId, 'reminder')
+      env.peer.last().notify('item/completed', {
+        threadId: 'a',
+        turnId: 'reminder',
+        item: { ...userText('next', '交界处的消息'), clientId: request.clientUserMessageId },
+      })
+      return { turnId: 'reminder' }
+    }
+    env.core.start()
+    t.after(() => env.core.stop())
+    await settle()
+    const session = watch(env.core)
+    await settle()
+    const sending = env.command('session.send', { ...where, text: '交界处的消息', now: true })
+    await settle()
+    assert.deepEqual(steerTexts(env.sent), ['交界处的消息'])
+    const complete = async () => {
+      const turn = finished('before')
+      env.world.threads[0] = thread({ id: 'a', turns: [turn] })
+      env.peer.last().notify('turn/completed', { threadId: 'a', turn })
+      await settle()
+    }
+    if (order !== '引擎正在收尾') {
+      await complete()
+      assert.deepEqual(session.seen.view?.queued, [], '请求仍在途，不能先标为待确认')
+    }
+    if (order === '收尾提醒已开始') {
+      const reminder = started('reminder')
+      env.world.threads[0] = thread({
+        id: 'a',
+        status: { type: 'active', activeFlags: [] },
+        turns: [finished('before'), reminder],
+      })
+      env.peer.last().notify('turn/started', { threadId: 'a', turn: reminder })
+      await settle()
+    }
+    reject(
+      new RpcFailure(
+        -32009,
+        order === '引擎正在收尾' ? '原生回合未启动或已结束' : '指定回合与当前活动回合不一致',
+      ),
+    )
+    await sending
+    await settle()
+    if (order === '引擎正在收尾') {
+      assert.deepEqual(steerTexts(env.sent), ['交界处的消息'], '不能再插进正在收尾的回合')
+      assert.equal(env.sent('turn/start').length, 0)
+      assert.equal(session.seen.view?.note, null)
+      await complete()
+    }
+    assert.deepEqual(
+      session.seen.view?.queued.map(({ text, delivery }) => [text, delivery]),
+      [],
+    )
+    assert.deepEqual(startTexts(env.sent), order === '收尾提醒已开始' ? [] : ['交界处的消息'])
+    assert.equal(env.sent('turn/steer').length, order === '收尾提醒已开始' ? 2 : 1)
+    assert.deepEqual(session.texts().flat(), ['交界处的消息'])
+  })
+}
+
+test('Claude 回合交界：插话应答丢失，恢复连接后保留待确认且不补发', async (t) => {
+  const env = setup([thread({ id: 'a', turns: [started('before')] })])
+  runtime(env.handlers, 'claude')
+  env.handlers['turn/steer'] = () => undefined
+  env.core.start()
+  t.after(() => env.core.stop())
+  await settle()
+  const session = watch(env.core)
+  await settle()
+  const sending = env.command('session.send', { ...where, text: '断开处的消息', now: true })
+  await settle()
+  assert.deepEqual(steerTexts(env.sent), ['断开处的消息'])
+  const turn = finished('before')
+  env.world.threads[0] = thread({ id: 'a', turns: [turn] })
+  env.peer.last().drop()
+  await sending
+  env.time.advance(500)
+  await settle()
+  assert.deepEqual(
+    session.seen.view?.queued.map(({ text, delivery }) => [text, delivery]),
+    [['断开处的消息', 'unknown']],
+  )
+  assert.equal(env.sent('turn/start').length, 0)
+  assert.equal(env.sent('turn/steer').length, 0, '新连接没有重新提交插话')
+})
+
 test('唯一输入：同文两条和图片按身份撤回，迟到重复通知不复活；重启与无恢复材料的另一端不同', async () => {
   const env = await pendingDeliveryCase()
   await env.send('同文')

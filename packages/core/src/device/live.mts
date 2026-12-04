@@ -334,7 +334,16 @@ interface Live {
    * 插进回合里、对面还没回显的话：发出去时带的客户端标识 → 先显示出来的那个条目。
    * 声明交付状态的引擎在 sent 才移除；queued 仍保留原文，停止时按明确回执结算。
    */
-  steered: Map<string, { key: string; turnId: string; message: OutgoingMessage; tracked?: boolean }>
+  steered: Map<
+    string,
+    {
+      key: string
+      turnId: string
+      message: OutgoingMessage
+      tracked: boolean
+      awaitingReply: boolean
+    }
+  >
   /** 我们自己发出的回退还没回来。这期间对面的“历史被改写了”通知说的就是这一次，不用重新载入 */
   reverting: boolean
   /** 回退途中已经收到了对面的“历史被改写了” */
@@ -383,6 +392,9 @@ const PAUSE_BEFORE_STOP_MS = 500
 const isRunning = (view: SessionView): TurnView | undefined =>
   view.turns.findLast((turn) => turn.status === 'running')
 
+const awaitingSteer = (live: Live): boolean =>
+  [...live.steered.values()].some((entry) => entry.awaitingReply)
+
 /** Codex 0.163.0 两类拒绝均为 -32600、data=null；不可仅按通用错误码重试。 */
 function staleActiveTurn(error: unknown): boolean {
   if (!(error instanceof RpcError)) return false
@@ -394,6 +406,15 @@ function staleActiveTurn(error: unknown): boolean {
       /^expected active turn id (?:`[^`\r\n]+`|[^\s`]+) but found (?:`[^`\r\n]+`|[^\s`]+)$/.test(
         error.message,
       ))
+  )
+}
+
+/** Claude 原生运行时已停止接收输入，协议回合可能还在保存工作区差异。 */
+function closingSteerTurn(error: unknown): boolean {
+  return (
+    error instanceof RpcError &&
+    error.code === -32009 &&
+    ['原生回合未启动或已结束', '回合未启动便已终结', '回合已终结'].includes(error.message)
   )
 }
 
@@ -981,6 +1002,8 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
     const ops: SessionOp[] = []
     for (const [clientId, entry] of live.steered) {
       if (entry.turnId !== viewId) continue
+      // 正常完成可能比插话拒绝更早送到。等应答才能区分未受理和投递未知。
+      if (completed && entry.awaitingReply && !live.paused) continue
       live.steered.delete(clientId)
       if (completed && !entry.tracked) continue
       const delivery = entry.tracked ? 'unknown' : 'held'
@@ -1603,6 +1626,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
    */
   const release = (live: Live) => {
     if (live.sinks.size > 0 || live.loading || live.compactSwitch) return
+    if (awaitingSteer(live)) return
     if (live.view && (isRunning(live.view) || live.requests.size > 0 || live.queued.length > 0))
       return
     if (!live.view) {
@@ -1973,6 +1997,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
     !isCompacting(live) &&
     !!live.view &&
     !isRunning(live.view) &&
+    !awaitingSteer(live) &&
     live.dispatching.length === 0
 
   /**
@@ -2008,6 +2033,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
       void insertImmediate(live)
       return
     }
+    if (awaitingSteer(live)) return
     const next = live.queued.find((entry) => !entry.delivery)
     if (!next) return
     live.immediate.delete(next.id)
@@ -2763,6 +2789,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
         live.loading ||
         isCompacting(live) ||
         isRunning(live.view) ||
+        awaitingSteer(live) ||
         live.queued.length > 0
       ) {
         const id = `q${++localSeq}`
@@ -2869,7 +2896,8 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
         const mentions = mentionsIn(live)
         const tracked =
           host.terms(harness, live.id)?.extensions.includes(EXTENSION.inputDelivery) === true
-        live.steered.set(clientId, { key, turnId: running.id, message: said, tracked })
+        const entry = { key, turnId: running.id, message: said, tracked, awaitingReply: true }
+        live.steered.set(clientId, entry)
         emit(live, [
           { op: 'queue.set', queued: live.queued },
           {
@@ -2893,10 +2921,23 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
           // 没插成：原样退回队首；明确没有活动回合时先核实，不能无限等一个不会到来的结束通知。
           // 停止收尾或回显已经接管此输入，迟到的失败不能再恢复第二份。
           if (!live.steered.has(clientId)) return
-          const staleTurn = staleActiveTurn(error)
+          const reason = failure(error)
+          if (reason.code === 'timeout' || reason.code === 'offline') {
+            // 没有应答：引擎可能已经接纳，不能把原文当作从未提交而再次发送。
+            if (!live.queued.some((row) => row.clientId === clientId))
+              live.queued = [{ ...message, clientId, delivery: 'unknown' }, ...live.queued]
+            pauseQueue(live)
+            setNote(live, reason.text ?? phrase('session.steerQueued', { message: reason.message }))
+            return
+          }
+          const closing = closingSteerTurn(error)
+          const staleTurn = closing || staleActiveTurn(error)
           if (staleTurn) live.needsTurnCheck = true
           live.steered.delete(clientId)
-          live.queued = [live.paused ? { ...message, delivery: 'held' } : message, ...live.queued]
+          live.queued = [
+            live.paused ? { ...message, delivery: 'held' } : message,
+            ...live.queued.filter((row) => row.clientId !== clientId),
+          ]
           emit(live, [
             { op: 'item.remove', turnId: running.id, itemId: key },
             { op: 'queue.set', queued: live.queued },
@@ -2912,10 +2953,15 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
           }
           if (staleTurn) {
             const revision = live.pauseRevision
-            const idle = recover ? await reconcileTurns(live, true) : false
+            const completed = () =>
+              !isRunning(live.view) &&
+              live.view.turns.some((turn) => turn.id === running.id && turn.status === 'completed')
+            const idle = completed() || (recover && (await reconcileTurns(live, true)))
             // 用户可能在对账期间移除消息；不要把它恢复回来，也不要覆盖其他消息的结果。
             if (!live.queued.some((entry) => entry.id === message.id)) return
-            if (idle && !live.paused) {
+            const current = isRunning(live.view)
+            if ((idle || completed()) && !current && !live.paused) {
+              live.needsTurnCheck = false
               setNote(live, null)
               pump(live)
             } else if (
@@ -2923,11 +2969,15 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
               !live.needsTurnCheck &&
               !live.paused &&
               live.pauseRevision === revision &&
-              isRunning(live.view)
+              current &&
+              current.id !== running.id
             ) {
               setNote(live, null)
               // 核实后的回合只补发一次；第二次拒绝保留待发，不递归恢复。
               await attempt(false)
+            } else if (closing && current?.id === running.id && !live.paused) {
+              // 同一个回合还在收尾，明确未受理的消息留在队首，结束通知会恢复发送。
+              return
             } else {
               pauseQueue(live)
               setNote(live, phrase('session.steerHeld'))
@@ -2939,6 +2989,14 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
           // 对面不会引导：记下来，这个 harness 上的入口都停掉
           markLacking(deviceFault(error)?.harness ?? harness, 'steer', live.id)
           throw new ChannelError('unsupported', UNSUPPORTED)
+        } finally {
+          entry.awaitingReply = false
+          const closed = live.view.turns.find((turn) => turn.id === running.id)
+          if (closed?.status === 'completed') {
+            settleSteered(live, running.id, true)
+            pump(live)
+            release(live)
+          }
         }
       }
       await attempt(true)

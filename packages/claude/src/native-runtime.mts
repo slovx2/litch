@@ -286,6 +286,8 @@ interface PendingTurn {
   abort: AbortController
   input: NativeTurnInput
   resolved: boolean
+  /** 已决定结束，正在交付最后的回执；不能再往这一轮送入新输入。 */
+  finishing?: boolean
   // 停机开始时当场发出的那次打断；收场时等它的结果，不再另发一次
   stopInterrupt?: Promise<boolean>
   resolve: () => void
@@ -1371,7 +1373,13 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
       (entry) => entry.threadId === threadId,
     )
     const pending = starting ? await starting.ready : (this.sessionFor(threadId)?.turn ?? null)
-    if (!pending || pending.resolved || pending.context.threadId !== threadId)
+    if (
+      !pending ||
+      pending.resolved ||
+      pending.finishing ||
+      pending.input.isClosed ||
+      pending.context.threadId !== threadId
+    )
       throw new ProtocolError(-32009, '原生回合未启动或已结束')
     if (pending.context.purpose === 'compact')
       throw new ProtocolError(-32009, '正在压缩上下文，请等待压缩结束后发送')
@@ -1380,9 +1388,9 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
     const uuid = messageId ?? randomUUID()
     pending.input.send(steerMessage(workflowRuntimePrompt(prompt), uuid, images))
     pending.pendingInputs.add(uuid)
-    await pending.handlers.onEvent({ type: 'input_delivery', messageId: uuid, status: 'queued' })
     pending.awaited = uuid
     pending.awaitedSeen = false
+    await pending.handlers.onEvent({ type: 'input_delivery', messageId: uuid, status: 'queued' })
   }
 
   async appendContext(context: ContextInjection): Promise<{ boundary: string }> {
@@ -3581,6 +3589,7 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
     if (!force && !compact && deferred.success && session && this.awaitsNotificationRound(session))
       return
 
+    pending.finishing = true
     pending.deferredResult = null
     await this.uncertainInputs(pending)
     this.detach(pending)
