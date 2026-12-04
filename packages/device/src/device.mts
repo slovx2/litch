@@ -53,7 +53,10 @@ import {
 import { REVIEWS_EXTENSION } from '../../protocol/src/reviews.mjs'
 import { taskCardsSettingKey } from '../../protocol/src/session-tree.mjs'
 import { SUGGESTION_RETENTION_SETTING } from '../../protocol/src/suggestion-inbox.mjs'
-import { TIMED_APPROVALS_EXTENSION } from '../../protocol/src/timed-approvals.mjs'
+import {
+  MANAGER_TIMED_APPROVALS_EXTENSION,
+  TIMED_APPROVALS_EXTENSION,
+} from '../../protocol/src/timed-approvals.mjs'
 import { TOOL_IMAGES_SETTING } from '../../protocol/src/tool-images.mjs'
 import { TURN_NOTICE } from '../../protocol/src/turn-notices.mjs'
 import { RECOVERY_CHANGED } from '../../protocol/src/turn-recovery.mjs'
@@ -419,8 +422,11 @@ export class DeviceServer {
       this.announce(method, params, extension),
     )
     this.timedApprovals.onGranted = (grant) => {
-      for (const session of this.sessions) session.timedApprovalGranted(grant)
-      for (const link of this.engineLinks) link.timedApprovalGranted?.(grant)
+      const threads = grant.managerId ? this.timedApprovals.managerChildren(grant.managerId) : []
+      for (const threadId of [grant.threadId, ...threads]) {
+        for (const session of this.sessions) session.timedApprovalGranted({ threadId })
+        for (const link of this.engineLinks) link.timedApprovalGranted?.({ threadId })
+      }
     }
     this.background = new DeviceBackground({
       announce: (method, params, extension) => this.announce(method, params, extension),
@@ -591,7 +597,7 @@ export class DeviceServer {
         })
       : null
     info.extensions.push(EXTENSION.harnessProjectPermissions, PATH_PICKER_EXTENSION)
-    info.extensions.push(TIMED_APPROVALS_EXTENSION)
+    info.extensions.push(TIMED_APPROVALS_EXTENSION, MANAGER_TIMED_APPROVALS_EXTENSION)
     if (this.worktrees) info.extensions.push(EXTENSION.worktrees)
     this.orchestrating = this.sessionTreeOn()
     this.sessionTree = new SessionTree({
@@ -724,6 +730,30 @@ export class DeviceServer {
       options.managerIdleCompactClock,
     )
     this.sessionTree.managers = this.managers
+    this.timedApprovals.managerRoot = (id) => this.managers.store.forThread(id)?.id
+    // 遇到另一位经理的主会话就止步，不能因两棵树有祖先关系把授权扩到另一位经理。
+    const timedOwner = (id: string, roots: ReadonlyMap<string, string>) => {
+      const seen = new Set<string>()
+      let current: string | undefined = id
+      while (current && !seen.has(current)) {
+        const owner = roots.get(current)
+        if (owner) return owner
+        seen.add(current)
+        current = this.sessionTree.store.parentOf(current)?.parentThreadId
+      }
+      return undefined
+    }
+    const timedRoots = () =>
+      new Map(this.managers.store.managerHeads().map(({ threadId, id }) => [threadId, id]))
+    this.timedApprovals.managerOwner = (id) => timedOwner(id, timedRoots())
+    this.timedApprovals.managerChildren = (managerId) => {
+      const roots = timedRoots()
+      return this.sessionTree.store
+        .children()
+        .flatMap(({ threadId }) =>
+          !roots.has(threadId) && timedOwner(threadId, roots) === managerId ? [threadId] : [],
+        )
+    }
     this.external = options.external
       ? new DeviceExternalService({
           ...options.external,
@@ -1070,6 +1100,8 @@ export class DeviceServer {
    * （第一次导入时会有成百上千条，不该追着刚连上的客户端发）。
    */
   private announce(method: string, params: unknown, extension?: string): void {
+    if (method === 'litch/thread/lineage/updated' || method === MANAGER_NOTIFICATION.changed)
+      this.timedApprovals?.topologyChanged()
     if (method === MANAGER_NOTIFICATION.changed) this.nativeBackground?.schedulePending()
     if (method === 'thread/project/updated' || method === 'project/changed')
       this.sessionTree?.suggestions.changed()

@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import { TIMED_APPROVAL, TIMED_APPROVALS_EXTENSION } from '../../protocol/src/timed-approvals.mjs'
+import {
+  MANAGER_DEFAULT_CONTACT,
+  MANAGER_DEFAULT_DISPATCH,
+  MANAGER_METHOD,
+} from '../../protocol/src/manager.mjs'
+import {
+  MANAGER_TIMED_APPROVAL,
+  MANAGER_TIMED_APPROVALS_EXTENSION,
+  TIMED_APPROVAL,
+  TIMED_APPROVALS_EXTENSION,
+} from '../../protocol/src/timed-approvals.mjs'
 import { TimedApprovals, type TimedApprovalsClock } from '../src/timed-approvals.mjs'
 import { FakeEngine } from './fake-engine.mjs'
 import { rig, settle, type TestClient } from './helpers.mjs'
@@ -40,7 +50,13 @@ test('授予后在到期前生效、到期后失效并通知；跨会话、跨�
   const db = new DatabaseSync(':memory:')
   const clock = fakeClock()
   const said: unknown[] = []
-  const store = new TimedApprovals(db, (method, params) => said.push([method, params]), clock)
+  const store = new TimedApprovals(
+    db,
+    (method, params) => {
+      if (method === TIMED_APPROVAL.changed) said.push([method, params])
+    },
+    clock,
+  )
   const grant = store.grant('t1', 'command', 2)
   assert.equal(grant.expiresAt - grant.grantedAt, 2 * HOUR)
   assert.ok(store.active('t1', 'command'))
@@ -110,11 +126,14 @@ test('本机操作的桌面名称随授权同步和保存；重新授时替换�
   const clock = fakeClock()
   const given = { threadId: 't', category: 'machine' as const, hours: 1 }
   const reports: unknown[] = []
-  const first = new TimedApprovals(db, (_method, payload) => reports.push(payload), clock)
+  const legacy = (method: string, payload: unknown) => {
+    if (method === TIMED_APPROVAL.changed) reports.push(payload)
+  }
+  const first = new TimedApprovals(db, legacy, clock)
   const before = first.call(TIMED_APPROVAL.grant, { ...given, machineDesktop: 'Mac A' })
   assert.deepEqual(reports.at(-1), { grants: [before] })
   first.close()
-  const reopened = new TimedApprovals(db, (_method, payload) => reports.push(payload), clock)
+  const reopened = new TimedApprovals(db, legacy, clock)
   try {
     assert.deepEqual(reopened.call(TIMED_APPROVAL.list, {}), { grants: [before] })
     assert.equal(reopened.active('t', 'machine')?.machineDesktop, 'Mac A')
@@ -261,6 +280,99 @@ async function client(env: ReturnType<typeof rig>, extensions: string[]): Promis
 
 const approvalAnswers = (engine: FakeEngine, id: string) =>
   [...engine.live].flatMap((connection) => connection.answers).filter((frame) => frame.id === id)
+
+test('经理限时允许覆盖当前与新工作线，改时限和撤销共用同一 ID，旧连接按原协议', async () => {
+  const pi = new FakeEngine('pi')
+  const env = rig({ pi })
+  try {
+    const base = ['harness', 'sessionTree', 'litchManager', TIMED_APPROVALS_EXTENSION]
+    const legacy = await client(env, base)
+    const litch = await client(env, [...base, MANAGER_TIMED_APPROVALS_EXTENSION])
+    const makeManager = (name: string) =>
+      litch.call(MANAGER_METHOD.create, {
+        cwd: env.stateDir,
+        harness: 'pi',
+        model: null,
+        effort: null,
+        name,
+        scope: '',
+        rules: '',
+        template: 'blank',
+        firstTask: '',
+        dispatch: MANAGER_DEFAULT_DISPATCH,
+        contact: MANAGER_DEFAULT_CONTACT,
+      })
+    const manager = await makeManager('经理 A')
+    const other = await makeManager('经理 B')
+    const parent = manager.threadId as string
+    const addLine = async (parentThreadId: string) => {
+      const threadId = await startThread(litch)
+      env.device.sessionTree.store.addLineage({
+        threadId,
+        parentThreadId,
+        harness: 'pi',
+        kind: 'fresh',
+        origin: 'user',
+        title: '测试工作线',
+        prompt: '测试',
+        wakeParent: false,
+        createdAt: Date.now(),
+      })
+      env.device.sessionTree.lineageChanged(threadId)
+      return threadId
+    }
+    const line = await addLine(parent)
+    const elsewhere = await addLine(other.threadId)
+    const waiting = pi.approval(line)
+    await litch.waitFor((frame) => frame.id === waiting)
+    const input = { threadId: parent, category: 'command', hours: 1 }
+    assert.match(
+      JSON.stringify(await legacy.fails(MANAGER_TIMED_APPROVAL.grant, input)),
+      /extensionRequired/,
+    )
+    assert.match(
+      (await litch.fails(MANAGER_TIMED_APPROVAL.grant, { ...input, hours: 25 })).message,
+      /时长/,
+    )
+    assert.match(
+      (await litch.fails(MANAGER_TIMED_APPROVAL.grant, { ...input, threadId: line })).message,
+      /经理/,
+    )
+    const grant = await litch.call(MANAGER_TIMED_APPROVAL.grant, input)
+    assert.equal(grant.managerId, manager.manager.id)
+    await until(() => approvalAnswers(pi, waiting).length > 0, '已挂着的工作线原生审批被代答')
+    const late = await addLine(line)
+    const inherited = pi.approval(late)
+    await until(() => approvalAnswers(pi, inherited).length > 0, '新增的孙工作线继承授权')
+    assert.deepEqual(approvalAnswers(pi, inherited)[0]?.result, { decision: 'accept' })
+    const outside = pi.approval(elsewhere)
+    await litch.waitFor((frame) => frame.id === outside)
+    assert.equal(approvalAnswers(pi, outside).length, 0)
+    const snapshot = await litch.call(MANAGER_TIMED_APPROVAL.list, {})
+    assert.deepEqual(snapshot.managerThreads[grant.managerId], [line, late].sort())
+    assert.equal((await legacy.call(TIMED_APPROVAL.list, {})).grants[0]?.managerId, undefined)
+    assert.ok(!legacy.notifications.some(({ method }) => method === MANAGER_TIMED_APPROVAL.changed))
+    const long = await litch.call(MANAGER_TIMED_APPROVAL.resize, { id: grant.id, hours: 24 })
+    const short = await litch.call(MANAGER_TIMED_APPROVAL.resize, { id: grant.id, hours: 0.25 })
+    assert.equal(short.id, long.id)
+    assert.ok(short.expiresAt < long.expiresAt)
+    env.device.sessionTree.detach(line)
+    const detached = pi.approval(late)
+    await litch.waitFor((frame) => frame.id === detached)
+    assert.equal(approvalAnswers(pi, detached).length, 0, '脱离时整棵分支立即失去继承')
+    assert.deepEqual(
+      (await litch.call(MANAGER_TIMED_APPROVAL.list, {})).managerThreads[grant.managerId],
+      [],
+    )
+    await litch.call(TIMED_APPROVAL.revoke, { id: grant.id })
+    const after = pi.approval(parent)
+    await litch.waitFor((frame) => frame.id === after)
+    assert.equal(approvalAnswers(pi, after).length, 0)
+    assert.deepEqual((await litch.call(MANAGER_TIMED_APPROVAL.list, {})).grants, [])
+  } finally {
+    await env.close()
+  }
+})
 
 async function startThread(litch: TestClient): Promise<string> {
   const started = await litch.call('thread/start', { harness: 'pi', cwd: '/work/app' })

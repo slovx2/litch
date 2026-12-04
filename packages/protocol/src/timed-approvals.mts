@@ -3,6 +3,14 @@
 // 定义原文在 protocol/extensions/timed-approvals.json。本文件自包含，设备进程和客户端核心都直接引用。
 
 export const TIMED_APPROVALS_EXTENSION = 'timedApprovals'
+export const MANAGER_TIMED_APPROVALS_EXTENSION = 'managerTimedApprovals'
+
+export const MANAGER_TIMED_APPROVAL = {
+  list: 'litch/timedApproval/managerList',
+  grant: 'litch/timedApproval/managerGrant',
+  resize: 'litch/timedApproval/resize',
+  changed: 'litch/timedApproval/managerChanged',
+} as const
 
 export const TIMED_APPROVAL = {
   list: 'litch/timedApproval/list',
@@ -41,6 +49,7 @@ export const DEVICE_ANSWERED_CATEGORIES: readonly TimedApprovalCategory[] = [
 /** 时长上下限（小时）。下限 15 分钟，上限 7 天 */
 export const TIMED_APPROVAL_MIN_HOURS = 0.25
 export const TIMED_APPROVAL_MAX_HOURS = 168
+export const MANAGER_TIMED_APPROVAL_MAX_HOURS = 24
 /** 卡片上的快捷值（小时） */
 export const TIMED_APPROVAL_PRESETS = [1, 4, 8, 24] as const
 /** 一台设备上同时生效的授权最多几条（超出时最早到期的先让位） */
@@ -58,6 +67,8 @@ export interface TimedApproval {
   expiresAt: number
   /** 授权适用的执行桌面名称，仅用于展示，不能据此授予本机权限 */
   machineDesktop?: string
+  /** 只有协商了 managerTimedApprovals 的连接才收到。threadId 仍是授予时的经理主会话。 */
+  managerId?: string
 }
 
 export interface TimedApprovalGrantParams {
@@ -89,11 +100,30 @@ export interface TimedApprovalList {
   grants: TimedApproval[]
 }
 
+export interface ManagerTimedApprovalList extends TimedApprovalList {
+  /** 当前在各经理名下的工作线。以设备会话树为准，而不是由客户端推断。 */
+  managerThreads: Record<string, string[]>
+}
+
 export interface TimedApprovalRequests {
   'litch/timedApproval/list': { params: Record<string, never>; result: TimedApprovalList }
   'litch/timedApproval/grant': { params: TimedApprovalGrantParams; result: TimedApproval }
   'litch/timedApproval/revoke': { params: TimedApprovalRevokeParams; result: { revoked: number } }
+  'litch/timedApproval/managerList': {
+    params: Record<string, never>
+    result: ManagerTimedApprovalList
+  }
+  'litch/timedApproval/managerGrant': { params: TimedApprovalGrantParams; result: TimedApproval }
+  'litch/timedApproval/resize': { params: { id: string; hours: number }; result: TimedApproval }
 }
+
+export const timedApprovalCovers = (
+  grant: TimedApproval,
+  threadId: string,
+  managerThreads: ManagerTimedApprovalList['managerThreads'] = {},
+): boolean =>
+  grant.threadId === threadId ||
+  (grant.managerId !== undefined && managerThreads[grant.managerId]?.includes(threadId) === true)
 
 export const isTimedApprovalCategory = (value: unknown): value is TimedApprovalCategory =>
   typeof value === 'string' && (TIMED_APPROVAL_CATEGORIES as readonly string[]).includes(value)

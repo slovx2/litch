@@ -112,6 +112,7 @@ export interface MachineWiringHost {
     threadId: string,
     hours: number,
     valid: () => boolean,
+    managerTree?: boolean,
   ): Promise<unknown>
   randomDeferredId?(): string
   log(line: string): void
@@ -141,6 +142,7 @@ export interface MachineWiring {
     id: string,
     decision: 'once' | 'timed' | 'always' | 'decline',
     hours?: number,
+    managerTree?: boolean,
   ): Promise<boolean>
   answerDeferredSigned(deviceId: string, proof: unknown): Promise<boolean>
   submitAccess(deviceId: string, request: DeferredAccessRequest): Promise<boolean>
@@ -295,9 +297,9 @@ export function createMachineWiring(host: MachineWiringHost): MachineWiring {
     ...(host.signing ? { signing: host.signing } : {}),
     ...(host.signingAvailable ? { signingAvailable: host.signingAvailable } : {}),
     changed: push,
-    grant: async (deviceId, threadId, hours, valid) => {
+    grant: async (deviceId, threadId, hours, valid, managerTree) => {
       if (!host.grantDeferred) throw new Error('Timed approval is unavailable')
-      return host.grantDeferred(deviceId, threadId, hours, valid)
+      return host.grantDeferred(deviceId, threadId, hours, valid, managerTree)
     },
     notify(view) {
       const device = host.device(view.deviceId)
@@ -803,7 +805,8 @@ export function createMachineWiring(host: MachineWiringHost): MachineWiring {
       return true
     },
 
-    answerDeferred: deferred.answer,
+    answerDeferred: (deviceId, id, decision, hours, managerTree) =>
+      deferred.answer(deviceId, id, decision, hours, undefined, managerTree),
     answerDeferredSigned: deferred.answerSigned,
     stopDeferred: deferred.stop,
     policyChanged(deviceId) {

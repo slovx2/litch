@@ -1,7 +1,11 @@
 // 审批卡上的“限时允许”（手机）：点开一行选时长（常用值或自己填），确认后授予这个会话这一类（MCP 再按服务）的限时授权。
 // 授予后卡片不用再答：原生审批由会话所在设备一并代答，卡片随之消失。
 import {
+  keys,
+  MANAGER_TIMED_APPROVAL_MAX_HOURS,
+  managerMark,
   type RequestView,
+  type SessionSummary,
   TIMED_APPROVAL_MAX_HOURS,
   TIMED_APPROVAL_MIN_HOURS,
   TIMED_APPROVAL_PRESETS,
@@ -11,7 +15,7 @@ import {
 import { useState } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 import { whyNot } from '../../../../../packages/ui/src/app/errors.ts'
-import { useChannel } from '../../shell/services'
+import { useChannel, useKey } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { CardTextInput } from '../../ui/kit/KeyboardCardScrollView'
 import { useTheme } from '../../ui/theme'
@@ -32,6 +36,9 @@ export function useTimedAllow(props: {
   const { c } = theme
   const channel = useChannel()
   const view = useTimedApprovals(deviceId)
+  const summary = useKey<SessionSummary>(keys.summary(deviceId, sessionId))
+  const managerTree = !!view?.managerScopes && !!summary && managerMark(summary)?.role === 'manager'
+  const max = managerTree ? MANAGER_TIMED_APPROVAL_MAX_HOURS : TIMED_APPROVAL_MAX_HOURS
   const target = timedTargetOf(request)
   const [open, setOpen] = useState(false)
   const [text, setText] = useState(String(DEFAULT_HOURS))
@@ -41,7 +48,7 @@ export function useTimedAllow(props: {
   if (!target || !what || !view?.available) return { button: null, panel: null, open: false }
 
   const hours = Number(text)
-  const valid = text.trim() !== '' && validTimedApprovalHours(hours)
+  const valid = text.trim() !== '' && validTimedApprovalHours(hours) && hours <= max
   const now = Date.now()
   const grant = () => {
     if (!valid || busy) return
@@ -54,6 +61,7 @@ export function useTimedAllow(props: {
         category: target.category,
         ...(target.scope ? { scope: target.scope } : {}),
         hours,
+        ...(managerTree ? { managerTree } : {}),
       })
       .catch((failure: unknown) => {
         setBusy(false)
@@ -109,12 +117,14 @@ export function useTimedAllow(props: {
       <Text style={[styles.hint, { color: valid ? c.ink3 : c.err }]}>
         {valid
           ? t('timed.until', { time: untilText(now + hours * 3_600_000, now, t.lang), what })
-          : t('timed.range', { min: TIMED_APPROVAL_MIN_HOURS, max: TIMED_APPROVAL_MAX_HOURS })}
+          : t('timed.range', { min: TIMED_APPROVAL_MIN_HOURS, max })}
       </Text>
       <CardButton
         kind="primary"
         testID="request:timed-confirm"
-        label={t('timed.confirm', { hours: valid ? hours : '—' })}
+        label={t(managerTree ? 'timed.managerConfirm' : 'timed.confirm', {
+          hours: valid ? hours : '—',
+        })}
         disabled={!valid || busy}
         onPress={grant}
       />

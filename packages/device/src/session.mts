@@ -52,7 +52,11 @@ import { SESSION_TREE_METHOD } from '../../protocol/src/session-tree.mjs'
 import { SUGGESTIONS_LIST } from '../../protocol/src/suggestion-inbox.mjs'
 import { localTaskTimeZone } from '../../protocol/src/task-schedule.mjs'
 import { THREAD_READ_STATE } from '../../protocol/src/thread-read-state.mjs'
-import { TIMED_APPROVALS_EXTENSION } from '../../protocol/src/timed-approvals.mjs'
+import {
+  MANAGER_TIMED_APPROVAL,
+  MANAGER_TIMED_APPROVALS_EXTENSION,
+  TIMED_APPROVALS_EXTENSION,
+} from '../../protocol/src/timed-approvals.mjs'
 import {
   RECOVERY_CONTINUE,
   RECOVERY_DISMISS,
@@ -798,6 +802,13 @@ export class ClientSession implements ClientToolPeer {
         if (method.startsWith('litch/timedApproval/')) {
           if (!this.declared.has(TIMED_APPROVALS_EXTENSION))
             throw new DeviceError('extensionRequired', 'timedApprovals must be declared')
+          if (
+            (method === MANAGER_TIMED_APPROVAL.list ||
+              method === MANAGER_TIMED_APPROVAL.grant ||
+              method === MANAGER_TIMED_APPROVAL.resize) &&
+            !this.declared.has(MANAGER_TIMED_APPROVALS_EXTENSION)
+          )
+            throw new DeviceError('extensionRequired', 'managerTimedApprovals must be declared')
           if (!this.host.timedApprovals)
             throw new DeviceError('unsupported', 'Timed approvals are unavailable')
           return this.host.timedApprovals.call(method, frame.params)

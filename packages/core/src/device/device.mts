@@ -43,6 +43,7 @@ import {
   type ThreadReadState,
 } from '../../../protocol/src/thread-read-state.mjs'
 import {
+  MANAGER_TIMED_APPROVALS_EXTENSION,
   TIMED_APPROVALS_EXTENSION,
   type TimedApproval,
 } from '../../../protocol/src/timed-approvals.mjs'
@@ -743,6 +744,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
   let pathsSupported = false
   let projectPermissionsOn = false
   let timedApprovalsOn = false
+  let managerTimedApprovalsOn = false
   /** 对面声明 litchManager 后才读取看板、接受经理通知与会话标记。 */
   let managersOn = false
   /** 设备宣告的后加经理能力；没宣告的是比应用旧的设备服务 */
@@ -2170,6 +2172,8 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
         projectPermissionsOn =
           info.device.extensions?.includes(EXTENSION.harnessProjectPermissions) === true
         timedApprovalsOn = info.device.extensions?.includes(TIMED_APPROVALS_EXTENSION) === true
+        managerTimedApprovalsOn =
+          info.device.extensions?.includes(MANAGER_TIMED_APPROVALS_EXTENSION) === true
         managersOn = info.device.extensions?.includes(EXTENSION.manager) === true
         managerFeatures = {
           resetTarget: info.device.extensions?.includes(EXTENSION.managerResetTarget) === true,
@@ -2230,6 +2234,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
         pathsSupported = false
         projectPermissionsOn = false
         timedApprovalsOn = false
+        managerTimedApprovalsOn = false
         managersOn = false
         managerFeatures = {
           feedback: false,
@@ -2268,6 +2273,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       pathsSupported = false
       projectPermissionsOn = false
       timedApprovalsOn = false
+      managerTimedApprovalsOn = false
       managersOn = false
       sessionTree = false
       ignoreQuestions = false
@@ -3016,6 +3022,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     deviceId: config.id,
     online: () => online,
     supported: () => timedApprovalsOn,
+    managerScopes: () => managerTimedApprovalsOn,
     now: () => options.clock.now(),
     request: (method, params) => link.request(method, params),
     ...(options.machine?.projectTimedGrant

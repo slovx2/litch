@@ -1,0 +1,40 @@
+{
+  "extension": "managerTimedApprovals",
+  "description": "经理限时授权：经理主会话与它当前的工作线共用一条授权，修改和撤销同时对整棵工作线生效。",
+  "declaration": {
+    "where": "initialize.params.capabilities.litchExtensions",
+    "schema": {
+      "type": "array",
+      "items": { "type": "string" },
+      "contains": { "const": "managerTimedApprovals" }
+    }
+  },
+  "undeclared": "需要同时声明 timedApprovals 和 managerTimedApprovals。旧的 list/grant/changed 不带经理归属，旧的 grant 仍只授权单个会话。",
+  "rules": [
+    "仅当前经理主会话可发起 managerGrant，已有和新增的同经理工作线按设备当前会话树归属继承；离开子树后不再继承。",
+    "授权上限为从当前时刻起 24 小时，下限为 0.25 小时。resize 只修改未到期的经理授权，不生成新 ID，不更改授权类别和归属。",
+    "撤销沿用 timedApproval/revoke 的授权 ID。会话内的其他独立授权不受影响。本机操作仍须有同一执行桌面的本地批准。"
+  ],
+  "parts": [
+    {
+      "kind": "ClientRequest",
+      "method": "litch/timedApproval/managerList",
+      "description": "参数 {}，返回 {grants, managerThreads}。有作用到整棵工作线的授权才带 managerId；managerThreads 按经理 ID 列出当前归属的子会话 ID。"
+    },
+    {
+      "kind": "ClientRequest",
+      "method": "litch/timedApproval/managerGrant",
+      "description": "入参同 timedApproval/grant；返回带 managerId 的 TimedApproval。"
+    },
+    {
+      "kind": "ClientRequest",
+      "method": "litch/timedApproval/resize",
+      "description": "参数 {id, hours}，返回更新后的 TimedApproval。"
+    },
+    {
+      "kind": "ServerNotification",
+      "methods": ["litch/timedApproval/managerChanged"],
+      "description": "参数同 managerList 结果。名单或成员改变时通知，只发给声明此扩展的连接。"
+    }
+  ]
+}

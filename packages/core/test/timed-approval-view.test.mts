@@ -1,8 +1,58 @@
 // 卡片能按哪一类（哪个范围）限时授权放行（timedTargetOf）、剩余时长的取整（timedRemaining）。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import {
+  MANAGER_TIMED_APPROVAL,
+  TIMED_APPROVAL,
+  type TimedApproval,
+} from '../../protocol/src/timed-approvals.mjs'
+import { createTimedApprovals } from '../src/device/timed-approvals.mjs'
 import type { ApprovalRequest, ClientAskRequest, FormRequest } from '../src/index.mjs'
 import { timedRemaining, timedTargetOf } from '../src/index.mjs'
+
+test('经理名单按设备归属判定，旧设备使用会话级方法', async () => {
+  const calls: string[] = []
+  const grant: TimedApproval = {
+    id: 'grant',
+    threadId: 'root',
+    managerId: 'manager',
+    category: 'command',
+    scope: '',
+    grantedAt: 100,
+    expiresAt: 1000,
+  }
+  let scoped = true
+  const store = createTimedApprovals({
+    deviceId: 'device',
+    online: () => true,
+    supported: () => true,
+    managerScopes: () => scoped,
+    now: () => 120,
+    request: async (method) => {
+      calls.push(method)
+      if (method === MANAGER_TIMED_APPROVAL.list)
+        return { grants: [grant], managerThreads: { manager: ['child'] } } as never
+      if (method === TIMED_APPROVAL.list) return { grants: [] } as never
+      return { ...grant, managerId: undefined } as never
+    },
+  })
+  store.resync()
+  await store.synced()
+  assert.equal(store.active('child', 'command')?.id, grant.id)
+  assert.equal(store.active('other', 'command'), null)
+  assert.equal(store.active('child', 'mcp', 'docs'), null)
+  store.notification(MANAGER_TIMED_APPROVAL.changed, {
+    grants: [grant],
+    managerThreads: { manager: [] },
+  })
+  assert.equal(store.active('child', 'command'), null)
+  scoped = false
+  store.resync()
+  await store.synced()
+  await store.grant('root', 'command', 1, '', undefined, true)
+  assert.deepEqual(calls, [MANAGER_TIMED_APPROVAL.list, TIMED_APPROVAL.list, TIMED_APPROVAL.grant])
+  await assert.rejects(store.resize(grant.id, 4), /unavailable/i)
+})
 
 /** 只看类别（不分范围的类别） */
 const timedCategoryOf = (request: Parameters<typeof timedTargetOf>[0]) =>

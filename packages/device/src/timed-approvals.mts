@@ -7,6 +7,10 @@ import type { DatabaseSync } from 'node:sqlite'
 import {
   findTimedApproval,
   isTimedApprovalCategory,
+  MANAGER_TIMED_APPROVAL,
+  MANAGER_TIMED_APPROVAL_MAX_HOURS,
+  MANAGER_TIMED_APPROVALS_EXTENSION,
+  type ManagerTimedApprovalList,
   nativeApprovalTarget,
   TIMED_APPROVAL,
   TIMED_APPROVAL_SCOPE_MAX,
@@ -44,6 +48,10 @@ export class TimedApprovals {
   private grants: TimedApproval[] = []
   private timer: unknown = null
   private closed = false
+  private previousThreads = ''
+  managerRoot: (threadId: string) => string | undefined = () => undefined
+  managerOwner: (threadId: string) => string | undefined = () => undefined
+  managerChildren: (managerId: string) => string[] = () => []
   /** 新授予了一条：设备把这个会话里同类还在等的原生请求一并代答 */
   onGranted: (grant: TimedApproval) => void = () => {}
 
@@ -63,12 +71,17 @@ export class TimedApprovals {
     CREATE TABLE IF NOT EXISTS timed_machine_approval_desktops(
       id TEXT PRIMARY KEY REFERENCES timed_approval_grants(id) ON DELETE CASCADE ON UPDATE CASCADE,
       name TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS timed_approval_manager_scopes(
+      id TEXT PRIMARY KEY REFERENCES timed_approval_grants(id) ON DELETE CASCADE ON UPDATE CASCADE,
+      manager_id TEXT NOT NULL
     )`)
     // 已经到期的不再加载，顺手从库里删掉
     db.prepare('DELETE FROM timed_approval_grants WHERE expires_at<=?').run(this.clock.now())
     this.grants = db
-      .prepare(`SELECT g.*, d.name AS desktop FROM timed_approval_grants g
-        LEFT JOIN timed_machine_approval_desktops d ON g.id=d.id ORDER BY g.expires_at`)
+      .prepare(`SELECT g.*, d.name AS desktop, m.manager_id FROM timed_approval_grants g
+        LEFT JOIN timed_machine_approval_desktops d ON g.id=d.id
+        LEFT JOIN timed_approval_manager_scopes m ON g.id=m.id ORDER BY g.expires_at`)
       .all()
       .flatMap((row): TimedApproval[] => {
         const category = String(row.category)
@@ -81,6 +94,7 @@ export class TimedApprovals {
             scope: String(row.scope),
             grantedAt: Number(row.granted_at),
             expiresAt: Number(row.expires_at),
+            ...(typeof row.manager_id === 'string' ? { managerId: row.manager_id } : {}),
             ...(category === 'machine' && typeof row.desktop === 'string'
               ? { machineDesktop: row.desktop }
               : {}),
@@ -99,12 +113,52 @@ export class TimedApprovals {
   /** 此刻生效的全部授权，按到期先后 */
   list(): TimedApproval[] {
     const now = this.clock.now()
-    return this.grants.filter((grant) => grant.expiresAt > now)
+    return this.grants.filter((grant) => grant.expiresAt > now && this.validOwner(grant))
+  }
+
+  private validOwner(grant: TimedApproval): boolean {
+    return !grant.managerId || this.managerRoot(grant.threadId) === grant.managerId
+  }
+
+  private snapshot(): ManagerTimedApprovalList {
+    const grants = this.list()
+    const owners = new Set(grants.flatMap((grant) => (grant.managerId ? [grant.managerId] : [])))
+    return {
+      grants,
+      managerThreads: Object.fromEntries(
+        [...owners].sort().map((id) => [id, this.managerChildren(id).sort()]),
+      ),
+    }
+  }
+
+  /** 归属变化后才广播，普通看板更新不会重复发送名单。 */
+  topologyChanged(): void {
+    if (!this.grants.some((grant) => grant.managerId)) return
+    for (const grant of this.grants.filter((entry) => !this.validOwner(entry)))
+      this.revoke({ id: grant.id })
+    const snapshot = this.snapshot()
+    if (JSON.stringify(snapshot.managerThreads) !== this.previousThreads)
+      this.publishManager(snapshot)
   }
 
   /** 这个会话、这一类（这个范围）此刻有没有生效的授权 */
   active(threadId: string, category: TimedApprovalCategory, scope = ''): TimedApproval | null {
-    return findTimedApproval(this.grants, threadId, category, this.clock.now(), scope)
+    const now = this.clock.now()
+    const direct = findTimedApproval(this.grants, threadId, category, now, scope)
+    if (direct && this.validOwner(direct)) return direct
+    if (!this.grants.some((grant) => grant.managerId)) return null
+    const owner = this.managerOwner(threadId)
+    if (!owner) return null
+    return (
+      this.grants.find(
+        (grant) =>
+          grant.managerId === owner &&
+          grant.category === category &&
+          grant.scope === scope &&
+          grant.expiresAt > now &&
+          this.validOwner(grant),
+      ) ?? null
+    )
   }
 
   grant(
@@ -113,6 +167,7 @@ export class TimedApprovals {
     hours: number,
     scope = '',
     machineDesktop?: string,
+    managerId?: string,
   ): TimedApproval {
     const now = this.clock.now()
     const grant: TimedApproval = {
@@ -123,22 +178,35 @@ export class TimedApprovals {
       grantedAt: now,
       expiresAt: now + Math.round(hours * HOUR_MS),
       ...(machineDesktop !== undefined ? { machineDesktop } : {}),
+      ...(managerId !== undefined ? { managerId } : {}),
     }
     // 同一会话同一类同一范围只留一条：再授予就是按新的时长重算
-    this.db
-      .prepare(`INSERT INTO timed_approval_grants(id,thread_id,category,scope,granted_at,expires_at)
-        VALUES(?,?,?,?,?,?)
-        ON CONFLICT(thread_id,category,scope) DO UPDATE SET id=excluded.id,
-          granted_at=excluded.granted_at, expires_at=excluded.expires_at`)
-      .run(grant.id, threadId, category, scope, grant.grantedAt, grant.expiresAt)
-    if (category === 'machine') {
-      if (machineDesktop === undefined)
-        this.db.prepare('DELETE FROM timed_machine_approval_desktops WHERE id=?').run(grant.id)
-      else
+    this.db.exec('SAVEPOINT timed_approval_grant')
+    try {
+      this.db
+        .prepare(`INSERT INTO timed_approval_grants(id,thread_id,category,scope,granted_at,expires_at)
+          VALUES(?,?,?,?,?,?)
+          ON CONFLICT(thread_id,category,scope) DO UPDATE SET id=excluded.id,
+            granted_at=excluded.granted_at, expires_at=excluded.expires_at`)
+        .run(grant.id, threadId, category, scope, grant.grantedAt, grant.expiresAt)
+      this.db.prepare('DELETE FROM timed_approval_manager_scopes WHERE id=?').run(grant.id)
+      if (managerId)
         this.db
-          .prepare(`INSERT INTO timed_machine_approval_desktops(id,name) VALUES(?,?)
-            ON CONFLICT(id) DO UPDATE SET name=excluded.name`)
-          .run(grant.id, machineDesktop)
+          .prepare('INSERT INTO timed_approval_manager_scopes VALUES(?,?)')
+          .run(grant.id, managerId)
+      if (category === 'machine') {
+        if (machineDesktop === undefined)
+          this.db.prepare('DELETE FROM timed_machine_approval_desktops WHERE id=?').run(grant.id)
+        else
+          this.db
+            .prepare(`INSERT INTO timed_machine_approval_desktops(id,name) VALUES(?,?)
+              ON CONFLICT(id) DO UPDATE SET name=excluded.name`)
+            .run(grant.id, machineDesktop)
+      }
+      this.db.exec('RELEASE timed_approval_grant')
+    } catch (error) {
+      this.db.exec('ROLLBACK TO timed_approval_grant; RELEASE timed_approval_grant')
+      throw error
     }
     this.grants = this.grants.filter(
       (entry) =>
@@ -181,13 +249,39 @@ export class TimedApprovals {
   /** litch/timedApproval/* 客户端请求 */
   call(method: string, value: unknown): unknown {
     const params = isObject(value) ? value : {}
-    if (method === TIMED_APPROVAL.list) return { grants: this.list() }
-    if (method === TIMED_APPROVAL.grant) {
+    if (method === TIMED_APPROVAL.list) return { grants: this.list().map(legacyGrant) }
+    if (method === MANAGER_TIMED_APPROVAL.list) return this.snapshot()
+    if (method === MANAGER_TIMED_APPROVAL.resize) {
+      const current = this.list().find((grant) => grant.id === params.id)
+      if (!current?.managerId) throw new ProtocolError(-32602, '经理授权已失效')
+      if (!validTimedApprovalHours(params.hours) || params.hours > MANAGER_TIMED_APPROVAL_MAX_HOURS)
+        throw new ProtocolError(-32602, '时长超出范围')
+      const updated = {
+        ...current,
+        expiresAt: this.clock.now() + Math.round(params.hours * HOUR_MS),
+      }
+      this.db
+        .prepare('UPDATE timed_approval_grants SET expires_at=? WHERE id=?')
+        .run(updated.expiresAt, updated.id)
+      this.grants = this.grants
+        .map((entry) => (entry.id === updated.id ? updated : entry))
+        .sort((a, b) => a.expiresAt - b.expiresAt)
+      this.changed()
+      return updated
+    }
+    if (method === TIMED_APPROVAL.grant || method === MANAGER_TIMED_APPROVAL.grant) {
       if (typeof params.threadId !== 'string' || !params.threadId || params.threadId.length > 4096)
         throw new ProtocolError(-32602, '需要 threadId 字符串')
       if (!isTimedApprovalCategory(params.category))
         throw new ProtocolError(-32602, '未知的授权类别')
       if (!validTimedApprovalHours(params.hours)) throw new ProtocolError(-32602, '时长超出范围')
+      const managerId =
+        method === MANAGER_TIMED_APPROVAL.grant ? this.managerRoot(params.threadId) : undefined
+      if (
+        method === MANAGER_TIMED_APPROVAL.grant &&
+        (!managerId || params.hours > MANAGER_TIMED_APPROVAL_MAX_HOURS)
+      )
+        throw new ProtocolError(-32602, '需要当前经理会话和有效时长')
       // MCP 按服务名分，必须给；其余类别不分范围
       const scope = params.scope
       const desktop = params.machineDesktop
@@ -202,10 +296,17 @@ export class TimedApprovals {
       if (params.category === 'mcp') {
         if (typeof scope !== 'string' || !scope || scope.length > TIMED_APPROVAL_SCOPE_MAX)
           throw new ProtocolError(-32602, 'MCP 授权需要服务名 scope')
-        return this.grant(params.threadId, params.category, params.hours, scope)
+        return this.grant(
+          params.threadId,
+          params.category,
+          params.hours,
+          scope,
+          undefined,
+          managerId,
+        )
       }
       if (scope !== undefined && scope !== '') throw new ProtocolError(-32602, '这一类授权不分范围')
-      return this.grant(params.threadId, params.category, params.hours, '', desktop)
+      return this.grant(params.threadId, params.category, params.hours, '', desktop, managerId)
     }
     if (method === TIMED_APPROVAL.revoke) {
       if (typeof params.id === 'string' && params.id)
@@ -251,8 +352,18 @@ export class TimedApprovals {
   }
 
   private changed(): void {
-    this.announce(TIMED_APPROVAL.changed, { grants: this.list() }, TIMED_APPROVALS_EXTENSION)
+    this.announce(
+      TIMED_APPROVAL.changed,
+      { grants: this.list().map(legacyGrant) },
+      TIMED_APPROVALS_EXTENSION,
+    )
+    this.publishManager(this.snapshot())
     this.schedule()
+  }
+
+  private publishManager(snapshot: ManagerTimedApprovalList): void {
+    this.previousThreads = JSON.stringify(snapshot.managerThreads)
+    this.announce(MANAGER_TIMED_APPROVAL.changed, snapshot, MANAGER_TIMED_APPROVALS_EXTENSION)
   }
 
   /** 到下一条到期时清掉并通知一次，客户端的名单和界面随之更新 */
@@ -277,4 +388,8 @@ export class TimedApprovals {
       Math.min(wait, MAX_TIMER_MS),
     )
   }
+}
+
+function legacyGrant({ managerId: _manager, ...grant }: TimedApproval): TimedApproval {
+  return grant
 }

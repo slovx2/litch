@@ -72,6 +72,14 @@
   color: var(--ink-3);
   white-space: nowrap;
 }
+.timedbar .timed-edit {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  padding: 0;
+}
 .timedbar .x {
   display: inline-flex;
   align-items: center;
