@@ -1806,44 +1806,44 @@
   flex: none;
 }
 
-/* 看板后台重读：页签栏底边一条细进度条。短于 300ms 的读取不显示，免得一闪 */
+/* 看板后台重读：页签栏右上角一个小呼吸点，绝对定位不占高度；出现、消失都是淡入淡出 */
 .mg-board .side-tabs {
   position: relative;
 }
-.mg-refreshing {
+.mg-refresh-dot {
   position: absolute;
-  inset: auto 0 -1px;
-  height: 2px;
-  overflow: hidden;
-  pointer-events: none;
+  top: 1px;
+  right: 1px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
   opacity: 0;
-  animation: mg-refresh-in 0s linear 300ms forwards;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
 }
-.mg-refreshing::after {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 30%;
+.mg-refresh-dot[data-on] {
+  opacity: 1;
+  pointer-events: auto;
+  cursor: default;
+}
+.mg-refresh-dot > i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
   background: var(--accent);
-  animation: mg-refresh-run 1.2s ease-in-out infinite;
+  animation: mg-refresh-breathe 1.6s ease-in-out infinite;
 }
-@keyframes mg-refresh-in {
-  to {
-    opacity: 1;
-  }
-}
-@keyframes mg-refresh-run {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(340%);
+@keyframes mg-refresh-breathe {
+  50% {
+    opacity: 0.3;
+    transform: scale(0.75);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mg-refreshing::after {
-    width: 100%;
-    opacity: 0.5;
+  .mg-refresh-dot > i {
     animation: none;
+    opacity: 0.6;
   }
 }

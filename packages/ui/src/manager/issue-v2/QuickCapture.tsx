@@ -109,7 +109,7 @@ function CaptureDialog({
             ref={input}
             className="cmp-text iv2-capture-text"
             data-iv2-capture-input
-            rows={3}
+            rows={4}
             placeholder={t('iv2.capture.placeholder')}
             aria-label={t('iv2.capture')}
             value={text}

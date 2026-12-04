@@ -3,10 +3,7 @@
 import type { ReactNode } from 'react'
 import type { ManagerIssueNumber } from '../../../../core/src/model-manager-issue-v2.mts'
 import { managerIssueRowBadge } from '../../../../core/src/projection/manager-issue-v2-list.mts'
-import type {
-  ManagerIssueLine,
-  ManagerIssueNeed,
-} from '../../../../protocol/src/manager-issue-v2.mts'
+import type { ManagerIssueNeed } from '../../../../protocol/src/manager-issue-v2.mts'
 import type { ManagerIssueKind } from '../../../../protocol/src/manager-issues.mts'
 import { requestOpenSession } from '../../app/actions.ts'
 import { useT } from '../../app/appearance.ts'
@@ -19,46 +16,11 @@ import type { IssueCommands } from '../issues/data.ts'
 import { useIssueV2, useIssueV2Watch } from './data.ts'
 import { IssueMenu } from './IssueMenu.tsx'
 import { IssueTimeline } from './IssueTimeline.tsx'
+import { IssueLineCard } from './LineCard.tsx'
 import { StateChip, StateDot } from './parts.tsx'
 import { eventText, eventWho, issueBadgeText } from './text.ts'
 
 const NEED_KINDS: ManagerIssueKind[] = ['decision', 'request', 'suggestion', 'report']
-
-function LineRow({ line, deviceId }: { line: ManagerIssueLine; deviceId: string }) {
-  const t = useT()
-  return (
-    <div className="iv2-line" data-iv2-line={line.threadId} data-failed={line.failed || undefined}>
-      <span className="iv2-line-top">
-        <span className="pill mute" data-line-status={line.status}>
-          {line.failed ? t('iv2.line.failed') : t(`manager.${line.status}`)}
-        </span>
-        <b className="ell grow">{line.title}</b>
-        {line.branch ? (
-          <span className="mono dim ell">
-            {line.branch}
-            {line.ahead ? ` · +${line.ahead}` : ''}
-            {line.merged ? ` · ${t('manager.merged')}` : ''}
-          </span>
-        ) : null}
-        <button
-          type="button"
-          className="btn ghost"
-          onClick={() => requestOpenSession({ deviceId, sessionId: line.threadId })}
-        >
-          {t('manager.openSession')} ↗
-        </button>
-      </span>
-      {line.reportPreview ? (
-        <span className="dim iv2-line-report">{line.reportPreview}</span>
-      ) : null}
-      {line.unverifiedCount ? (
-        <span className="iv2-line-unverified">
-          {t('iv2.unverified', { n: line.unverifiedCount })}
-        </span>
-      ) : null}
-    </div>
-  )
-}
 
 export function IssueDetail({
   id,
@@ -143,19 +105,18 @@ export function IssueDetail({
         <div className="iv2-head-top">
           <span className="mono dim">{issue.id}</span>
           <h2 className="iv2-head-title grow">{issue.title}</h2>
-          <StateChip state={state} outcome={issue.outcome} />
+          {/* 状态的原因（等 CI、线失败……）同原型不另占一行，放在状态的悬停提示里 */}
+          <StateChip
+            state={state}
+            outcome={issue.outcome}
+            tip={badge ? [badge.text, badge.tip].filter(Boolean).join('\n') : undefined}
+          />
           <IssueMenu id={id} issue={issue} issueCommands={issueCommands} />
         </div>
-        {badge && state !== 'waiting' ? (
-          <p className="dim iv2-head-why" title={badge.tip ?? undefined}>
-            {badge.text}
-          </p>
-        ) : null}
         {issue.summary ? (
-          <p className="iv2-summary" data-stale={issue.summary.stale || undefined}>
-            <span className="iv2-summary-label dim">{t('iv2.summary')}</span>
-            <span className="grow">{issue.summary.text}</span>
-            <span className="dim iv2-summary-meta">
+          <p className="iv2-now" data-stale={issue.summary.stale || undefined}>
+            <span>{issue.summary.text}</span>{' '}
+            <span className="dim iv2-now-meta">
               {t('iv2.who.manager')} · {ago(issue.summary.at, Date.now(), t)}
               {issue.summary.stale && staleBy.length ? (
                 <span
@@ -227,7 +188,7 @@ export function IssueDetail({
         <section className="iv2-sec" data-iv2-lines>
           <h3>{t('iv2.sec.lines')}</h3>
           {contents.lines.map((line) => (
-            <LineRow key={line.threadId} line={line} deviceId={manager.deviceId} />
+            <IssueLineCard key={line.threadId} line={line} deviceId={manager.deviceId} />
           ))}
         </section>
       ) : null}

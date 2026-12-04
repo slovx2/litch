@@ -14,39 +14,59 @@
   --iv2-c: var(--ink-3);
 }
 
-/* ---------- 状态记号：颜色点（列表、组头、选择器）与带字的状态（详情头） ---------- */
-.iv2-dot,
-.iv2-chip > i {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--iv2-c);
-}
+/* ---------- 状态记号：列表行、组头、选择器里的小记号（.iv2-dot）与详情头带字的状态（.iv2-chip）---------- */
+/* 小记号与原型的 .iv2-chip.iv2-mark 一致：两侧各 3px，里面的 i 按状态换形状 */
 .iv2-dot {
-  margin: 0 1px;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 0 3px;
+  color: var(--iv2-c);
 }
-/* 已完成打勾、放弃划线、已并入空心（只看颜色时也分得出） */
-:is(.iv2-dot, .iv2-chip > i):is([data-outcome="done"], [data-outcome="done"] > i) {
+:is(.iv2-dot, .iv2-chip) > i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+/* 记号形状也区分状态（只看颜色时等你与卡住在部分皮肤里接近）：等你菱形、进行中闪动方块、卡住双竖条、
+   已结束打勾（完成）、横线（放弃）、空心（并入） */
+:is(.iv2-dot, .iv2-chip)[data-state="waiting"] > i {
+  border-radius: 0;
+  transform: rotate(45deg);
+}
+:is(.iv2-dot, .iv2-chip)[data-state="active"] > i {
+  border-radius: 0;
+  animation: beat 1.1s steps(4, jump-none) infinite alternate;
+}
+:is(.iv2-dot, .iv2-chip)[data-state="stuck"] > i {
+  width: 6px;
+  height: 8px;
+  border-radius: 0;
+  background: none;
+  border-left: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+}
+:is(.iv2-dot, .iv2-chip)[data-outcome="done"] > i {
   width: 8px;
   height: 4px;
   border-radius: 0;
   background: none;
-  border-left: 1.5px solid var(--iv2-c);
-  border-bottom: 1.5px solid var(--iv2-c);
+  border-left: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
   transform: rotate(-45deg) translate(1px, -1px);
 }
-:is(.iv2-dot, .iv2-chip > i):is([data-outcome="dropped"], [data-outcome="dropped"] > i) {
+:is(.iv2-dot, .iv2-chip)[data-outcome="dropped"] > i {
   width: 8px;
   height: 0;
   border-radius: 0;
+  border-top: 1.5px solid currentColor;
   background: none;
-  border-top: 1.5px solid var(--iv2-c);
 }
-:is(.iv2-dot, .iv2-chip > i):is([data-outcome="merged"], [data-outcome="merged"] > i) {
-  background: none;
-  border: 1.5px solid var(--iv2-c);
+:is(.iv2-dot, .iv2-chip)[data-outcome="merged"] > i {
   box-sizing: border-box;
+  background: none;
+  border: 1.5px solid currentColor;
 }
 .iv2-chip {
   display: inline-flex;
@@ -66,8 +86,12 @@
 }
 
 /* ---------- 页签（一行：issue、决策……工作线，外部来源页签跟在后面；放不下横向滚动，选中项滚进可见区） ---------- */
+/* 同原型：页签不放在通栏的底色条里，是一组浮在看板底色上的分段，左右与下面滚动区的内容对齐 */
 .mg-board .side-tabs[data-iv2-board] {
-  padding-inline: 16px;
+  height: auto;
+  padding: 8px 16px 0;
+  border-bottom: 0;
+  background: none;
 }
 .side-tabs[data-iv2-board] .seg.iv2-tabs {
   flex: 0 1 auto;
@@ -250,7 +274,10 @@ fieldset.iv2-seg {
 .iv2-pick-clear {
   color: var(--ink-3);
 }
-:is(.iv2-chip-filter > button, .iv2-pick-clear):hover {
+.iv2-chip-filter > button:hover {
+  opacity: 1;
+}
+.iv2-pick-clear:hover {
   opacity: 1;
   color: var(--ink);
 }
@@ -311,11 +338,6 @@ fieldset.iv2-seg {
   flex: none;
   color: var(--accent);
 }
-.iv2-pick-sep {
-  margin: 3px 0;
-  border: 0;
-  border-top: 1px solid var(--line-1);
-}
 
 /* ---------- issue 列表 ---------- */
 .iv2-list {
@@ -335,7 +357,7 @@ fieldset.iv2-seg {
   gap: 8px;
   margin: 10px 0 2px;
   font-size: calc(12px * var(--fs));
-  font-weight: 600;
+  font-weight: 700;
   color: var(--iv2-c);
 }
 .iv2-group-title::after {
@@ -345,6 +367,11 @@ fieldset.iv2-seg {
 }
 .iv2-fold-head {
   color: var(--ink-2);
+}
+/* 已结束、外部待分拣两行和原型的“已结束”开关一样：正文色、不加粗 */
+.iv2-fold-head:is([data-state="ended"], button) {
+  color: var(--ink);
+  font-weight: 400;
 }
 button.iv2-fold-head,
 .iv2-fold-btn {
@@ -357,16 +384,12 @@ button.iv2-fold-head,
 button.iv2-fold-head {
   margin: 10px 0 2px;
   font-size: calc(12px * var(--fs));
-  font-weight: 600;
-  color: var(--ink-2);
 }
 :is(button.iv2-fold-head, .iv2-fold-btn, .iv2-group-toggle, .iv2-none-main):focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }
 .iv2-group-count {
   color: var(--ink-3);
-  font-weight: 400;
 }
 .iv2-help {
   display: inline-grid;
@@ -377,7 +400,6 @@ button.iv2-fold-head {
   border-radius: 50%;
   color: var(--ink-3);
   font-size: calc(10px * var(--fs));
-  font-weight: 400;
   cursor: help;
 }
 .iv2-row {
@@ -401,9 +423,6 @@ button.iv2-fold-head {
 }
 .iv2-row:focus-visible {
   outline: 2px solid var(--accent);
-}
-.iv2-row[data-state="ended"] {
-  opacity: 0.75;
 }
 .iv2-row[data-fresh] {
   animation: iv2-fresh 1.6s ease-out;
@@ -441,17 +460,13 @@ button.iv2-fold-head {
   white-space: nowrap;
 }
 .iv2-row-note {
-  padding-left: 17px;
+  padding-left: 22px;
   color: var(--ink-2);
   font-size: calc(12px * var(--fs));
   line-height: 1.45;
 }
 .iv2-row-note[data-latest] {
   color: var(--ink-3);
-}
-.iv2-more {
-  display: flex;
-  justify-content: center;
 }
 .iv2-empty {
   display: flex;
@@ -480,6 +495,10 @@ button.iv2-fold-head {
   font-size: calc(11px * var(--fs));
   font-weight: 400;
   white-space: nowrap;
+}
+/* 外部来源与原型的来源链接同色（比别的小标签深一档） */
+.iv2-tag[data-source] {
+  color: var(--ink-2);
 }
 .iv2-tag[data-reply-owed] {
   color: var(--wait);
@@ -521,12 +540,25 @@ button.iv2-none-main {
 }
 
 /* ---------- 条目页与工作线页：组头、卡头标记 ---------- */
+/* 间距同原型：组内（组头到卡、卡到卡）8px；组与组之间条目页 16px、工作线页 14px */
+.mg-stack:has(> .iv2-group-head) {
+  gap: 8px;
+}
 .iv2-group-head {
   display: flex;
   align-items: center;
   gap: 4px;
   margin-top: 6px;
   border-bottom: 1px solid var(--line-2);
+}
+.iv2-group-head:hover {
+  background: var(--hover);
+}
+[data-issue-console] > .iv2-group-head {
+  margin-top: 8px;
+}
+.mg-stack.iv2-lines:not(:has(> .iv2-group-head)) {
+  gap: 14px;
 }
 .iv2-group-toggle {
   all: unset;
@@ -559,8 +591,24 @@ button.iv2-none-main {
 }
 .iv2-item-mark {
   display: inline-flex;
+  flex: none;
   gap: 6px;
   min-width: 0;
+}
+/* 条目卡：标题按钮右端接 issue 标记，同原型的卡头右端（标记里有链接，所以排在按钮外面同一行） */
+.mg-issue-headrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -10px -10px 0;
+  padding-right: 10px;
+  font-weight: 600;
+}
+.mg-issue-headrow > .mg-paging-head {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  margin: 0;
 }
 .iv2-owner {
   all: unset;
@@ -610,21 +658,13 @@ button.iv2-none-main {
   font-size: calc(17px * var(--fs));
   line-height: 1.35;
 }
-.iv2-head-why {
+/* 现状一段话，后面跟“经理 · 时间”（同原型，不另加“现状”二字） */
+.iv2-now {
   margin: 0;
-  font-size: calc(12px * var(--fs));
-}
-.iv2-summary {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  margin: 0;
+  color: var(--ink-2);
   line-height: 1.5;
 }
-.iv2-summary-label,
-.iv2-summary-meta {
-  flex: none;
+.iv2-now-meta {
   font-size: calc(11px * var(--fs));
 }
 .iv2-stale {
@@ -817,7 +857,7 @@ button.iv2-none-main {
   resize: vertical;
 }
 
-/* 工作线、经理待办 */
+/* 工作线、经理待办：线卡同原型（标题行、分支、回报，字号 12） */
 .iv2-line {
   display: flex;
   flex-direction: column;
@@ -830,18 +870,25 @@ button.iv2-none-main {
 .iv2-line[data-failed] {
   border-color: color-mix(in srgb, var(--err) 50%, var(--line-2));
 }
-.iv2-line-top {
+.iv2-line > header {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
-.iv2-line-report,
-.iv2-line-unverified {
+.iv2-line p {
+  margin: 0;
   font-size: calc(12px * var(--fs));
 }
 .iv2-line-unverified {
   color: var(--wait);
+}
+.iv2-line-open {
+  flex: none;
+  color: var(--ink-3);
+}
+.iv2-line-open:hover {
+  color: var(--accent);
 }
 .iv2-todos ul {
   display: flex;
@@ -888,6 +935,7 @@ button.iv2-none-main {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  height: calc(18px * var(--fs) + 8px);
 }
 /* 主区很窄时只留加号（说明在提示里） */
 @container manager-main (max-width: 560px) {
@@ -930,7 +978,8 @@ button.iv2-none-main {
   padding: 10px 12px 0 14px;
 }
 textarea.iv2-capture-text {
-  min-height: calc(round(calc(24px * var(--fs)), 1px) * 3);
+  min-height: calc(round(calc(24px * var(--fs)), 1px) * 4);
+  max-height: calc(round(calc(24px * var(--fs)), 1px) * 12);
   overflow-y: auto;
 }
 .iv2-capture-bar {

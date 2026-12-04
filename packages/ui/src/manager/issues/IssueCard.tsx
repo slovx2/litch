@@ -47,6 +47,34 @@ export function IssueCard({
   // 普通 issue 在全屏页里标已读
   useIssueSeen({ manager, issue, open: open && special, disabled, commands })
   const comments = issue?.discussion.comments.length ?? 0
+  const headButton = (
+    <button
+      className="mg-paging-head"
+      type="button"
+      aria-expanded={special ? open : undefined}
+      data-act="issue-toggle"
+      onClick={onToggle}
+    >
+      <span className="mg-paging-caret" aria-hidden="true">
+        {special ? (open ? '▾' : '▸') : '›'}
+      </span>
+      <span className="mg-paging-title">
+        <b className="mono mg-issue-id">{head.id}</b> {head.title}
+      </span>
+      {/* 卡头右端的标记区：下一步在谁、未读点 */}
+      <span className="mg-issue-marks">
+        <IssueNext waiting={head.waiting} />
+        {head.unread ? (
+          <span
+            className="mg-issue-dot"
+            role="img"
+            aria-label={t(head.kind === 'report' ? 'issue.status.unread' : 'issue.unread')}
+            title={t(head.kind === 'report' ? 'issue.status.unread' : 'issue.unread')}
+          />
+        ) : null}
+      </span>
+    </button>
+  )
   return (
     <CardActionScope>
       {(footer) => (
@@ -60,34 +88,16 @@ export function IssueCard({
           data-motion-key={head.id}
           tabIndex={-1}
         >
-          <button
-            className="mg-paging-head"
-            type="button"
-            aria-expanded={special ? open : undefined}
-            data-act="issue-toggle"
-            onClick={onToggle}
-          >
-            <span className="mg-paging-caret" aria-hidden="true">
-              {special ? (open ? '▾' : '▸') : '›'}
-            </span>
-            <span className="mg-paging-title">
-              <b className="mono mg-issue-id">{head.id}</b> {head.title}
-            </span>
-            {/* 卡头右端的标记区：下一步在谁、未读点 */}
-            <span className="mg-issue-marks">
-              <IssueNext waiting={head.waiting} />
-              {head.unread ? (
-                <span
-                  className="mg-issue-dot"
-                  role="img"
-                  aria-label={t(head.kind === 'report' ? 'issue.status.unread' : 'issue.unread')}
-                  title={t(head.kind === 'report' ? 'issue.status.unread' : 'issue.unread')}
-                />
-              ) : null}
-            </span>
-          </button>
-          {/* 归属标记里有可点的链接，不能放进卡头按钮：接在元信息行末尾 */}
-          <IssueMeta head={head} comments={comments} extra={marker} />
+          {/* 卡头一行：标题按钮，第二版时右端接 issue 标记（标记里有可点的链接，不能放进卡头按钮） */}
+          {marker ? (
+            <div className="mg-issue-headrow">
+              {headButton}
+              {marker}
+            </div>
+          ) : (
+            headButton
+          )}
+          <IssueMeta head={head} comments={comments} />
           <IssueWaitReason head={head} full={open && special} />
           {!open || !special ? (
             head.preview ? (

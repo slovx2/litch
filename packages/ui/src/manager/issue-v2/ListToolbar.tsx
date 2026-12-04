@@ -152,12 +152,11 @@ export function Options<V extends string>({
 
 type StateChoice = ManagerIssueOpenState | 'any'
 type NeedsChoice = NonNullable<ManagerIssueFilter['needs']> | 'all'
-type SourceChoice = 'any' | 'github' | 'feishu' | 'none' | 'untriaged'
+type SourceChoice = 'any' | 'github' | 'feishu' | 'none'
 
 const stateOf = (filter: ManagerIssueFilter): StateChoice =>
   filter.states?.length === 1 ? (filter.states[0] ?? 'any') : 'any'
-const sourceOf = (filter: ManagerIssueFilter): SourceChoice =>
-  filter.untriaged ? 'untriaged' : (filter.sources?.[0] ?? 'any')
+const sourceOf = (filter: ManagerIssueFilter): SourceChoice => filter.sources?.[0] ?? 'any'
 
 /** 改筛选的补丁：值为 undefined 的键是去掉这一项 */
 type FilterPatch = { [K in keyof ManagerIssueFilter]?: ManagerIssueFilter[K] | undefined }
@@ -191,6 +190,20 @@ function Filters({
       prefix={t('iv2.filter.related')}
       act="iv2-filter-related"
     />
+  )
+  // 待整理：单独一个开关按钮（与来源可以同时选）
+  const untriaged = (
+    <button
+      type="button"
+      className="iv2-filter-btn iv2-untriaged"
+      data-act="iv2-untriaged"
+      data-active={filter.untriaged || undefined}
+      aria-pressed={!!filter.untriaged}
+      title={t('iv2.filter.untriaged.tip')}
+      onClick={() => set({ untriaged: filter.untriaged ? undefined : true })}
+    >
+      {t('iv2.untriaged')}
+    </button>
   )
   return (
     <>
@@ -230,23 +243,25 @@ function Filters({
           ['github', t('iv2.source.github')],
           ['feishu', t('iv2.source.feishu')],
           ['none', t('iv2.source.none')],
-          ['untriaged', t('iv2.untriaged')],
         ]}
-        onChange={(source) =>
-          set(
-            source === 'untriaged'
-              ? { untriaged: true, sources: undefined }
-              : { untriaged: undefined, sources: source === 'any' ? undefined : [source] },
-          )
-        }
+        onChange={(source) => set({ sources: source === 'any' ? undefined : [source] })}
       />
       {inline ? (
-        <div className="iv2-filter-row">
-          <span className="dim">{t('iv2.filter.related')}</span>
-          {related}
-        </div>
+        <>
+          <div className="iv2-filter-row">
+            <span className="dim">{t('iv2.filter.related')}</span>
+            {related}
+          </div>
+          <div className="iv2-filter-row">
+            <span className="dim">{t('iv2.untriaged')}</span>
+            {untriaged}
+          </div>
+        </>
       ) : (
-        related
+        <>
+          {related}
+          {untriaged}
+        </>
       )}
     </>
   )
@@ -278,14 +293,14 @@ function Chips({
       clear: { needs: undefined },
     })
   const source = sourceOf(filter)
-  if (source === 'untriaged')
-    chips.push({ key: 'untriaged', text: t('iv2.untriaged'), clear: { untriaged: undefined } })
-  else if (source !== 'any')
+  if (source !== 'any')
     chips.push({
       key: 'source',
       text: `${t('iv2.filter.source')}${t('iv2.colon')}${t(source === 'none' ? 'iv2.source.none' : `iv2.source.${source}`)}`,
       clear: { sources: undefined },
     })
+  if (filter.untriaged)
+    chips.push({ key: 'untriaged', text: t('iv2.untriaged'), clear: { untriaged: undefined } })
   if (filter.relatedTo)
     chips.push({
       key: 'related',

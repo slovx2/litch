@@ -11,7 +11,7 @@ import type {
 import { useT } from '../../app/appearance.ts'
 import { issueStateText } from './text.ts'
 
-/** 状态颜色点（列表行、组头、选择器用；分组标题已经写了状态，这里只给悬停） */
+/** 状态记号（列表行、组头、选择器用；形状随状态变，分组标题已经写了状态，这里只给悬停） */
 export function StateDot({
   state,
   outcome,
@@ -29,7 +29,9 @@ export function StateDot({
       role="img"
       aria-label={label}
       title={label}
-    />
+    >
+      <i aria-hidden="true" />
+    </span>
   )
 }
 
@@ -37,14 +39,18 @@ export function StateDot({
 export function StateChip({
   state,
   outcome,
+  tip,
 }: {
   state: ManagerIssueState
   outcome?: ManagerIssueOutcome | null | undefined
+  /** 悬停提示：状态的原因 */
+  tip?: string | undefined
 }) {
   const t = useT()
   return (
     <span
       className="iv2-chip"
+      title={tip}
       data-state={state}
       data-outcome={state === 'ended' ? (outcome ?? undefined) : undefined}
     >

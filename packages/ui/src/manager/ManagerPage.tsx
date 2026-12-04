@@ -81,6 +81,7 @@ import {
   type OverviewIssues,
 } from './Overview.tsx'
 import { PagedBoard } from './PagedBoard.tsx'
+import { RefreshDot } from './RefreshDot.tsx'
 import { RelationsContext } from './Relations.tsx'
 import { Reports } from './Reports.tsx'
 import { Requests } from './Requests.tsx'
@@ -849,14 +850,8 @@ export function ManagerPage({
                 )}
               </span>
             ) : null}
-            {/* 已有内容时的后台重读：页签栏底边一条细进度条，不挡内容、不拦操作 */}
-            {refreshing ? (
-              <span
-                className="mg-refreshing"
-                role="progressbar"
-                aria-label={t('manager.refreshing')}
-              />
-            ) : null}
+            {/* 已有内容时的后台重读：右上角的小呼吸点，不占高度、不挡内容 */}
+            <RefreshDot active={refreshing} />
           </div>
           {consoleTab && !v2 ? (
             <div className="mg-inbox-bar">

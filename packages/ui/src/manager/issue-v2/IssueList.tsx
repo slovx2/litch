@@ -57,9 +57,11 @@ export function IssueRow({
         <b className="iv2-row-title ell">{head.title}</b>
         <HeadTags head={head} />
         <span className="grow" />
-        <span className="iv2-row-badge" data-state={head.state} title={badge.tip ?? badge.text}>
-          {badge.text}
-        </span>
+        {head.state === 'ended' ? null : (
+          <span className="iv2-row-badge" data-state={head.state} title={badge.tip ?? badge.text}>
+            {badge.text}
+          </span>
+        )}
         <time className="dim iv2-row-time">{ago(managerIssueRowTime(head), now, t)}</time>
       </span>
       {second ? (
@@ -71,23 +73,28 @@ export function IssueRow({
   )
 }
 
-/** 组尾：已显示几条、共几条，还有就“再显示 30 条” */
+/** 组尾（同原型）：“已显示 n / 共几条”，还有就“加载更多”；always 时读完了也留着计数（已结束） */
 function More({
   group,
   busy,
+  always,
   onMore,
 }: {
   group: ManagerIssueGroupView | { entries: unknown[]; total: number; nextCursor: string | null }
   busy: boolean
+  always?: boolean | undefined
   onMore(): void
 }) {
   const t = useT()
-  if (!group.nextCursor) return null
+  if (!group.nextCursor && !(always && group.entries.length)) return null
   return (
-    <footer className="iv2-more">
-      <button type="button" className="btn ghost" data-iv2-more disabled={busy} onClick={onMore}>
-        {busy ? t('manager.loading') : t('iv2.more', { total: group.total })}
-      </button>
+    <footer className="mg-issue-foot">
+      <span>{t('issue.loaded', { n: group.entries.length, total: group.total })}</span>
+      {group.nextCursor ? (
+        <button type="button" className="btn ghost" data-iv2-more disabled={busy} onClick={onMore}>
+          {busy ? t('manager.loading') : t('issue.loadMore')}
+        </button>
+      ) : null}
     </footer>
   )
 }
@@ -372,6 +379,7 @@ export function IssueList({
               <More
                 group={list.groups.ended}
                 busy={loading.includes('group:ended')}
+                always
                 onMore={() => more('ended')}
               />
             </>
