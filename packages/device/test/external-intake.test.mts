@@ -148,7 +148,7 @@ test('绑定优先；owner 数字 ID 无需提及；暂停、换线程、终态�
 
   f.manager.saveIssue('m1', issueId, {
     ...(f.manager.issue('m1', issueId) as object),
-    status: 'resolved',
+    outcome: 'done',
   })
   const [status, explicit, ordinary] = await f.collect(
     f.event('closed'),
@@ -165,14 +165,14 @@ test('绑定优先；owner 数字 ID 无需提及；暂停、换线程、终态�
   const reminder = parseSessionEvent(f.sent[1]!.text).event
   assert.equal(reminder?.kind, 'manager-external-triage')
   const payload = JSON.parse(reminder?.manager?.text ?? '{}')
-  assert.deepEqual(payload.boundIssue, { issueId, status: 'resolved' })
-  assert.match(payload.note, new RegExp(`relatedIssueId ${issueId}`))
+  assert.deepEqual(payload.boundIssue, { issueId, status: 'done' })
+  assert.match(payload.note, new RegExp(`accept the intake with issue ${issueId}`))
   assert.equal(f.store.ref(comment.targetEvidence.subject)?.issueId, issueId)
   // 超过提醒时效的明确请求只留待人工分拣。
   const intakeId = explicit!.intakeId!
   f.manager.saveIssue('m1', issueId, {
     ...(f.manager.issue('m1', issueId) as object),
-    status: 'closed',
+    outcome: 'dropped',
   })
   const [stale] = await f.collect(
     f.event('labeled', {
@@ -332,31 +332,42 @@ test('合并和关闭使用同一组状态提醒；停止后不补发已排队�
   assert.match(f.sent[0]!.text, /"category":"status","count":1/)
   assert.equal((f.manager.issue('m1', id) as { status: string }).status, 'open')
   await f.collect(f.event('comment', { pr: true, target: { publication: 'published' } }))
-  f.store.stopIssueDeliveries('m1', id, f.clock.at, 'follow_up_off')
+  f.store.stopIssueDeliveries('m1', id, f.clock.at, 'terminal_issue')
   f.clock.at += 30
   assert.equal(await f.dispatch.drain('m1'), false)
   assert.equal(f.store.ref(merged.targetEvidence.subject)?.issueId, id)
 })
 
-test('关跟进期间已采集的事件，恢复后才分拣也不补发', async (t) => {
+test('绑定后只记一条时间线，拒绝的作者不进时间线，同平台人工回复解除等待', async (t) => {
   const f = externalFixture(t)
-  const id = f.issue()
-  const event = f.event('comment')
+  const id = f.issue('m1', { wait: { on: 'github', what: '等复现', checkAt: f.clock.at + 60 } })
+  const event = f.event('comment', { target: { publication: 'published' } })
   f.bind(event, id)
-  const issue = f.manager.issue('m1', id) as object
-  const off = { ...issue, followUp: { state: 'off', changedAt: f.clock.at - 1, changedBy: 'user' } }
-  const on = { ...issue, followUp: { state: 'on', changedAt: f.clock.at + 1, changedBy: 'user' } }
-  f.manager.recordIssue('m1', id, 'user', issue, off, '关闭跟进')
-  f.poll.evidence.stage(f.scope, [event], f.clock.at)
-  f.manager.recordIssue('m1', id, 'user', off, on, '恢复跟进')
-  f.manager.saveIssue('m1', id, on)
-  f.clock.at += 2
-  await f.intake.consumeGithub(f.poll.evidence, f.scope, f.clock.at, {
-    inspectSubject: f.linkHost.inspectSubject,
-    snapshotLabels: async (_source, _repo, event) => event,
-  })
-  assert.equal(f.store.inboxEvent(event.externalEventKey)?.reason, 'follow_up_off')
-  assert.equal(f.store.queue.deliveryGroups('m1', 'queued').length, 0)
+  const denied = f.event('comment', { actor: '999', target: { publication: 'published' } })
+  await f.collect(event, denied)
+  await f.collect(event)
+  const rows = f.manager.db
+    .prepare('SELECT issue_id,kind,body FROM issue_events WHERE issue_id=? ORDER BY seq')
+    .all(id)
+  assert.deepEqual(
+    rows.map((row) => row.kind),
+    ['wait', 'external'],
+  )
+  assert.equal(JSON.parse(String(rows[1]?.body)).clearedWait, true)
+  assert.equal(Object.hasOwn(f.manager.issue('m1', id) as object, 'wait'), false)
+  assert.equal(f.manager.db.prepare('SELECT count(*) AS n FROM issues').get()?.n, 1)
+  const target = f.issue()
+  f.store.mergeIssueBindings('m1', id, target)
+  const next = f.event('comment', { target: { publication: 'published' } })
+  const [classified] = await f.collect(next)
+  assert.equal(classified?.issueId, target)
+  assert.equal(
+    f.manager.db
+      .prepare("SELECT count(*) AS n FROM issue_events WHERE issue_id=? AND kind='external'")
+      .get(target)?.n,
+    1,
+  )
+  assert.equal(f.manager.db.prepare('SELECT count(*) AS n FROM issues').get()?.n, 2)
 })
 
 test('已提醒仍未分拣的待分拣，新的有效触发再提醒一次，只带新事件', async (t) => {

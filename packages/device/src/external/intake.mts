@@ -9,11 +9,11 @@ import {
   externalSubjectKey,
 } from '../../../protocol/src/external-sources.mjs'
 import { isExternalEvent } from '../../../protocol/src/external-validation.mjs'
-import type { ManagerIssue } from '../../../protocol/src/manager-issues.mjs'
 import type { ExternalStore, NewExternalInboxEvent } from '../external-store.mjs'
 import type { ExternalFeedback, FeedbackWaitReason } from './feedback.mjs'
 import type { GithubEvidenceStore } from './github/poll-evidence-store.mjs'
 import type { GithubScope } from './github/poll-state.mjs'
+import { externalIssueBody, githubIssueRef, recordExternalIssueEvent } from './issue-events.mjs'
 import type { RecheckExternalEvent } from './mandate.mjs'
 import type { createGithubExternalVerification } from './mandate-github.mjs'
 import {
@@ -79,14 +79,11 @@ export function issuedLink(repo: ExternalRepo, event: ExternalEvent): boolean {
   )
 }
 
-export function boundIssue(store: ExternalStore, managerId: string, issueId: string) {
-  const issue = store.manager.issue(managerId, issueId) as ManagerIssue | null
-  const meta = store.manager.issueMeta(managerId, issueId) as Pick<ManagerIssue, 'followUp'> | null
-  return issue && { ...issue, followUp: meta?.followUp ?? issue.followUp }
-}
+export const boundIssue = (store: ExternalStore, managerId: string, issueId: string) =>
+  externalIssueBody(store.manager, managerId, issueId)
 
-export const isTerminalIssue = (issue: ManagerIssue) =>
-  issue.status === 'resolved' || issue.status === 'closed'
+export const isTerminalIssue = (issue: NonNullable<ReturnType<typeof boundIssue>>) =>
+  !!issue.outcome
 
 export function evidenceWithdrawn(
   store: ExternalStore,
@@ -544,21 +541,45 @@ export class ExternalIntakeService {
         const manager = this.store.manager.manager(ref.managerId)
         if (!issue || !routeManagerMatches(manager, repo))
           return this.patch(row, { ...patch, status: 'processed', reason: 'bound_target_inactive' })
-        // 已结束事项上的明确请求回到待分拣并照常提醒，由经理决定重开或另建后续事项。
+        const kind = event.kind
+        const type =
+          kind === 'review_comment'
+            ? 'review'
+            : kind === 'comment' ||
+                kind === 'review' ||
+                kind === 'ci' ||
+                kind === 'merged' ||
+                kind === 'closed' ||
+                kind === 'reopened'
+              ? kind
+              : null
+        const run = event.targetEvidence.run
+        if (type && (type !== 'ci' || run?.status === 'completed')) {
+          recordExternalIssueEvent(
+            this.store.manager,
+            ref.managerId,
+            ref.issueId,
+            {
+              provider: 'github',
+              eventKey: row.eventKey,
+              type,
+              ref: githubIssueRef(ref.url, row.subjectKey),
+              url: row.eventUrl,
+              ...(run?.conclusion ? { conclusion: run.conclusion } : {}),
+            },
+            event.actorEvidence?.login ?? null,
+            row.occurredAt,
+            isHumanFollowUp(event),
+          )
+        }
+        // 已结束事项上的明确请求仍可分拣；要接单，先重开原绑定。
         if (isTerminalIssue(issue) && trigger)
           return this.collect(row, { ...patch, reason: 'terminal_issue' }, at, true)
-        const followUpOff =
-          issue.followUp.state !== 'on' ||
-          this.store.issueFollowUpOffAt(ref.managerId, ref.issueId, row.observedAt)
-        if (isTerminalIssue(issue) || followUpOff || event.kind === 'reopened')
+        if (isTerminalIssue(issue) || kind === 'reopened')
           return this.patch(row, {
             ...patch,
             status: 'processed',
-            reason: isTerminalIssue(issue)
-              ? 'terminal_issue'
-              : followUpOff
-                ? 'follow_up_off'
-                : 'external_reopened',
+            reason: isTerminalIssue(issue) ? 'terminal_issue' : 'external_reopened',
           })
         if (at >= row.occurredAt + NOTIFY_TTL)
           return this.patch(row, { ...patch, status: 'processed', reason: 'notify_expired' })

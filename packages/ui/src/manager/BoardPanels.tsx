@@ -1,5 +1,5 @@
 import { type DeviceView, keys, type ManagerBoardPages } from '@litch/core'
-import { useLayoutEffect, useRef } from 'react'
+import { type ReactNode, useLayoutEffect, useRef } from 'react'
 import type { ManagerItemId, ManagerItemView } from '../../../core/src/model-manager.mts'
 import { requestOpenSession } from '../app/actions.ts'
 import { useT } from '../app/appearance.ts'
@@ -62,6 +62,75 @@ export function Item({ item }: { item: ManagerItemView }) {
   )
 }
 
+/** 一条工作线的卡片（工作线页签；第二版按 issue 分组时同样用它） */
+export function LineCard({
+  line,
+  deviceId,
+  head,
+  mark,
+}: {
+  line: ManagerBoardPages['lines'][number]
+  deviceId: string
+  head?: import('../../../protocol/src/manager-paging.mts').ManagerLineHead | undefined
+  /** 卡头的 issue 标记（第二版平铺或筛选时的“属于 X-n”） */
+  mark?: ReactNode
+}) {
+  const t = useT()
+  const device = useKey<DeviceView>(keys.device(deviceId))
+  return (
+    <article className="mg-card">
+      <header>
+        <span className="pill mute">
+          {head?.checkedAt === null ? t('manager.paging.unchecked') : t(`manager.${line.status}`)}
+        </span>
+        <b className="grow">{line.title}</b>
+        {mark}
+        <span className="chip" title={nameOf(device, line.harness, t)}>
+          {badgeOf(device, line.harness)}
+        </span>
+        <button
+          type="button"
+          className="btn ghost"
+          onClick={() => requestOpenSession({ deviceId, sessionId: line.threadId })}
+        >
+          {t('manager.openSession')}
+        </button>
+      </header>
+      {line.branch ? (
+        <p className="dim mono">
+          {line.branch}
+          {line.merged !== null
+            ? ` · ${t(line.merged ? 'manager.merged' : 'manager.unmerged')}`
+            : ''}
+          {line.ahead !== null ? ` · +${line.ahead}` : ''}
+        </p>
+      ) : null}
+      {line.report ? <p>{line.report.text}</p> : null}
+      {head?.reportPreview ? <p>{head?.reportPreview}</p> : null}
+      {head?.unverifiedCount ? (
+        <p>
+          {t('manager.unverified')} · {head?.unverifiedCount}
+        </p>
+      ) : null}
+      {head?.checkedAt ? (
+        <small className="dim">
+          {t('manager.paging.checked')} · {new Date(head?.checkedAt ?? 0).toLocaleString()}
+        </small>
+      ) : null}
+      {line.idleCompactLast ? (
+        <small className="dim" data-line-compact>
+          {idleCompactLabel(line.idleCompactLast, t)}
+        </small>
+      ) : null}
+      {line.unverified.map((text) => (
+        <p className="mg-unverified" key={text}>
+          {text}
+        </p>
+      ))}
+    </article>
+  )
+}
+
 export function BoardPanels({
   pages,
   deviceId,
@@ -78,7 +147,6 @@ export function BoardPanels({
   lineHeads?: import('../../../protocol/src/manager-paging.mts').ManagerLineHead[]
 }) {
   const t = useT()
-  const device = useKey<DeviceView>(keys.device(deviceId))
   const list = useRef<HTMLDivElement>(null)
   const headOf = (id: string) => lineHeads?.find((head) => head.threadId === id)
   useLayoutEffect(() => {
@@ -117,60 +185,12 @@ export function BoardPanels({
   return (
     <div className="mg-stack">
       {lines.map((line) => (
-        <article className="mg-card" key={line.threadId}>
-          <header>
-            <span className="pill mute">
-              {headOf(line.threadId)?.checkedAt === null
-                ? t('manager.paging.unchecked')
-                : t(`manager.${line.status}`)}
-            </span>
-            <b className="grow">{line.title}</b>
-            <span className="chip" title={nameOf(device, line.harness, t)}>
-              {badgeOf(device, line.harness)}
-            </span>
-            <button
-              type="button"
-              className="btn ghost"
-              onClick={() => requestOpenSession({ deviceId, sessionId: line.threadId })}
-            >
-              {t('manager.openSession')}
-            </button>
-          </header>
-          {line.branch ? (
-            <p className="dim mono">
-              {line.branch}
-              {line.merged !== null
-                ? ` · ${t(line.merged ? 'manager.merged' : 'manager.unmerged')}`
-                : ''}
-              {line.ahead !== null ? ` · +${line.ahead}` : ''}
-            </p>
-          ) : null}
-          {line.report ? <p>{line.report.text}</p> : null}
-          {headOf(line.threadId)?.reportPreview ? (
-            <p>{headOf(line.threadId)?.reportPreview}</p>
-          ) : null}
-          {headOf(line.threadId)?.unverifiedCount ? (
-            <p>
-              {t('manager.unverified')} · {headOf(line.threadId)?.unverifiedCount}
-            </p>
-          ) : null}
-          {headOf(line.threadId)?.checkedAt ? (
-            <small className="dim">
-              {t('manager.paging.checked')} ·{' '}
-              {new Date(headOf(line.threadId)?.checkedAt ?? 0).toLocaleString()}
-            </small>
-          ) : null}
-          {line.idleCompactLast ? (
-            <small className="dim" data-line-compact>
-              {idleCompactLabel(line.idleCompactLast, t)}
-            </small>
-          ) : null}
-          {line.unverified.map((text) => (
-            <p className="mg-unverified" key={text}>
-              {text}
-            </p>
-          ))}
-        </article>
+        <LineCard
+          key={line.threadId}
+          line={line}
+          deviceId={deviceId}
+          head={headOf(line.threadId)}
+        />
       ))}
       {!lines.length ? <p>{t('manager.none')}</p> : null}
     </div>

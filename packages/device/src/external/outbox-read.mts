@@ -14,6 +14,7 @@ import {
   redactGithubSecrets,
 } from './github/write-api.mjs'
 import { withIsolatedGithubGh } from './github/write-gh-read.mjs'
+import { externalIssueTarget } from './issue-events.mjs'
 import type { ExternalGithubSecrets } from './secrets.mjs'
 
 // H 从实际工具连接和工作线分派构造，禁止从工具参数拷贝 actor。
@@ -61,7 +62,10 @@ export class ExternalGithubRead {
           !event ||
           event.managerId !== actor.managerId ||
           event.reason === 'ignored' ||
-          !['pending_triage', 'processed', 'notified'].includes(event.status)
+          !(
+            ['pending_triage', 'processed', 'notified'].includes(event.status) ||
+            (event.status === 'received' && event.reason === 'awaiting_delivery')
+          )
         )
           throw new GithubWriteFault('external_event_not_approved')
         subject = event.subject
@@ -89,7 +93,7 @@ export class ExternalGithubRead {
         if (
           !ref ||
           ref.managerId !== actor.managerId ||
-          ref.issueId !== selection.issueId ||
+          ref.issueId !== externalIssueTarget(store.manager, actor.managerId, selection.issueId) ||
           (actor.kind === 'workline' && actor.issueId !== ref.issueId)
         )
           throw new GithubWriteFault('external_read_forbidden')

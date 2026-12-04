@@ -80,16 +80,52 @@ const source = (kind: Exclude<ManagerPageKind, 'suggestion'>) => {
     ? "CASE WHEN json_extract(body,'$.readRevision')=json_extract(body,'$.revision') THEN 'read' ELSE 'unread' END"
     : kind === 'request'
       ? "CASE WHEN json_extract(body,'$.status')='replied' AND json_extract(body,'$.response.ignored')=1 THEN 'ignored' ELSE json_extract(body,'$.status') END"
-      : "json_extract(body,'$.status')"
+      : kind === 'item'
+        ? // 待办按旧事项状态投影（legacyItemStatus 的 SQL 版）
+          "CASE json_extract(body,'$.state') WHEN 'done' THEN 'done' WHEN 'dropped' THEN 'deferred' ELSE CASE json_extract(body,'$.owner.kind') WHEN 'line' THEN 'running' ELSE 'backlog' END END"
+        : "json_extract(body,'$.status')"
   return {
     table: report ? 'manager_reports' : 'objects',
     prefix: report ? 'P-%' : kind === 'decision' ? 'D-%' : kind === 'request' ? 'R-%' : 'I-%',
     status,
-    body: `json_extract(body,'$.${report ? 'body' : kind === 'decision' ? 'background' : kind === 'request' ? 'description' : 'why'}')`,
+    body: `json_extract(body,'$.${report ? 'body' : kind === 'decision' ? 'background' : kind === 'request' ? 'description' : 'closedReason'}')`,
     pending: `(${status}) IN (${pendingStates(kind)
       .map((s) => `'${s}'`)
       .join(',')})`,
   }
+}
+
+/** 第二版条目页：按 issue 筛选（编号集合）与按 issue 分组（编号到组键）。 */
+export interface PageNarrow {
+  ids?: ReadonlySet<string>
+  group?: (ids: string[]) => Map<string, string>
+}
+const head = (kind: ManagerPageKind, row: Record<string, unknown>): ManagerObjectHead => ({
+  id: String(row.id) as ManagerObjectHead['id'],
+  kind,
+  title: String(row.title),
+  preview: String(row.preview),
+  status: String(row.status),
+  pending: headPending(kind, String(row.status)),
+  revision: Number(row.revision),
+  createdAt: Number(row.createdAt),
+  updatedAt: Number(row.updatedAt),
+})
+/** 组序取组内第一条在原排序下的位置，组内保持原顺序。 */
+function grouped<T extends { id: string }>(
+  heads: T[],
+  group: (ids: string[]) => Map<string, string>,
+): T[] {
+  const keys = group(heads.map((one) => one.id))
+  const first = new Map<string, number>()
+  heads.forEach((one, index) => {
+    const key = keys.get(one.id) ?? 'none'
+    if (!first.has(key)) first.set(key, index)
+  })
+  return heads
+    .map((one, index) => ({ one, index, rank: first.get(keys.get(one.id) ?? 'none') ?? index }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(({ one }) => one)
 }
 
 export class ManagerPageQueryStore {
@@ -121,13 +157,30 @@ export class ManagerPageQueryStore {
     }
     return result
   }
-  page(params: ManagerPageParams, suggestions: ManagerPagingSuggestion[] = []): ManagerObjectPage {
+  page(
+    params: ManagerPageParams,
+    suggestions: ManagerPagingSuggestion[] = [],
+    narrow: PageNarrow = {},
+  ): ManagerObjectPage {
     const query = pageQuery(params)
     const limit = pageLimit(params.limit)
-    const scope = JSON.stringify([params.managerId, query])
+    const scope = JSON.stringify([
+      params.managerId,
+      query,
+      ...(params.issue !== undefined || params.groupBy
+        ? [params.issue ?? null, params.groupBy ?? null]
+        : []),
+    ])
     const cursor = decodeCursor(params.cursor, scope)
     if (query.kind === 'suggestion')
-      return this.suggestionPage(query, suggestions, limit, scope, cursor)
+      return this.suggestionPage(
+        query,
+        narrow.ids ? suggestions.filter((head) => narrow.ids?.has(head.id)) : suggestions,
+        limit,
+        scope,
+        cursor,
+        narrow.group,
+      )
     const spec = source(query.kind)
     const upper =
       cursor?.upper ??
@@ -138,6 +191,10 @@ export class ManagerPageQueryStore {
       )
     const args: (string | number)[] = [params.managerId, spec.prefix, upper]
     let where = 'manager_id=? AND id LIKE ? AND rowid<=?'
+    if (narrow.ids) {
+      where += ' AND id IN (SELECT value FROM json_each(?))'
+      args.push(JSON.stringify([...narrow.ids]))
+    }
     if (query.status === 'pending') where += ` AND (${spec.pending})`
     else if (query.status === 'closed') where += ` AND (${spec.status}) IN ('expired','withdrawn')`
     else if (query.status !== 'all') {
@@ -152,6 +209,30 @@ export class ManagerPageQueryStore {
     const at = "coalesce(json_extract(body,'$.createdAt'),0)"
     const direction = query.order === 'oldest' ? 'ASC' : 'DESC'
     const sign = query.order === 'oldest' ? '>' : '<'
+    if (narrow.group) {
+      // 分组：全集按现有排序取出再按组稳定重排，游标记偏移（上界固定，新条目不会挤进来）
+      const rows = this.store.db
+        .prepare(`SELECT rowid AS serial, id, json_extract(body,'$.title') AS title,
+        substr(coalesce(${spec.body},''),1,160) AS preview, ${spec.status} AS status,
+        json_extract(body,'$.revision') AS revision, ${at} AS createdAt,
+        json_extract(body,'$.updatedAt') AS updatedAt, ${rank} AS rank
+        FROM ${spec.table} WHERE ${where} ORDER BY rank DESC, createdAt ${direction}, serial ${direction}`)
+        .all(...args)
+      const heads = grouped(
+        rows.map((row) => head(query.kind, row)),
+        narrow.group,
+      )
+      const offset = cursor?.rank ?? 0
+      return {
+        query,
+        entries: heads.slice(offset, offset + limit),
+        total,
+        nextCursor:
+          offset + limit < heads.length
+            ? encodeCursor({ scope, upper, rank: offset + limit, at: 0, id: 0 })
+            : null,
+      }
+    }
     if (cursor) {
       where += ` AND ((${rank}) < ? OR ((${rank}) = ? AND ((${at}) ${sign} ? OR ((${at}) = ? AND rowid ${sign} ?))))`
       args.push(cursor.rank, cursor.rank, cursor.at, cursor.at, cursor.id)
@@ -163,19 +244,7 @@ export class ManagerPageQueryStore {
       json_extract(body,'$.updatedAt') AS updatedAt, ${rank} AS rank
       FROM ${spec.table} WHERE ${where} ORDER BY rank DESC, createdAt ${direction}, serial ${direction} LIMIT ?`)
       .all(...args, limit + 1)
-    const entries = rows.slice(0, limit).map(
-      (row): ManagerObjectHead => ({
-        id: String(row.id) as ManagerObjectHead['id'],
-        kind: query.kind,
-        title: String(row.title),
-        preview: String(row.preview),
-        status: String(row.status),
-        pending: headPending(query.kind, String(row.status)),
-        revision: Number(row.revision),
-        createdAt: Number(row.createdAt),
-        updatedAt: Number(row.updatedAt),
-      }),
-    )
+    const entries = rows.slice(0, limit).map((row) => head(query.kind, row))
     const last = rows[limit - 1]
     return {
       query,
@@ -199,6 +268,7 @@ export class ManagerPageQueryStore {
     limit: number,
     scope: string,
     cursor: Cursor | null,
+    group?: (ids: string[]) => Map<string, string>,
   ): ManagerObjectPage {
     // 提案来自会话库的摘要列；用 rowid 固定创建上界，同秒新增也不会挤进旧游标。
     const all = heads.map((head) => ({
@@ -220,6 +290,22 @@ export class ManagerPageQueryStore {
           sign * (a.head.createdAt - b.head.createdAt) ||
           sign * (a.head.serial - b.head.serial),
       )
+    if (group) {
+      const heads = grouped(
+        filtered.map(({ head: { serial: _serial, ...rest } }) => rest),
+        group,
+      )
+      const offset = cursor?.rank ?? 0
+      return {
+        query,
+        total: heads.length,
+        entries: heads.slice(offset, offset + limit),
+        nextCursor:
+          offset + limit < heads.length
+            ? encodeCursor({ scope, upper, rank: offset + limit, at: 0, id: 0 })
+            : null,
+      }
+    }
     const eligible = cursor
       ? filtered.filter(
           (row) =>

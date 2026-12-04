@@ -17,6 +17,8 @@ export interface Scene {
   steps: SceneStep[]
   /** 开场时这台手机上已有的本机分组（模拟核心的设备与会话标识） */
   localGroups?: LocalGroup[]
+  /** 模拟核心带 issue 第二版示例（本机经理 m1） */
+  issueV2?: true
 }
 
 const nav = <R extends RouteName>(route: R, params: RootStackParamList[R]): SceneStep =>
@@ -30,6 +32,59 @@ const say = (prompt: string) =>
   link(`litch://new?device=local&prompt=${encodeURIComponent(prompt)}`)
 
 export const SCENES: Scene[] = [
+  {
+    id: 'manager-issues-v2',
+    group: '经理',
+    name: 'issue 列表（第二版）',
+    note: '搜索框下三个状态数量按钮（单选、再点回全部）；等你、卡住、进行中各自“再显示 30 条”；“不属于任何 issue”默认收起，点开可归到 issue；“已结束”点开才读。右上角＋快速记录',
+    issueV2: true,
+    steps: [nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'issues' })],
+  },
+  {
+    id: 'manager-issue-v2-detail',
+    group: '经理',
+    name: 'issue 详情（第二版）',
+    note: 'X-12：等你、现状、需要你（照旧的决策卡，相关条目标“属于 X-n”）、时间线 [全部|讨论] 与折叠行、工作线/报告/经理待办/外部/相关折叠；⋯ 完成、放弃、合并到…',
+    issueV2: true,
+    steps: [
+      nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'issues' }),
+      nav('ManagerIssue', { deviceId: 'local', managerId: 'm1', id: 'X-12' }),
+    ],
+  },
+  {
+    id: 'manager-issue-v2-capture',
+    group: '经理',
+    name: '快速记录（第二版）',
+    note: '约 85% 屏高的底部弹层，只新建 issue；草稿按设备 + 经理存本机，提交后顶部提示“已记为 X-n”，3 秒后经理整理',
+    issueV2: true,
+    steps: [
+      nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'issues', capture: true }),
+    ],
+  },
+  {
+    id: 'manager-items-v2',
+    group: '经理',
+    name: '条目页按 issue 分组（第二版）',
+    note: '决策页：一行“全部 issue ▾”（底部弹层选择器）和“筛选”（状态、排序、按 issue 分组）；组头点了收起，右侧箭头进 issue 详情；未归类的在“不属于任何 issue”组',
+    issueV2: true,
+    steps: [nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'decision' })],
+  },
+  {
+    id: 'manager-lines-v2',
+    group: '经理',
+    name: '工作线按 issue 分组（第二版）',
+    note: '工作线页按所属 issue 分组，组头带状态点、点了收起、右侧箭头进详情；一行“全部 issue ▾”只看某个 issue（含相关）或不属于任何 issue',
+    issueV2: true,
+    steps: [nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'lines' })],
+  },
+  {
+    id: 'manager-chat-v2',
+    group: '经理',
+    name: '对话里的 X-n（第二版）',
+    note: '经理开场回答里的 X-12、X-14、X-20 可点，点了拉起 issue 半屏卡，卡里能进详情',
+    issueV2: true,
+    steps: [nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'chat' })],
+  },
   {
     id: 'manager-reset',
     group: '经理',

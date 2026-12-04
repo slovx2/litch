@@ -52,6 +52,7 @@ export const checks = [
   node('restart-resume', 'scripts/check-restart-resume.mjs'),
   node('client-fixture-manager', '--test', 'scripts/client-fixture-manager.test.mjs'),
   node('manager-fixture', 'scripts/check-manager-fixture.mjs'),
+  node('manager-issue:test', 'scripts/check-manager-issue-m3.mjs'),
   node('client:test:windows-native', 'scripts/ci/core-tests.mjs', 'windows-native'),
 ]
 const units = checks
@@ -66,6 +67,7 @@ const engineTools = [
   'restart-resume',
   'client-fixture-manager',
   'manager-fixture',
+  'manager-issue:test',
 ]
 export const suites = {
   'windows-native': { checks: ['client:test:windows-native'], desktopBuild: false, clis: [] },
@@ -107,6 +109,7 @@ export const suites = {
       'restart-resume',
       'client-fixture-manager',
       'manager-fixture',
+      'manager-issue:test',
     ],
     desktopBuild: true,
     clis: ['CODEX', 'CLAUDE', 'DSH', 'OPENCODE', 'ACP'],

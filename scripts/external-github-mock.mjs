@@ -328,13 +328,13 @@ export async function scenario(t, clock) {
       notify(String(number), 'mention', `${api}/issues/comments/${id}`)
       return row
     },
-    completeRun(number) {
+    completeRun(number, status = 'completed') {
       states.run = {
         id: '77',
         run_attempt: 1,
         workflow_id: '81',
-        status: 'completed',
-        conclusion: 'success',
+        status,
+        conclusion: status === 'completed' ? 'success' : null,
         head_sha: 'a'.repeat(40),
         head_branch: 'litch/fixture',
         updated_at: stamp(),

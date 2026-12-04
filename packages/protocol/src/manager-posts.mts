@@ -1,5 +1,6 @@
 // 用户关注的对象统一投影为帖子；原决策、请求与提案仍是各自行为的权威。
 import type { ManagerDiscussion } from './manager.mjs'
+import type { ManagerIssueMembership } from './manager-issue-v2.mjs'
 export const MANAGER_NAMES = {
   work: { 'zh-CN': '经理事项', en: 'Manager items' },
   inbox: { 'zh-CN': '控制台', en: 'Console' },
@@ -23,7 +24,8 @@ export interface ManagerPostVersion {
   by: string
   why: string
 }
-export interface ManagerPost {
+/** issue、relatedIssues 只发给声明 litchManagerIssueV2 的连接。 */
+export interface ManagerPost extends Partial<ManagerIssueMembership> {
   id: ManagerPostId
   kind: ManagerPostKind
   /** 预留用户新建议题；本版只由经理发布。 */

@@ -13,6 +13,7 @@ import type {
 } from '../../../protocol/src/model-ranking.mjs'
 import type { TurnRecovery } from '../../../protocol/src/turn-recovery.mjs'
 import type { ProjectPermissionView } from '../device/project-permissions.mjs'
+import type { ManagerIssueV2Commands } from '../model-manager-issue-v2.mjs'
 // 界面与核心之间那条通道的约定：有哪些主题、增量长什么样、有哪些命令、线上发什么消息。
 // 通道只有两种用法：命令（一问一答，可取消）和订阅（先快照，后增量）。
 
@@ -489,7 +490,12 @@ export interface TopicOp {
 
 // ---------- 命令 ----------
 
-export interface Commands extends ExternalCommands, FeishuCommands, ReviewsCommands {
+export interface Commands
+  extends ExternalCommands,
+    FeishuCommands,
+    ReviewsCommands,
+    ManagerIssueV2Commands {
+  /** 条目页（决策、请你做、建议、报告）：第二版设备上可带 issue 筛选与 groupBy，旧设备上核心去掉这两项 */
   'managers.issues.list': {
     params: import('../../../protocol/src/manager-issues.mjs').ManagerIssueQuery & {
       deviceId: string
@@ -565,7 +571,7 @@ export interface Commands extends ExternalCommands, FeishuCommands, ReviewsComma
     result: import('../../../protocol/src/file-download.mjs').FileReadChunk
   }
   'managers.board.page': {
-    params: import('../../../protocol/src/manager-paging.mjs').ManagerPageQuery & {
+    params: import('../model-manager.mjs').ManagerItemPageQuery & {
       deviceId: string
       managerId: string
       more?: boolean

@@ -1,4 +1,4 @@
-import { EXTERNAL_ISSUE_STATUS_RULES } from './external-sources.mjs'
+import { EXTERNAL_ISSUE_WORKFLOW_RULES } from './external-sources.mjs'
 import type { ManagerEventData } from './manager.mjs'
 import type { SessionPendingFields, SessionPendingRequest } from './session-pending.mjs'
 // 会话树（扩展名 sessionTree）：一个会话派出的子会话、提案、回报与唤醒。父子关系存在设备进程自己的库里，
@@ -557,7 +557,7 @@ export function formatSessionEvent(event: SessionEvent, modelOnly?: string): str
       ),
       manager.text,
       ...(modelOnly ? [modelOnly] : []),
-      ...(externalHead ? [EXTERNAL_ISSUE_STATUS_RULES] : []),
+      ...(externalHead ? [EXTERNAL_ISSUE_WORKFLOW_RULES] : []),
       ...resultReplies,
       `<!-- ${JSON.stringify(event).replace(/>/g, '\\u003e')} -->`,
       `</${SESSION_EVENT_TAG}>`,

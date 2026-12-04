@@ -61,6 +61,7 @@ test('Git 工具：经理/临时身份、工作线工作树、分页所有权、
     env.device.managers.writer.tool(manager.id, 'add', {
       kind: 'decision',
       decision: { title: '查询背景', background: '' },
+      newIssue: { title: '仓库查询' },
     })
     await client.call(MANAGER_METHOD.questionAsk, {
       managerId: manager.id,

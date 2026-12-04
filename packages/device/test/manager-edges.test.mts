@@ -80,6 +80,7 @@ test('D13：用户修改模型和强度后，看板事件沿用线程当前设�
     env.device.managers.writer.tool(manager.id, 'add', {
       kind: 'decision',
       decision: { title: '继续？', background: '' },
+      newIssue: { title: '继续' },
     })
     await client.call(MANAGER_METHOD.answersSubmit, {
       managerId: manager.id,
@@ -213,9 +214,15 @@ test('D12：任务卡关闭时，经理 start schema 不再暴露 propose/offer�
     assert.deepEqual(start.inputSchema.properties.initiation.enum, ['user_asked'])
     assert.ok(!sessions.tools.some((entry: any) => entry.name === 'wrap_up'))
     assert.doesNotMatch(sessions.instructions, /initiation "propose"/)
-    assert.match(sessions.instructions, /Record self-discovered work in board decisions or items/)
+    assert.match(
+      sessions.instructions,
+      /Record self-discovered work as todos or decisions under an issue/,
+    )
     assert.match(start.description, /Start user-requested or approved in-scope work/)
-    assert.match(start.description, /Record self-discovered work in board decisions or items/)
+    assert.match(
+      start.description,
+      /Record self-discovered work as todos or decisions under an issue/,
+    )
     assert.doesNotMatch(start.description, /initiation propose|card starts/)
     const child = await startChild(
       env.device.sessionTree,
@@ -334,6 +341,8 @@ for (const harness of ['pi', 'claude-code']) {
         title: '交接',
         remaining_plan: '继续完成任务',
         worktree: false,
+        // 第二版：经理派线必须声明归属；这里只验交接本身
+        noIssue: true,
       })
       assert.ok(result)
       const response = result.answer.result

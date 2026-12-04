@@ -17,6 +17,7 @@ import * as external from './messages/external'
 import * as feishu from './messages/feishu'
 import * as filePreview from './messages/file-preview'
 import * as hconfig from './messages/hconfig'
+import * as managerIssues from './messages/manager-issues'
 import * as managers from './messages/managers'
 import * as organizer from './messages/organizer'
 import * as pairing from './messages/pairing'
@@ -52,6 +53,7 @@ const zhCN = {
   ...usage.zhCN,
   ...approvals.zhCN,
   ...managers.zhCN,
+  ...managerIssues.zhCN,
   ...organizer.zhCN,
   ...external.zhCN,
   ...feishu.zhCN,
@@ -78,6 +80,7 @@ const en: Record<MobileKey, Entry> = {
   ...usage.en,
   ...approvals.en,
   ...managers.en,
+  ...managerIssues.en,
   ...organizer.en,
   ...external.en,
   ...feishu.en,

@@ -21,6 +21,7 @@ export function IssueCard({
   disabled,
   commands,
   quick,
+  marker,
   onToggle,
   onTalk,
 }: {
@@ -35,6 +36,8 @@ export function IssueCard({
   commands: IssueCommands
   /** 特殊 issue 的快速处理区 */
   quick: ReactNode
+  /** 标题下的 issue 归属标记（第二版的“属于 X-n / 相关于 X-k”） */
+  marker?: ReactNode
   /** 特殊 issue 展开或收起；普通 issue 打开全屏阅读页 */
   onToggle(): void
   onTalk(): void
@@ -83,7 +86,8 @@ export function IssueCard({
               ) : null}
             </span>
           </button>
-          <IssueMeta head={head} comments={comments} />
+          {/* 归属标记里有可点的链接，不能放进卡头按钮：接在元信息行末尾 */}
+          <IssueMeta head={head} comments={comments} extra={marker} />
           <IssueWaitReason head={head} full={open && special} />
           {!open || !special ? (
             head.preview ? (

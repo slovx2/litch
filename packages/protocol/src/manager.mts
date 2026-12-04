@@ -7,6 +7,7 @@ import type {
   ManagerIdleCompactRecord,
   ManagerIdleCompactSettings,
 } from './manager-idle-compact.mjs'
+import type { ManagerIssueMembership, ManagerTodo } from './manager-issue-v2.mjs'
 export const MANAGER_METHOD = {
   list: 'litch/manager/list',
   create: 'litch/manager/create',
@@ -148,12 +149,14 @@ export interface ManagerDecisionFields {
   recommend: string | null
   /** 记录不答时的意向；第一版仍一直等，不自动执行该选项。 */
   default: ManagerDecisionDefault
+  /** 第二版不再接受写入（待办没有受阻状态），旧值只读保留 */
   blocks: ManagerItemId[]
   links: ManagerLink[]
   basis: ManagerLink[]
   landed: ManagerLink[]
 }
-export interface ManagerDecision extends ManagerDecisionFields {
+/** issue、relatedIssues 只发给声明 litchManagerIssueV2 的连接（manager-issue-v2.mts）。 */
+export interface ManagerDecision extends ManagerDecisionFields, Partial<ManagerIssueMembership> {
   /** 设备持久化的旁问；不属于答复草稿，也不改变决策版本。 */
   discussion?: ManagerDiscussion
   id: ManagerDecisionId
@@ -215,7 +218,7 @@ export interface ManagerSituation {
 }
 
 /** 工作线全由会话树、回报和工作树事实现推，不由工具写入。未知事实用 null，不猜成零或否。 */
-export interface ManagerLine {
+export interface ManagerLine extends Partial<ManagerIssueMembership> {
   threadId: string
   parentThreadId: string
   title: string
@@ -381,7 +384,7 @@ export interface ManagerRequestFields {
   basis: ManagerLink[]
   links: ManagerLink[]
 }
-export interface ManagerRequest extends ManagerRequestFields {
+export interface ManagerRequest extends ManagerRequestFields, Partial<ManagerIssueMembership> {
   id: ManagerRequestId
   revision: number
   status: 'open' | 'delivered' | 'replied' | 'cancelled'
@@ -419,7 +422,9 @@ export interface ManagerBoard {
   managerId: string
   situation: ManagerSituation | null
   decisions: ManagerDecision[]
+  /** 声明 litchManagerIssueV2 的连接看 todos；其余连接看按旧事项形状投影的待办 */
   items: ManagerItem[]
+  todos?: ManagerTodo[]
   requests?: ManagerRequest[]
   lines: ManagerLine[]
   activities: ManagerActivity[]

@@ -73,14 +73,13 @@ export function projectedRelations(store: ManagerStore, managerId: string): Mana
       kind: obj.id.startsWith('I-') ? 'item' : 'issue',
       target: obj.id,
     }
-    for (const link of [...obj.basis, ...obj.links])
+    for (const link of [...('basis' in obj ? obj.basis : []), ...obj.links])
       add(from, {
         kind: link.kind,
         target: link.target,
         ...(link.label ? { label: link.label } : {}),
       })
     if ('blocks' in obj) for (const id of obj.blocks) add(from, { kind: 'item', target: id })
-    if ('blockedBy' in obj) for (const id of obj.blockedBy) add(from, { kind: 'issue', target: id })
     if ('owner' in obj && obj.owner.kind === 'line')
       add(from, { kind: 'thread', target: obj.owner.threadId })
   }

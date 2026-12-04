@@ -159,6 +159,11 @@ export interface MockCoreOptions {
    * 给按四类写的验收（经理冒烟）用；比应用旧的设备服务本来就没有这项
    */
   managerIssues?: boolean
+  /**
+   * 设备是否宣告 issue 第二版（litchManagerIssueV2），默认不宣告。true 时本机经理 m1 带完整的第二版示例
+   * （sample-issue-v2.mts：四态、需要你、待整理、外部来源、不属于任何 issue、60 个以上 issue），桌面与手机预览共用
+   */
+  managerIssueV2?: boolean
   /** 本机整理存在哪（界面预览可以给浏览器存储）。不给就只记在内存里 */
   organizer?: OrganizerStore
 }
@@ -2299,6 +2304,7 @@ export function createMockCore(options: MockCoreOptions): MockCore {
   })
   const managers = createMockManagers({
     issues: options.managerIssues !== false,
+    issuesV2: options.managerIssueV2 === true,
     summaries: (deviceId) => sidebars.get(deviceId)?.sessions ?? [],
     suggestions: (deviceId, includeSettled) =>
       suggestionsView(deviceId, includeSettled).suggestions,

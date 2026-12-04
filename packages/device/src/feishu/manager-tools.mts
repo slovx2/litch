@@ -10,6 +10,8 @@ import type { FeishuInboxEntry } from '../../../protocol/src/feishu.mjs'
 import { FEISHU_OPERATION_ID } from '../../../protocol/src/feishu.mjs'
 import type { Manager } from '../../../protocol/src/manager.mjs'
 import type { DeviceToolCall, DeviceToolHandler } from '../device-tools.mjs'
+import type { ManagerIssueWrites } from '../manager-issue-writes.mjs'
+import { keys } from '../manager-validate.mjs'
 import { isObject } from '../wire.mjs'
 import type { FeishuChatRecord } from './chats.mjs'
 import { escapeExternal, FEISHU_DATA_NOTE, messageLine } from './format.mjs'
@@ -63,6 +65,7 @@ const integer = (value: unknown, field: string, max: number, fallback: number) =
 export interface FeishuToolsHost {
   /** 调用的会话就是一位在职经理时返回它；工作线、临时提问会话返回 null */
   manager(call: DeviceToolCall): Manager | null
+  issueWrites?: ManagerIssueWrites
 }
 
 export class FeishuManagerTools {
@@ -115,6 +118,8 @@ export class FeishuManagerTools {
         return this.history(app, args)
       case FEISHU_TOOL.attachment:
         return this.attachment(app, args)
+      case FEISHU_TOOL.threadBind:
+        return this.threadBind(manager, app, args)
       case FEISHU_TOOL.messageRef:
         return this.messageRef(app, args)
       case FEISHU_TOOL.send:
@@ -168,6 +173,7 @@ export class FeishuManagerTools {
           messageId: entry.messageId,
           createdAt: iso(entry.createdAt),
           text: message ? messageLine(messages, app.appId, message) : '[message not recorded]',
+          ...(message ? { issue: this.feishu.issueThreads.issueFor(message, manager.id) } : {}),
           ...(entry.processedAt ? { processedAt: iso(entry.processedAt) } : {}),
           ...(entry.note ? { note: entry.note } : {}),
         }
@@ -321,7 +327,7 @@ export class FeishuManagerTools {
     const until = time(args.until, 'until')
     if (args.keyword !== undefined && typeof args.keyword !== 'string')
       refuse('keyword must be a string.')
-    const messageIds = strings(args.messageIds, 'messageIds', /^om_/, HISTORY_MAX)
+    const messageIds = strings(args.messageIds, 'messageIds', /^om_[A-Za-z0-9_-]+$/, HISTORY_MAX)
     const limit = integer(args.limit, 'limit', HISTORY_MAX, HISTORY_DEFAULT)
     const { messages, records } = this.feishu
     const filter = {
@@ -351,7 +357,7 @@ export class FeishuManagerTools {
   }
 
   private async attachment(app: FeishuAppRecord, args: Record<string, unknown>) {
-    if (typeof args.messageId !== 'string' || !/^om_/.test(args.messageId))
+    if (typeof args.messageId !== 'string' || !/^om_[A-Za-z0-9_-]+$/.test(args.messageId))
       refuse('messageId is required.')
     if (typeof args.fileKey !== 'string' || !args.fileKey) refuse('fileKey is required.')
     const saved = await this.feishu.records.download(
@@ -368,8 +374,33 @@ export class FeishuManagerTools {
     }
   }
 
+  private threadBind(manager: Manager, app: FeishuAppRecord, args: Record<string, unknown>) {
+    keys(args, ['messageId', 'issue', 'newIssue'])
+    if (typeof args.messageId !== 'string' || !/^om_[A-Za-z0-9_-]+$/.test(args.messageId))
+      return refuse('messageId must be a Feishu message ID (om_...).')
+    const message = this.feishu.messages.get(app.appId, args.messageId)
+    if (!message) return refuse('The message is not recorded on this device.')
+    if (message.chatKind === 'group') this.accessed(app, message.chatId)
+    else if (
+      !this.feishu.bindings
+        .records(app.appId)
+        .some((user) => user.state === 'bound' && user.p2pChatId === message.chatId)
+    )
+      return refuse('This direct chat does not belong to a bound user.')
+    const writes = this.host.issueWrites ?? refuse('The manager issue board is unavailable.')
+    const result = this.feishu.issueThreads.bind(
+      manager.id,
+      message,
+      args,
+      this.feishu.now(),
+      writes,
+    )
+    this.feishu.messages.pin(app.appId, message.messageId)
+    return result
+  }
+
   private messageRef(app: FeishuAppRecord, args: Record<string, unknown>) {
-    if (typeof args.messageId !== 'string' || !/^om_/.test(args.messageId))
+    if (typeof args.messageId !== 'string' || !/^om_[A-Za-z0-9_-]+$/.test(args.messageId))
       refuse('messageId is required.')
     if (typeof args.issueId !== 'string' || !/^X-[1-9][0-9]*$/.test(args.issueId))
       refuse('issueId must be an item ID like X-1.')
@@ -409,6 +440,8 @@ export class FeishuManagerTools {
     if (operationId !== undefined && !FEISHU_OPERATION_ID.test(operationId))
       refuse('operationId must be 8 to 40 letters, digits, _ or -.')
     const replyTo = optionalText('replyTo')
+    if (replyTo !== undefined && !/^om_[A-Za-z0-9_-]+$/.test(replyTo))
+      refuse('replyTo must be a Feishu message ID (om_...).')
     const text = optionalText('text')
     const title = optionalText('title')
     const imagePath = optionalText('imagePath')

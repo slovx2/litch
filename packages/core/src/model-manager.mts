@@ -110,6 +110,11 @@ export interface ManagerFeaturesView {
   issueDiscussions?: boolean
   /** 普通 issue 的“下一步在谁”：列表与详情带 waiting，待处理、进行中按它分。未声明时按状态分。 */
   issueWaiting?: boolean
+  /**
+   * issue 第二版（litchManagerIssueV2）：X-n 是容器、四态推导、快速记录、分组列表（issuesV2）。
+   * 没有时界面照旧显示第一版看板，核心也不发第二版的方法。
+   */
+  issueV2?: boolean
   /** 用户忽略请你做请求 */
   requestIgnore?: boolean
   paging?: boolean
@@ -122,6 +127,8 @@ export interface ManagerFeaturesView {
 }
 export interface ManagerBoardTopicView {
   issues?: import('./model-manager-issues.mjs').ManagerIssuesView
+  /** issue 第二版的分组列表、详情和时间线；设备声明了 litchManagerIssueV2、界面查过一次才有 */
+  issuesV2?: import('./model-manager-issue-v2.mjs').ManagerIssueV2View
   loadError?: string
   /** 分页模式下 board 仅含已加载详情，不能用数组长度推总数。 */
   paging?: ManagerPagingView
@@ -131,6 +138,12 @@ export interface ManagerBoardTopicView {
   board: ManagerBoardView | null
   features: ManagerFeaturesView
 }
+/** objects/list 的条目页查询：第二版设备上可带 issue 筛选与按 issue 分组，旧设备上核心去掉这两项 */
+export type ManagerItemPageQuery =
+  import('../../protocol/src/manager-paging.mjs').ManagerPageQuery & {
+    issue?: import('../../protocol/src/manager-issue-v2.mjs').ManagerIssueNumber | 'none'
+    groupBy?: 'issue'
+  }
 export interface ManagerPagingView {
   summary: import('../../protocol/src/manager-paging.mjs').ManagerBoardSummary
   pages: Record<string, import('../../protocol/src/manager-paging.mjs').ManagerObjectPage>

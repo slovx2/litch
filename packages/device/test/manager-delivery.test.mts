@@ -87,6 +87,7 @@ test('经理答复：不支持插话时保留，回合结束再投递；RPC 重�
     env.device.managers.writer.tool(manager.id, 'add', {
       kind: 'decision',
       decision: { title: '决定？', background: '' },
+      newIssue: { title: '事件测试' },
     })
     refuseSteer(env.pi)
     const answers = {
@@ -119,6 +120,7 @@ test('经理事件：重启设备后恢复待投递事件和经理标记', async
     first.device.managers.writer.tool(manager.id, 'add', {
       kind: 'decision',
       decision: { title: '重启之后？', background: '' },
+      newIssue: { title: '事件测试' },
     })
     // 只落库不 kick，模拟答案已提交、进程尚未开始投递。
     first.device.managers.writer.answers(manager.id, [
@@ -128,7 +130,11 @@ test('经理事件：重启设备后恢复待投递事件和经理标记', async
     await first.device.close()
     second = rig({ pi: engine }, {}, { stateDir: first.stateDir })
     await until(() => engine.running(threadId), '重启后送达', 5000)
-    assert.equal(second.device.managers.store.object(manager.id, 'D-1')?.status, 'answered')
+    assert.equal(
+      (second.device.managers.store.object(manager.id, 'D-1') as { status?: string } | null)
+        ?.status,
+      'answered',
+    )
     assert.equal(second.device.managers.lines.mark(threadId)?.role, 'manager')
     await until(
       () => second?.device.managers.store.deliveries(manager.id).length === 0,

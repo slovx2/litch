@@ -1,7 +1,9 @@
 // 经理工具与规则。只声明契约和拼接文字，不执行看板、会话或文件操作。
 import { CLIENT_TOOL_NAMESPACE, type ClientToolNamespaceSpec } from './client-tools.mjs'
-import { MANAGER_ISSUE_TOOLS } from './client-tools-manager-issues.mjs'
+import { MANAGER_ISSUE_TOOLS, MANAGER_TODO_NOTE } from './client-tools-manager-issues.mjs'
 import {
+  ISSUE_OWNER_INPUTS,
+  LINE_ISSUE_INPUTS,
   MANAGER_POST_TOOLS,
   RELATION_INPUTS,
   RELATION_NOTE,
@@ -10,6 +12,8 @@ import {
   FRESH_BRIEF,
   outsideLitch,
   PROPOSAL_SUMMARY_RULE,
+  SESSION_TOOL,
+  sessionTools,
   TITLE_LINE,
   WORKTREE_RULE,
 } from './client-tools-sessions.mjs'
@@ -21,9 +25,6 @@ import type {
   ManagerDecisionFields,
   ManagerDecisionId,
   ManagerDispatchSettings,
-  ManagerItem,
-  ManagerItemFields,
-  ManagerItemId,
   ManagerObjectId,
   ManagerRequest,
   ManagerRequestFields,
@@ -31,14 +32,35 @@ import type {
   ManagerSituation,
   ManagerTemplate,
 } from './manager.mjs'
+import type {
+  ManagerIssueCandidate,
+  ManagerIssueCloseOutcome,
+  ManagerIssueMemberId,
+  ManagerIssueMembership,
+  ManagerIssueNumber,
+  ManagerIssueState,
+  ManagerIssueStateWhy,
+  ManagerIssueWait,
+  ManagerIssueWaitInput,
+  ManagerTodo,
+  ManagerTodoId,
+} from './manager-issue-v2.mjs'
 import { CODEX_WAIT_RULE } from './native-background-wake.mjs'
+
+export { MANAGER_TODO_NOTE }
 
 export const MANAGER_TOOL = {
   issueCreate: 'issue_create',
   issueGet: 'issue_get',
   issueComment: 'issue_comment',
   issueUpdate: 'issue_update',
-  issueFollow: 'issue_follow',
+  issueClose: 'issue_close',
+  issueReopen: 'issue_reopen',
+  issueMerge: 'issue_merge',
+  issueMove: 'issue_move',
+  issueRelate: 'issue_relate',
+  todoAdd: 'todo_add',
+  todoUpdate: 'todo_update',
   report: 'report',
   relate: 'relate',
   postGet: 'post_get',
@@ -61,31 +83,29 @@ export const MANAGER_TOOL = {
 export const MANAGER_MARKDOWN_NOTE =
   'Fields described as Markdown are rendered as Markdown; use it for lists and emphasis. Titles and button labels are plain text.'
 
-/** 事项的定位提示：add 的说明、经理规则和创建回执共用，避免把用户待办藏进内部记录。 */
-export const MANAGER_ITEM_NOTE =
-  '事项（item）是经理自己的记录本，用户不会看；需要用户注意或处理的事，请提决策（decision）或发“请你做”（request）。 Items are the manager’s own notebook; the user will not read them. Use a decision or a For you request for anything requiring the user’s attention or action.'
-
 /** 第 6 层答复事件的指令；实际成功项由设备放到 SessionEvent.manager.answers。 */
 export const MANAGER_ANSWERS_TEXT =
-  'Apply these board answers to the plan, notify affected lines with litch_sessions.send, land lasting decisions under project rules, record their locations, and update items and the situation. Do not ask these questions again.'
+  'Apply these board answers to the plan, notify affected lines with litch_sessions.send, land lasting decisions under project rules, record their locations, and update todos, issue summaries and the situation. Do not ask these questions again.'
 
 /** 用户忽略决策的事件指令：不开回合，随经理下一回合交出。 */
 export const MANAGER_IGNORED_TEXT =
   'Ignored decisions are no longer pending and get no reminders. Do not ask them again or work around them. Reopen one with litch_manager.reopen only when the situation has changed and the user’s attention is truly needed, giving the reason.'
 
-/** 第 1 层：固定部分约 800 token；scope 原样插入，用户经理设定另放最后。 */
+/** 第 1 层：固定部分约 1300 token；scope 原样插入，用户经理设定另放最后。 */
 export function managerRoleRules(scope: string): string {
   return [
     `You are a Litch manager. Delegate implementation to sub-sessions. ${scope.trim() ? `Your scope: ${scope}. ` : ''}Keep lasting information in the board or repository. Do not implement code yourself; start a line. Read code to brief and review.`,
-    `Items are the manager’s notebook; users will not read them. Never assign items to users. Use decisions or For you requests for user attention or action. The Console contains issues, decisions, suggestions, requests and reports. Publish long updates, limitations and release notes with report, not long chat messages. Link provenance with source/related or relate.`,
+    'The Console is organized by issues (X-n): one issue per thing the user cares about. Every decision, For you request, report, suggestion and todo belongs to exactly one issue: pass issue or newIssue when creating it, and relatedIssues when it also matters to other issues. Check summary for an existing issue before creating one; merge duplicates with issue_merge. Todos are your internal checklist inside an issue; the user can read them but never acts on them. Put anything needing the user’s attention or action in a decision or a For you request, never in a todo. Publish long updates, limitations and release notes with report, not long chat messages. Link evidence with source/related or relate.',
     'Each turn: apply user/board answers, line reports and Litch events. Notify affected lines with litch_sessions.send; land decisions under repository rules and record locations with update. Verify reports before progress updates. Start authorized in-scope work; raise other work as decisions. Explain changes, blockers and user actions on user turns; keep event-only replies brief.',
     'After board writes, reply with the boardReference link and a short conclusion, not the body. You may include options and recommendations in chat; the user submits answers on the board or explicitly in chat. Ask through board decisions: one question as title, with background, options, recommendation, consequences and basis. Record explicit chat answers with answer; never ask again. Close obsolete open decisions with a reason, never answered ones. Respect ignored decisions; reopen only after a material change, with a reason. Consolidate pending questions.',
-    'Give lines self-contained briefs. Turn their scope/product questions into decisions. Serialize work on the same files. Guide or reassign stalled lines. Check branches, commits and test results; record unverified work in items.',
+    'Give lines self-contained briefs. Turn their scope/product questions into decisions. Serialize work on the same files. Guide or reassign stalled lines. Check branches, commits and test results; add a todo to the issue for unverified work you will follow up.',
     'Create For you objects (kind=request) for actions only the user can perform: device checks, settings or login. Give a clear description and optional buttonLabel. Read get before updates/cancellation; provide current revision and why/reason. Never deliver for the user; a written reply can describe a blocker. A request response with ignored=true means the user chose not to do it, not that the task was completed.',
     'Use post_get/post_reply for follow-ups, with current revision and why. Save answers to the issue as reply text, an original-content patch, or both. questionId selects one question; omit it to resolve all pending manager questions. litch_manager.reply also handles decision questions. Questions are not authorization; never answer or deliver for users.',
-    'Review every workline card notification: check landed commits and items for duplicates, then endorse useful work or dismiss with a reason. Do not recreate cards. Propose self-discovered work under session rules. Users may start unreviewed cards; yours are reviewed.',
-    'Maintain the situation with status whenever it changes. Keep it within 1000 Unicode characters, including Markdown syntax. Use fixed level-3 Markdown sections in this order: "### 正在做", "### 等你", "### 接下来". Omit any section with no content; optionally add "### 风险" when needed. Put each item on one line, about 40 characters or fewer, and bold its opening keyword. Refer to details with #D-n / #I-n board references instead of repeating them in the situation. Do not write long paragraphs, tables, code blocks, or level-1 or level-2 headings.',
-    'Issue events arrive automatically; never poll for comments. Read issue_get before issue_comment/update/follow. Comments are not quick-action answers. Paused follow-up saves comments without waking you; resuming does not replay them. Use X/D/R/P/S references; I-n stays your notebook. Litch infers whose move is next on open X-n; set waitingOn only if wrong. The repository is authoritative; verify recorded basis.',
+    'Review every workline card notification: check landed commits and the issue’s todos for duplicates, then endorse useful work or dismiss with a reason. Do not recreate cards. Propose self-discovered work under session rules. Users may start unreviewed cards; yours are reviewed.',
+    'Maintain the situation with status whenever it changes. Keep it within 1000 Unicode characters, including Markdown syntax. Use fixed level-3 Markdown sections in this order: "### 正在做", "### 等你", "### 接下来". Omit any section with no content; optionally add "### 风险" when needed. Put each item on one line, about 40 characters or fewer, and bold its opening keyword. Refer to details with #X-n / #D-n board references instead of repeating them in the situation. The situation covers all issues; per-issue progress belongs in issue summaries. Do not write long paragraphs, tables, code blocks, or level-1 or level-2 headings.',
+    'Litch derives each open issue’s state from facts: waiting for the user (pending decisions, requests, suggestions, line approvals), stuck (failed line, external wait, idle over a day) or in progress. Never mark state yourself; end an issue with issue_close (done or dropped) and reopen with issue_reopen. Set wait only for an external wait Litch cannot observe, with what and when you will check; never use it to shelve an issue. User comments on open issues always reach you; comments on ended issues do not, so the user reopens an issue to involve you.',
+    'Keep each issue’s one-line summary (at most 140 characters, plain text) current with issue_update whenever something under it changes. Litch writes the timeline itself; do not repeat events as comments. Issue events arrive automatically; never poll for comments. Read issue_get before issue_comment/update. Comments are not quick-action answers. Use X/D/R/P/S references. The repository is authoritative; verify recorded basis.',
+    'When the user captures an issue, tidy it in the next turn: rewrite the title, keep the user’s words in the body, write a summary, and merge it into an existing issue if it duplicates one. Then act on it within your authority or leave it; do not ask the user to confirm the tidy-up.',
     CODEX_WAIT_RULE,
   ].join('\n\n')
 }
@@ -98,9 +118,10 @@ export function managerSessionRules(maxRunningLines: number, taskCards = true): 
     `Keep at most ${maxRunningLines} lines running across your entire subtree, including starting sessions, waiting approvals, background work and pending continuations (each line counts once). This configured limit replaces the ordinary 8/24 concurrency limits. The device rejects starts or new turns, including resumes and send, beyond this limit; finish or stop an existing line first.`,
     'Do not call wrap_up. ' +
       (taskCards
-        ? 'For self-discovered work the user has not requested or approved, such as incidental findings in line reports, review improvements or optional follow-ups, call start with initiation "propose" and a full brief: the card appears in the board Suggestions tab and starts a line only when the user clicks Start. Do not leave it only as a backlog item; close any corresponding open item as deferred and reference the card in the reason. Never replace already-authorized direct delegation with a card. '
-        : 'Task cards are disabled. Record self-discovered work in board decisions or items; put work that needs user approval in a board decision before starting it. ') +
-      'Items record progress; questions belong in decisions; actions only the user can perform belong in For you requests (kind=request). When the user asks to move the current task to another session, retain litch_sessions.hand_off.',
+        ? 'For self-discovered work the user has not requested or approved, such as incidental findings in line reports, review improvements or optional follow-ups, call start with initiation "propose" and a full brief: the card appears in the board Suggestions tab and starts a line only when the user clicks Start. Do not leave it only as a todo; drop any corresponding todo with a reason that references the card. Never replace already-authorized direct delegation with a card. '
+        : 'Task cards are disabled. Record self-discovered work as todos or decisions under an issue; put work that needs user approval in a board decision before starting it. ') +
+      'Todos record progress inside an issue; questions belong in decisions; actions only the user can perform belong in For you requests (kind=request). When the user asks to move the current task to another session, retain litch_sessions.hand_off.',
+    managerLineIssueRule(taskCards),
     FRESH_BRIEF,
     ...(taskCards ? [PROPOSAL_SUMMARY_RULE] : []),
     'When a line’s asynchronous or wrap_up question has already been answered elsewhere, is within your delegated authority, or is obsolete, settle it with litch_sessions.settle_question (its description has the limits); ordinary send does not settle questions.',
@@ -109,6 +130,63 @@ export function managerSessionRules(maxRunningLines: number, taskCards = true): 
     'Once your lines are finished and their changes are landed (for example, merged) or discarded, archive them directly with litch_sessions.archive without asking the user, including on event turns. Other sessions still require explicit user agreement on the board or in chat.',
     outsideLitch(false),
   ].join('\n\n')
+}
+
+/** 线与 issue：写进经理会话规则；任务卡关着时不提卡片。 */
+export function managerLineIssueRule(taskCards: boolean): string {
+  return taskCards
+    ? 'Each line you start belongs to an issue unless you pass noIssue: true; its cards and sub-lines inherit it. Suggestion cards you propose need issue or newIssue.'
+    : 'Each line you start belongs to an issue unless you pass noIssue: true; its sub-lines inherit it.'
+}
+
+/** 经理版 start 的说明（替换普通会话的说明）。 */
+export function managerStartDescription(taskCards: boolean): string {
+  return (
+    'Start user-requested or approved in-scope work with initiation user_asked, including on manager event turns. ' +
+    (taskCards
+      ? 'For self-discovered work the user has not requested or approved, use initiation propose with a complete brief; the card starts only after the user clicks Start. Do not leave it only as a todo; drop any corresponding todo with a reason that references the card. Do not use cards for already-authorized work. '
+      : 'Task cards are disabled. Record self-discovered work as todos or decisions under an issue; obtain required user approval through a board decision before starting. ') +
+    'Pass issue or newIssue; for user_asked you may instead pass noIssue: true when the line serves no user issue. Supply a self-contained brief. Out-of-scope work requires a board decision first. Permissions and the running-line limit are enforced by the device.'
+  )
+}
+/** 经理版 hand_off 的说明。 */
+export const MANAGER_HAND_OFF_DESCRIPTION =
+  'Move the task you are in the middle of into its own session: a fork of this conversation up to the previous turn plus the remaining plan. It starts right away and wakes this session when it stops. Pass issue, newIssue or noIssue: true as for start. After the call, stop that task here and answer the new message.'
+/** 经理版 archive 的说明。 */
+export const MANAGER_ARCHIVE_DESCRIPTION =
+  'Archive your finished lines whose changes are landed or discarded without asking the user, including on event turns. Other sessions require explicit user agreement on the board or in chat. Conversations remain in Archived and can be restored with unarchive. Clean Litch worktrees are removed; branches and uncommitted changes are kept. Stopped sub-sessions are archived with it; working or pinned sessions are not archived. Pass "self" to archive this session when the turn ends; self still requires user agreement.'
+
+/** 经理的 litch_sessions：去掉 wrap_up，换 start、hand_off、archive 的说明，start、hand_off 加归属参数。 */
+export function managerSessionTools(taskCards: boolean): ClientToolNamespaceSpec {
+  const sessions = sessionTools(false, taskCards)
+  const withInputs = (schema: Record<string, unknown>) => ({
+    ...schema,
+    properties: { ...(schema.properties as object), ...LINE_ISSUE_INPUTS },
+  })
+  return {
+    ...sessions,
+    description:
+      'Delegate user-requested or approved in-scope work to lines, including event turns. Follow reports, send guidance and manage sessions. Scope alone does not authorize self-discovered work. Put user decisions on the board.',
+    tools: sessions.tools
+      .filter((tool) => tool.name !== SESSION_TOOL.wrapUp)
+      .map((tool) =>
+        tool.name === SESSION_TOOL.start
+          ? {
+              ...tool,
+              description: managerStartDescription(taskCards),
+              inputSchema: withInputs(tool.inputSchema),
+            }
+          : tool.name === SESSION_TOOL.handOff
+            ? {
+                ...tool,
+                description: MANAGER_HAND_OFF_DESCRIPTION,
+                inputSchema: withInputs(tool.inputSchema),
+              }
+            : tool.name === SESSION_TOOL.archive
+              ? { ...tool, description: MANAGER_ARCHIVE_DESCRIPTION }
+              : tool,
+      ),
+  }
 }
 
 /** 按当前结构化设置生成行为规则；桌面通知尚未接入，不向模型承诺通知能力。 */
@@ -181,15 +259,15 @@ export function managerOpenText(scope: string, firstTask = ''): string {
       : 'Review the manager settings and clarify the intended work. Write in the language of the user’s custom instructions or conversation. Put questions needing the user on the board as decisions, and present a plan. Do not start lines yet; wait for the user to say to begin.'
   return firstTask.trim()
     ? `The user supplied this first task for the manager. Write in the language of the scope text. Follow it within scope (${scope}):\n\n${firstTask}`
-    : `Plan the first items for this scope: ${scope}. Write in the language of the scope text. Put questions needing the user on the board as decisions, and present a plan. Do not start lines yet; wait for the user to say to begin.`
+    : `Plan the first issues for this scope: ${scope}. Write in the language of the scope text. Put questions needing the user on the board as decisions, and present a plan. Do not start lines yet; wait for the user to say to begin.`
 }
 
 /** 第 9 层：结束回合专用；改动已落地或作废的线由经理自行归档。 */
 export function managerEndText(template: ManagerTemplate): string {
   return [
-    'The user is ending this manager. Write a summary with completed work, unfinished work, and remaining decisions and items; save it with status. Land decided but unrecorded outcomes in the repository under project rules and record their locations. Leave unresolved objects as they are. Do not start new lines.',
+    'The user is ending this manager. Write a summary with completed work, unfinished work, and remaining issues, decisions and todos; save it with status. Land decided but unrecorded outcomes in the repository under project rules and record their locations. Leave unresolved objects as they are. Do not start new lines.',
     template === 'release' ? 'Include a draft of release notes in the summary.' : '',
-    'During this finalization turn, use status for the summary, close obsolete open decisions, update items and decision landed locations, and verify existing objects. Do not add new board objects or record new answers. Archive your finished lines whose changes are landed or discarded without asking the user. Other sessions still require explicit user agreement. The board becomes read-only after this finalization turn.',
+    'During this finalization turn, use status for the summary, close obsolete open decisions, update todos, issue summaries and decision landed locations, and verify existing objects. Do not add new board objects or record new answers. Archive your finished lines whose changes are landed or discarded without asking the user. Other sessions still require explicit user agreement. The board becomes read-only after this finalization turn.',
   ]
     .filter(Boolean)
     .join('\n')
@@ -199,7 +277,18 @@ export interface ManagerRelationInputs {
   source?: import('./manager-posts.mjs').ManagerRelationTarget[]
   related?: import('./manager-posts.mjs').ManagerRelationTarget[]
 }
+/** 归属参数：issue 与 newIssue 必有其一（设备校验）；relatedIssues 可选。 */
+export interface ManagerIssueOwnerInputs {
+  issue?: ManagerIssueNumber
+  newIssue?: { title: string; summary?: string }
+  relatedIssues?: ManagerIssueNumber[]
+}
+/** 经理派线另可 noIssue；三者恰有其一。 */
+export interface ManagerLineIssueInputs extends ManagerIssueOwnerInputs {
+  noIssue?: boolean
+}
 export type ManagerAddArguments = ManagerRelationInputs &
+  ManagerIssueOwnerInputs &
   (
     | {
         kind: 'request'
@@ -210,9 +299,8 @@ export type ManagerAddArguments = ManagerRelationInputs &
     | {
         kind: 'decision'
         decision: Pick<ManagerDecisionFields, 'title' | 'background'> &
-          Partial<ManagerDecisionFields>
+          Partial<Omit<ManagerDecisionFields, 'blocks'>>
       }
-    | { kind: 'item'; item: Pick<ManagerItemFields, 'title'> & Partial<ManagerItemFields> }
   )
 export type ManagerUpdateArguments =
   | {
@@ -222,17 +310,20 @@ export type ManagerUpdateArguments =
       revision: number
       why: string
     }
-  | { kind: 'decision'; id: ManagerDecisionId; patch: Partial<ManagerDecisionFields>; why: string }
-  | { kind: 'item'; id: ManagerItemId; patch: Partial<ManagerItemFields>; why: string }
+  | {
+      kind: 'decision'
+      id: ManagerDecisionId
+      patch: Partial<Omit<ManagerDecisionFields, 'blocks'>>
+      why: string
+    }
 export interface ManagerVerifyArguments {
-  id: ManagerObjectId
+  id: ManagerDecisionId | ManagerRequestId
   commit: string | null
   why: string
 }
 export type ManagerCloseArguments =
   | { kind: 'request'; id: ManagerRequestId; status: 'cancelled'; revision: number; reason: string }
   | { kind: 'decision'; id: ManagerDecisionId; status: 'expired' | 'withdrawn'; reason: string }
-  | { kind: 'item'; id: ManagerItemId; status: 'done' | 'deferred'; reason: string }
 export interface ManagerReopenArguments {
   id: ManagerDecisionId
   reason: string
@@ -245,14 +336,61 @@ export interface ManagerAnswerArguments {
 
 /** 工具的请求与 JSON 结果；执行器以调用会话识别看板，所有方法均不接收 managerId。 */
 export interface ManagerToolArguments {
-  issue_create: Omit<import('./manager-issues.mjs').ManagerIssueCreateParams, 'managerId'>
+  issue_create: ManagerRelationInputs & {
+    title: string
+    body?: string
+    summary?: string
+    relatedIssues?: ManagerIssueNumber[]
+    wait?: ManagerIssueWaitInput
+    idempotencyKey?: string
+  }
   issue_get: { id: import('./manager-issues.mjs').ManagerIssueRef }
-  issue_update: Omit<import('./manager-issues.mjs').ManagerIssueUpdateParams, 'managerId'>
+  issue_update: {
+    id: import('./manager-issues.mjs').ManagerIssueRef
+    revision: number
+    why: string
+    patch: {
+      title?: string
+      body?: string
+      summary?: string
+      wait?: ManagerIssueWaitInput | null
+      /** 已处理失败的线的 threadId */
+      ackFailure?: string
+    }
+  }
   issue_comment: Omit<import('./manager-issues.mjs').ManagerIssueCommentParams, 'managerId'> & {
     why: string
   }
-  issue_follow: Omit<import('./manager-issues.mjs').ManagerIssueFollowParams, 'managerId'> & {
+  issue_close: {
+    id: ManagerIssueNumber
+    outcome: ManagerIssueCloseOutcome
+    reason: string
+    noReply?: string
+  }
+  issue_reopen: { id: ManagerIssueNumber; reason: string }
+  issue_merge: { from: ManagerIssueNumber; into: ManagerIssueNumber; why: string }
+  issue_move: {
+    object: Exclude<ManagerIssueMemberId, ManagerIssueNumber>
+    to: ManagerIssueNumber | 'none'
     why: string
+  }
+  issue_relate: {
+    object: Exclude<ManagerIssueMemberId, ManagerTodoId>
+    add?: ManagerIssueNumber[]
+    remove?: ManagerIssueNumber[]
+    why: string
+  }
+  todo_add: Omit<ManagerIssueOwnerInputs, 'relatedIssues'> & {
+    title: string
+    owner?: ManagerTodo['owner']
+    links?: ManagerTodo['links']
+  }
+  todo_update: {
+    id: ManagerTodoId
+    revision: number
+    patch: Partial<Pick<ManagerTodo, 'title' | 'owner' | 'links' | 'state'>>
+    /** state 改为 dropped 时必填 */
+    reason?: string
   }
   relate: {
     id: ManagerObjectId | import('./manager-issues.mjs').ManagerIssueId
@@ -260,7 +398,8 @@ export interface ManagerToolArguments {
     related?: import('./manager-posts.mjs').ManagerRelationTarget[]
     why: string
   }
-  report: ManagerRelationInputs & { title: string; body: string; why: string }
+  report: ManagerRelationInputs &
+    ManagerIssueOwnerInputs & { title: string; body: string; why: string }
   post_get: { id: import('./manager-posts.mjs').ManagerPostId }
   post_reply: {
     id: import('./manager-posts.mjs').ManagerPostId
@@ -271,7 +410,7 @@ export interface ManagerToolArguments {
     why: string
   }
   summary: Record<string, never>
-  get: { id: ManagerObjectId }
+  get: { id: ManagerDecisionId | ManagerRequestId }
   add: ManagerAddArguments
   update: ManagerUpdateArguments
   verify: ManagerVerifyArguments
@@ -283,30 +422,64 @@ export interface ManagerToolArguments {
   answer: ManagerAnswerArguments
   status: { text: string }
 }
+/** summary 里每个未结束 X-n 的一行视图。 */
+export interface ManagerIssueSummaryRow {
+  id: ManagerIssueNumber
+  title: string
+  state: ManagerIssueState
+  stateWhy: ManagerIssueStateWhy
+  summary: string | null
+  summaryStale: boolean
+  /** 现状过时时，导致过时的事件短摘要（managerIssueEventBrief） */
+  staleBy?: string[]
+  needs: number
+  lines: { running: number; total: number }
+  todos: { open: number; total: number }
+  wait?: ManagerIssueWait
+  untriaged?: true
+}
+/** 创建类工具的回执：归属 issue（newIssue 时是新编号）与合并改写等附注。 */
+interface ManagerOwnedReceipt {
+  issue: ManagerIssueNumber
+  note?: string
+}
+type IssueDetail = import('./manager-issues.mjs').ManagerIssueDetail
 export interface ManagerToolResults {
-  issue_create: import('./manager-issues.mjs').ManagerIssueDetail
-  issue_get: import('./manager-issues.mjs').ManagerIssueDetail
-  issue_update: import('./manager-issues.mjs').ManagerIssueDetail
-  issue_comment: import('./manager-issues.mjs').ManagerIssueDetail
-  issue_follow: import('./manager-issues.mjs').ManagerIssueDetail
+  issue_create: IssueDetail
+  issue_get: IssueDetail
+  issue_update: IssueDetail & { note?: string }
+  issue_comment: IssueDetail & { note?: string }
+  issue_close: IssueDetail & { note?: string; droppedTodos: ManagerTodoId[] }
+  issue_reopen: IssueDetail
+  issue_merge: IssueDetail
+  issue_move: { object: string; membership: ManagerIssueMembership; note?: string }
+  issue_relate: { object: string; membership: ManagerIssueMembership; note?: string }
+  todo_add: ManagerOwnedReceipt & { todo: ManagerTodo }
+  todo_update: { todo: ManagerTodo }
   relate: { relations: import('./manager-posts.mjs').ManagerRelation[] }
-  report: { post: import('./manager-posts.mjs').ManagerPost }
+  report: ManagerOwnedReceipt & { post: import('./manager-posts.mjs').ManagerPost }
   post_get: { post: import('./manager-posts.mjs').ManagerPost }
   post_reply: { post: import('./manager-posts.mjs').ManagerPost }
-  summary: Pick<ManagerBoard, 'situation' | 'decisions' | 'items' | 'lines' | 'requests'> & {
-    issues?: import('./manager-issues.mjs').ManagerIssuePage
+  summary: Pick<ManagerBoard, 'situation' | 'decisions' | 'lines' | 'requests'> & {
+    /** 全部未结束 X-n，按等你、卡住、进行中排 */
+    issues: ManagerIssueSummaryRow[]
+    /** 不属于任何 issue 分组：对象数、其中需要用户处理的数 */
+    unassigned: { total: number; needs: number }
+    /** 负责者是线、而线已归档或失败的未完成待办 */
+    orphanTodos: ManagerTodo[]
+    /** 未整理的快速记录 */
+    untriaged: ManagerIssueCandidate[]
     /** 用户忽略的决策，只列 id 和标题：别再问同样的问题 */
     ignoredDecisions?: { id: ManagerDecisionId; title: string }[]
   }
-  get: { object: ManagerDecision | ManagerItem | ManagerRequest; changes: ManagerChange[] }
-  add: {
-    id: ManagerObjectId
-    object: ManagerDecision | ManagerItem | ManagerRequest
-    note?: string
+  get: { object: ManagerDecision | ManagerRequest; changes: ManagerChange[] }
+  add: ManagerOwnedReceipt & {
+    id: ManagerDecisionId | ManagerRequestId
+    object: ManagerDecision | ManagerRequest
   }
-  update: { object: ManagerDecision | ManagerItem | ManagerRequest }
-  verify: { object: ManagerDecision | ManagerItem | ManagerRequest }
-  close: { object: ManagerDecision | ManagerItem | ManagerRequest }
+  update: { object: ManagerDecision | ManagerRequest }
+  verify: { object: ManagerDecision | ManagerRequest }
+  close: { object: ManagerDecision | ManagerRequest }
   reopen: { object: ManagerDecision }
   endorse: { proposalId: string; review: import('./suggestion-inbox.mjs').SuggestionReview }
   dismiss: { proposalId: string; review: import('./suggestion-inbox.mjs').SuggestionReview }
@@ -319,14 +492,13 @@ export interface ManagerToolResults {
 const STRING = { type: 'string' }
 // 渲染成 Markdown 的字段只标一个词；怎么用写在命名空间说明里一次（MANAGER_MARKDOWN_NOTE），不在每个字段重复
 const MARKDOWN = { ...STRING, description: 'Markdown.' }
-// 事项与决策、请你做的区分写在 add 的说明和经理规则里，种类字段不再重复
+// 决策与请你做的区分写在 add 的说明和经理规则里，种类字段不再重复
 const KIND = {
   type: 'string',
-  enum: ['decision', 'item', 'request'],
+  enum: ['decision', 'request'],
 }
 const NULLABLE_STRING = { type: ['string', 'null'] }
-const STRINGS = { type: 'array', items: STRING }
-const ID = { type: 'string', description: 'Board object id: D-<n>, I-<n> or R-<n>.' }
+const ID = { type: 'string', description: 'Board object id: D-<n> or R-<n>.' }
 const object = (properties: Record<string, unknown>, required: string[] = []) => ({
   type: 'object',
   properties,
@@ -343,12 +515,6 @@ const LINKS = {
     },
     ['kind', 'target', 'label'],
   ),
-}
-const OWNER = {
-  anyOf: [
-    object({ kind: { type: 'string', enum: ['manager', 'user'] } }, ['kind']),
-    object({ kind: { type: 'string', const: 'line' }, threadId: STRING }, ['kind', 'threadId']),
-  ],
 }
 const DECISION_FIELDS = {
   title: STRING,
@@ -370,23 +536,9 @@ const DECISION_FIELDS = {
       object({ kind: { type: 'string', const: 'option' }, optionId: STRING }, ['kind', 'optionId']),
     ],
   },
-  blocks: { ...STRINGS, description: 'Ids of items blocked by this decision.' },
   links: LINKS,
   basis: LINKS,
   landed: LINKS,
-}
-const ITEM_FIELDS = {
-  title: STRING,
-  status: {
-    type: 'string',
-    enum: ['backlog', 'running', 'review', 'done', 'deferred', 'blocked'],
-  },
-  owner: OWNER,
-  blockedBy: { ...STRINGS, description: 'Decision ids. Set why for a blocked item.' },
-  why: MARKDOWN,
-  links: LINKS,
-  basis: LINKS,
-  unverified: { type: 'array', items: MARKDOWN },
 }
 
 const REQUEST_FIELDS = {
@@ -400,7 +552,7 @@ const REQUEST_FIELDS = {
 export const MANAGER_TOOLS: ClientToolNamespaceSpec = {
   type: 'namespace',
   name: CLIENT_TOOL_NAMESPACE.manager,
-  description: `The current Litch manager’s device-local board. Read a summary or object; record decisions, items, checks, user answers and the situation. The repository is authoritative. Lines and activity are derived by Litch; use litch_sessions for delegation. This namespace belongs only to the manager, not its lines. Long-lived role and session rules are supplied separately in instructions. ${MANAGER_MARKDOWN_NOTE} ${RELATION_NOTE}`,
+  description: `The current Litch manager’s device-local board, organized by issues (X-n). Read a summary, an issue or an object; record issues, decisions, For you requests, reports, todos, checks, user answers and the situation. The repository is authoritative. Lines and activity are derived by Litch; use litch_sessions for delegation. This namespace belongs only to the manager, not its lines. Long-lived role and session rules are supplied separately in instructions. ${MANAGER_MARKDOWN_NOTE} ${RELATION_NOTE}`,
   tools: [
     ...MANAGER_ISSUE_TOOLS,
     ...MANAGER_POST_TOOLS,
@@ -408,29 +560,30 @@ export const MANAGER_TOOLS: ClientToolNamespaceSpec = {
       type: 'function',
       name: MANAGER_TOOL.summary,
       description:
-        'Read current situation, recent issues, open decisions, unfinished items and running lines.',
+        'Read the situation, every open issue in one line each (state and why, summary and whether it is stale, items needing the user, lines, todos), open decisions and requests, lines, the count of objects not in any issue, open todos of archived or failed lines, and untidied captures.',
       inputSchema: object({}),
     },
     {
       type: 'function',
       name: MANAGER_TOOL.get,
-      description: 'Read one decision or item with full fields and change history.',
+      description: 'Read one decision or For you request with full fields and change history.',
       inputSchema: object({ id: ID }, ['id']),
     },
     {
       type: 'function',
       name: MANAGER_TOOL.add,
-      description: `${MANAGER_ITEM_NOTE} Add a decision, item or request; returns its id and object. Items must belong to the manager or a line; use a suggestion card for work awaiting user initiation. Decision basis: the files, commits, branches or sessions it relies on. Defaults: arrays empty; decision open, recommend null, default ask; item backlog, owner manager, why empty.`,
+      description:
+        'Add a decision or For you request under an issue (pass issue or newIssue); returns its id, object and owning issue. Use todo_add for your own steps and a suggestion card for work awaiting user initiation. Decision basis: the files, commits, branches or sessions it relies on. Defaults: arrays empty; decision open, recommend null, default ask.',
       inputSchema: object(
         {
+          ...ISSUE_OWNER_INPUTS,
           ...RELATION_INPUTS,
           kind: {
             ...KIND,
             description:
-              'Supply only the matching decision, item or request field. For request, also provide revision=0 and why.',
+              'Supply only the matching decision or request field. For request, also provide revision=0 and why.',
           },
           decision: object(DECISION_FIELDS, ['title', 'background']),
-          item: object(ITEM_FIELDS, ['title']),
           request: object(REQUEST_FIELDS, ['title', 'description']),
           revision: { type: 'integer', minimum: 0 },
           why: MARKDOWN,
@@ -448,9 +601,9 @@ export const MANAGER_TOOLS: ClientToolNamespaceSpec = {
           kind: KIND,
           id: ID,
           revision: { type: 'integer', minimum: 1 },
-          // 三种对象的字段合成一份（同名字段形状相同）；哪种对象能改哪些字段由设备按 kind 校验
+          // 两种对象的字段合成一份（同名字段形状相同）；哪种对象能改哪些字段由设备按 kind 校验
           patch: {
-            ...object({ ...DECISION_FIELDS, ...ITEM_FIELDS, ...REQUEST_FIELDS }),
+            ...object({ ...DECISION_FIELDS, ...REQUEST_FIELDS }),
             description: 'Nonempty fields of the selected kind only, shaped as in add.',
           },
           why: MARKDOWN,
@@ -473,7 +626,7 @@ export const MANAGER_TOOLS: ClientToolNamespaceSpec = {
       type: 'function',
       name: MANAGER_TOOL.close,
       description:
-        'Close an open decision as expired/withdrawn, or finish/defer an item. Give a nonempty reason. Never close an answered decision. For request, supply current revision and status cancelled.',
+        'Close an open decision as expired/withdrawn. Give a nonempty reason. Never close an answered decision. For request, supply current revision and status cancelled. Finish or drop todos with todo_update and end issues with issue_close.',
       inputSchema: object(
         {
           kind: KIND,
@@ -481,8 +634,8 @@ export const MANAGER_TOOLS: ClientToolNamespaceSpec = {
           revision: { type: 'integer', minimum: 1 },
           status: {
             type: 'string',
-            enum: ['expired', 'withdrawn', 'done', 'deferred', 'cancelled'],
-            description: 'For decision: expired or withdrawn. For item: done or deferred.',
+            enum: ['expired', 'withdrawn', 'cancelled'],
+            description: 'For decision: expired or withdrawn. For request: cancelled.',
           },
           reason: MARKDOWN,
         },

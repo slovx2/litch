@@ -128,6 +128,25 @@ export function sessionsStep(said, { nameOf, results }) {
       ? { call: { namespace: space.namespace, name, args } }
       : { text: `没有 ${space.namespace}.${tool} 这个工具` }
   }
+  // 快速记录的端到端夹具：收到设备投递后先读当前版本，再经经理工具整理。
+  const captured = said.match(/^The user captured (X-\d+):\n\nM3 快速记录$/m)
+  if (captured && said.startsWith('<litch-session-event kind="manager-issue">')) {
+    const id = captured[1]
+    if (results.length > 1) return { text: `${MANAGER_HEARD}\n${results.at(-1)}` }
+    const tool = results.length === 0 ? 'issue_get' : 'issue_update'
+    const name = nameOf(MANAGER_SPACE, tool)
+    if (!name) return { text: `没有 litch_manager.${tool} 这个工具` }
+    const args = { id }
+    if (tool === 'issue_update') {
+      const { issue } = JSON.parse(results[0])
+      Object.assign(args, {
+        revision: issue.revision,
+        why: '快速记录验收',
+        patch: { title: 'M3 整理后的议题', body: 'M3 快速记录', summary: '已整理，准备验收决策。' },
+      })
+    }
+    return { call: { namespace: MANAGER_SPACE.namespace, name, args } }
+  }
   const managerEvent = managerEventReply(said)
   if (managerEvent) return managerEvent
   const wake = said.match(WAKE)
@@ -266,21 +285,41 @@ const isToolResult = (message) => blocksOf(message).some((block) => block.type =
 
 /** Anthropic 形态（Claude Code、dsh）的回复：一串内容块（anthropicReply 那种），不归这里管是 null */
 export function sessionsAnthropic(body, said) {
-  const tools = (body.tools ?? []).map((tool) => ({
-    name: tool.name,
-    description: tool.description ?? '',
-  }))
   const messages = (body.messages ?? []).filter((message) => message.role !== 'system')
   const asked = messages.findLastIndex((m) => m.role === 'user' && !isToolResult(m))
-  const results = messages
-    .slice(asked + 1)
-    .flatMap(blocksOf)
-    .filter((block) => block.type === 'tool_result')
+  const blocks = messages.slice(asked + 1).flatMap(blocksOf)
+  const searches = new Set(
+    blocks
+      .filter((block) => block.type === 'tool_use' && block.name === 'ToolSearch')
+      .map((block) => block.id),
+  )
+  const references = new Set(
+    blocks
+      .filter((block) => block.type === 'tool_result' && searches.has(block.tool_use_id))
+      .flatMap((block) => (Array.isArray(block.content) ? block.content : []))
+      .filter((part) => part.type === 'tool_reference')
+      .map((part) => part.tool_name),
+  )
+  const tools = (body.tools ?? []).filter(
+    (tool) => !tool.defer_loading || references.has(tool.name),
+  )
+  const nameOf = (space, tool) => findByMark(tools, space, tool)
+  const results = blocks
+    .filter((block) => block.type === 'tool_result' && !searches.has(block.tool_use_id))
     .map((block) => textOf(block.content))
-  const step = sessionsStep(said, {
-    nameOf: (space, tool) => findByMark(tools, space, tool),
-    results,
-  })
+  const requested = said.match(SESSIONS_TRIGGER)
+  if (
+    requested &&
+    !results.length &&
+    !searches.size &&
+    tools.some((t) => t.name === 'ToolSearch')
+  ) {
+    const [, namespace, tool] = requested
+    const space = SPACES[namespace]
+    if (Object.hasOwn(space.marks, tool) && !nameOf(space, tool))
+      return [{ tool: 'ToolSearch', input: { query: `${space.namespace} ${tool}` } }]
+  }
+  const step = sessionsStep(said, { nameOf, results })
   if (!step) return null
   return step.call
     ? [{ tool: step.call.name, input: step.call.args }]

@@ -89,6 +89,7 @@ export async function boot(mode: BootMode, lang: 'zh-CN' | 'en'): Promise<Booted
         lang,
         organizer: organizerStore(mode),
         ...(controlled ? { scenarioClock: controlled.clock } : {}),
+        ...(testScenario.issueV2 ? { managerIssueV2: true } : {}),
       }),
     )
     return {

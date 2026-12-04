@@ -98,6 +98,7 @@ import { listThreads } from './list-threads.mjs'
 import type { DeviceMachineApprovals } from './machine-approvals.mjs'
 import { type DeviceManagement, MANAGEMENT_PREFIX } from './management.mjs'
 import { type DeviceManagers, managerResetProjection } from './manager.mjs'
+import { projectManagerIssueV2Payload } from './manager-issue-projection.mjs'
 import type { NativeBackgroundWake } from './native-background-wake.mjs'
 import { dialectFor, NATIVE_CODEX_DIALECT } from './native-codex.mjs'
 import { type DevicePairing, PAIR_PREFIX, PairingError } from './pairing.mjs'
@@ -907,10 +908,14 @@ export class ClientSession implements ClientToolPeer {
               this.declared.has(EXTENSION.managerIssueDiscussions),
               this.declared.has(EXTENSION.managerResetTarget),
               this.declared.has(EXTENSION.managerIssueWaiting),
+              this.declared.has(EXTENSION.managerIssueV2),
             )
             .then((result) =>
-              projectExternalManagerPayload(
-                managerResetProjection(result, this.declared.has(EXTENSION.managerResetTarget)),
+              projectManagerIssueV2Payload(
+                projectExternalManagerPayload(
+                  managerResetProjection(result, this.declared.has(EXTENSION.managerResetTarget)),
+                  this.declared,
+                ),
                 this.declared,
               ),
             )
@@ -1862,8 +1867,11 @@ export class ClientSession implements ClientToolPeer {
         ),
       }
     if (method.startsWith('litch/manager/'))
-      params = projectExternalManagerPayload(
-        managerResetProjection(params, this.declared.has(EXTENSION.managerResetTarget)),
+      params = projectManagerIssueV2Payload(
+        projectExternalManagerPayload(
+          managerResetProjection(params, this.declared.has(EXTENSION.managerResetTarget)),
+          this.declared,
+        ),
         this.declared,
       )
     if (

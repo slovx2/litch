@@ -81,9 +81,17 @@ test('结束中：等旧回合停下、只授权收尾回合，收尾可写总�
   const env = await setup()
   try {
     const { client, manager, threadId, engine, call, value } = env
-    await value('add', { kind: 'item', item: { title: '实施' } })
-    await value('add', { kind: 'decision', decision: { title: '尚未决定', background: '' } })
-    await value('add', { kind: 'decision', decision: { title: '已决定', background: '' } })
+    await value('todo_add', { title: '实施', newIssue: { title: '收尾测试' } })
+    await value('add', {
+      kind: 'decision',
+      decision: { title: '尚未决定', background: '' },
+      issue: 'X-1',
+    })
+    await value('add', {
+      kind: 'decision',
+      decision: { title: '已决定', background: '' },
+      issue: 'X-1',
+    })
     await value('answer', { id: 'D-2', optionId: null, text: '采用' })
     const previous = engine.current(threadId)?.id
     const ended = await client.call(MANAGER_METHOD.end, { managerId: manager.id })
@@ -123,19 +131,15 @@ test('结束中：等旧回合停下、只授权收尾回合，收尾可写总�
     assert.equal((await call('status', { text: '迟到的旧回合调用' }, previous)).success, false)
     await value('status', { text: '完成总结' })
     await value('close', { kind: 'decision', id: 'D-1', status: 'withdrawn', reason: '不再需要' })
-    await value('update', {
-      kind: 'item',
-      id: 'I-1',
-      patch: { status: 'review' },
-      why: '待用户验收',
-    })
+    // 收尾回合可以改待办（完成），不能新加
+    await value('todo_update', { id: 'I-1', revision: 1, patch: { state: 'done' } })
     await value('update', {
       kind: 'decision',
       id: 'D-2',
       patch: { landed: [{ kind: 'file', target: 'RESULT.md', label: null }] },
       why: '已落地',
     })
-    assert.equal((await call('add', { kind: 'item', item: { title: '新任务' } })).success, false)
+    assert.equal((await call('todo_add', { title: '新任务', issue: 'X-1' })).success, false)
     assert.equal(
       (await client.fails(MANAGER_METHOD.update, { managerId: manager.id, scope: '改范围' })).data
         .litch,
@@ -160,7 +164,7 @@ for (const outcome of ['failed', 'interrupted'] as const)
   test(`收尾回合 ${outcome} 后仍转 ended，保留未完成对象`, async () => {
     const env = await setup()
     try {
-      await env.value('add', { kind: 'item', item: { title: '未完' } })
+      await env.value('todo_add', { title: '未完', newIssue: { title: '收尾测试' } })
       env.engine.end(env.threadId, 'completed', '计划')
       await env.client.call(MANAGER_METHOD.end, { managerId: env.manager.id })
       await until(
@@ -172,7 +176,11 @@ for (const outcome of ['failed', 'interrupted'] as const)
         () => env.device.managers.manager(env.manager.id).status === 'ended',
         '收尾已终止',
       )
-      assert.equal(env.device.managers.store.object(env.manager.id, 'I-1')?.status, 'backlog')
+      assert.equal(
+        (env.device.managers.store.object(env.manager.id, 'I-1') as { state?: string } | null)
+          ?.state,
+        'open',
+      )
       assert.equal((await env.call('status', { text: '不能写' })).success, false)
     } finally {
       await env.close()

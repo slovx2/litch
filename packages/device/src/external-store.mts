@@ -17,6 +17,7 @@ import {
 } from '../../protocol/src/external-sources.mjs'
 import { isExternalEvent } from '../../protocol/src/external-validation.mjs'
 import type { ManagerIssue } from '../../protocol/src/manager-issues.mjs'
+import { externalIssueBody } from './external/issue-events.mjs'
 import { ExternalConfigStore } from './external-config-store.mjs'
 import { ExternalQueueStore } from './external-queue-store.mjs'
 import { ExternalResultReplies } from './external-result-replies.mjs'
@@ -555,20 +556,6 @@ export class ExternalStore {
     })
   }
 
-  /** 已在 B 入账但迟于恢复才分拣的事件，也按观察时的跟进状态决定是否补发。 */
-  issueFollowUpOffAt(managerId: string, issueId: ExternalIssueId, observedAt: number): boolean {
-    const row = this.db
-      .prepare(`
-      SELECT json_extract(body,'$.after.followUp.state') AS state FROM issue_history
-      WHERE manager_id=? AND json_extract(body,'$.objectId')=?
-        AND json_extract(body,'$.after.followUp.changedAt')<=?
-        AND EXISTS (SELECT 1 FROM json_each(body,'$.fields') WHERE value='followUp')
-      ORDER BY json_extract(body,'$.after.followUp.changedAt') DESC,rowid DESC LIMIT 1
-    `)
-      .get(managerId, issueId, observedAt)
-    return row?.state === 'off'
-  }
-
   inboxEvent(eventKey: string): ExternalInboxEvent | null {
     return numbered(
       this.db.prepare('SELECT seq, body FROM external_inbox WHERE event_key=?').get(eventKey),
@@ -1067,7 +1054,34 @@ export class ExternalStore {
         managerId: ref.managerId,
         issueId: ref.issueId,
       })
+      this.manager.onExternalIssueChanged?.(ref.managerId, ref.issueId)
       return { inserted: true, record: ref }
+    })
+  }
+
+  /** 外部线程的唯一键不变；只重定向当前归属，历史时间线由并入关系读出。 */
+  mergeIssueBindings(managerId: string, from: ExternalIssueId, into: ExternalIssueId): void {
+    this.transaction(() => {
+      for (const table of ['external_refs', 'external_mandates']) {
+        this.db
+          .prepare(`UPDATE ${table} SET issue_id=?,body=json_set(body,'$.issueId',?)
+          WHERE manager_id=? AND issue_id=?`)
+          .run(into, into, managerId, from)
+      }
+      for (const table of [
+        'external_deliveries',
+        'external_inbox',
+        'external_intakes',
+        'external_outbox',
+      ]) {
+        this.db
+          .prepare(`UPDATE ${table} SET body=json_set(body,'$.issueId',?)
+          WHERE manager_id=? AND json_extract(body,'$.issueId')=?`)
+          .run(into, managerId, from)
+      }
+      this.db
+        .prepare('UPDATE external_result_replies SET issue_id=? WHERE manager_id=? AND issue_id=?')
+        .run(into, managerId, from)
     })
   }
 
@@ -1165,37 +1179,26 @@ export class ExternalStore {
         )
           throw new Error('受理依据不属于该候选')
         if (input.action === 'accept') {
-          const related = input.relatedIssueId
-          // 已结束的 X-n 可以有内部后续议题，外部主题仍指向原绑定。
-          if (ref) {
-            const original =
-              ref.managerId === input.managerId
-                ? (this.manager.issue(input.managerId, ref.issueId) as ManagerIssue | null)
-                : null
-            if (
-              !related ||
-              related !== ref.issueId ||
-              !original ||
-              !['resolved', 'closed'].includes(original.status)
-            )
-              return conflict('binding')
-          } else if (related && !this.manager.issue(input.managerId, related)) {
-            return conflict('issue_revision')
-          }
+          if (ref) return conflict('binding')
           issueId = this.manager.nextIssueId(input.managerId)
           this.createIssue(issueId, input)
-          hooks.onCreate?.(this.manager.issue(input.managerId, issueId) as ManagerIssue, related)
+          hooks.onCreate?.(
+            this.manager.issue(input.managerId, issueId) as ManagerIssue,
+            input.summary,
+          )
         } else {
           issueId = input.issueId
           if (ref && (ref.managerId !== input.managerId || ref.issueId !== issueId))
             return conflict('binding')
-          const existing = this.manager.issue(input.managerId, issueId) as ManagerIssue | null
+          const existing = externalIssueBody(this.manager, input.managerId, issueId)
           const meta = this.manager.issueMeta(input.managerId, issueId) as {
             revision?: number
           } | null
           if (
-            existing?.kind !== 'ordinary' ||
-            existing.revision + (meta?.revision ?? 0) !== input.expectedIssueRevision
+            !existing ||
+            existing.outcome ||
+            (input.expectedIssueRevision !== undefined &&
+              existing.revision + (meta?.revision ?? 0) !== input.expectedIssueRevision)
           )
             return conflict('issue_revision')
           this.manager.saveIssue(input.managerId, issueId, {
@@ -1289,6 +1292,7 @@ export class ExternalStore {
         ...(actualRef ? { ref: actualRef } : {}),
         ...(mandate ? { mandate } : {}),
         ...(replyResult ? { reply: replyResult } : {}),
+        ...(input.action === 'merge' && input.note ? { note: input.note } : {}),
       } satisfies ExternalTriageResult
       this.db
         .prepare('INSERT INTO external_triage_requests VALUES(?,?,?,?,?)')
@@ -1319,13 +1323,11 @@ export class ExternalStore {
   ): void {
     const { managerId, title, body, at } = creation
     if (!title.trim()) throw new Error('受理须提供本地议题标题')
-    const issue: ManagerIssue = {
+    const issue = {
       id,
       kind: 'ordinary',
       title,
       body,
-      status: 'open',
-      stateGroup: 'open',
       author: { kind: 'manager' },
       revision: 1,
       createdAt: at,
@@ -1357,6 +1359,23 @@ export class ExternalStore {
       .map((row) => decode<ExternalRunWatch>(row))
   }
 
+  trimRunWatches(repoId: string, number: string, headSha: string | null, at: number): void {
+    this.transaction(() => {
+      const removed = this.db
+        .prepare(`DELETE FROM external_run_watches WHERE repo_id=?
+        AND json_extract(body,'$.prRef.number')=? AND (? IS NULL OR json_extract(body,'$.headSha')<>?)`)
+        .run(repoId, number, headSha, headSha)
+      const expired = this.db
+        .prepare(`UPDATE external_run_watches SET body=json_set(body,'$.observation.status','expired')
+        WHERE repo_id=? AND json_extract(body,'$.prRef.number')=? AND json_extract(body,'$.deadline')<=?
+          AND json_extract(body,'$.observation.status') NOT IN ('completed','expired')`)
+        .run(repoId, number, at)
+      if (!removed.changes && !expired.changes) return
+      const ref = this.refsForRepo(repoId).find((item) => item.number === number)
+      if (ref) this.manager.onExternalIssueChanged?.(ref.managerId, ref.issueId)
+    })
+  }
+
   saveRunWatch(watch: ExternalRunWatch): void {
     for (const id of [watch.repoId, watch.runId, watch.workflowId]) requireExternalId(id)
     this.checkSubject(watch.prRef)
@@ -1367,11 +1386,34 @@ export class ExternalStore {
       watch.prRef.repoId !== watch.repoId
     )
       throw new Error('CI 观察缺少准确的仓库或运行次数')
-    this.db
-      .prepare(
-        'INSERT INTO external_run_watches VALUES(?,?,?,?) ON CONFLICT(repo_id,run_id,attempt) DO UPDATE SET body=excluded.body',
+    this.transaction(() => {
+      const previous = this.runWatch(watch.repoId, watch.runId, watch.attempt)
+      if (
+        previous &&
+        (previous.observation.at > watch.observation.at ||
+          (['completed', 'expired'].includes(previous.observation.status) &&
+            watch.observation.status !== 'completed'))
       )
-      .run(watch.repoId, watch.runId, watch.attempt, encode(watch))
+        return
+      const latest = this.db
+        .prepare(
+          'SELECT max(attempt) AS latest FROM external_run_watches WHERE repo_id=? AND run_id=?',
+        )
+        .get(watch.repoId, watch.runId)?.latest
+      if (Number(latest) > watch.attempt) return
+      this.db
+        .prepare('DELETE FROM external_run_watches WHERE repo_id=? AND run_id=? AND attempt<?')
+        .run(watch.repoId, watch.runId, watch.attempt)
+      this.db
+        .prepare(
+          'INSERT INTO external_run_watches VALUES(?,?,?,?) ON CONFLICT(repo_id,run_id,attempt) DO UPDATE SET body=excluded.body',
+        )
+        .run(watch.repoId, watch.runId, watch.attempt, encode(watch))
+      const ref = this.ref(watch.prRef)
+      if (ref?.kind === 'pull_request') {
+        this.manager.onExternalIssueChanged?.(ref.managerId, ref.issueId)
+      }
+    })
   }
 
   appendAudit(entry: ExternalAuditEntry): number {

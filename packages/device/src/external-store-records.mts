@@ -151,20 +151,21 @@ export type ExternalTriageCommit = {
       title: string
       body: string
       evidence: ExternalTriageEvidence
-      relatedIssueId?: ExternalIssueId
+      summary?: string
     }
   | {
       action: 'merge'
       managerId: string
       issueId: ExternalIssueId
-      expectedIssueRevision: number
+      expectedIssueRevision?: number
+      note?: string
       evidence: ExternalTriageEvidence
     }
   | { action: 'ignore'; managerId?: string; reason: string }
 )
 export interface ExternalTriageHooks {
   /** 复用 C 线现有看板派生（关系、未读索引等），只允许同库同步写入。 */
-  onCreate?: (issue: ManagerIssue, relatedIssueId?: ExternalIssueId) => void
+  onCreate?: (issue: ManagerIssue, summary?: string) => void
   reply?: NewExternalOutboxRecord | { notQueued: string }
 }
 export type ExternalTriageCommitResult = ExternalTriageResult

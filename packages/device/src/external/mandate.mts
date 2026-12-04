@@ -12,6 +12,7 @@ import type {
 } from '../../../protocol/src/external-sources.mjs'
 import { isExternalEvent } from '../../../protocol/src/external-validation.mjs'
 import type { Manager } from '../../../protocol/src/manager.mjs'
+import { managerIssueNoteText } from '../../../protocol/src/manager-issue-v2.mjs'
 import type {
   ExternalStore,
   ExternalTriageCommit,
@@ -26,6 +27,7 @@ import {
   issuedLink,
   isTerminalIssue,
 } from './intake.mjs'
+import { externalIssueTarget } from './issue-events.mjs'
 import {
   checkRequester,
   configuredAddresses,
@@ -47,7 +49,11 @@ export interface ExternalManagerTurn {
   harness: string
   turnId: string
 }
-type Disposition = Exclude<ExternalTriageParams, { action: 'reassign' }>
+type MergeDisposition = Extract<ExternalTriageParams, { action: 'merge' }>
+type Disposition =
+  | (Extract<ExternalTriageParams, { action: 'accept' }> & { summary?: string })
+  | (Omit<MergeDisposition, 'expectedIssueRevision'> & { expectedIssueRevision?: number })
+  | Extract<ExternalTriageParams, { action: 'ignore' }>
 
 export type RecheckExternalEvent = (input: {
   source: ExternalSource
@@ -74,7 +80,7 @@ export interface ExternalMandateHost {
     request: Disposition
     text: string
   }): Promise<NonNullable<ExternalTriageHooks['reply']>>
-  onIssueCreated?(managerId: string, issueId: ExternalIssueId, related?: ExternalIssueId): void
+  onIssueCreated?(managerId: string, issueId: ExternalIssueId, summary?: string): void
   onIssueChanged?(managerId: string, issueId: ExternalIssueId, created: boolean): void
 }
 
@@ -361,16 +367,11 @@ export class ExternalMandateService {
       if (latest.revision !== request.expectedRevision || latest.status !== 'pending_triage')
         return conflict('intake_revision')
       if (ref && ref.managerId !== manager.id) return conflict('binding')
-      if (
-        request.action === 'accept' &&
-        ref &&
-        (ref.managerId !== manager.id || request.relatedIssueId !== ref.issueId)
-      )
-        return conflict('binding')
+      if (request.action === 'accept' && ref) return conflict('binding')
       if (
         request.action === 'merge' &&
         ref &&
-        (ref.managerId !== manager.id || request.issueId !== ref.issueId)
+        externalIssueTarget(this.store.manager, manager.id, request.issueId) !== ref.issueId
       )
         return conflict('binding')
       return null
@@ -397,8 +398,7 @@ export class ExternalMandateService {
     }
     this.assertSnapshot(turn, ctx)
     const ref = this.store.ref(intake.subject)
-    const followOn = request.action === 'accept' && !!ref
-    const actions = followOn || !verified ? [] : verified.evidence.authorizedScope.actions
+    const actions = verified?.evidence.authorizedScope.actions ?? []
     const reply =
       request.reply === undefined
         ? undefined
@@ -425,12 +425,25 @@ export class ExternalMandateService {
       )
         invalid('The evidence changed; read the intake again.')
       const target =
-        request.action === 'merge' ? boundIssue(this.store, manager.id, request.issueId) : null
-      if (target && (isTerminalIssue(target) || target.followUp.state !== 'on'))
-        invalid('Open the merge target and enable follow-up before merging an external intake.')
+        request.action === 'merge'
+          ? externalIssueTarget(this.store.manager, manager.id, request.issueId)
+          : undefined
+      const issue = target ? boundIssue(this.store, manager.id, target) : null
+      if (issue && isTerminalIssue(issue))
+        invalid('Reopen the target issue before accepting an external intake.')
       const { reply: _reply, ...disposition } = request
       const commit = {
         ...disposition,
+        ...(target && request.action === 'merge'
+          ? {
+              issueId: target,
+              ...(target !== request.issueId
+                ? {
+                    note: managerIssueNoteText.mergedRewrite(request.issueId, target),
+                  }
+                : {}),
+            }
+          : {}),
         managerId: manager.id,
         actorId: turn.threadId,
         at: this.host.now(),
@@ -445,8 +458,8 @@ export class ExternalMandateService {
       } as ExternalTriageCommit
       const current = this.store.commitTriage(commit, {
         ...(reply ? { reply } : {}),
-        onCreate: (issue, related) =>
-          this.host.onIssueCreated?.(manager.id, issue.id as ExternalIssueId, related),
+        onCreate: (issue, summary) =>
+          this.host.onIssueCreated?.(manager.id, issue.id as ExternalIssueId, summary),
       })
       if (current.outcome === 'applied') {
         this.store.manager.saveIdempotency(manager.id, requestKey, 'external_triage', sig)

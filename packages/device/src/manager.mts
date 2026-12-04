@@ -30,6 +30,7 @@ import {
   DEFAULT_MANAGER_IDLE_COMPACT,
   idleCompactSupports,
 } from '../../protocol/src/manager-idle-compact.mjs'
+import { MANAGER_ISSUE_V2_METHOD } from '../../protocol/src/manager-issue-v2.mjs'
 import { MANAGER_ISSUE_METHOD } from '../../protocol/src/manager-issues.mjs'
 import { MANAGER_PAGING_METHOD } from '../../protocol/src/manager-paging.mjs'
 import { MANAGER_POST_METHOD, type ManagerPostId } from '../../protocol/src/manager-posts.mjs'
@@ -42,7 +43,7 @@ import { proposalSummary, shortObjectId } from '../../protocol/src/suggestion-su
 import type { DeviceToolCall } from './device-tools.mjs'
 import { DEVICE_EXTERNAL_MANAGER_TOOLS } from './external/device-manager-tools.mjs'
 import type { DeviceExternalService } from './external/device-service.mjs'
-import { isDecision, ManagerBoardWriter } from './manager-board.mjs'
+import { isDecision, isTodo, legacyBoardItem, ManagerBoardWriter } from './manager-board.mjs'
 import { boardWriteReceipt } from './manager-board-receipt.mjs'
 import {
   boardSuggestions,
@@ -53,6 +54,17 @@ import { validateManagerRuntime } from './manager-create-validation.mjs'
 import { ManagerEndings } from './manager-ending.mjs'
 import { submitManagerFeedback } from './manager-feedback.mjs'
 import { ManagerIdleCompact } from './manager-idle-compact.mjs'
+import { IssueEvents } from './manager-issue-events.mjs'
+import { ManagerIssueIndex } from './manager-issue-index.mjs'
+import { IssueMembers } from './manager-issue-members.mjs'
+import { ManagerIssueReads } from './manager-issue-reads.mjs'
+import {
+  issueDeliveryHints,
+  issueSummary,
+  issueTool,
+  legacyToolCall,
+} from './manager-issue-tools.mjs'
+import { ManagerIssueWrites } from './manager-issue-writes.mjs'
 import { ManagerIssues } from './manager-issues.mjs'
 import { ManagerLines } from './manager-lines.mjs'
 import { ManagerPaging } from './manager-paging.mjs'
@@ -112,6 +124,11 @@ export class DeviceManagers {
   readonly writer: ManagerBoardWriter
   readonly posts: ManagerPosts
   readonly issues: ManagerIssues
+  readonly issueMembers: IssueMembers
+  readonly issueEvents: IssueEvents
+  readonly issueIndex: ManagerIssueIndex
+  readonly issueWrites: ManagerIssueWrites
+  readonly issueReads: ManagerIssueReads
   readonly idleCompact: ManagerIdleCompact
   readonly questions: ManagerQuestions
   readonly resets: ManagerResets
@@ -124,6 +141,10 @@ export class DeviceManagers {
   private readonly suggestionTimers = new Map<string, NodeJS.Timeout>()
   private readonly timer: NodeJS.Timeout
   private closed = false
+  /** 关闭后排在 setImmediate 里的索引通知不再读库 */
+  get isClosed(): boolean {
+    return this.closed
+  }
   private readonly unlisten: () => void
   readonly tree: SessionTree
   readonly born: (harness: string, thread: Record<string, unknown>) => void
@@ -153,7 +174,21 @@ export class DeviceManagers {
     this.questions = new ManagerQuestions(this)
     this.resets = new ManagerResets(this)
     this.paging = new ManagerPaging(this)
+    this.issueMembers = new IssueMembers(this.store)
+    this.issueEvents = new IssueEvents(this.store)
+    this.issueIndex = new ManagerIssueIndex(this)
+    this.issueWrites = new ManagerIssueWrites(this)
+    this.writer.issues = this.issueWrites
+    this.issueReads = new ManagerIssueReads(this)
     this.issues = new ManagerIssues(this)
+    this.store.onExternalIssueChanged = (managerId, id) => this.issueIndex.touch(managerId, [id])
+    this.store.onIssueDelivered = (managerId, ids) => this.issueIndex.touch(managerId, ids)
+    this.store.onObjectSaved = (managerId, before, after) =>
+      this.issueWrites.objectSaved(
+        managerId,
+        before as unknown as Record<string, unknown> | null,
+        after as unknown as Record<string, unknown>,
+      )
     this.idleCompact = new ManagerIdleCompact(this, idleCompactClock)
     this.unlisten = tree.onTurnEnded((threadId) => {
       const manager = this.lines.managerFor(threadId)
@@ -176,6 +211,15 @@ export class DeviceManagers {
       this.idleCompact.tick()
     }, 1000)
     this.timer.unref()
+    // 推导索引在启动、迁移后全量重建一次；迁移留下的一次性事件这时补上会话树里的未归类再投递
+    for (const manager of this.store.managers()) {
+      try {
+        this.issueIndex.rebuild(manager.id)
+        this.issues.finishMigration(manager.id)
+      } catch (error) {
+        this.tree.host.log(`经理 issue 索引重建失败：${String(error)}`)
+      }
+    }
     // 持久化的 waiting 不依赖客户端重订阅；构造完成即可续做。
     queueMicrotask(() => {
       if (this.closed) return
@@ -265,10 +309,11 @@ export class DeviceManagers {
         const state = this.store.question(id, decision.id)
         return state ? { ...decision, discussion: state.discussion } : decision
       }),
-      items: objects.filter(
-        (object): object is import('../../protocol/src/manager.mjs').ManagerItem =>
-          !isDecision(object) && !isRequest(object),
-      ),
+      // 旧连接看按旧事项形状投影的待办，新连接看 todos（投影层按声明去掉 todos）
+      items: objects.filter(isTodo).map(legacyBoardItem),
+      todos: objects
+        .filter(isTodo)
+        .map((todo) => this.issueReads.todo(id, todo.id) ?? { ...todo, issue: null }),
       requests: objects.filter(isRequest),
       lines,
       activities,
@@ -344,7 +389,12 @@ export class DeviceManagers {
         (suggestion) => suggestion.id,
       ),
     })
-    if (!result.alreadyImported) this.changed(id)
+    if (!result.alreadyImported) {
+      // 导入和目标改号都会动 X-n：索引整份重建
+      this.store.db.prepare('DELETE FROM issue_state WHERE manager_id=?').run(id)
+      this.issueIndex.rebuild(id)
+      this.changed(id)
+    }
     return result
   }
   changed(id: string): void {
@@ -358,6 +408,43 @@ export class DeviceManagers {
       EXTENSION.manager,
     )
     this.tree.host.announce(MANAGER_NOTIFICATION.boardChanged, { managerId: id }, EXTENSION.manager)
+  }
+  /** 会话事件里推导要的事实变了：线的回合起止、归档；经理回合起止与出错。 */
+  private issueFacts(managerId: string, threadId: string, method: string): void {
+    const manager = this.store.manager(managerId)
+    if (!manager) return
+    try {
+      if (manager.threadId !== threadId) {
+        if (method === 'thread/archived')
+          this.store.atomic(() => this.issueWrites.lineArchived(managerId, threadId))
+        // 线派出的子线继承归属；经理自己派的线在 start 里带着归属记，这里按 line_started 去重
+        if (method === 'thread/started') {
+          const line = this.lines.lines(managerId).find((one) => one.threadId === threadId)
+          this.store.atomic(() =>
+            this.issueWrites.lineStarted(
+              managerId,
+              threadId,
+              line?.title ?? threadId,
+              line?.branch ?? null,
+              null,
+              'manager',
+            ),
+          )
+        }
+        this.issueIndex.touchLine(managerId, threadId)
+        return
+      }
+      // 经理回合结束：清掉本回合动过的记号
+      if (method === 'turn/completed') {
+        const touched = [...(this.issueIndex.touchedInTurn.get(managerId)?.keys() ?? [])]
+        this.issueIndex.touchedInTurn.delete(managerId)
+        this.issueIndex.touch(managerId, touched)
+      }
+      if (method === 'thread/status/changed' || method === 'turn/completed')
+        this.issueIndex.touch(managerId, this.issueIndex.queuedIssues(managerId))
+    } catch (error) {
+      this.tree.host.log(`经理 issue 状态更新失败：${String(error)}`)
+    }
   }
   decorate(thread: Record<string, unknown>): void {
     delete thread.litchManager
@@ -390,9 +477,7 @@ export class DeviceManagers {
     if (!threadId) return
     const manager = this.lines.managerFor(threadId)
     if (!manager) return
-    // 经理或工作线回合起止：普通 issue 的“下一步在谁”可能变了
-    if (method === 'turn/started' || method === 'turn/completed')
-      this.issues.waitingChanged(manager.id)
+    this.issueFacts(manager.id, threadId, method)
     const name =
       typeof params.threadName === 'string'
         ? params.threadName
@@ -412,9 +497,11 @@ export class DeviceManagers {
     if (this.closed) return
     const mark = this.lines.mark(threadId)
     if (mark?.role !== 'line') return
-    this.store.saveReport(threadId, { text: report, turnId, status, at: managerNow() })
+    this.store.atomic(() => {
+      this.store.saveReport(threadId, { text: report, turnId, status, at: managerNow() })
+      this.issueWrites.lineReported(mark.managerId, threadId, report, status)
+    })
     this.changed(mark.managerId)
-    this.issues.waitingChanged(mark.managerId)
   }
   async call(
     method: string,
@@ -425,8 +512,25 @@ export class DeviceManagers {
     issueDiscussionsDeclared = false,
     resetTargetDeclared = false,
     issueWaitingDeclared = false,
+    issueV2Declared = false,
   ): Promise<unknown> {
+    const v2Required = () =>
+      new DeviceError('extensionRequired', `${method} requires litchManagerIssueV2.`, {
+        required: [EXTENSION.managerIssues, EXTENSION.managerIssueV2],
+      })
+    if ((Object.values(MANAGER_ISSUE_V2_METHOD) as string[]).includes(method)) {
+      if (!issuesDeclared || !issueV2Declared) throw v2Required()
+      return this.issues.call(method, given)
+    }
     if ((Object.values(MANAGER_ISSUE_METHOD) as string[]).includes(method)) {
+      const v2Params = fields(given ?? {})
+      const v2Patch = method === MANAGER_ISSUE_METHOD.update ? fields(v2Params.patch ?? {}) : {}
+      if (
+        !issueV2Declared &&
+        (['issue', 'groupBy', 'summary', 'relatedIssues', 'wait'].some((key) => key in v2Params) ||
+          ['summary', 'wait', 'ackFailure'].some((key) => key in v2Patch))
+      )
+        throw v2Required()
       if (!issuesDeclared)
         throw new DeviceError('extensionRequired', `${method} requires litchManagerIssues.`, {
           required: [EXTENSION.managerIssues],
@@ -492,7 +596,9 @@ export class DeviceManagers {
           method,
           required: [EXTENSION.managerPaging],
         })
-      return this.paging.call(method, given)
+      const paged = fields(given ?? {})
+      if (!issueV2Declared && ('issue' in paged || 'groupBy' in paged)) throw v2Required()
+      return this.paging.call(method, given, issueV2Declared)
     }
     const params = fields(given ?? {})
     if (
@@ -915,7 +1021,8 @@ export class DeviceManagers {
       })
     }
   }
-  async tool(call: DeviceToolCall): Promise<ClientToolCallResponse> {
+  async tool(given: DeviceToolCall): Promise<ClientToolCallResponse> {
+    let call = given
     try {
       const refusal = this.resets.refusal(call.threadId)
       if (refusal) throw new ManagerError('invalidManager', refusal)
@@ -934,6 +1041,9 @@ export class DeviceManagers {
           'litch_manager is available only in its owning manager session.',
         )
       let result: unknown
+      // 旧会话的旧参数先拦下给改法；issue_update 的 status=resolved/closed 改走结束
+      const legacy = legacyToolCall(call.tool, call.arguments)
+      if (legacy) call = { ...call, tool: legacy.tool, arguments: legacy.args }
       if (this.external?.handles(call.tool, call.arguments)) {
         if (questionManager)
           throw new ManagerError(
@@ -961,25 +1071,23 @@ export class DeviceManagers {
               'Temporary conversations may only read their current issue.',
             )
         }
-        const methods: Record<string, string> = {
-          issue_get: MANAGER_ISSUE_METHOD.read,
-          issue_create: MANAGER_ISSUE_METHOD.create,
-          issue_update: MANAGER_ISSUE_METHOD.update,
-          issue_comment: MANAGER_ISSUE_METHOD.comment,
-          issue_follow: MANAGER_ISSUE_METHOD.follow,
-        }
-        result = this.issues.call(
-          methods[call.tool]!,
-          {
-            ...args,
-            managerId: manager.id,
-            ...(['issue_create', 'issue_comment'].includes(call.tool) &&
-            args.idempotencyKey === undefined
-              ? { idempotencyKey: `${call.harness}:${call.threadId}:${call.callId}` }
-              : {}),
-          },
-          'manager',
+        result = issueTool(
+          this,
+          manager.id,
+          call.tool,
+          args,
+          `${call.harness}:${call.threadId}:${call.callId}`,
         )
+        if (legacy?.note) result = { ...(result as object), note: legacy.note }
+        if (call.tool !== 'issue_get') this.changed(manager.id)
+      } else if (call.tool === 'todo_add' || call.tool === 'todo_update') {
+        if (questionManager)
+          throw new ManagerError(
+            'invalidManager',
+            'This operation is not available in a temporary decision conversation.',
+          )
+        result = this.writer.todoTool(manager.id, call.tool, call.arguments, call.turnId)
+        this.changed(manager.id)
       } else if (['report', 'post_get', 'post_reply', 'relate'].includes(call.tool)) {
         if (questionManager) this.questions.validateWrite(call.threadId, call.tool, call.arguments)
         result = this.posts.tool(
@@ -1036,16 +1144,7 @@ export class DeviceManagers {
         await this.lines.refresh(manager.id)
         const board = this.board(manager.id)
         result = {
-          ...(!questionManager
-            ? {
-                issues: this.issues.list(manager.id, {
-                  managerId: manager.id,
-                  kinds: ['ordinary'],
-                  order: 'updated',
-                  limit: 100,
-                }),
-              }
-            : {}),
+          ...(!questionManager ? issueSummary(this, manager.id) : {}),
           posts: board.posts?.map(({ id, kind, title, revision, unread }) => ({
             id,
             kind,
@@ -1065,7 +1164,6 @@ export class DeviceManagers {
             .filter((decision) => decision.status === 'ignored')
             .map(({ id, title }) => ({ id, title })),
           requests: board.requests?.filter((request) => request.status === 'open'),
-          items: board.items.filter((item) => !['done', 'deferred'].includes(item.status)),
           lines: board.lines.filter((line) => line.running),
         }
       } else {
@@ -1104,6 +1202,18 @@ export class DeviceManagers {
         error instanceof ManagerError ? 'invalid' : 'failed',
         error instanceof Error ? error.message : String(error),
       )
+    }
+  }
+  /** 会话树里的提案变了（新提、改、了结）。 */
+  proposalsChanged(threadId: string, proposals: SessionProposal[]): void {
+    if (this.closed) return
+    const mark = this.lines.mark(threadId)
+    const managerId = mark?.managerId ?? this.store.historical(threadId)?.id
+    if (!managerId) return
+    try {
+      this.store.atomic(() => this.issueWrites.proposalsChanged(managerId, proposals))
+    } catch (error) {
+      this.tree.host.log(`经理 issue 状态更新失败：${String(error)}`)
     }
   }
   suggestionProposed(proposal: SessionProposal): void {
@@ -1169,7 +1279,7 @@ export class DeviceManagers {
         const reminders = this.external?.store.resultReplies
         if (!reminders) continue
         const current = () => reminders.reminderCurrent(id, issueId, event.id, kind)
-        const target = reminders.reminderTarget(id, issueId, kind)
+        const target = reminders.reminderTarget(id, event.id, kind)
         if (
           !current() ||
           (target && (await this.tree.externalDeliveryTurn(target, event.id, event.text)))
@@ -1188,7 +1298,7 @@ export class DeviceManagers {
               ? { text: event.text, eventId: event.id }
               : null
           },
-          onDispatch: () => reminders.attemptingReminder(id, issueId, manager.threadId, kind),
+          onDispatch: () => reminders.attemptingReminder(id, event.id, manager.threadId, kind),
         })
         if (sent || !current()) this.store.delivered(event.id)
         continue
@@ -1272,6 +1382,13 @@ export class DeviceManagers {
           ...parsed.event,
           manager: { ...parsed.event.manager, ignored },
         })
+      }
+      // 提示留在事件内，避免在客户端被解析成用户正文；保留外部来源已写好的模型说明。
+      if (parsed.event && parsed.event.kind !== 'manager-end') {
+        const hints = issueDeliveryHints(this, id, event.id)
+        const payload = text.lastIndexOf('\n<!-- {')
+        if (hints.length && payload !== -1)
+          text = `${text.slice(0, payload)}\n\n${hints.join('\n')}${text.slice(payload)}`
       }
       let sent: boolean
       try {

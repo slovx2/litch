@@ -15,7 +15,11 @@ import {
   MANAGER_PAGING_METHOD as METHOD,
 } from '../../../protocol/src/manager-paging.mjs'
 import type { ManagerPost } from '../../../protocol/src/manager-posts.mjs'
-import type { ManagerBoardTopicView, ManagerPagingView } from '../model-manager.mjs'
+import type {
+  ManagerBoardTopicView,
+  ManagerItemPageQuery,
+  ManagerPagingView,
+} from '../model-manager.mjs'
 import { projectManager, projectManagerBoard } from '../projection/manager.mjs'
 import { managerPageKey } from '../projection/manager-paging.mjs'
 import type { ManagersHost } from './manager.mjs'
@@ -316,7 +320,7 @@ export class PagedManagerBoard {
               })
               page = { ...next, entries: [...page.entries, ...next.entries] }
             }
-            nextPages.set(key, page)
+            nextPages.set(key, { ...page, query: old.query })
           }),
         )
         // 只补读卡头变了的、刚从已读列表里消失的（删了或换了状态）和最近打开过的；
@@ -371,17 +375,24 @@ export class PagedManagerBoard {
       } while (revision !== this.mutation && !this.stopped)
     })
   }
-  async page(query: ManagerPageQuery, more = false) {
+  async page(given: ManagerItemPageQuery, more = false) {
+    // 旧设备不认识 issue 筛选和分组：去掉再发，键也跟着落回原来的页
+    const { issue, groupBy, ...plain } = given
+    const query: ManagerItemPageQuery = this.host.features().issueV2
+      ? { ...plain, ...(issue ? { issue } : {}), ...(groupBy ? { groupBy } : {}) }
+      : plain
     const key = managerPageKey(query)
     return this.run(key, async () => {
       const previous = this.pages.get(key)
       if (previous && !more) return
       if (more && previous && !previous.nextCursor) return
-      const page = await this.host.request(METHOD.page, {
+      const read = await this.host.request(METHOD.page, {
         managerId: this.managerId,
         ...query,
         ...(more && previous?.nextCursor ? { cursor: previous.nextCursor } : {}),
       })
+      // 设备回显的 query 不带 issue/groupBy：按请求的存，重读时才带得上
+      const page = { ...read, query }
       this.pages.set(
         key,
         more && previous
@@ -492,9 +503,14 @@ export class PagedManagerBoard {
       for (const [key, page] of this.pages) {
         if (page.query.kind !== kind) continue
         const matches = statusMatches(page.query, status)
+        // 按 issue 筛选的页只占一部分对象，总数不能取全种类的计数：离开时减一
+        const scoped = 'issue' in page.query && !!(page.query as ManagerItemPageQuery).issue
+        const listed = page.entries.some((head) => head.id === object.id)
         this.pages.set(key, {
           ...page,
-          total: counts[page.query.status] ?? 0,
+          total: scoped
+            ? Math.max(0, page.total - Number(listed && !matches))
+            : (counts[page.query.status] ?? 0),
           entries: page.entries.flatMap((head) =>
             head.id !== object.id
               ? [head]

@@ -775,6 +775,7 @@ export class DeviceServer {
       EXTENSION.managerIssues,
       EXTENSION.managerIssueDiscussions,
       EXTENSION.managerIssueWaiting,
+      EXTENSION.managerIssueV2,
       EXTENSION.suggestionInbox,
     )
     this.index.onChanged = () => this.sessionTree.suggestions.changed()
@@ -1340,6 +1341,7 @@ export class DeviceServer {
       },
     }
     const tools = new FeishuManagerTools(feishu, {
+      issueWrites: managers.issueWrites,
       manager: (call) => {
         const manager = managers.store.forThread(call.threadId)
         return manager?.threadId === call.threadId &&

@@ -38,6 +38,7 @@ const MIGRATIONS = [
     provider TEXT NOT NULL, app_id TEXT NOT NULL, chat_id TEXT NOT NULL, body TEXT NOT NULL,
     PRIMARY KEY(provider, app_id, chat_id)
   );`,
+  'ALTER TABLE im_messages ADD COLUMN position TEXT; ALTER TABLE im_messages ADD COLUMN thread_position TEXT;',
 ]
 
 export const IM_MESSAGES_SCHEMA_VERSION = MIGRATIONS.length
@@ -103,6 +104,8 @@ export interface StoredMessage {
   rootId?: string
   parentId?: string
   threadId?: string
+  position?: string
+  threadPosition?: string
   senderId: string
   senderIdType: 'open_id' | 'app_id'
   senderType: 'user' | 'app'
@@ -181,6 +184,8 @@ function messageOf(row: Row): StoredMessage {
     ...(rootId ? { rootId } : {}),
     ...(parentId ? { parentId } : {}),
     ...(threadId ? { threadId } : {}),
+    ...(row.position === null ? {} : { position: String(row.position) }),
+    ...(row.thread_position === null ? {} : { threadPosition: String(row.thread_position) }),
     senderId: String(row.sender_id),
     senderIdType: row.sender_id_type === 'app_id' ? 'app_id' : 'open_id',
     senderType: row.sender_type === 'app' ? 'app' : 'user',
@@ -242,8 +247,8 @@ export class ImMessages {
         .prepare(
           `INSERT INTO im_messages(provider, app_id, message_id, chat_id, chat_kind, root_id,
             parent_id, thread_id, sender_id, sender_id_type, sender_type, msg_type, text, content,
-            mentions, create_time, update_time, state, source, triage)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            mentions, create_time, update_time, state, source, triage, position, thread_position)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           this.provider,
@@ -266,6 +271,8 @@ export class ImMessages {
           message.state,
           message.source,
           message.triage,
+          message.position ?? null,
+          message.threadPosition ?? null,
         )
       this.saveAttachments(message.appId, message.messageId, attachments)
       return {
@@ -553,6 +560,14 @@ export class ImMessages {
         name: String(row.name),
         present: Number(row.present) === 1,
       }))
+  }
+
+  presentMemberName(appId: string, chatId: string, openId: string): string | null {
+    const row = this.db
+      .prepare(`SELECT name FROM im_members
+      WHERE provider=? AND app_id=? AND chat_id=? AND open_id=? AND present=1`)
+      .get(this.provider, appId, chatId, openId)
+    return typeof row?.name === 'string' ? row.name : null
   }
 
   memberName(appId: string, chatId: string, openId: string): string | null {

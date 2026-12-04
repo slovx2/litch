@@ -38,6 +38,7 @@ import { FeishuConnectionRunner, type FeishuEventHandler } from './connection.mj
 import { FeishuCredentials } from './credentials.mjs'
 import { escapeExternal } from './format.mjs'
 import { FeishuInbox } from './inbox.mjs'
+import { FeishuIssueThreads } from './issue-threads.mjs'
 import { ImMessages, openImMessages } from './messages.mjs'
 import { FeishuOutbox } from './outbox.mjs'
 import { REACTION_SCOPE } from './permissions.mjs'
@@ -104,6 +105,7 @@ export class DeviceFeishuService {
   readonly messages: ImMessages
   readonly records: FeishuRecords
   readonly inbox: FeishuInbox
+  readonly issueThreads: FeishuIssueThreads
   readonly reactions: FeishuInboxReactions
   readonly wake: FeishuWake
   readonly outbox: FeishuOutbox
@@ -191,7 +193,9 @@ export class DeviceFeishuService {
       this.records.unaccessed(appId, chatId, deleteRecords),
     )
     const inboxChanged = (managerId: string, appId: string) => this.inboxChanged(managerId, appId)
+    this.issueThreads = new FeishuIssueThreads(options.managers)
     this.inbox = new FeishuInbox({
+      issueThreads: this.issueThreads,
       store: this.store,
       messages: this.messages,
       chats: this.chats,

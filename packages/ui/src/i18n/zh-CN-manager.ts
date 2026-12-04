@@ -1,6 +1,7 @@
 import { MANAGER_NAMES } from '../../../protocol/src/manager-posts.mts'
 // 经理界面文案。
 import type { Entry } from './types.ts'
+import { zhManagerIssueV2 } from './zh-CN-manager-issue-v2.ts'
 
 export const zhManager = {
   'manager.paging.all': '全部',
@@ -393,4 +394,6 @@ export const zhManager = {
   'manager.closer.device': '系统',
   'manager.otherOptions': '其他选项 {n}',
   'manager.allOptions': '选项 {n}',
+  // issue 第二版（71 号设计）
+  ...zhManagerIssueV2,
 } satisfies Record<string, Entry>

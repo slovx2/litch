@@ -11,6 +11,11 @@ import type {
   ManagerRequest,
   ManagerSituation,
 } from './manager.mjs'
+import type {
+  ManagerIssueMembership,
+  ManagerIssueNumber,
+  ManagerIssueOverview,
+} from './manager-issue-v2.mjs'
 import type { ManagerPost, ManagerRelation } from './manager-posts.mjs'
 
 export const MANAGER_PAGING_METHOD = {
@@ -31,12 +36,19 @@ export interface ManagerPageQuery {
   order: ManagerPageOrder
 }
 export interface ManagerPageParams extends ManagerPageQuery {
+  /** 第二版：归属或相关到它的条目；none 是无归属的（需 litchManagerIssueV2） */
+  issue?: ManagerIssueNumber | 'none'
+  /** 第二版：按归属 issue 分组，组序取组内第一条在现有排序下的位置；游标照常（需 litchManagerIssueV2） */
+  groupBy?: 'issue'
   managerId: string
   cursor?: string
   /** 默认 30，最大 100。 */
   limit?: number
 }
-export interface ManagerObjectHead {
+/** issue、relatedIssues、issueTitle 只发给声明 litchManagerIssueV2 的连接。 */
+export interface ManagerObjectHead extends Partial<ManagerIssueMembership> {
+  /** 归属 issue 的标题（分组组头用）；无归属为 null */
+  issueTitle?: string | null
   id: ManagerObjectId
   kind: ManagerPageKind
   title: string
@@ -76,6 +88,8 @@ export interface ManagerBoardSummary {
   initial: ManagerObjectPage
   activities: ManagerActivity[]
   lines: ManagerLinesPage
+  /** 第二版：issue 维度的进度汇总（与 issues/query 的计数同源）；需 litchManagerIssueV2 */
+  issueOverview?: ManagerIssueOverview
 }
 export interface ManagerObjectDetail {
   object: ManagerDecision | ManagerRequest | ManagerItem | null

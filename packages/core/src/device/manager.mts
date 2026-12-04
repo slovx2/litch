@@ -31,7 +31,6 @@ import {
   MANAGER_PAGING_METHOD,
   type ManagerObjectDetail,
   type ManagerPageKind,
-  type ManagerPageQuery,
 } from '../../../protocol/src/manager-paging.mjs'
 import { managerInputIssue } from '../../../protocol/src/manager-validation.mjs'
 import { ChannelError, type Clock } from '../channel/protocol.mjs'
@@ -55,8 +54,10 @@ import {
   projectManagerPost,
   projectManagerRequest,
 } from '../projection/manager.mjs'
+import { managerBoardIssueRefIds } from '../projection/manager-issue-v2-rows.mjs'
 import { projectManagerIssue } from '../projection/manager-public-issues.mjs'
 import { openedManagerDecisions } from './manager-decisions.mjs'
+import { ManagerIssueV2Cache, type ManagerIssueV2Memory } from './manager-issue-v2.mjs'
 import { ManagerIssueCache, type ManagerIssueCallOptions } from './manager-issues.mjs'
 import { type ManagerExpectation, PagedManagerBoard } from './manager-paging.mjs'
 import { managerValidationError } from './manager-validation.mjs'
@@ -78,6 +79,7 @@ export interface ManagersHost {
 }
 interface BoardEntry {
   issues?: ManagerIssueCache
+  issuesV2?: ManagerIssueV2Cache
   paged?: PagedManagerBoard
   observedHeads?: Map<string, number>
   sinks: Set<HostSink>
@@ -98,6 +100,8 @@ export function createManagers(host: ManagersHost) {
   const managers = new Map<string, ManagerView>()
   const boards = new Map<string, BoardEntry>()
   const issueEvents = new Set<string>()
+  /** issue 列表的筛选按经理记住，看板缓存扔了也还在（本次运行内） */
+  const issueMemory = new Map<string, ManagerIssueV2Memory>()
   let available: boolean | null = null
   let epoch = 0
   let early: Manager[] | null = null
@@ -117,6 +121,11 @@ export function createManagers(host: ManagersHost) {
   }
   const publishBoard = (entry: BoardEntry) => {
     for (const sink of entry.sinks) sink.delta([{ op: 'managerBoard.set', view: entry.view }])
+    // 第二版：条目页、工作线页上出现的 issue 要组头状态，新出现的编号交给 issue 缓存补读
+    if (entry.sinks.size && host.features().issueV2 && host.online()) {
+      const ids = managerBoardIssueRefIds(entry.view)
+      if (ids.length) issuesV2(entry.view.managerId).refs(ids)
+    }
   }
   const loadBoard = async (managerId: string, entry: BoardEntry) => {
     if (!host.online() || !host.supported() || (!entry.sinks.size && !watching(managerId))) return
@@ -162,6 +171,7 @@ export function createManagers(host: ManagersHost) {
           available: true,
           board: projected,
           ...(entry.view.issues ? { issues: entry.view.issues } : {}),
+          ...(entry.view.issuesV2 ? { issuesV2: entry.view.issuesV2 } : {}),
           features: host.features(),
         }
         publishBoard(entry)
@@ -299,6 +309,7 @@ export function createManagers(host: ManagersHost) {
       if (!dropped || dropped.sinks.size || watching(gone)) continue
       dropped.paged?.stop()
       dropped.issues?.stop()
+      dropped.issuesV2?.stop()
       boards.delete(gone)
     }
   }
@@ -319,6 +330,24 @@ export function createManagers(host: ManagersHost) {
       delete entry.observedHeads
       if (!entry.sinks.size) rest(id)
     }
+  }
+  /** issue 第二版的缓存：设备声明了才建；筛选记忆按经理留在 issueMemory */
+  const issuesV2 = (managerId: string): ManagerIssueV2Cache => {
+    requires('issueV2', 'litch/manager/issues/query')
+    const entry = boardEntry(managerId)
+    if (!entry.issuesV2) {
+      let memory = issueMemory.get(managerId)
+      if (!memory) {
+        memory = { filter: {} }
+        issueMemory.set(managerId, memory)
+      }
+      entry.issuesV2 = new ManagerIssueV2Cache(host, managerId, memory, (issuesV2) => {
+        if (boards.get(managerId) !== entry) return
+        entry.view = { ...entry.view, issuesV2 }
+        publishBoard(entry)
+      })
+    }
+    return entry.issuesV2
   }
   const invalidate = (managerId: string) => {
     const entry = boards.get(managerId)
@@ -535,6 +564,16 @@ export function createManagers(host: ManagersHost) {
         issueTypeMismatch: ['rejected', '请使用此类型议题的快速操作'],
         decisionNotClosed: ['rejected', '只能重新打开已关闭的决策'],
         lineLimitReached: ['rejected', '运行中的工作线已达上限'],
+        // issue 第二版（MANAGER_ISSUE_V2_ERROR）：英文原文是给经理看的，界面显示中文原因
+        issueEnded: ['rejected', 'issue 已结束，重开后才能继续'],
+        issueHasPending: ['rejected', '还有属于这条 issue 的待处理条目，先处理、撤回或改归属'],
+        issueLineRunning: ['rejected', '这条 issue 还有工作线在跑，先停下或改归属'],
+        issueReplyOwed: ['rejected', '接单的 GitHub 请求还没在原帖回复结果，回复后才能结束'],
+        invalidMerge: ['rejected', '不能并入自己或已结束的 issue'],
+        ownershipConflict: ['rejected', '归属只能选一个'],
+        invalidTodo: ['rejected', '经理待办只能改归属，不能相关'],
+        invalidIssueField: ['invalid', '现状或等待标记的格式不对'],
+        issueRequired: ['invalid', '需要选择一个 issue'],
       }
       // 不认识的方法：新设备回标准 -32601；0.27 及更早的设备回 invalidManager、原文以 Unknown manager method 开头。
       // 只把明确的不认识方法解释为版本问题，字段错误保留具体原因。
@@ -630,6 +669,87 @@ export function createManagers(host: ManagersHost) {
       entry.issues.watch(watcher, queries, ids)
       return null
     },
+    /** issue 第二版：打开列表或换筛选（不给 filter 用记住的），见 ManagerIssueV2Cache.query */
+    async issueList(
+      managerId: string,
+      filter?: import('../model-manager-issue-v2.mjs').ManagerIssueFilter,
+      manual = false,
+    ) {
+      const cache = issuesV2(managerId)
+      if (!host.online()) {
+        await cache.query(filter)
+        return {}
+      }
+      await guarded(() => cache.query(filter, manual))
+      return {}
+    },
+    async issueMore(
+      managerId: string,
+      group: import('../model-manager-issue-v2.mjs').ManagerIssueGroup,
+    ) {
+      await guarded(() => issuesV2(managerId).more(group))
+      return {}
+    },
+    issueSearch(managerId: string, text?: string, cursor?: string) {
+      return guarded(() => issuesV2(managerId).search(text, cursor))
+    },
+    issueWatch(
+      managerId: string,
+      watcher: string,
+      ids: import('../../../protocol/src/manager-issue-v2.mjs').ManagerIssueNumber[],
+    ): null {
+      if (!host.features().issueV2) return null
+      if (!ids.length) {
+        boards.get(managerId)?.issuesV2?.watch(watcher, [])
+        return null
+      }
+      issuesV2(managerId).watch(watcher, ids)
+      return null
+    },
+    async issueTimeline(
+      managerId: string,
+      id: import('../../../protocol/src/manager-issue-v2.mjs').ManagerIssueNumber,
+      filter: 'all' | 'talk' = 'all',
+      more = false,
+    ) {
+      await guarded(() => issuesV2(managerId).timeline(id, filter, more))
+      return {}
+    },
+    issueCapture(
+      params: import('../../../protocol/src/manager-issue-v2.mjs').ManagerIssueCaptureParams,
+    ) {
+      return guarded(() => issuesV2(params.managerId).capture(params))
+    },
+    issueClose(
+      params: import('../../../protocol/src/manager-issue-v2.mjs').ManagerIssueCloseParams,
+    ) {
+      return guarded(() => issuesV2(params.managerId).close(params))
+    },
+    issueReopen(
+      params: import('../../../protocol/src/manager-issue-v2.mjs').ManagerIssueReopenParams,
+    ) {
+      return guarded(() => issuesV2(params.managerId).reopen(params))
+    },
+    issueMerge(
+      params: import('../../../protocol/src/manager-issue-v2.mjs').ManagerIssueMergeParams,
+    ) {
+      return guarded(() => issuesV2(params.managerId).merge(params))
+    },
+    async issueMove(
+      params: import('../../../protocol/src/manager-issue-v2.mjs').ManagerIssueMoveParams,
+    ) {
+      const result = await guarded(() => issuesV2(params.managerId).move(params))
+      // 条目换了归属：条目页的分组和组头要重读
+      invalidate(params.managerId)
+      return result
+    },
+    async issueRelate(
+      params: import('../../../protocol/src/manager-issue-v2.mjs').ManagerIssueRelateParams,
+    ) {
+      const result = await guarded(() => issuesV2(params.managerId).relate(params))
+      invalidate(params.managerId)
+      return result
+    },
     async resolveReferences(managerId: string, ids: string[]) {
       if (
         !Array.isArray(ids) ||
@@ -705,7 +825,11 @@ export function createManagers(host: ManagersHost) {
         settle(result.manager)
       })
     },
-    async page(managerId: string, query: ManagerPageQuery, more?: boolean) {
+    async page(
+      managerId: string,
+      query: import('../model-manager.mjs').ManagerItemPageQuery,
+      more?: boolean,
+    ) {
       requires('paging', MANAGER_PAGING_METHOD.page)
       await guarded(() => paging(managerId, boardEntry(managerId)).page(query, more))
       return {}
@@ -733,6 +857,7 @@ export function createManagers(host: ManagersHost) {
             ? paging(managerId, entry).lines()
             : loadBoard(managerId, entry),
           !lines && host.features().issues ? entry.issues?.refresh({ manual: true }) : undefined,
+          !lines && host.features().issueV2 ? entry.issuesV2?.refresh(true) : undefined,
         ]),
       )
       return {}
@@ -768,6 +893,14 @@ export function createManagers(host: ManagersHost) {
         entry.issues?.stop()
         if (host.features().issues)
           void entry.issues?.refresh().catch((error) => host.log(String(error)))
+        entry.issuesV2?.stop()
+        if (host.features().issueV2)
+          void entry.issuesV2?.refresh().catch((error) => host.log(String(error)))
+        else if (entry.issuesV2) {
+          // 换成了不支持第二版的设备服务：拿掉第二版视图，界面回到第一版看板
+          delete entry.issuesV2
+          delete entry.view.issuesV2
+        }
         entry.paged?.stop()
         delete entry.paged
         delete entry.observedHeads
@@ -796,6 +929,7 @@ export function createManagers(host: ManagersHost) {
       early = null
       for (const entry of boards.values()) {
         entry.issues?.stop()
+        entry.issuesV2?.stop()
         entry.paged?.stop()
         delete entry.paged
         delete entry.observedHeads
@@ -810,6 +944,12 @@ export function createManagers(host: ManagersHost) {
         if (host.online() && host.features().issues) {
           const event =
             params as import('../../../protocol/src/manager-issues.mjs').ManagerIssueActivityNotification
+          if (method === MANAGER_ISSUE_NOTIFICATION.changed && host.features().issueV2)
+            boards
+              .get(event.managerId)
+              ?.issuesV2?.notify(
+                params as import('../../../protocol/src/manager-issues.mjs').ManagerIssueChangedNotification,
+              )
           invalidate(event.managerId)
           const manager = managers.get(event.managerId)
           if (
@@ -850,7 +990,11 @@ export function createManagers(host: ManagersHost) {
         const { manager } = params as ManagerChangedNotification
         if (early) early.push(manager)
         else keep(manager)
-      } else invalidate((params as { managerId: string }).managerId)
+      } else {
+        const { managerId } = params as { managerId: string }
+        if (host.features().issueV2) boards.get(managerId)?.issuesV2?.boardChanged()
+        invalidate(managerId)
+      }
       return true
     },
     async create(draft: ManagerDraft) {

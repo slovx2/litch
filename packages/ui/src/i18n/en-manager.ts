@@ -1,4 +1,5 @@
 import { MANAGER_NAMES } from '../../../protocol/src/manager-posts.mts'
+import { enManagerIssueV2 } from './en-manager-issue-v2.ts'
 // 经理界面文案。
 import type { Entry } from './types.ts'
 
@@ -434,4 +435,6 @@ export const enManager = {
   'manager.closer.device': 'System',
   'manager.otherOptions': 'Other options ({n})',
   'manager.allOptions': 'Options ({n})',
+  // issue 第二版（71 号设计）
+  ...enManagerIssueV2,
 } satisfies Record<string, Entry>

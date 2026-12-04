@@ -1,6 +1,9 @@
 import type { SuggestionView } from '../model-suggestions.mjs'
+import { managerBoardIssueRefIds } from '../projection/manager-issue-v2-rows.mjs'
 import { mockPosts, sampleReport } from './manager-posts.mjs'
+import { MockIssueV2 } from './mock-manager-issue-v2.mjs'
 import { MockManagerIssues } from './mock-manager-issues.mjs'
+import { ISSUE_V2_SAMPLE_MANAGER, sampleIssueV2Chat } from './sample-issue-v2.mjs'
 import { sampleManagerIssues } from './sample-manager-issues.mjs'
 // 模拟经理：与真实通道同形的快照、增量和命令，答复按项校验版本。
 
@@ -47,12 +50,29 @@ export interface MockManagerHost
   rebind?(deviceId: string, oldThreadId: string, newThreadId: string): void
   /** 是否宣告经理 issue；不给当作宣告 */
   issues?: boolean
+  /** 是否宣告 issue 第二版（litchManagerIssueV2）；不给当作不宣告（宣告了 issue 时才算） */
+  issuesV2?: boolean
   /** 发出结束事件并开始收尾回合；回合停止时由宿主调用 turnEnded。 */
   ending(deviceId: string, threadId: string, prompt: string, answer: string): string
 }
 
 export function createMockManagers(host: MockManagerHost) {
+  const issuesV2 = new MockIssueV2({
+    clock: host.clock,
+    lang: host.lang,
+    board: (deviceId, managerId) =>
+      state(deviceId).boards.find((board) => board.managerId === managerId) ?? null,
+    publish: (deviceId, managerId) => {
+      for (const sink of boards.get(key(deviceId, managerId)) ?? [])
+        sink.delta([{ op: 'managerBoard.set', view: copy(boardView(deviceId, managerId)) }])
+    },
+  })
   const issues = new MockManagerIssues({
+    // 第二版设备上条目页的卡头带归属
+    membership: (managerKey, id) => {
+      const [deviceId, managerId] = JSON.parse(managerKey) as [string, string]
+      return features(deviceId).issueV2 ? issuesV2.membership(deviceId, managerId, id) : null
+    },
     seed: (key, specials) =>
       sampleManagerIssues(
         (JSON.parse(key) as [string, string])[1],
@@ -98,6 +118,8 @@ export function createMockManagers(host: MockManagerHost) {
       issues: !old && host.issues !== false,
       issueDiscussions: !old && host.issues !== false,
       issueWaiting: !old && host.issues !== false,
+      // 第二版只在显式打开时宣告（不出现这个键与旧设备服务同形）
+      ...(!old && host.issues !== false && host.issuesV2 === true ? { issueV2: true } : {}),
       resetTarget: !old,
     }
   }
@@ -147,14 +169,79 @@ export function createMockManagers(host: MockManagerHost) {
           value.boards.find((b) => b.managerId === manager.id)?.posts?.filter((p) => p.unread)
             .length ?? 0
       states.set(id, value)
+      if (features(id).issueV2) alignLines(id, value)
       for (const session of value.sessions) host.add(id, session)
       for (const manager of value.managers) {
         const board = value.boards.find((board) => board.managerId === manager.id)
-        if (board)
-          histories.set(key(id, manager.threadId), sampleManagerHistory(manager, board, host.lang))
+        if (!board) continue
+        const history = sampleManagerHistory(manager, board, host.lang)
+        // 第二版示例：经理的回答里提到 X-n，对话里点编号拉起半屏卡
+        if (features(id).issueV2 && id === 'local' && manager.id === ISSUE_V2_SAMPLE_MANAGER)
+          for (const item of Object.values(history.items))
+            if (item.kind === 'agentMessage')
+              item.text = `${item.text}\n\n${sampleIssueV2Chat(host.lang)}`
+        histories.set(key(id, manager.threadId), history)
       }
     }
     return value
+  }
+  /**
+   * 第二版示例的工作线与看板对齐：详情里列的线就是工作线页上的线。看板已有的线取示例的标题和分支
+   * （运行状态仍以会话为准），示例里有而看板没有的线补上会话和看板行。
+   */
+  const alignLines = (deviceId: string, value: ReturnType<typeof sampleManagers>) => {
+    for (const board of value.boards) {
+      const seeded = issuesV2.lines(deviceId, board.managerId)
+      if (!seeded.length) continue
+      const template = value.sessions.find(
+        (one) => one.litchManager?.managerId === board.managerId && one.lineage,
+      )
+      for (const line of seeded) {
+        const existing = board.lines.find((one) => one.threadId === line.threadId)
+        const session = value.sessions.find((one) => one.id === line.threadId)
+        if (existing) {
+          existing.title = line.title
+          existing.branch = line.branch
+          existing.ahead = line.ahead
+          existing.merged = line.merged
+          line.status = existing.status
+          line.running = existing.running
+          if (session) {
+            session.title = line.title
+            if (session.lineage) session.lineage = { ...session.lineage, title: line.title }
+          }
+          continue
+        }
+        if (!template?.lineage) continue
+        value.sessions.push({
+          ...template,
+          id: line.threadId,
+          title: line.title,
+          status: line.running ? 'running' : 'idle',
+          unread: false,
+          lineage: { ...template.lineage, title: line.title },
+        })
+        board.lines.push({
+          threadId: line.threadId,
+          parentThreadId: template.lineage.parentId,
+          title: line.title,
+          harness: template.harness,
+          cwd: template.cwd,
+          status: line.status,
+          running: line.running,
+          startedAt: null,
+          elapsedSeconds: null,
+          branch: line.branch,
+          ahead: line.ahead,
+          merged: line.merged,
+          worktreeExists: null,
+          report: null,
+          unverified: [],
+        })
+      }
+      const manager = value.managers.find((one) => one.id === board.managerId)
+      if (manager) manager.runningLines = board.lines.filter((one) => one.running).length
+    }
   }
   const key = (deviceId: string, managerId: string) => JSON.stringify([deviceId, managerId])
   const boardView = (deviceId: string, managerId: string) => {
@@ -199,8 +286,12 @@ export function createMockManagers(host: MockManagerHost) {
         host.suggestions?.(deviceId, true).filter((s) => s.managerId === managerId) ?? [],
       )
     }
+    // 第二版设备上工作线带归属（与 issue 详情里列的线同源）
+    if (board && features(deviceId).issueV2)
+      for (const line of board.lines)
+        Object.assign(line, issuesV2.lineMembership(deviceId, managerId, line.threadId))
     if (board) issues.sync(key(deviceId, managerId), board)
-    return {
+    const view = {
       deviceId,
       managerId,
       available: available(deviceId),
@@ -208,6 +299,11 @@ export function createMockManagers(host: MockManagerHost) {
       features: features(deviceId),
       issues: issues.view(key(deviceId, managerId)),
     }
+    // 第二版：条目页、工作线页上出现的 issue 交给真缓存补读组头要的列表头（与核心同一条路）
+    if (board && features(deviceId).issueV2)
+      issuesV2.refs(deviceId, managerId, managerBoardIssueRefIds(view))
+    const v2 = issuesV2.view(deviceId, managerId)
+    return { ...view, ...(v2 ? { issuesV2: v2 } : {}) }
   }
   const publish = (deviceId: string, manager: ManagerView, board: ManagerBoardView) => {
     manager.pendingDecisions = board.decisions.filter((d) => d.status === 'open').length
@@ -218,6 +314,8 @@ export function createMockManagers(host: MockManagerHost) {
       host.suggestions?.(deviceId).filter((s) => s.managerId === manager.id).length ?? 0
     manager.latestActivity = board.activities[0] ?? null
     manager.updatedAt = host.clock.now()
+    // 作答、忽略、建议开始：需要你变了，相关 issue 的状态跟着推导
+    if (features(deviceId).issueV2) issuesV2.boardChanged(deviceId, manager.id)
     host.mark(deviceId, manager.threadId, manager)
     for (const sink of lists.get(deviceId) ?? [])
       sink.delta([{ op: 'manager.upsert', manager: copy(manager) }])
@@ -289,6 +387,17 @@ export function createMockManagers(host: MockManagerHost) {
       (!has.feedback &&
         name === 'managers.feedback.submit' &&
         (given.questions?.length || given.requests?.length))
+    )
+      throw oldDevice()
+    if (has.issueV2) {
+      const handled = issuesV2.command(name, params)
+      if (handled) return handled
+    } else if (name.startsWith('managers.issues.') && name !== 'managers.issues.list')
+      throw oldDevice()
+    else if (
+      ['capture', 'close', 'reopen', 'merge', 'move', 'relate', 'watch', 'timeline'].some(
+        (one) => name === `managers.issue.${one}`,
+      )
     )
       throw oldDevice()
     const data = state(deviceId)
@@ -486,6 +595,8 @@ export function createMockManagers(host: MockManagerHost) {
         return {
           ids: ids.filter((id) => {
             if (id.startsWith('I-')) return board.items.some((item) => item.id === id)
+            // 第二版的 X-n 在 issue 库里（对话里点编号拉起半屏卡）
+            if (has.issueV2 && id.startsWith('X-')) return issuesV2.has(deviceId, managerId, id)
             try {
               issues.command(
                 key(deviceId, managerId),
@@ -1130,6 +1241,17 @@ export function createMockManagers(host: MockManagerHost) {
       // 模拟核心的 issue 缓存每次都整份重算，不需要知道界面在看什么
       if (name === 'managers.issues.watch') return Promise.resolve(null)
       return [
+        'managers.issues.query',
+        'managers.issues.more',
+        'managers.issues.search',
+        'managers.issue.watch',
+        'managers.issue.timeline',
+        'managers.issue.capture',
+        'managers.issue.close',
+        'managers.issue.reopen',
+        'managers.issue.merge',
+        'managers.issue.move',
+        'managers.issue.relate',
         'managers.reference.read',
         'managers.references.resolve',
         'managers.post.forward',

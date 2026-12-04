@@ -161,26 +161,54 @@ test('经理工具登记完整，通过原生 Codex 约束，命名空间说明�
 
 test('工具 schema 校验字段形状，拒绝写系统字段、工作线和跨板 id；kind 对应关系由设备校验', () => {
   const cases: Record<string, { valid: unknown; invalid: unknown[] }> = {
-    issue_create: { valid: { title: '跟进', body: '' }, invalid: [{ body: '缺标题' }] },
+    issue_create: {
+      valid: { title: '跟进', summary: '等复现' },
+      invalid: [{ body: '缺标题' }, { title: '跟进', followUp: 'on' }],
+    },
     issue_get: { valid: { id: 'X-1' }, invalid: [{}] },
     issue_comment: {
       valid: { id: 'X-1', revision: 1, body: '回复', why: '处理评论' },
       invalid: [{ id: 'X-1', body: '缺版本' }],
     },
     issue_update: {
-      valid: { id: 'X-1', revision: 1, patch: { status: 'blocked' }, why: '受阻' },
-      invalid: [{ id: 'X-1', revision: 1, patch: { status: 'started' }, why: '无效' }],
+      valid: { id: 'X-1', revision: 1, patch: { summary: '等 CI', wait: null }, why: '进展' },
+      invalid: [
+        { id: 'X-1', revision: 1, patch: { status: 'blocked' }, why: '状态由设备推导' },
+        { id: 'X-1', revision: 1, patch: { waitingOn: 'user' }, why: '已删除' },
+      ],
     },
-    issue_follow: {
-      valid: { id: 'D-1', revision: 1, state: 'off', why: '暂停' },
-      invalid: [{ id: 'D-1', state: 'off' }],
+    issue_close: {
+      valid: { id: 'X-1', outcome: 'done', reason: '已合入' },
+      invalid: [{ id: 'X-1', outcome: 'merged', reason: '只能经合并' }, { id: 'X-1' }],
+    },
+    issue_reopen: { valid: { id: 'X-1', reason: '又复现' }, invalid: [{ id: 'X-1' }] },
+    issue_merge: {
+      valid: { from: 'X-2', into: 'X-1', why: '重复' },
+      // 编号格式由设备校验（Codex 会丢掉 pattern），schema 只拒形状
+      invalid: [{ from: 'X-2', why: '缺目标' }],
+    },
+    issue_move: {
+      valid: { object: 'thread:t1', to: 'none', why: '例行整理' },
+      invalid: [{ object: 'D-1', to: 'X-2' }],
+    },
+    issue_relate: {
+      valid: { object: 'D-1', add: ['X-2'], why: '也影响' },
+      invalid: [{ object: 'D-1', add: [2], why: '不是编号' }],
+    },
+    todo_add: {
+      valid: { issue: 'X-1', title: '补测试' },
+      invalid: [{ issue: 'X-1' }, { title: '负责者不能是用户', owner: { kind: 'user' } }],
+    },
+    todo_update: {
+      valid: { id: 'I-1', revision: 1, patch: { state: 'dropped' }, reason: '不做了' },
+      invalid: [{ id: 'I-1', revision: 1, patch: { status: 'review' } }],
     },
     relate: {
-      valid: { id: 'D-1', related: [{ kind: 'item', target: 'I-1' }], why: '来源' },
-      invalid: [{ id: 'D-1' }],
+      valid: { id: 'D-1', related: [{ kind: 'issue', target: 'X-2' }], why: '来源' },
+      invalid: [{ id: 'D-1' }, { id: 'D-1', related: [{ kind: 'item', target: 'I-1' }], why: '' }],
     },
     report: {
-      valid: { title: '报告', body: '**说明**', why: '汇报' },
+      valid: { issue: 'X-1', title: '报告', body: '**说明**', why: '汇报' },
       invalid: [{ title: '缺正文' }],
     },
     post_get: { valid: { id: 'P-1' }, invalid: [{}] },
@@ -197,22 +225,22 @@ test('工具 schema 校验字段形状，拒绝写系统字段、工作线和跨
     summary: { valid: {}, invalid: [{ managerId: 'other' }] },
     get: { valid: { id: 'D-1' }, invalid: [{}] },
     add: {
-      valid: { kind: 'decision', decision: { title: '问题', background: '背景' } },
+      valid: {
+        kind: 'decision',
+        issue: 'X-1',
+        decision: { title: '问题', background: '背景' },
+      },
       invalid: [
         { kind: 'line', line: {} },
-        { kind: 'item', item: { title: '事项', checked: { at: 1 } } },
+        { kind: 'item', item: { title: '事项' } },
+        { kind: 'decision', issue: 1, decision: { title: '问题', background: '背景' } },
       ],
     },
     update: {
-      valid: {
-        kind: 'item',
-        id: 'I-1',
-        patch: { status: 'review', owner: { kind: 'line', threadId: 't1' } },
-        why: '回报到了',
-      },
+      valid: { kind: 'decision', id: 'D-1', patch: { title: '新标题' }, why: '改写' },
       invalid: [
         { kind: 'decision', id: 'D-1', patch: { status: 'answered' }, why: '不能绕过 answer' },
-        { kind: 'item', id: 'I-1', patch: { revision: 4 }, why: '系统字段' },
+        { kind: 'decision', id: 'D-1', patch: { blocks: ['I-1'] }, why: '已删除' },
       ],
     },
     verify: {
@@ -247,13 +275,13 @@ test('工具 schema 校验字段形状，拒绝写系统字段、工作线和跨
 
 test('角色规则保持预算，允许说明选项推荐；经理自行归档自己的线，其他会话仍须同意', () => {
   const role = managerRoleRules('scope-token')
-  // 4000 英文字符约为稿中 800 token 预算；实际分词随 harness 而异。
-  assert.ok(role.length < 4000, String(role.length))
+  // 5500 英文字符约为 1300 token 预算；实际分词随 harness 而异。
+  assert.ok(role.length < 5500, String(role.length))
   assert.match(role, /scope-token/)
   assert.match(role, /Do not implement code yourself/)
   assert.match(role, /verify recorded basis/)
   assert.match(role, /repository is authoritative/)
-  assert.match(role, /Read issue_get before issue_comment\/update\/follow/)
+  assert.match(role, /Read issue_get before issue_comment\/update\./)
   assert.match(role, /only the user can perform/)
   assert.match(role, /kind=request/)
   assert.match(role, /litch_manager.reply/)
@@ -293,7 +321,7 @@ test('经理区分已授权任务和自行发现的建议，关闭任务卡时�
   assert.match(role, /Review every workline card notification/)
   assert.match(
     role,
-    /check landed commits and items for duplicates, then endorse useful work or dismiss with a reason/,
+    /check landed commits and the issue’s todos for duplicates, then endorse useful work or dismiss with a reason/,
   )
   assert.match(role, /Do not recreate cards/)
   for (const taskCards of [true, false]) {
@@ -310,10 +338,10 @@ test('经理区分已授权任务和自行发现的建议，关闭任务卡时�
       )
       assert.match(sessions, /initiation "propose" and a full brief/)
       assert.match(sessions, /starts a line only when the user clicks Start/)
-      assert.match(sessions, /Do not leave it only as a backlog item/)
-      assert.match(sessions, /close any corresponding open item as deferred and reference the card/)
+      assert.match(sessions, /Do not leave it only as a todo/)
+      assert.match(sessions, /drop any corresponding todo with a reason that references the card/)
     } else {
-      assert.match(sessions, /Record self-discovered work in board decisions or items/)
+      assert.match(sessions, /Record self-discovered work as todos or decisions under an issue/)
       assert.match(sessions, /user approval in a board decision before starting it/)
       assert.doesNotMatch(sessions, /initiation "propose"|reference the card|Suggestions tab/)
     }
@@ -398,8 +426,8 @@ test('Markdown 字段说明与看板渲染对应，标题及按钮文案仍是�
   for (const schema of [
     add.decision.properties.background,
     add.decision.properties.options.items.properties.description,
-    add.item.properties.why,
-    add.item.properties.unverified.items,
+    fields('issue_close').reason,
+    fields('todo_update').reason,
     add.request.properties.description,
     add.why,
     fields('update').why,

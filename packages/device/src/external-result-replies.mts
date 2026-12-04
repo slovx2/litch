@@ -7,6 +7,7 @@ import {
   externalSubjectKey,
 } from '../../protocol/src/external-sources.mjs'
 import { formatSessionEvent } from '../../protocol/src/session-tree.mjs'
+import { externalIssueBody } from './external/issue-events.mjs'
 import type { ExternalOutboxRecord } from './external-store-records.mjs'
 import type { ManagerStore } from './manager-store.mjs'
 
@@ -65,8 +66,41 @@ WHERE EXISTS(SELECT 1 FROM external_refs r JOIN external_poll_checkpoints p
   AND json_extract(p.body,'$.updatedAt')>=d.accepted_at);
 `
 
+// 每个接过单的线程各有一条义务，合并两条 issue 时不丢其中任何一个原帖。
+export const EXTERNAL_THREAD_REPLIES_MIGRATION = `
+ALTER TABLE external_result_replies RENAME TO external_issue_replies_old;
+DROP INDEX external_result_replies_source;
+CREATE TABLE external_result_replies(
+  manager_id TEXT NOT NULL, issue_id TEXT NOT NULL, source_id TEXT NOT NULL,
+  subject_key TEXT NOT NULL, accepted_at INTEGER NOT NULL,
+  receipt_id TEXT, report_notified INTEGER NOT NULL DEFAULT 0,
+  terminal INTEGER NOT NULL DEFAULT 0, reminder_id TEXT, reminder_thread_id TEXT,
+  github_terminal INTEGER NOT NULL DEFAULT 0, status_reminder_id TEXT,
+  status_reminder_thread_id TEXT, waived INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(manager_id,issue_id,subject_key)
+);
+CREATE INDEX external_result_replies_source ON external_result_replies(source_id,terminal);
+INSERT INTO external_result_replies SELECT *,0 FROM external_issue_replies_old;
+DROP TABLE external_issue_replies_old;
+-- 旧主键只保留每个 issue 的第一个原帖；从接单依据找回其余已绑定原帖。
+INSERT OR IGNORE INTO external_result_replies(manager_id,issue_id,source_id,subject_key,accepted_at,terminal)
+SELECT m.manager_id,m.issue_id,i.source_id,json_extract(i.body,'$.subjectKey'),
+  min(json_extract(m.body,'$.acceptedAt')),json_extract(issues.body,'$.outcome') IS NOT NULL
+FROM external_mandates m
+JOIN external_inbox i ON i.event_key=json_extract(m.body,'$.eventKeys[0]')
+JOIN external_refs r ON r.manager_id=m.manager_id AND r.issue_id=m.issue_id
+  AND r.provider='github' AND r.repo_id=i.repo_id AND 'github/' || r.repo_id || '/' || r.number=json_extract(i.body,'$.subjectKey')
+JOIN issues ON issues.manager_id=m.manager_id AND issues.id=m.issue_id
+WHERE json_extract(i.body,'$.subjectKey')=json_extract(m.body,'$.subjectKey')
+GROUP BY m.manager_id,m.issue_id,json_extract(i.body,'$.subjectKey');
+UPDATE issues SET body=json_remove(body,'$.status') WHERE json_type(body,'$.status') IS NOT NULL;
+`
+
 export type ExternalReminderKind = 'reply' | 'status'
-const statusNeedsReview = (status: unknown) => status === 'open' || status === 'in_progress'
+const awaitingResult = `EXISTS (SELECT 1 FROM external_outbox o WHERE o.manager_id=d.manager_id
+  AND o.subject_key=d.subject_key AND o.source_id=d.source_id
+  AND json_extract(o.body,'$.issueId')=d.issue_id AND json_extract(o.body,'$.resultReply')=1
+  AND o.state IN ('queued','sending','unknown','confirmed'))`
 
 interface ReplyRow {
   manager_id: string
@@ -79,6 +113,7 @@ interface ReplyRow {
   terminal: number
   reminder_id: string | null
   reminder_thread_id: string | null
+  waived: number
   github_terminal: number
   status_reminder_id: string | null
   status_reminder_thread_id: string | null
@@ -91,10 +126,47 @@ export class ExternalResultReplies {
   private get db() {
     return this.manager.db
   }
-  private row(managerId: string, issueId: string) {
+  private rows(managerId: string, issueId: string): ReplyRow[] {
     return this.db
-      .prepare('SELECT * FROM external_result_replies WHERE manager_id=? AND issue_id=?')
-      .get(managerId, issueId) as ReplyRow | undefined
+      .prepare(
+        'SELECT * FROM external_result_replies WHERE manager_id=? AND issue_id=? ORDER BY rowid',
+      )
+      .all(managerId, issueId) as unknown as ReplyRow[]
+  }
+  private forDelivery(managerId: string, deliveryId: string, kind: ExternalReminderKind) {
+    const field = kind === 'status' ? 'status_reminder_id' : 'reminder_id'
+    return this.db
+      .prepare(`SELECT * FROM external_result_replies WHERE manager_id=? AND ${field}=?`)
+      .get(managerId, deliveryId) as unknown as ReplyRow | undefined
+  }
+  owed(managerId: string, issueId: string) {
+    const rows = this.db
+      .prepare(`SELECT d.* FROM external_result_replies d
+      WHERE d.manager_id=? AND d.issue_id=? AND d.receipt_id IS NULL AND NOT ${awaitingResult}`)
+      .all(managerId, issueId) as unknown as ReplyRow[]
+    return rows.flatMap((row) => {
+      const ref = this.view(row)
+      return ref ? [ref] : []
+    })
+  }
+  waive(managerId: string, issueId: string, subject: ExternalSubject) {
+    const row = this.rows(managerId, issueId).find(
+      (row) => row.subject_key === externalSubjectKey(subject),
+    )
+    if (!row) return
+    this.db
+      .prepare(
+        'UPDATE external_result_replies SET waived=1 WHERE manager_id=? AND issue_id=? AND subject_key=?',
+      )
+      .run(managerId, issueId, row.subject_key)
+    if (row.reminder_id) this.manager.delivered(row.reminder_id)
+  }
+  reopen(managerId: string, issueId: string) {
+    this.db
+      .prepare(`UPDATE external_result_replies SET terminal=github_terminal, waived=0,
+      reminder_id=CASE WHEN waived=1 THEN NULL ELSE reminder_id END
+      WHERE manager_id=? AND issue_id=?`)
+      .run(managerId, issueId)
   }
   private view(row: ReplyRow): ExternalMissingResultReply | null {
     const refRow = this.db
@@ -127,8 +199,9 @@ export class ExternalResultReplies {
     sourceId: string,
     subject: ExternalSubject,
   ): boolean {
-    const row = this.row(managerId, issueId)
-    return row?.source_id === sourceId && row.subject_key === externalSubjectKey(subject)
+    return this.rows(managerId, issueId).some(
+      (row) => row.source_id === sourceId && row.subject_key === externalSubjectKey(subject),
+    )
   }
   confirmed(entry: ExternalOutboxRecord): void {
     if (
@@ -140,7 +213,9 @@ export class ExternalResultReplies {
       !entry.receipt
     )
       return
-    const row = this.row(entry.managerId, entry.issueId)
+    const row = this.rows(entry.managerId, entry.issueId).find(
+      (row) => row.subject_key === externalSubjectKey(entry.targetRef),
+    )
     if (
       !row ||
       row.receipt_id ||
@@ -150,52 +225,68 @@ export class ExternalResultReplies {
     )
       return
     this.db
-      .prepare('UPDATE external_result_replies SET receipt_id=? WHERE manager_id=? AND issue_id=?')
-      .run(entry.operationId, entry.managerId, entry.issueId)
+      .prepare(
+        'UPDATE external_result_replies SET receipt_id=? WHERE manager_id=? AND issue_id=? AND subject_key=?',
+      )
+      .run(entry.operationId, entry.managerId, entry.issueId, row.subject_key)
     if (row.reminder_id) this.manager.delivered(row.reminder_id)
   }
-  finish(managerId: string, issueId: string, observedAt?: number): boolean {
-    const row = this.row(managerId, issueId)
-    if (!row || row.terminal || (observedAt !== undefined && observedAt < row.accepted_at))
-      return false
-    this.db
-      .prepare('UPDATE external_result_replies SET terminal=1 WHERE manager_id=? AND issue_id=?')
-      .run(managerId, issueId)
-    return !row.receipt_id
+  finish(managerId: string, issueId: string): boolean {
+    return (
+      this.db
+        .prepare(`UPDATE external_result_replies SET terminal=1
+      WHERE manager_id=? AND issue_id=? AND terminal=0`)
+        .run(managerId, issueId).changes > 0
+    )
   }
   finishSubject(sourceId: string, ref: ExternalRef, observedAt: number, merged: boolean): void {
-    // 关闭但未合并的 PR 可以提醒核对看板，不触发原有的「未回原帖」检查。
-    if (ref.kind === 'issue' || merged) this.finish(ref.managerId, ref.issueId, observedAt)
+    // PR 关闭但未合并不发缺结果回复的提醒；GitHub 状态不能免除本地结束的门槛。
     this.db
-      .prepare(`UPDATE external_result_replies SET github_terminal=1
-      WHERE manager_id=? AND issue_id=? AND source_id=? AND accepted_at<=? AND github_terminal=0`)
-      .run(ref.managerId, ref.issueId, sourceId, observedAt)
+      .prepare(`UPDATE external_result_replies SET github_terminal=1,
+      terminal=CASE WHEN ? THEN 1 ELSE terminal END
+      WHERE manager_id=? AND issue_id=? AND source_id=? AND (? OR subject_key=?) AND accepted_at<=?`)
+      .run(
+        Number(ref.kind === 'issue' || merged),
+        ref.managerId,
+        ref.issueId,
+        sourceId,
+        Number(ref.kind === 'pull_request'),
+        externalSubjectKey(ref),
+        observedAt,
+      )
   }
   issueStatusChanged(managerId: string, issueId: string): void {
-    const id = this.row(managerId, issueId)?.status_reminder_id
-    if (!id) return
-    this.db
-      .prepare(
-        "UPDATE external_result_replies SET status_reminder_id='' WHERE manager_id=? AND issue_id=?",
-      )
-      .run(managerId, issueId)
-    this.manager.delivered(id)
+    for (const row of this.rows(managerId, issueId)) {
+      if (!row.status_reminder_id) continue
+      this.db
+        .prepare(`UPDATE external_result_replies SET status_reminder_id=''
+        WHERE manager_id=? AND issue_id=? AND subject_key=?`)
+        .run(managerId, issueId, row.subject_key)
+      this.manager.delivered(row.status_reminder_id)
+    }
   }
   missing(managerId: string, issueId: string): ExternalMissingResultReply | null {
-    const row = this.row(managerId, issueId)
-    return row?.terminal && !row.receipt_id ? this.view(row) : null
+    const row = this.db
+      .prepare(`SELECT d.* FROM external_result_replies d
+      WHERE manager_id=? AND issue_id=? AND terminal=1 AND waived=0 AND receipt_id IS NULL
+      AND NOT ${awaitingResult} ORDER BY rowid LIMIT 1`)
+      .get(managerId, issueId) as unknown as ReplyRow | undefined
+    return row ? this.view(row) : null
   }
   missingForSource(sourceId: string): ExternalMissingResultReply[] {
     return (
       this.db
-        .prepare(`SELECT * FROM external_result_replies
-      WHERE source_id=? AND terminal=1 AND receipt_id IS NULL ORDER BY rowid DESC LIMIT 100`)
+        .prepare(`SELECT d.* FROM external_result_replies d
+        WHERE source_id=? AND terminal=1 AND waived=0 AND receipt_id IS NULL
+        AND NOT ${awaitingResult} ORDER BY rowid DESC LIMIT 100`)
         .all(sourceId) as unknown as ReplyRow[]
     ).flatMap((row) => this.view(row) ?? [])
   }
   reportHint(managerId: string, issueId: string) {
-    const row = this.row(managerId, issueId)
-    return row && !row.receipt_id && !row.report_notified && !row.terminal ? this.hint(row) : null
+    const row = this.rows(managerId, issueId).find(
+      (row) => !row.receipt_id && !row.report_notified && !row.terminal && !row.waived,
+    )
+    return row ? this.hint(row) : null
   }
   private hint(row: ReplyRow) {
     const reply = this.view(row)
@@ -205,9 +296,10 @@ export class ExternalResultReplies {
     if (!hints.length) return
     this.manager.transaction(() => {
       const update = this.db.prepare(
-        'UPDATE external_result_replies SET report_notified=1 WHERE manager_id=? AND issue_id=?',
+        'UPDATE external_result_replies SET report_notified=1 WHERE manager_id=? AND issue_id=? AND subject_key=?',
       )
-      for (const hint of hints) update.run(hint.managerId, hint.issueId)
+      for (const hint of hints)
+        update.run(hint.managerId, hint.issueId, externalSubjectKey(hint.subject))
     })
   }
   /** 进队列和去重同事务；重启后仍由经理的持久队列投递。 */
@@ -215,11 +307,12 @@ export class ExternalResultReplies {
     this.manager.transaction(() => {
       const rows = this.db
         .prepare(`SELECT d.* FROM external_result_replies d JOIN managers m ON m.id=d.manager_id
-        WHERE d.terminal=1 AND d.receipt_id IS NULL AND d.reminder_id IS NULL
+        WHERE d.terminal=1 AND d.waived=0 AND d.receipt_id IS NULL AND d.reminder_id IS NULL
+        AND NOT ${awaitingResult}
         AND json_extract(m.body,'$.status')='active' LIMIT 100`)
         .all() as unknown as ReplyRow[]
       const update = this.db.prepare(
-        'UPDATE external_result_replies SET reminder_id=? WHERE manager_id=? AND issue_id=?',
+        'UPDATE external_result_replies SET reminder_id=? WHERE manager_id=? AND issue_id=? AND subject_key=?',
       )
       for (const row of rows) {
         const reply = this.hint(row)
@@ -236,17 +329,17 @@ export class ExternalResultReplies {
             externalResultReplies: [reply],
           }),
         )
-        update.run(id, row.manager_id, row.issue_id)
+        update.run(id, row.manager_id, row.issue_id, row.subject_key)
       }
       const statusRows = this.db
         .prepare(`SELECT d.* FROM external_result_replies d JOIN managers m ON m.id=d.manager_id
         JOIN issues i ON i.manager_id=d.manager_id AND i.id=d.issue_id
         WHERE d.github_terminal=1 AND d.receipt_id IS NOT NULL AND d.status_reminder_id IS NULL
         AND json_extract(m.body,'$.status')='active'
-        AND json_extract(i.body,'$.status') IN ('open','in_progress') LIMIT 100`)
+        AND json_extract(i.body,'$.outcome') IS NULL LIMIT 100`)
         .all() as unknown as ReplyRow[]
       const mark = this.db.prepare(
-        'UPDATE external_result_replies SET status_reminder_id=? WHERE manager_id=? AND issue_id=?',
+        'UPDATE external_result_replies SET status_reminder_id=? WHERE manager_id=? AND issue_id=? AND subject_key=?',
       )
       for (const row of statusRows) {
         const ref = this.view(row)
@@ -258,12 +351,12 @@ export class ExternalResultReplies {
             notes: [],
             manager: {
               managerId: row.manager_id,
-              text: `${row.issue_id} (${ref.subject.url}) has a confirmed result reply on its original GitHub topic, and Litch observed a linked GitHub issue or PR closed or merged. Read issue_get and use issue_update to bring the board status up to date: resolve delivered work, close duplicates or superseded requests, or record what's still blocking it. This is only a board check; do not change GitHub state or post the result again for this reminder.`,
+              text: `${row.issue_id} (${ref.subject.url}) has a confirmed result reply on its original GitHub topic, and Litch observed a linked GitHub issue or PR closed or merged. Read issue_get and use issue_close for completed or superseded work, or use issue_update to record what's still blocking it. This is only a board check; do not change GitHub state or post the result again for this reminder.`,
             },
             externalIssueStatusCheck: { issueId: row.issue_id },
           }),
         )
-        mark.run(id, row.manager_id, row.issue_id)
+        mark.run(id, row.manager_id, row.issue_id, row.subject_key)
       }
     })
   }
@@ -274,32 +367,33 @@ export class ExternalResultReplies {
       .all()
       .map(({ manager_id }) => String(manager_id))
   }
-  reminderTarget(managerId: string, issueId: string, kind: ExternalReminderKind): string | null {
-    const row = this.row(managerId, issueId)
+  reminderTarget(managerId: string, deliveryId: string, kind: ExternalReminderKind): string | null {
+    const row = this.forDelivery(managerId, deliveryId, kind)
     return (kind === 'status' ? row?.status_reminder_thread_id : row?.reminder_thread_id) ?? null
   }
   attemptingReminder(
     managerId: string,
-    issueId: string,
+    deliveryId: string,
     threadId: string,
     kind: ExternalReminderKind,
   ): void {
     const field = kind === 'status' ? 'status_reminder_thread_id' : 'reminder_thread_id'
+    const id = kind === 'status' ? 'status_reminder_id' : 'reminder_id'
     this.db
-      .prepare(`UPDATE external_result_replies SET ${field}=? WHERE manager_id=? AND issue_id=?`)
-      .run(threadId, managerId, issueId)
+      .prepare(`UPDATE external_result_replies SET ${field}=? WHERE manager_id=? AND ${id}=?`)
+      .run(threadId, managerId, deliveryId)
   }
   reminderCurrent(
     managerId: string,
-    issueId: string,
+    _issueId: string,
     deliveryId: string,
     kind: ExternalReminderKind,
   ): boolean {
-    const row = this.row(managerId, issueId)
-    if (kind === 'reply') return row?.reminder_id === deliveryId && !row.receipt_id
-    if (row?.status_reminder_id !== deliveryId || !row.receipt_id || !row.github_terminal)
-      return false
-    const issue = this.manager.issue(managerId, issueId) as { status?: unknown } | null
-    return statusNeedsReview(issue?.status)
+    const row = this.forDelivery(managerId, deliveryId, kind)
+    if (!row) return false
+    if (kind === 'reply') return !row.receipt_id && !row.waived
+    if (!row.receipt_id || !row.github_terminal) return false
+    const issue = externalIssueBody(this.manager, managerId, row.issue_id)
+    return !!issue && !issue.outcome
   }
 }

@@ -28,7 +28,7 @@ const coreExtensions = [
   'sessionTree',
   'clientTools',
 ]
-const extensions = [...coreExtensions, EXTERNAL_SOURCES_EXTENSION]
+const extensions = [...coreExtensions, EXTERNAL_SOURCES_EXTENSION, 'litchManagerIssueV2']
 const main = 'litch_manager'
 
 async function checkGithubFlow(t, notifications) {
@@ -392,8 +392,7 @@ else if (args[0] === 'api' || args[0] === 'pr') {
     intakeId: current.intakeId,
     expectedRevision: current.revision,
     idempotencyKey: 'take-8',
-    title: 'Fixture X',
-    body: 'Handle the GitHub request',
+    newIssue: { title: 'Fixture X', body: 'Handle the GitHub request' },
   }
   const taken = resultOf((await pi.callTool(tid, main, 'external_accept', accept))?.answer)
   assert.equal(taken.outcome, 'applied', JSON.stringify(taken))
@@ -414,6 +413,7 @@ else if (args[0] === 'api' || args[0] === 'pr') {
       await pi.callTool(tid, 'litch_sessions', 'start', {
         title: 'Fixture workline',
         ...brief('Open the fixture PR'),
+        issue: 'X-1',
         harness: 'pi',
         initiation: 'user_asked',
         wake_parent: false,
@@ -482,12 +482,37 @@ else if (args[0] === 'api' || args[0] === 'pr') {
   pi.end(tid, 'completed', 'Linked mock PR')
   await until(() => !device.sessionTree.activeTurn(tid), '上一回合结束')
   clock.now += 10
+  mock.completeRun(11, 'in_progress')
+  clock.now += 130
+  await until(
+    () =>
+      device.external.store
+        .runWatches(repo.id)
+        .some((watch) => watch.observation.status === 'in_progress'),
+    '已绑定 PR 的当前 head 进入 CI 等待',
+    6500,
+  )
+  await until(
+    async () => {
+      const { issue: currentIssue } = await reconnect.call('litch/manager/issue/read', issue)
+      return currentIssue.stateWhy === 'external_ci'
+    },
+    '未完成的 CI 使 issue 卡住',
+    6500,
+  )
+  const previousBound = pi
+    .sent('turn/start')
+    .filter(
+      ({ input }) => parseSessionEvent(input[0].text).event?.kind === 'manager-external-bound',
+    ).length
+  clock.now += 10
   mock.completeRun(11)
   clock.now += 130
   await until(
     async () =>
       (await reconnect.call(E.inboxList, {})).entries.some(
-        ({ kind, issueId }) => kind === 'ci' && issueId === 'X-1',
+        ({ kind, issueId, eventKey }) =>
+          kind === 'ci' && issueId === 'X-1' && eventKey.includes('completed'),
       ),
     'Actions 精确尝试入箱',
     6500,
@@ -503,7 +528,8 @@ else if (args[0] === 'api' || args[0] === 'pr') {
   await until(
     async () =>
       (await reconnect.call(E.inboxList, {})).entries.some(
-        ({ kind, delivery }) => kind === 'ci' && delivery?.state === 'confirmed',
+        ({ kind, delivery, eventKey }) =>
+          kind === 'ci' && delivery?.state === 'confirmed' && eventKey.includes('completed'),
       ),
     'CI 提醒从引擎历史确认',
     6500,
@@ -514,7 +540,18 @@ else if (args[0] === 'api' || args[0] === 'pr') {
       .filter(
         ({ input }) => parseSessionEvent(input[0].text).event?.kind === 'manager-external-bound',
       ).length,
-    1,
+    previousBound + 1,
+  )
+  const ciTimeline = await reconnect.call('litch/manager/issue/timeline', issue)
+  assert.ok(
+    ciTimeline.entries.some(
+      ({ kind, body }) =>
+        kind === 'external' && body.type === 'ci' && body.conclusion === 'success',
+    ),
+  )
+  assert.notEqual(
+    (await reconnect.call('litch/manager/issue/read', issue)).issue.stateWhy,
+    'external_ci',
   )
   const assignment = await reconnect.call(E.managerAssignmentGet, { managerId: manager.id })
   await reconnect.call(E.managerAssignmentSet, {
@@ -582,8 +619,7 @@ else if (args[0] === 'api' || args[0] === 'pr') {
         intakeId: commentRequest.intakeId,
         expectedRevision: commentRequest.revision,
         idempotencyKey: 'take-comment-12',
-        title: 'Fixture comment',
-        body: 'Handle the original comment.',
+        newIssue: { title: 'Fixture comment', body: 'Handle the original comment.' },
       })
     )?.answer,
   )
@@ -701,6 +737,13 @@ else if (args[0] === 'api' || args[0] === 'pr') {
     (await finalLegacy.call('litch/manager/issue/read', issue)).issue.missingResultReply,
     undefined,
   )
+  const refused = await pi.callTool(tid, main, 'issue_close', {
+    id: 'X-1',
+    outcome: 'done',
+    reason: 'Verified',
+  })
+  assert.equal(refused.answer.result.success, false)
+  assert.match(JSON.stringify(refused.answer), /without a result reply|have no result reply/)
   const result = resultOf(
     (
       await pi.callTool(tid, main, 'external_write', {
@@ -732,11 +775,10 @@ else if (args[0] === 'api' || args[0] === 'pr') {
   // 已回帖的 X-1 先结算，独立核对 X-2 的「先回帖再合并」，不干扰上面的待分拣断言。
   const resolvedFirst = resultOf(
     (
-      await pi.callTool(tid, main, 'issue_update', {
+      await pi.callTool(tid, main, 'issue_close', {
         id: 'X-1',
-        revision: (await readIssue()).revision,
-        patch: { status: 'resolved' },
-        why: 'Result posted',
+        outcome: 'done',
+        reason: 'Result posted',
       })
     )?.answer,
   )
@@ -760,27 +802,28 @@ else if (args[0] === 'api' || args[0] === 'pr') {
     )?.answer,
   )
   assert.equal(bindStatusPr.outcome, 'applied', JSON.stringify(bindStatusPr))
-  const updateStatus = async (status, why) =>
+  const updateWait = async (wait) =>
     resultOf(
       (
         await pi.callTool(tid, main, 'issue_update', {
           id: 'X-2',
           revision: (await readStatusIssue()).revision,
-          patch: { status },
-          why,
+          patch: { wait },
+          why: 'Record the external wait',
         })
       )?.answer,
     ).issue
   const waitReason = '等作者补测试；测试通过后合并；下一轮复查'
-  assert.equal((await updateStatus('blocked', waitReason)).blockedReason, waitReason)
-  const pendingPage = await final.call('litch/manager/issues/list', {
+  assert.equal(
+    (await updateWait({ on: 'github', what: waitReason, checkAt: clock.now + 3600 })).wait.what,
+    waitReason,
+  )
+  const pendingPage = await final.call('litch/manager/issues/query', {
     managerId: manager.id,
-    kinds: ['ordinary'],
-    statuses: ['open', 'blocked'],
-    order: 'newest',
+    scope: 'open',
   })
-  assert.equal(pendingPage.page.entries.find(({ id }) => id === 'X-2').blockedReason, waitReason)
-  assert.equal((await updateStatus('in_progress', '作者已补测试')).blockedReason, undefined)
+  assert.equal(pendingPage.entries.find(({ id }) => id === 'X-2').wait.what, waitReason)
+  assert.equal((await updateWait(null)).wait, undefined)
   const earlyResult = resultOf(
     (
       await pi.callTool(tid, main, 'external_write', {
@@ -820,10 +863,19 @@ else if (args[0] === 'api' || args[0] === 'pr') {
   mock.setSubjectState(19, 'closed', true)
   clock.now += 131
   await until(() => statusReminders().length === 1, '合并后提醒一次核对 X-2', 6500)
-  assert.equal((await readStatusIssue()).status, 'in_progress', '核对不会代改状态')
+  assert.equal((await readStatusIssue()).outcome, undefined, '核对不会自动结束')
   assert.equal((await readStatusIssue()).missingResultReply, undefined)
   assert.equal(mock.sent.size, writesBeforeStatusCheck, '核对不会回写 GitHub')
-  assert.equal((await updateStatus('resolved', '已合并且原帖已有结果回执')).status, 'resolved')
+  const closed = resultOf(
+    (
+      await pi.callTool(tid, main, 'issue_close', {
+        id: 'X-2',
+        outcome: 'done',
+        reason: 'Verified and replied',
+      })
+    )?.answer,
+  )
+  assert.equal(closed.issue.outcome, 'done')
   device.managers.external.store.resultReplies.queueReminders()
   assert.equal(statusReminders().length, 1)
   assert.deepEqual(device.managers.external.store.resultReplies.pendingManagerIds(), [])

@@ -11,6 +11,50 @@ Manager board Markdown supports Mermaid diagrams in reports, decisions, discussi
 桌面端的放大视图与对话区相同：整张图等比适配窗口，可缩放、拖动，按 Esc 或点击顶栏关闭。
 On desktop, Enlarge opens the same viewer as in conversations: fit the whole diagram to the window, zoom or pan, and close with Esc or the top bar button.
 
+### issue 看板（第二版）/ Issue board (v2)
+
+设备服务支持 issue 第二版时，经理看板改为以 issue 为中心：页签依次为 issue、决策、建议、请你做、报告、工作线，GitHub、飞书、审批照旧跟在后面；不再显示现状卡。issue 页签的数字是需要你处理的条目数。设备服务较旧时，看板仍是下面几节所述的第一版。
+
+- **列表**：按状态分组，依次是等你、卡住、进行中；之后是“不属于任何 issue”（迁移遗留或没有挂 issue 的条目、待办和工作线，可逐条改归属），已结束（已完成、已放弃、已并入）收在最底，展开时才加载。每行显示状态、编号、标题、外部来源与“待在原帖回复”等标签、原因和时间，第二行是经理写的现状；现状过时时改为最近一条动态。外部来源进来、尚未整理的 issue 收在顶上的“外部待分拣”里。
+- **筛选栏**：一行，滚动时吸在顶上：搜索（编号、标题、现状）、状态（单选）、需要你、来源、相关 issue。生效的条件显示成可逐个去掉的小标签，末尾“清除全部”。看板窄时收成一个“筛选”按钮。
+- **详情**：点一行进入。标题行有状态和 ⋯ 菜单（完成、放弃、并入另一个 issue、编辑；已结束的是重开、编辑）；还有归属条目在等你、有线在跑或欠着原帖回复时，完成和放弃不能点，悬停看原因；放弃必须写原因。下面依次是现状（过时会标出）、需要你（与条目页同一套卡片，可直接作答）、正文、时间线与评论（全部 / 讨论）、工作线、报告、经理待办、外部来源和相关 issue。
+- **决策、建议、请你做、报告、工作线**：原有卡片和操作不变，按归属 issue 分组，“不属于任何 issue”在最前；组头可折叠，右侧箭头进 issue 详情。顶上一行工具栏：issue 选择器（选一个 issue 只看它的条目，平铺不分组）、状态、排序。卡片标题下标出“属于 X-n”或“相关于 X-k”。
+- **快速记录**：看板顶栏的“新建 issue”或 Cmd+I（Windows/Linux 为 Ctrl+I）打开弹窗，只新建，不挑已有 issue；Enter 或 Cmd+Enter 提交，Shift+Enter 换行，输入法选词时的回车不提交，Esc 关闭。草稿保存在本机，提交成功才清空；失败时弹窗里显示原因，内容保留。新建的 issue 在列表里短暂高亮。
+- **发成 issue**：经理对话的输入框里，“发成 issue”（Cmd+Enter，Windows/Linux 为 Ctrl+Enter）把输入的文字建成 issue，不发给经理；带图片或附件时不能用。
+
+旧版看板导出包仍可导入。导入时原事项转成经理待办，原议题状态和条目关系一同迁移。
+
+手机上的不同之处：
+
+- 进入经理页默认落在 issue 列表；对话在页签最后。
+- 列表顶上是搜索框，下面一行三个状态按钮“等你 n / 卡住 n / 进行中 n”，单选，再点一次回到全部；两行滚动时吸在顶上。需要你、来源、相关这几项筛选只在桌面有。
+- 快速记录：顶栏右侧强调色的“＋”拉起约占屏高 85% 的底部弹层（可拖到全屏），打开即弹键盘，底部只有“新建 issue”；下拉或点外侧关闭。草稿同样按设备和经理存在本机。提交后顶部提示“已记为 X-n”，点它进详情。
+- 详情整屏显示；完成、放弃、重开、合并到…在右上角 ⋯ 里，不能结束时菜单项写明原因；评论框在页底。
+- 决策、建议、请你做、报告页顶上一行两个按钮：左边“全部 issue”打开底部弹层选 issue（可搜索，也可选“无 issue”），右边“筛选”打开原有的底部抽屉（状态、排序，另有“按 issue 分组”开关）。
+- 工作线页同样按归属 issue 分组，顶上只有“全部 issue”选择器（选一个 issue 时也列出与它相关的线）。各页组头在编号前标出该 issue 的状态。
+- 经理对话里点 X-n 拉起半屏卡，只显示状态和现状、需要你、最近 5 条时间线；标题行的图标打开完整详情。
+- “发成 issue”在对话输入框的更多菜单（＋）里，没有快捷键；输入框为空或带图片、附件时不能点，菜单项写明原因。
+
+When the device service supports issue v2, the manager board centers on issues. Tabs are Issues, Decisions, Suggestions, For you, Reports and Lines, followed by GitHub, Feishu and Reviews as before; the status card is gone. The Issues count is the number of items waiting for you. Older device services keep the v1 board described below. You can import older board exports; their items become manager to-dos, and their issue states and item links carry over.
+
+- **List**: grouped by state — Needs you, Stuck, In progress — then **Not in any issue** (legacy or unassigned items, to-dos and worklines; each can be moved to an issue) and **Closed** (done, dropped, merged) at the bottom, loaded when expanded. Rows show state, number, title, source tags such as **Reply owed**, the reason and time, with the manager's summary underneath (or the latest activity when the summary is stale). Untriaged issues from external sources sit under **External to triage** at the top.
+- **Filter bar**: one sticky row with search (number, title, summary), Status (single choice), Needs you, Source and Related. Active filters become removable chips with **Clear all**. On a narrow board they collapse into one **Filters** button.
+- **Details**: open a row. The title row has the state and a ⋯ menu (Done, Drop, Merge into another issue, Edit; Reopen and Edit once closed). Done and Drop are disabled, with the reason in the tooltip, while owned items wait for you, worklines are running or a source reply is owed; dropping requires a reason. Below are the summary (marked when stale), Needs you (the same cards as the item tabs, answerable in place), the description, the timeline with comments (All / Discussion), worklines, reports, manager to-dos, external sources and related issues.
+- **Decisions, Suggestions, For you, Reports, Lines**: cards and actions are unchanged, grouped by owning issue with **Not in any issue** first. Group headers collapse; the arrow opens the issue. A one-row toolbar holds the issue picker (one issue lists its items flat), Status and Sort. Cards show **In X-n** or **Related to X-k** under the title.
+- **Quick capture**: **New issue** in the board header or Cmd+I (Ctrl+I on Windows/Linux) opens a dialog that only creates new issues. Enter or Cmd+Enter submits, Shift+Enter adds a line, Enter while an input method is composing does not submit, and Esc closes. The draft is kept locally and cleared only after success; on failure the dialog shows the reason and keeps the text. The new issue is briefly highlighted in the list.
+- **Send as issue**: in the manager composer, **Send as issue** (Cmd+Enter, Ctrl+Enter on Windows/Linux) turns the text into an issue instead of sending it to the manager. It is unavailable with images or attachments.
+
+On the phone:
+
+- Opening a manager lands on the issue list; Chat is the last tab.
+- The list has a search box with three state buttons below it — Waiting on you n, Stuck n, In progress n. Pick one to show only that state; tap it again for all. Both rows stay pinned while scrolling. Needs you, Source and Related filters are desktop only.
+- **Quick capture**: the accent **+** in the header opens a bottom sheet about 85% of the screen tall (drag up for full screen) with the keyboard up and a single **New issue** button. Swipe down or tap outside to close. The draft is kept per device and manager. After submitting, a "Saved as X-n" banner appears at the top; tap it to open the issue.
+- Issue details open full screen. Done, Drop, Reopen and Merge into… are in the ⋯ menu, which states why ending is unavailable; the comment box is at the bottom.
+- Decisions, Suggestions, For you and Reports have two buttons on top: **All issues** opens a searchable bottom sheet to pick an issue (or **No issue**), and **Filters** opens the existing drawer with Status, Sort and a **Group by issue** switch.
+- Lines are grouped by owning issue too, with only the **All issues** picker on top (picking an issue also lists lines related to it). Group headers on every tab show the issue's state before its number.
+- Tapping X-n in the manager chat opens a half-height card with the state and summary, Needs you and the last 5 timeline entries; the icon in its title row opens the full issue.
+- **Send as issue** is in the composer's more menu (+) with no shortcut. It is disabled, with the reason shown, when the box is empty or has images or attachments.
+
 ### issue 与评论 / Issues and comments
 
 概览中的决策、建议、请你做和报告计数分别打开对应类别；普通 issue 列表默认仍只显示普通 issue。
@@ -973,19 +1017,19 @@ Manager items are the manager’s own notebook; the manager must not rely on the
 
 The desktop manager console gains a **GitHub** segment (to triage, handled, blocked). Each entry shows the triggering user's GitHub login (or the first login and a count when several people are involved), with the repository role at check as secondary text; hover for the role and numeric ID. Expand an entry to see evidence and accept, merge, ignore or reassign it, as the device allows. X-n issues show the GitHub link, intake basis and write-backs; decision answers taken from a GitHub comment link to it. On the phone the inbox is a **GitHub** tab; merging into an existing issue is desktop-only.
 
-外部收件箱保存设备采集并核验的 GitHub 事件。提醒送达经理后，候选仍待分拣。轮询确认未绑定的 issue 或 PR 已关闭或合并时，候选自动移到“已处理”，标明“GitHub 已关闭”或“GitHub 已合并”，取消尚未发送的分拣提醒并保留审计；不会自动接单或回写 GitHub。已绑定的主题保留原有跟进规则。重新打开后按现有触发规则重新评估，不恢复旧候选。合规收件项可以接为新的 X-n、并入已有议题、忽略或改派给同设备的经理。新评论和 PR 可能因轮询覆盖缺口或配额而延迟。
+外部收件箱保存设备采集并核验的 GitHub 事件。提醒送达经理后，候选仍待分拣。轮询确认未绑定的 issue 或 PR 已关闭或合并时，候选自动移到“已处理”，标明“GitHub 已关闭”或“GitHub 已合并”，取消尚未发送的分拣提醒并保留审计；不会自动接单或回写 GitHub。已绑定主题上的评论、评审、CI 结果、关闭和合并进入归属议题的时间线。重新打开后按现有触发规则重新评估，不恢复旧候选。合规收件项可以接为新的 X-n、并入已有议题、忽略或改派给同设备的经理。新评论和 PR 可能因轮询覆盖缺口或配额而延迟。
 
-After a reminder is delivered, the intake remains pending. When polling confirms that an unbound issue or PR has closed or merged, Litch moves it to **Processed**, labels the reason **Closed on GitHub** or **Merged on GitHub**, cancels unsent triage reminders and records an audit entry. This does not accept the request or write to GitHub. Bound subjects keep their existing follow-up rules. Reopening uses the existing trigger rules to evaluate new requests; it does not restore the old intake.
+After a reminder is delivered, the intake remains pending. When polling confirms that an unbound issue or PR has closed or merged, Litch moves it to **Processed**, labels the reason **Closed on GitHub** or **Merged on GitHub**, cancels unsent triage reminders and records an audit entry. This does not accept the request or write to GitHub. Comments, reviews, CI results, closures and merges on a bound thread appear on its issue timeline. Reopening uses the existing trigger rules to evaluate new requests; it does not restore the old intake.
 
 接单时会复查先前登记的原始提及。如果机器人回复或添加表情反应只是改变了帖子的更新时间，仍可接单。复查时正文不一致，该条提及不能继续作为接单依据。
 
 At acceptance, Litch rechecks the original mention it recorded. A bot reply or reaction that only changes the post's update time does not prevent acceptance. If the body differs from the one originally recorded, that mention can no longer authorize the request.
 
-提醒送达后仍未分拣的候选，又加入新的有效触发（例如新的 @ 或催促）时，再提醒经理一次，提醒只带新加入的事件；正在发送或结果不明时不重复提醒。已解决或已关闭的 X-n 上有人明确提出新请求（@、指派、标签等）时，同样回到待分拣并提醒经理，标明原 X-n 及其状态，原因显示“原事项已结束”；经理决定重开原 X-n 后并入，或另建关联原 X-n 的后续议题，原 GitHub 绑定不变。这些提醒都受 24 小时时效和限额约束：触发事件超过 24 小时的只留待人工分拣，不提醒。
+提醒送达后仍未分拣的候选，又加入新的有效触发（例如新的 @ 或催促）时，再提醒经理一次，提醒只带新加入的事件；正在发送或结果不明时不重复提醒。已解决或已关闭的 X-n 上有人明确提出新请求（@、指派、标签等）时，同样回到待分拣并提醒经理，标明原 X-n 及其状态，原因显示“原事项已结束”；经理先重开原 X-n，再接单到同一议题。这些提醒都受 24 小时时效和限额约束：触发事件超过 24 小时的只留待人工分拣，不提醒。
 
 原触发被编辑、删除或撤销后，同一候选里后来加入的有效触发仍可作为接单依据。接单失败时，报错逐条写明每个触发为什么不再成立以及怎么办。全部触发都已确定失效时，候选移到“已处理”，原因显示“触发已失效”；请求人需要重新发评论或重新触发，作为新候选进来。原文暂时取不到等不确定的情况保留在待分拣，经理可稍后重试或直接忽略；没有有效触发时忽略照常可用，但不能附带回帖。
 
-If an intake is still pending after its reminder was delivered and a new valid trigger joins it (for example another mention or a nudge), Litch reminds the manager once more with only the new events. It does not remind again while a delivery is sending or its outcome is unknown. An explicit request (mention, assignment, label and so on) on a resolved or closed X-n also returns to triage with a reminder that names the original X-n and its status, shown as **Original issue ended**. The manager can reopen the X-n and merge into it, or create a follow-up issue linked to it; the GitHub binding stays unchanged. These reminders keep the 24-hour limit and rate limits: triggers older than 24 hours wait for manual triage without a reminder.
+If an intake is still pending after its reminder was delivered and a new valid trigger joins it (for example another mention or a nudge), Litch reminds the manager once more with only the new events. It does not remind again while a delivery is sending or its outcome is unknown. An explicit request (mention, assignment, label and so on) on a resolved or closed X-n also returns to triage with a reminder that names the original X-n and its status, shown as **Original issue ended**. The manager reopens that X-n before accepting into it. These reminders keep the 24-hour limit and rate limits: triggers older than 24 hours wait for manual triage without a reminder.
 
 When the original trigger is edited, deleted or withdrawn, a later valid trigger in the same intake can still authorize acceptance. If acceptance fails, the error lists why each trigger no longer qualifies and what to do. When every trigger is permanently invalid, Litch moves the intake to **Processed** with the reason **Trigger no longer valid**; the requester needs to post a new comment or trigger, which arrives as a new intake. Uncertain cases, such as GitHub temporarily not returning the original, stay pending so the manager can retry or ignore. Ignoring works without a valid trigger but cannot include a reply.
 
@@ -995,13 +1039,13 @@ When the original trigger is edited, deleted or withdrawn, a later valid trigger
 
 When a manager finishes an accepted GitHub request or hands it back for review, it should comment on the original issue or PR with the changes, related PR or commit, verification and remaining work. Automatic acknowledgments and internal board updates do not replace this result. If the reply is forbidden or fails, the manager should record the reason on the board and tell the user. A queued reply is not a sent reply, and this rule does not authorize merging, closing or deploying.
 
-工作线关联了已接单的 X-n 时，回报送达经理会带上原帖和回帖提醒。结果由经理写，用 `external_write` 发原帖，将 `intent.purpose` 设为 `result`，GitHub 确认送达后才计入。设备的状态评论、接单回执和表态不算。X-n 解决、关闭，或关联的 GitHub issue 关闭、PR 合并时，设备再核对一次。没有回执就提醒一次，看板、无人值守和收件详情会显示 **未回原帖**，点击可打开原帖。补回确认后标记消失。核对不阻止关闭，也不会代写评论。升级会保留可从旧回执核实的回复，不会重新唤醒已经结束的旧议题。
+工作线关联了已接单的 X-n 时，回报可能附带原帖和回复提醒。每个接过单的原帖都需用 `external_write`（`intent.purpose: result`）回复结果。回复已排队或已确认后可结束议题；确实无需回复时，用 `issue_close` 的 `noReply` 填写原因。回写失败会记进时间线并提醒经理。关闭或合并 GitHub 主题不会自动结束 Litch 议题。
 
-A workline report linked to an accepted X-n can carry the original GitHub link and a reply reminder. The manager writes the result using `external_write` on that original thread, with `intent.purpose` set to `result`. Only a confirmed write counts. Device status comments, triage acknowledgments and reactions do not count. When X-n is resolved or closed, or a linked issue closes or PR merges on GitHub, Litch checks again. If there is no receipt, it reminds the manager once and shows **Result not posted** with an original-thread link on the board, in Unattended settings and in inbox details. The label clears once the reply is confirmed. Litch never blocks closure or writes the result itself. Upgrading preserves replies supported by earlier receipts and does not wake managers about items already closed.
+A report from a workline on an accepted X-n can include the original link and a reply reminder. Send a result to each accepted GitHub thread with `external_write` (`intent.purpose: result`). The issue can close after the reply is queued or confirmed. If no reply is needed, give the reason in `issue_close` with `noReply`. Failed replies appear in the timeline and prompt a reminder. Closing or merging on GitHub does not end the Litch issue automatically.
 
-经理用看板状态记录外部请求的进展：接单后标为进行中；等别人时标为受阻，写明等谁、条件和下次检查时间，并保持跟进；交付并确认回帖后标为已解决；误发、重复或已被接替的标为已关闭，有接替议题时加上关联。桌面和手机的“待处理”同时列出开放和受阻项。受阻卡片的小字行和其他状态一样只写“受阻 · 创建者 · 时间”，等待原因单独一行写在下面，最多两行，展开卡片或打开完整页看全文；没有记录时写“未记录原因”。旧版议题会沿用最近一次转为受阻时记在时间线里的原因。普通议题页签选中时，角标是当前筛选结果的总数。接单后核实 GitHub 主题已关闭或合并、且确认已回帖时，如果看板仍是开放或进行中，Litch 只提醒经理一次。更新看板状态不会关闭、重开或合并 GitHub 主题。
+设备根据关联的 PR 当前提交观察 CI。等 CI 时无需经理设置等待标记；等待外部人员补充信息时可以用 `issue_update` 写明等什么和复查时间。绑定线程收到同平台的人类回复时，设备会解除该等待标记。
 
-Managers keep external requests current on the board. Mark accepted work In progress. When waiting on someone, mark it Blocked, record who or what can unblock it and when to check again, and keep follow-up on. Mark delivered work Resolved after the result reply is confirmed. Close mistaken, duplicate or superseded requests and link any replacement. On desktop and mobile, To do includes open and blocked items. A blocked card’s meta line reads “Blocked · author · time” like other states; the waiting reason sits on its own line below, up to two lines, with the full text in the expanded card or full page, or “No reason recorded” when none was given. Older issues use the reason recorded the last time they became blocked. The selected Issues tab counts the current filtered list. If Litch verifies after acceptance that a linked GitHub issue or PR has closed or merged, and a result reply is confirmed, Litch reminds the manager once if the board still says Open or In progress. Updating the board does not close, reopen or merge anything on GitHub.
+Litch watches CI on the current commit of a linked PR. To wait for an external person to provide more information, use `issue_update` to record what you need and when to check again. Litch clears that wait when a person replies on a bound thread from the same platform.
 
 经理的文字规则可以随时保存，下一回合按新规则执行，GitHub 请求照常投递。旧工具确实需要更新时，收件箱和设备的「无人值守」会显示原因；有候选在等待时，经理看板的页签行也会显示原因，从页头的刷新按钮恢复。Claude Code 会在满足投递条件时尝试原地刷新；若刷新失败，可按提示重试。需要换会话的经理走原有的接班确认。
 

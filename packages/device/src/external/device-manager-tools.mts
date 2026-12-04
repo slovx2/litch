@@ -8,8 +8,8 @@ import type { ExternalWriteIntent } from './outbox-payload.mjs'
 import type { ExternalGithubRead, ExternalToolActor } from './outbox-read.mjs'
 
 const text = { type: 'string' }
-const id = { ...text, pattern: '^[1-9][0-9]*$' }
-const issueId = { ...text, pattern: '^X-[1-9][0-9]*$' }
+const id = { ...text, description: 'A positive decimal GitHub ID.' }
+const issueId = { ...text, description: 'An issue number, such as X-12.' }
 const body = { type: 'string', maxLength: 65536 }
 const shape = (properties: Record<string, unknown>, required: string[]) => ({
   type: 'object',

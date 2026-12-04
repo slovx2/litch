@@ -46,6 +46,8 @@ import {
 } from '../../protocol/src/session-tree.mjs'
 import { ProtocolError } from '../../shared/src/protocol-contract.mjs'
 import type { DeviceToolCall, DeviceToolHandler } from './device-tools.mjs'
+import type { OwnershipPlan } from './manager-issue-writes.mjs'
+import { ManagerError } from './manager-validate.mjs'
 import { ArchiveBlocked, type Cascade, type SessionArchives } from './session-archive.mjs'
 import { checkHarness, modelFor, sessionOptions } from './session-options.mjs'
 import { PendingRefused } from './session-pending.mjs'
@@ -486,6 +488,51 @@ function proposeOne(
   })
 }
 
+/**
+ * 经理派线与提卡的归属：经理会话必须给 issue 或 newIssue（派线另可 noIssue），开之前先校验，
+ * 缺了给候选。不是经理会话返回 null。
+ */
+function managerPlan(
+  tree: SessionTree,
+  call: DeviceToolCall,
+  args: Record<string, unknown>,
+  line: boolean,
+): { managerId: string; plan: OwnershipPlan } | null {
+  const managers = tree.managers
+  const manager = managers?.store.forThread(call.threadId)
+  if (!managers || !manager) return null
+  try {
+    return { managerId: manager.id, plan: managers.issueWrites.plan(manager.id, args, line) }
+  } catch (error) {
+    if (error instanceof ManagerError) throw new Refused('invalid', error.message)
+    throw error
+  }
+}
+/** 派出的线落归属并在 issue 时间线上记 line_started；返回给模型的归属与附注。 */
+function lineOwned(
+  tree: SessionTree,
+  owned: { managerId: string; plan: OwnershipPlan } | null,
+  child: { threadId: string; branch: string | null },
+  title: string,
+): { issue?: string; issueNote?: string } {
+  const managers = tree.managers
+  if (!owned || !managers) return {}
+  const placed = managers.store.atomic(() =>
+    managers.issueWrites.lineStarted(
+      owned.managerId,
+      child.threadId,
+      title,
+      child.branch,
+      owned.plan,
+      'manager',
+    ),
+  )
+  return {
+    ...(placed.issue ? { issue: placed.issue } : {}),
+    ...(placed.note ? { issueNote: placed.note } : {}),
+  }
+}
+
 const EXPIRES = `it expires in ${SESSION_TREE_LIMITS.proposalTtlSeconds / 86400} days`
 
 /** 这个 harness 的任务卡关着时，建议、提案不落卡的原因（已经建好的会话手里还有建议的工具，当场生效靠它） */
@@ -513,6 +560,7 @@ async function start(
       'blocked',
       'Target permission exceeds the parent. Change the harness or the parent permission before starting.',
     )
+  const owned = managerPlan(tree, call, args, initiation === 'user_asked')
   if (initiation === 'user_asked' && wider === null) {
     if (!call.turnId?.trim())
       throw new Refused('invalid', 'Direct starts require a current turn ID.')
@@ -535,9 +583,11 @@ async function start(
       'model',
       call.turnId,
     )
+    const placed = lineOwned(tree, owned, child, spec.title)
     return {
       thread_id: child.threadId,
-      note: `Started sub-session ${child.threadId} on ${child.harness}${worktreeNote(child.branch)}. It runs on its own; ${wake ? 'eligible results can wake you as a <litch-session-event> message' : 'results still arrive, but do not wake you automatically'}. Use set_wake to change this. Do not poll it.`,
+      ...(placed.issue ? { issue: placed.issue } : {}),
+      note: `${placed.issueNote ? `${placed.issueNote} ` : ''}Started sub-session ${child.threadId} on ${child.harness}${worktreeNote(child.branch)}. It runs on its own; ${wake ? 'eligible results can wake you as a <litch-session-event> message' : 'results still arrive, but do not wake you automatically'}. Use set_wake to change this. Do not poll it.`,
     }
   }
   if (!cards) throw new Refused('blocked', cardsOff(call.harness))
@@ -549,9 +599,23 @@ async function start(
     await worktreeDefault(tree, call.threadId, spec.cwd ?? null),
     wake,
   )
+  // 经理提的卡：卡自己记归属（开成线时线跟卡走）
+  const managers = tree.managers
+  const card =
+    owned && managers
+      ? managers.store.atomic(() =>
+          managers.issueWrites.apply(
+            owned.managerId,
+            `S-${proposal.id}` as never,
+            owned.plan,
+            'manager',
+          ),
+        )
+      : null
   return {
     proposal_id: proposal.id,
-    note: `The user now sees a proposal card for "${proposal.title}". Nothing runs until they accept it; ${EXPIRES}. Do not do the work here as well.`,
+    ...(card ? { issue: card.issue } : {}),
+    note: `${card?.note ? `${card.note} ` : ''}The user now sees a proposal card for "${proposal.title}". Nothing runs until they accept it; ${EXPIRES}. Do not do the work here as well.`,
   }
 }
 
@@ -997,6 +1061,7 @@ async function handOff(
   const worktree = args.worktree ?? undefined
   if (worktree !== undefined && typeof worktree !== 'boolean')
     throw new Refused('invalid', 'worktree must be true or false.')
+  const owned = managerPlan(tree, call, args, true)
   let child: { threadId: string; harness: string; branch: string | null }
   try {
     child = await startChild(
@@ -1019,9 +1084,11 @@ async function handOff(
       `Could not hand off: ${messageOf(error)}. Keep the task here: answer the new message first, then go back to it.`,
     )
   }
+  const placed = lineOwned(tree, owned, child, title.trim())
   return {
     thread_id: child.threadId,
-    note: `Handed "${title.trim()}" off to session ${child.threadId}${worktreeNote(child.branch)}: a fork of this conversation up to the previous turn, with the remaining plan. It starts now; you will be woken with its result as a <litch-session-event> message. Stop that task here (do not continue it or poll it) and answer the user's new message.`,
+    ...(placed.issue ? { issue: placed.issue } : {}),
+    note: `${placed.issueNote ? `${placed.issueNote} ` : ''}Handed "${title.trim()}" off to session ${child.threadId}${worktreeNote(child.branch)}: a fork of this conversation up to the previous turn, with the remaining plan. It starts now; you will be woken with its result as a <litch-session-event> message. Stop that task here (do not continue it or poll it) and answer the user's new message.`,
   }
 }
 

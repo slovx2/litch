@@ -183,6 +183,7 @@ export interface GithubPageChanges {
   candidates?: readonly GithubPullCandidate[]
   pulls?: readonly GithubPullObservation[]
   runs?: readonly Exclude<GithubRunDiscovery, { state: 'unrelated' }>[]
+  runObservations?: readonly GithubPollEvent[]
   gaps?: readonly GithubGap[]
   proof?: GithubPageProof
 }

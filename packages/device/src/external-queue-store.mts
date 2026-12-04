@@ -7,6 +7,7 @@ import {
   type ExternalRef,
   externalSubjectKey,
 } from '../../protocol/src/external-sources.mjs'
+import { externalIssueTarget, githubIssueRef } from './external/issue-events.mjs'
 import type { ExternalConfigResult, ExternalStore, ExternalStored } from './external-store.mjs'
 import {
   boundedLimit,
@@ -25,6 +26,7 @@ import type {
   ExternalWriteCompletion,
   NewExternalOutboxRecord,
 } from './external-store-records.mjs'
+import { IssueEvents } from './manager-issue-events.mjs'
 import { managerNow } from './manager-store.mjs'
 
 export class ExternalQueueStore {
@@ -198,6 +200,7 @@ export class ExternalQueueStore {
         group.availableAt,
         encode(group),
       )
+    if (group.issueId) this.store.manager.onExternalIssueChanged?.(group.managerId, group.issueId)
   }
 
   outboxRecord(operationId: string): ExternalOutboxRecord | null {
@@ -235,7 +238,9 @@ export class ExternalQueueStore {
           encode(value),
         )
       const record = { ...value, seq: Number(requireRow(row).seq) }
-      this.auditOutbox(record, 'outbox_queued', managerNow())
+      const at = managerNow()
+      this.auditOutbox(record, 'outbox_queued', at)
+      this.recordIssueReply(record, 'queued', at)
       return { inserted: true, record }
     })
   }
@@ -315,10 +320,10 @@ export class ExternalQueueStore {
         attempts: before.attempts + 1,
       }
       const attempt: ExternalWriteAttempt = { operationId, attempt: record.attempts, startedAt: at }
-      this.writeOutbox(record)
       this.db
         .prepare('INSERT INTO external_write_attempts VALUES(?,?,?)')
         .run(operationId, attempt.attempt, encode(attempt))
+      this.writeOutbox(record)
       this.auditOutbox(record, 'write_started', at)
       return { outcome: 'applied', record }
     })
@@ -357,7 +362,8 @@ export class ExternalQueueStore {
             !prRef ||
             !before.issueId ||
             prRef.managerId !== before.managerId ||
-            prRef.issueId !== before.issueId ||
+            externalIssueTarget(this.store.manager, prRef.managerId, prRef.issueId) !==
+              before.issueId ||
             prRef.provider !== before.targetRef.provider ||
             prRef.repoId !== before.targetRef.repoId ||
             prRef.kind !== 'pull_request' ||
@@ -365,8 +371,8 @@ export class ExternalQueueStore {
             prRef.url !== receipt.url
           )
             throw new Error('草稿 PR 回执须提交同仓库的议题绑定')
-          const existing = this.store.bindRef(prRef).record
-          if (existing.managerId !== prRef.managerId || existing.issueId !== prRef.issueId) {
+          const existing = this.store.bindRef({ ...prRef, issueId: before.issueId }).record
+          if (existing.managerId !== prRef.managerId || existing.issueId !== before.issueId) {
             if (before.state === 'unknown') return { outcome: 'conflict', record: before }
             const recorded = this.finishWrite(operationId, attempt, {
               outcome: 'unknown',
@@ -392,6 +398,8 @@ export class ExternalQueueStore {
       if (errorClass) record.errorClass = errorClass
       this.writeOutbox(record)
       if (outcome === 'confirmed') this.store.resultReplies.confirmed(record)
+      if (outcome === 'confirmed' || outcome === 'failed' || outcome === 'blocked')
+        this.recordIssueReply(record, outcome === 'confirmed' ? 'confirmed' : 'failed', at)
       // 保留初次试发的未知结局；之后查证的结果另入审计和操作回执。
       if (before.state === 'sending') {
         const finished: ExternalWriteAttempt = {
@@ -458,6 +466,34 @@ export class ExternalQueueStore {
     this.db
       .prepare('UPDATE external_outbox SET state=?,next_attempt=?,body=? WHERE operation_id=?')
       .run(record.state, record.nextAttempt ?? null, encode(record), record.operationId)
+    if (record.issueId)
+      this.store.manager.onExternalIssueChanged?.(record.managerId, record.issueId)
+  }
+
+  private recordIssueReply(
+    record: ExternalOutboxRecord,
+    state: 'queued' | 'confirmed' | 'failed',
+    at: number,
+  ) {
+    if (!record.issueId) return
+    if (record.action === 'comment') {
+      new IssueEvents(this.store.manager).append(
+        record.managerId,
+        record.issueId,
+        null,
+        'external_reply',
+        { kind: 'device' },
+        {
+          provider: 'github',
+          ref: githubIssueRef(record.targetRef.url, externalSubjectKey(record.targetRef)),
+          url: record.receipt?.url ?? record.targetRef.url,
+          purpose: record.resultReply ? 'result' : record.intakeId ? 'ack' : 'other',
+          state,
+        },
+        at,
+      )
+    }
+    this.store.manager.onExternalIssueChanged?.(record.managerId, record.issueId)
   }
 
   private auditOutbox(

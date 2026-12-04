@@ -238,6 +238,20 @@ const model = createServer(async (req, res) => {
   // 会话造完之后 Pi 这一路怎么回在 client-fixture-marks.mjs：话里带哪个词就做哪件事，都没有就把话带回来。
   // 会话树（litch_sessions 和设备注入的唤醒）的那几句先认，见 client-fixture-sessions.mjs
   const said = lastUserText(body)
+  // 回环模型接到指定工作线后等验收脚本观察运行态，再用不可重试的响应让回合失败。
+  const failureGate = process.env.LITCH_FIXTURE_FAILURE_GATE
+  if (failureGate && /^M3 模型故障：/m.test(said)) {
+    const deadline = Date.now() + 30_000
+    while (!existsSync(failureGate) && Date.now() < deadline && !res.destroyed)
+      await new Promise((done) => setTimeout(done, 50))
+    res.writeHead(400, { 'Content-Type': 'application/json' })
+    res.end(
+      JSON.stringify({
+        error: { message: 'M3 fixture model failure', type: 'invalid_request_error' },
+      }),
+    )
+    return
+  }
   const reply =
     spec?.replies.shift() ??
     (paced ? (sessionsReply(body, said) ?? piReply(id, body)) : { text: '好的。' })

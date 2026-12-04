@@ -10,6 +10,7 @@ import { formatSessionEvent } from '../../protocol/src/session-tree.mjs'
 import type { DeviceManagers } from './manager.mjs'
 import { isDecision } from './manager-board.mjs'
 import { archivedBoardSuggestion, archivedBoardSuggestions } from './manager-board-transfer.mjs'
+import { linkedIssues } from './manager-issue-writes.mjs'
 import { addRelations } from './manager-relations.mjs'
 import { isRequest } from './manager-requests.mjs'
 import { managerNow, type QuestionState } from './manager-store.mjs'
@@ -195,8 +196,11 @@ export class ManagerPosts {
       if (id.startsWith('X-')) this.owner.issues.get(managerId, id)
       else if (!id.startsWith('I-')) this.get(managerId, id)
       else this.owner.writer.object(managerId, id)
-      const relations = this.store.transaction(() =>
-        addRelations(
+      const linked = linkedIssues(args).map(
+        (one) => this.owner.issueWrites.target(managerId, one).id,
+      )
+      const relations = this.store.transaction(() => {
+        const added = addRelations(
           this.store,
           managerId,
           id,
@@ -206,11 +210,17 @@ export class ManagerPosts {
             const p = this.owner.tree.store.proposal(proposalId)
             return !!p && this.owner.lines.mark(p.threadId)?.managerId === managerId
           },
-        ),
-      )
+        )
+        // related 里的 X-n 同时记成相关 issue（待办不能相关，只留证据链接）
+        if (linked.length && !id.startsWith('I-'))
+          this.owner.issueWrites.relate(managerId, id, linked, [], 'manager')
+        return added
+      })
       return { relations }
     }
     if (tool === 'report') {
+      const plan = this.owner.issueWrites.plan(managerId, args)
+      let owned: { issue: string; note?: string } | null = null
       const report = this.store.transaction(() => {
         const at = managerNow()
         const report: ManagerReport = {
@@ -235,9 +245,16 @@ export class ManagerPosts {
           },
         )
         this.store.record(managerId, report.id, actor, null, report, text(args.why, 'why'))
+        owned = this.owner.issueWrites.apply(managerId, report.id, plan, 'manager')
+        this.owner.issueWrites.reportEvent(managerId, report, false)
         return report
       })
-      return { post: this.get(managerId, report.id) }
+      const receipt = owned as { issue: string; note?: string } | null
+      return {
+        post: this.get(managerId, report.id),
+        ...(receipt ? { issue: receipt.issue } : {}),
+        ...(receipt?.note ? { note: receipt.note } : {}),
+      }
     }
     const before = this.get(managerId, text(args.id, 'id'))
     if (before.revision !== args.revision)
@@ -301,6 +318,7 @@ export class ManagerPosts {
           } as ManagerReport
           this.store.savePublishedReport(managerId, after)
           this.store.record(managerId, before.id, actor, report, after, why)
+          this.owner.issueWrites.reportEvent(managerId, after, true)
         })
       } else {
         const { body, ...rest } = patch

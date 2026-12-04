@@ -2,6 +2,14 @@
 // 这里定义 X-n 与现有类型编号、评论、时间线、过滤和设备通知，供设备与两端共用。
 import type { ExternalIssueFields } from './external-sources.mjs'
 import type { ManagerDecisionOption, ManagerDiscussion, ManagerQuestion } from './manager.mjs'
+import type {
+  ManagerIssueContents,
+  ManagerIssueHeadV2,
+  ManagerIssueMembership,
+  ManagerIssueNumber,
+  ManagerIssueV2Fields,
+  ManagerIssueWaitInput,
+} from './manager-issue-v2.mjs'
 import type { ManagerRelation } from './manager-posts.mjs'
 
 export const MANAGER_ISSUES_EXTENSION = 'litchManagerIssues' as const
@@ -147,7 +155,8 @@ export interface ManagerIssueQuickActions {
   report?: { unread: boolean; canMarkRead: boolean }
 }
 
-export interface ManagerIssue extends ExternalIssueFields {
+/** 第二版字段（state、summary、needs……）只出现在 X-n 上，只发给声明 litchManagerIssueV2 的连接。 */
+export interface ManagerIssue extends ExternalIssueFields, Partial<ManagerIssueV2Fields> {
   /** 普通 issue 为 X-n；D/R/P/S 保持原编号，I-n 不属于 issue。 */
   id: ManagerIssueId
   kind: ManagerIssueKind
@@ -170,7 +179,16 @@ export interface ManagerIssue extends ExternalIssueFields {
   unread: boolean
 }
 
-export interface ManagerIssueHead extends Pick<ExternalIssueFields, 'missingResultReply'> {
+/**
+ * 第二版（只发给声明 litchManagerIssueV2 的连接）：D/R/P/S 行带归属 issue、relatedIssues 与组头用的 issueTitle，
+ * 规则同 objects/list 的 ManagerObjectHead。
+ */
+export interface ManagerIssueHead
+  extends Pick<ExternalIssueFields, 'missingResultReply'>,
+    Partial<ManagerIssueV2Fields>,
+    Partial<ManagerIssueMembership> {
+  /** 归属 issue 的标题；无归属为 null（第二版） */
+  issueTitle?: string | null
   id: ManagerIssueId
   kind: ManagerIssueKind
   title: string
@@ -200,6 +218,10 @@ export interface ManagerIssueQuery {
   unread?: boolean
   /** 有它时 X-n 改按“未结束且 waiting.on 在其中”过滤，不看 statuses；其他类型照旧。需 litchManagerIssueWaiting。 */
   waiting?: ManagerIssueWaitingOn[]
+  /** 第二版：归属或相关到它的条目（相关的行带“属于 X-n”）；none 为无归属。需 litchManagerIssueV2 */
+  issue?: ManagerIssueNumber | 'none'
+  /** 第二版：按归属 issue 分组，组序取组内第一条在当前排序下的位置，跨页一致。需 litchManagerIssueV2 */
+  groupBy?: 'issue'
   order: ManagerIssueOrder
   cursor?: string
   limit?: number
@@ -216,6 +238,10 @@ export interface ManagerIssueCreateParams {
   managerId: string
   title: string
   body: string
+  /** 第二版：一行现状、相关 issue、外部等待（需 litchManagerIssueV2） */
+  summary?: string
+  relatedIssues?: ManagerIssueNumber[]
+  wait?: ManagerIssueWaitInput
   source?: import('./manager-posts.mjs').ManagerRelationTarget[]
   related?: import('./manager-posts.mjs').ManagerRelationTarget[]
   followUp?: ManagerIssueFollowUp
@@ -231,8 +257,16 @@ export interface ManagerIssueUpdateParams {
     discussionOpened?: true
     title?: string
     body?: string
+    /** 第二版状态由设备推导：resolved/closed 按结束、已结束时 open 按重开，其余不改变任何东西 */
     status?: ManagerOrdinaryStatus
+    /** 第二版没有跟进开关：接受但不起作用 */
     followUp?: ManagerIssueFollowUp
+    /** 第二版（需 litchManagerIssueV2）：一行现状，至多 MANAGER_ISSUE_SUMMARY_LIMIT 字符 */
+    summary?: string
+    /** 第二版：外部等待；null 清除 */
+    wait?: ManagerIssueWaitInput | null
+    /** 第二版：经理确认这条线的失败已处理（threadId） */
+    ackFailure?: string
     /** 经理纠正自动判定；用户随后有任何动作即失效。只接受经理调用，需 litchManagerIssueWaiting。 */
     waitingOn?: ManagerIssueWaitingOn
     source?: import('./manager-posts.mjs').ManagerRelationTarget[]
@@ -269,13 +303,26 @@ export interface ManagerIssueSeenParams {
 
 export interface ManagerIssueDetail {
   issue: ManagerIssue
+  /** X-n 的对象集、待办、线、最近时间线和外部绑定；只发给声明 litchManagerIssueV2 的连接 */
+  contents?: ManagerIssueContents
 }
 
 export interface ManagerIssueChangedNotification {
   managerId: string
   issueId: ManagerIssueId
   revision: number
-  change: 'created' | 'updated' | 'commented' | 'status' | 'followUp' | 'read'
+  /** state（推导结果变了）与 membership（归属或相关变了）只发给声明 litchManagerIssueV2 的连接 */
+  change:
+    | 'created'
+    | 'updated'
+    | 'commented'
+    | 'status'
+    | 'followUp'
+    | 'read'
+    | 'state'
+    | 'membership'
+  /** 第二版连接带这条 X-n 的新列表头，客户端就地更新已加载的行 */
+  head?: ManagerIssueHeadV2
 }
 
 export interface ManagerIssueActivityNotification {

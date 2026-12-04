@@ -105,6 +105,7 @@ export function Composer({
   inputRef,
   onUsage,
   keepTodo = false,
+  asIssue,
 }: {
   store: SessionStore
   markers: boolean
@@ -114,6 +115,8 @@ export function Composer({
   onUsage?(): void
   /** 经理始终保留最近待办的入口，包括已完成清单。 */
   keepTodo?: boolean
+  /** 经理页：更多菜单里“发成 issue”（把输入框文字建成 issue，成功后清空） */
+  asIssue?: ((text: string) => Promise<void>) | undefined
 }) {
   const { deviceId, sessionId } = store
   const t = useT()
@@ -275,6 +278,7 @@ export function Composer({
         />
       ) : null}
       <ComposeBox
+        asIssue={asIssue}
         draft={draft}
         placeholder={
           running

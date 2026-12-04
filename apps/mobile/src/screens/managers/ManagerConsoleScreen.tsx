@@ -5,6 +5,8 @@
 // 回来时滚动位置和草稿都在；只有对话页签显示着才标已读。默认落在对话；带 issue 的入口（经理事件、#D-n、受阻事项、
 // 工作线回经理）落到控制台（经理事项落到概览）并定位。当前页签存在路由参数里，回经理时可以直接改。
 // 议题卡在 Issue.tsx，对话里点编号拉起的半屏议题卡在 IssueSheet.tsx，工作线列表在 ManagerLines.tsx。
+// 设备有 issue 第二版（71 号）时页签换成“issue · 决策 · 建议 · 请你做 · 报告 · 外部 · 工作线 · 对话”，默认落在 issue 列表，
+// 顶栏多一个强调色“＋”快速记录；issue 列表、详情、选择器在 issue-v2/，四个条目页仍是 issues/IssueConsole（按 issue 分组）。
 import {
   type DeviceView,
   keys,
@@ -37,6 +39,7 @@ import {
 } from '../../../../../packages/core/src/manager-board-memory.mts'
 import { pagedDraftBoard } from '../../../../../packages/core/src/projection/manager-drafts.mts'
 import { MANAGER_ISSUE_SUMMARY_FILTERS } from '../../../../../packages/core/src/projection/manager-issue-list.mts'
+import type { ManagerIssueNumber } from '../../../../../packages/protocol/src/manager-issue-v2.mjs'
 import type { ManagerPost } from '../../../../../packages/protocol/src/manager-posts.mjs'
 import { idleCompactLabel } from '../../../../../packages/ui/src/manager/idle-compact-label.ts'
 import { sessionMark } from '../../../../../packages/ui/src/sidebar/session-mark.ts'
@@ -46,7 +49,7 @@ import type { ManagerTab, RootStackParamList } from '../../nav/routes'
 import { useChannel, useKey, useReplica } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { Empty } from '../../ui/kit/controls'
-import { Icon } from '../../ui/kit/Icon'
+import { Icon, IconButton } from '../../ui/kit/Icon'
 import { KeyboardArea } from '../../ui/kit/KeyboardForm'
 import { Sheet } from '../../ui/kit/overlays'
 import { Screen } from '../../ui/kit/Screen'
@@ -64,9 +67,13 @@ import { Issue } from './Issue'
 import { IssueContext } from './IssueRelations'
 import { IssueSheet } from './IssueSheet'
 import { setIssueOrder, useIssueOrder } from './issue-order'
+import { CaptureSheet } from './issue-v2/CaptureSheet'
+import { issueV2On, issueV2View, once, useIssueV2Commands } from './issue-v2/data'
+import { useIssueList } from './issue-v2/IssueList'
+import { IssueV2Sheet, Toast } from './issue-v2/IssueV2Sheet'
 import { useIssueCounts, useManagerIssues } from './issues/data'
 import { type IssuePreset, useIssueConsole } from './issues/IssueConsole'
-import { ManagerLines } from './ManagerLines'
+import { type LinesByIssue, LinesIssueContext, ManagerLines } from './ManagerLines'
 import {
   ManagerOverview,
   type OverviewCounts,
@@ -81,8 +88,37 @@ import { useManagerReset } from './use-reset'
 type Props = NativeStackScreenProps<RootStackParamList, 'ManagerConsole'>
 type Category = ManagerPost['kind']
 
-/** 页签顺序：GitHub、飞书两个外部收件箱和审批跟在控制台后面，各自有条件才出 */
-function managerTabs(github: boolean, feishu: boolean, reviews: boolean): ManagerTab[] {
+/** 第二版的四个条目页：页签就是类型 */
+const ITEM_TABS = ['decision', 'suggestion', 'request', 'report'] as const
+type ItemTab = (typeof ITEM_TABS)[number]
+const isItemTab = (tab: ManagerTab): tab is ItemTab =>
+  (ITEM_TABS as readonly string[]).includes(tab)
+/** 条目编号落在哪个条目页 */
+const itemTabOf = (id: string): ItemTab =>
+  id.startsWith('R-')
+    ? 'request'
+    : id.startsWith('P-')
+      ? 'report'
+      : id.startsWith('S-')
+        ? 'suggestion'
+        : 'decision'
+
+/**
+ * 页签顺序：GitHub、飞书两个外部收件箱和审批跟在控制台后面，各自有条件才出。
+ * 设备有 issue 第二版时：issue 列表在最前，接着四个条目页，对话在最后（71 号 8.6）。
+ */
+function managerTabs(
+  github: boolean,
+  feishu: boolean,
+  reviews: boolean,
+  v2: boolean,
+): ManagerTab[] {
+  const outside: ManagerTab[] = [
+    ...(github ? (['github'] as const) : []),
+    ...(feishu ? (['feishu'] as const) : []),
+    ...(reviews ? (['reviews'] as const) : []),
+  ]
+  if (v2) return ['issues', ...ITEM_TABS, ...outside, 'lines', 'chat']
   return [
     'chat',
     'console',
@@ -101,6 +137,11 @@ const TAB_LABEL = {
   reviews: 'feishu.review.tab',
   lines: 'mgr.tab.lines',
   overview: 'manager.overview',
+  issues: 'mgr.x.tab',
+  decision: 'manager.decisions',
+  suggestion: 'manager.suggestions',
+  request: 'manager.requests',
+  report: 'manager.reports',
 } as const
 const KINDS = {
   decision: 'manager.decisions',
@@ -138,12 +179,26 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
   const device = useKey<DeviceView>(keys.device(deviceId))
   const github = device?.externalSources === true
   const routeIssue = route.params.issue
+  const view = useKey<ManagerBoardTopicView>(keys.managerBoard(deviceId, managerId))
+  const v2On = issueV2On(view)
   // 议题链接从首帧就在目标页签，等看板加载后再定位到具体条目。
-  const asked: ManagerTab = routeIssue
+  const requested: ManagerTab = routeIssue
     ? routeIssue.startsWith('I-')
       ? 'overview'
-      : 'console'
-    : (route.params.tab ?? 'chat')
+      : v2On
+        ? routeIssue.startsWith('X-')
+          ? 'issues'
+          : itemTabOf(routeIssue)
+        : 'console'
+    : (route.params.tab ?? (v2On ? 'issues' : 'chat'))
+  // 两版页签互换：第二版没有控制台和概览，第一版没有 issue 列表和单独的条目页
+  const asked: ManagerTab = v2On
+    ? requested === 'console' || requested === 'overview'
+      ? 'issues'
+      : requested
+    : requested === 'issues' || isItemTab(requested)
+      ? 'console'
+      : requested
   // 飞书页签：设备支持飞书、且这个经理绑了应用时才有
   const feishu = useManagerFeishuApp(deviceId, managerId, device?.feishu === true) !== null
   // 审批页签：设备有审批扩展（reviews 快照 available）时才有，计数是这位经理的待批数
@@ -153,7 +208,9 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
     (asked === 'github' && !github) ||
     (asked === 'feishu' && !feishu) ||
     (asked === 'reviews' && !reviews)
-      ? 'console'
+      ? v2On
+        ? 'issues'
+        : 'console'
       : asked
   /** 对话、外部收件箱和审批页签不显示看板滚动区 */
   const outside = tab === 'github' || tab === 'feishu' || tab === 'reviews'
@@ -167,7 +224,6 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
   const pane = usePane()
   const nativeFocused = useIsFocused()
   const focused = pane?.visible ?? nativeFocused
-  const view = useKey<ManagerBoardTopicView>(keys.managerBoard(deviceId, managerId))
   const board = view?.board ?? null
   const pagingOn = Boolean(view?.paging)
   const features = view?.features ?? {
@@ -200,6 +256,10 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
   const [targetVersion, setTargetVersion] = useState(0)
   const [focusItem, setFocusItem] = useState<string | null>(null)
   const [sheet, setSheet] = useState<string | null>(null)
+  // 第二版：对话里点 X-n 的半屏卡、快速记录弹层、记下后的提示
+  const [v2Sheet, setV2Sheet] = useState<ManagerIssueNumber | null>(null)
+  const [capturing, setCapturing] = useState(false)
+  const [captured, setCaptured] = useState<ManagerIssueNumber | null>(null)
   const positions = useRef(new Map<string, number>())
   const itemsAt = useRef(0)
   const scroll = useRef<KeyboardAwareScrollViewRef>(null)
@@ -259,6 +319,18 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
     if (!pagingOn && !offBoard)
       pagingQuery(boardPageMemory(memory, `mobile-unpaged:${tab}:${kind}`), boardReady)
   }, [pagingOn, offBoard, tab, kind, memory, boardReady, pagingQuery])
+  // 路由带来的“快速记录”：拉起一次后清掉
+  const routeCapture = route.params.capture === true
+  useEffect(() => {
+    if (!routeCapture || !v2On) return
+    setCapturing(true)
+    navigation.setParams({ capture: undefined })
+  }, [routeCapture, v2On, navigation])
+  const v2Counted = Boolean(view?.issuesV2?.list.counts)
+  useLayoutEffect(() => {
+    if (pagingOn && v2On && tab === 'issues')
+      pagingQuery(boardPageMemory(memory, 'mobile-issues-v2'), v2Counted)
+  }, [pagingOn, v2On, tab, memory, v2Counted, pagingQuery])
   useEffect(() => {
     if (!pagingOn || !sheet) return
     void channel
@@ -289,6 +361,20 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
     (id: string, talk = false) => {
       setSheet(null)
       setTargetVersion((value) => value + 1)
+      // 第二版：X-n 进 issue 详情；经理待办和概览回到 issue 列表；条目到它的条目页并打开抽屉
+      if (v2On) {
+        setFocusItem(null)
+        setSelected(null)
+        if (id.startsWith('X-')) {
+          setTab('issues')
+          navigation.push('ManagerIssue', { deviceId, managerId, id })
+        } else if (id === 'overview' || id.startsWith('I-')) setTab('issues')
+        else {
+          setTab(itemTabOf(id))
+          issueOpen.current?.(id)
+        }
+        return
+      }
       if (id === 'overview') {
         setFocusItem(null)
         setSelected(null)
@@ -322,7 +408,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
       setTab('console')
       scroll.current?.scrollTo({ y: 0, animated: false })
     },
-    [setTab, setKind],
+    [setTab, setKind, v2On, navigation, deviceId, managerId],
   )
   // 路由带来的议题（经理事件、工作线回经理、链接）：定位后清掉，免得返回时又跳一次
   useEffect(() => {
@@ -362,12 +448,14 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
       open: (id: string) => {
         // 输入框还拿着焦点时，面板关上后安卓会把焦点还给它、键盘又弹出来：先放掉
         Keyboard.dismiss()
-        if (id === 'overview' || id.startsWith('I-')) openIssue(id)
+        if (v2On && id.startsWith('X-')) setV2Sheet(id as ManagerIssueNumber)
+        else if (id === 'overview' || id.startsWith('I-')) openIssue(id)
         else if (issueOpen.current) issueOpen.current(id)
         else setSheet(id)
       },
     }
-  }, [managerId, idsKey, openIssue, pagingOn, resolveReferences])
+  }, [managerId, idsKey, openIssue, pagingOn, resolveReferences, v2On])
+  const v2Commands = useIssueV2Commands(manager)
   const page = useSessionPage({
     deviceId,
     sessionId: manager.threadId,
@@ -377,6 +465,13 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
     active: focused && tab === 'chat',
     above: hit,
     issues,
+    // 输入框更多菜单的“发成 issue”：直接提交，成功后顶部提示“已记为 X-n”
+    asIssue: v2On
+      ? async (text: string) => {
+          const { id } = await v2Commands.capture(text, 'composer', once())
+          setCaptured(id)
+        }
+      : undefined,
   })
   const openSession = (sessionId: string, title?: string) =>
     navigation.push('Detail', { deviceId, sessionId, ...(title ? { title } : {}) })
@@ -422,6 +517,35 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
     setIssuePreset((now) => ({ patch, version: (now?.version ?? 0) + 1 }))
     go('console')
   }
+  const v2 = issueV2View(view)
+  // 条目页在第二版设备上固定一种类型；停在 issue 列表等页签时沿用上次的条目页（不另读一类）
+  const lastItemTab = useRef<ItemTab>('decision')
+  if (isItemTab(tab)) lastItemTab.current = tab
+  const openIssueDetail = (id: string) =>
+    navigation.push('ManagerIssue', { deviceId, managerId, id })
+  const readOnlyReason =
+    manager.status !== 'active'
+      ? t('mgr.x.capture.ended')
+      : offline
+        ? t('mgr.x.capture.offline')
+        : null
+  const linesByIssue: LinesByIssue | null = v2On
+    ? {
+        memoryKey: `${deviceId}:${managerId}`,
+        commands: v2Commands,
+        refs: v2?.refs ?? {},
+        onOpenIssue: openIssueDetail,
+      }
+    : null
+  const issueList = useIssueList({
+    manager,
+    v2,
+    commands: v2Commands,
+    active: v2On && tab === 'issues' && focused,
+    disabled: readOnlyReason,
+    onOpen: openIssueDetail,
+    onOpenItem: (id) => openIssue(id),
+  })
   const issueUI = useIssueConsole({
     manager,
     board,
@@ -435,8 +559,18 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
     onFull: (id) => navigation.push('ManagerIssue', { deviceId, managerId, id }),
     onOpenItem: (id) => openIssue(id),
     onLocate: () => scroll.current?.scrollTo({ y: 0, animated: false }),
-    active: issueMode && tab === 'console',
+    active: issueMode && (tab === 'console' || isItemTab(tab)),
     onQuery: pagingQuery,
+    ...(v2On
+      ? {
+          v2: {
+            kind: isItemTab(tab) ? tab : lastItemTab.current,
+            commands: v2Commands,
+            onOpenIssue: openIssueDetail,
+            refs: v2?.refs ?? {},
+          },
+        }
+      : {}),
   })
   issueOpen.current = issueMode ? issueUI.open : null
   const overviewIssues: OverviewIssues | undefined =
@@ -465,6 +599,29 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
         return { kind: 'dot', color: c.seal, label: t('mgr.tab.chatUnread') }
       return null
     }
+    if (key === 'issues') {
+      // issue 页签角标是需要你的对象数（与侧栏“N 待处理”同源）；列表还没读到时用经理摘要
+      const needs = view?.issuesV2?.list.counts?.needsYou ?? pending
+      return needs
+        ? {
+            kind: 'count',
+            text: String(needs),
+            color: c.wait,
+            label: t('manager.pending', { n: needs }),
+          }
+        : null
+    }
+    if (isItemTab(key))
+      return counts[key]
+        ? {
+            kind: 'count',
+            text: String(counts[key]),
+            color: c.wait,
+            label: t(key === 'report' ? 'manager.reportUnread' : 'manager.pending', {
+              n: counts[key],
+            }),
+          }
+        : null
     if (key === 'console')
       return pending
         ? {
@@ -550,6 +707,20 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
         ),
       ]}
       testID="manager-console"
+      trailing={
+        v2On ? (
+          <IconButton
+            icon="plus"
+            tone="solid"
+            label={
+              readOnlyReason && manager.status !== 'active' ? readOnlyReason : t('mgr.x.capture')
+            }
+            disabled={manager.status !== 'active'}
+            testID="iv2-capture"
+            onPress={() => setCapturing(true)}
+          />
+        ) : undefined
+      }
     >
       {reset.status}
       {/* 页签是下划线式，一排放不下（大字号）时横着滚，不换行。键盘弹着时第一下点击也要切页签，不只是收键盘 */}
@@ -561,7 +732,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
         style={[styles.tabsRow, { borderColor: c.line1, backgroundColor: c.panel, height: hit }]}
         contentContainerStyle={styles.tabs}
       >
-        {managerTabs(github, feishu, reviews).map((key) => {
+        {managerTabs(github, feishu, reviews, v2On).map((key) => {
           const on = tab === key
           const mark = badge(key)
           return (
@@ -619,12 +790,26 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
         })}
       </ScrollView>
       <View style={styles.fill}>
+        {captured ? (
+          <Toast
+            text={t('mgr.x.captured', { id: captured })}
+            onDone={() => setCaptured(null)}
+            onPress={() => {
+              setCaptured(null)
+              openIssueDetail(captured)
+            }}
+          />
+        ) : null}
         <RefreshBar
           active={
             tab !== 'chat' &&
             !outside &&
             Boolean(board) &&
-            Boolean(view?.paging?.loading.length || view?.issues?.loading.length)
+            Boolean(
+              view?.paging?.loading.length ||
+                view?.issues?.loading.length ||
+                view?.issuesV2?.loading.length,
+            )
           }
         />
         {/* 输入区常驻保留草稿；对话列表仅在可见时挂载，用贴底状态或消息锚点恢复阅读位置。 */}
@@ -632,7 +817,8 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
           {page.body}
         </View>
         <KeyboardArea style={tab === 'chat' ? styles.hidden : undefined}>
-          {tab === 'console' && issueMode ? issueUI.header : null}
+          {(tab === 'console' || isItemTab(tab)) && issueMode ? issueUI.header : null}
+          {tab === 'issues' && v2On ? issueList.header : null}
           {tab === 'console' && !issueMode ? (
             // 类别胶囊放不下（窄屏、英文、大字号）时横着滚，排序固定在行尾
             <View style={styles.categories}>
@@ -803,7 +989,9 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
               restoringBoard &&
                 board &&
                 !view?.loadError &&
-                !(issueMode && tab === 'console') && { opacity: 0 },
+                !(issueMode && (tab === 'console' || tab === 'issues' || isItemTab(tab))) && {
+                  opacity: 0,
+                },
             ]}
             onContentSizeChange={restoreBoard}
             onScroll={(event) => {
@@ -834,92 +1022,96 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
             ) : null}
             {board ? (
               <IssueContext.Provider value={{ manager, board, features, open: openIssue }}>
-                {issueMode && tab === 'console' ? (
-                  issueUI.body
-                ) : view?.paging ? (
-                  <PagedBoard
-                    manager={manager}
-                    view={{ ...view, board, paging: view.paging }}
-                    tab={tab}
-                    kind={kind}
-                    target={selected ?? (focusItem === '*' ? null : focusItem)}
-                    targetVersion={targetVersion}
-                    suggestions={suggestions}
-                    onLine={openSession}
-                    overviewCounts={overviewCounts}
-                    onCategory={toCategory}
-                    overviewIssues={overviewIssues}
-                    onQuery={pagingQuery}
-                    locator={locator}
-                    nexter={nexter}
-                    onNextChange={setNextAvailable}
-                    onDetail={(y, relative) => {
-                      const next = relative ? pagingScroll.current.y + y : y
-                      pagingScroll.current.y = next
-                      scroll.current?.scrollTo({ y: next, animated: false })
-                    }}
-                  />
-                ) : (
-                  <>
-                    {tab === 'overview' ? (
-                      <ManagerOverview
-                        situation={board.situation}
-                        counts={overviewCounts}
-                        onCategory={toCategory}
-                        issues={overviewIssues}
-                      >
-                        <OverviewItems
-                          items={board.items}
-                          focusItem={focusItem}
-                          onItemsAt={(y) => {
-                            itemsAt.current = y
-                          }}
-                        />
-                      </ManagerOverview>
-                    ) : null}
-                    {tab === 'lines' ? (
-                      <ManagerLines deviceId={deviceId} board={board} onOpen={openSession} />
-                    ) : null}
-                    {tab === 'console'
-                      ? orderedIssues(
-                          (board.posts ?? []).filter(
-                            (p) => p.kind === kind && (!selected || p.id === selected),
-                          ),
-                          board,
-                          order,
-                          suggestions,
-                        ).map((post) => (
-                          <Issue
-                            key={post.id}
-                            manager={manager}
-                            post={post}
-                            board={board}
-                            suggestions={suggestions}
-                            talking={talkId === post.id}
-                            onTalk={(open) => setTalkId(open ? post.id : null)}
-                            onPosition={(y) => positions.current.set(post.id, y)}
-                            onBack={() => {
-                              setTalkId(null)
-                              scroll.current?.scrollTo({
-                                y: positions.current.get(post.id) ?? 0,
-                                animated: false,
-                              })
+                <LinesIssueContext.Provider value={linesByIssue}>
+                  {issueMode && (tab === 'console' || isItemTab(tab)) ? (
+                    issueUI.body
+                  ) : v2On && tab === 'issues' ? (
+                    issueList.body
+                  ) : view?.paging ? (
+                    <PagedBoard
+                      manager={manager}
+                      view={{ ...view, board, paging: view.paging }}
+                      tab={tab}
+                      kind={kind}
+                      target={selected ?? (focusItem === '*' ? null : focusItem)}
+                      targetVersion={targetVersion}
+                      suggestions={suggestions}
+                      onLine={openSession}
+                      overviewCounts={overviewCounts}
+                      onCategory={toCategory}
+                      overviewIssues={overviewIssues}
+                      onQuery={pagingQuery}
+                      locator={locator}
+                      nexter={nexter}
+                      onNextChange={setNextAvailable}
+                      onDetail={(y, relative) => {
+                        const next = relative ? pagingScroll.current.y + y : y
+                        pagingScroll.current.y = next
+                        scroll.current?.scrollTo({ y: next, animated: false })
+                      }}
+                    />
+                  ) : (
+                    <>
+                      {tab === 'overview' ? (
+                        <ManagerOverview
+                          situation={board.situation}
+                          counts={overviewCounts}
+                          onCategory={toCategory}
+                          issues={overviewIssues}
+                        >
+                          <OverviewItems
+                            items={board.items}
+                            focusItem={focusItem}
+                            onItemsAt={(y) => {
+                              itemsAt.current = y
                             }}
                           />
-                        ))
-                      : null}
-                    {tab === 'console' && !(board.posts ?? []).some((p) => p.kind === kind) ? (
-                      <Text style={[styles.note, { color: c.ink3 }]}>{t('manager.none')}</Text>
-                    ) : null}
-                  </>
-                )}
+                        </ManagerOverview>
+                      ) : null}
+                      {tab === 'lines' ? (
+                        <ManagerLines deviceId={deviceId} board={board} onOpen={openSession} />
+                      ) : null}
+                      {tab === 'console'
+                        ? orderedIssues(
+                            (board.posts ?? []).filter(
+                              (p) => p.kind === kind && (!selected || p.id === selected),
+                            ),
+                            board,
+                            order,
+                            suggestions,
+                          ).map((post) => (
+                            <Issue
+                              key={post.id}
+                              manager={manager}
+                              post={post}
+                              board={board}
+                              suggestions={suggestions}
+                              talking={talkId === post.id}
+                              onTalk={(open) => setTalkId(open ? post.id : null)}
+                              onPosition={(y) => positions.current.set(post.id, y)}
+                              onBack={() => {
+                                setTalkId(null)
+                                scroll.current?.scrollTo({
+                                  y: positions.current.get(post.id) ?? 0,
+                                  animated: false,
+                                })
+                              }}
+                            />
+                          ))
+                        : null}
+                      {tab === 'console' && !(board.posts ?? []).some((p) => p.kind === kind) ? (
+                        <Text style={[styles.note, { color: c.ink3 }]}>{t('manager.none')}</Text>
+                      ) : null}
+                    </>
+                  )}
+                </LinesIssueContext.Provider>
               </IssueContext.Provider>
             ) : view?.loadError ? null : (
               <Empty busy title={t('manager.loading')} />
             )}
           </BoardActionScrollView>
           {/* 批量提交条在滚动区下面，不随卡片滚动，也不挡住最后一张卡 */}
-          {tab === 'console' && board && view ? (
+          {(tab === 'console' || isItemTab(tab)) && board && view ? (
             <DraftSubmitBar
               paged={Boolean(view.paging)}
               manager={manager}
@@ -963,6 +1155,35 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
         />
       ) : null}
       {issueUI.overlays}
+      {issueList.overlays}
+      {capturing ? (
+        <CaptureSheet
+          deviceId={deviceId}
+          managerId={managerId}
+          commands={v2Commands}
+          disabled={readOnlyReason}
+          onClose={() => setCapturing(false)}
+          onCaptured={(id) => {
+            setCapturing(false)
+            setCaptured(id)
+          }}
+        />
+      ) : null}
+      {v2Sheet && v2 && view ? (
+        <IssueV2Sheet
+          manager={manager}
+          view={view}
+          v2={v2}
+          id={v2Sheet}
+          commands={v2Commands}
+          onClose={() => setV2Sheet(null)}
+          links={{
+            onOpenIssue: openIssueDetail,
+            onOpenItem: (id) => openIssue(id),
+            onOpenSession: openSession,
+          }}
+        />
+      ) : null}
       {sheet && view?.paging && !board?.posts?.some((post) => post.id === sheet) ? (
         <Sheet
           visible

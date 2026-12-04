@@ -18,6 +18,7 @@ import { managerQuestionToolAllowed } from '../../protocol/src/manager-question.
 import { parseSessionEvent, SESSION_TREE_METHOD } from '../../protocol/src/session-tree.mjs'
 import { MANAGER_SCHEMA_VERSION } from '../src/manager-store.mjs'
 import { startChild } from '../src/session-start.mjs'
+import { restoreManagerV1Schema } from './fixtures/manager-issue-v1.mjs'
 import { MANAGER_V9_SQL } from './fixtures/manager-v9.mjs'
 import { rig } from './helpers.mjs'
 import { refuseSteer, treeRig, until } from './tree-kit.mjs'
@@ -73,9 +74,13 @@ test('经理看板写入回执有可复制的 Markdown 引用和简短回复说�
     assert.match(result.replyHint, /boardReference.*one or two key points; do not repeat the body/i)
   }
   try {
+    // 第二版：条目都挂在 X-n 下，先开 issue
+    const issue = await call('issue_create', { title: '议题', body: '详细正文' })
+    expectLink(issue, 'X-1')
     const decision = await call('add', {
       kind: 'decision',
       decision: { title: '决定', background: '背景' },
+      issue: 'X-1',
     })
     expectLink(decision, 'D-1')
     expectLink(
@@ -94,16 +99,20 @@ test('经理看板写入回执有可复制的 Markdown 引用和简短回复说�
         request: { title: '请检查', description: '检查配置' },
         revision: 0,
         why: '需要用户核对',
+        issue: 'X-1',
       }),
       'R-1',
     )
-    const issue = await call('issue_create', { title: '议题', body: '详细正文' })
-    expectLink(issue, 'X-1')
     expectLink(
       await call('issue_comment', { id: 'X-1', revision: 1, body: '处理结果', why: '更新进度' }),
       'X-1',
     )
-    const report = await call('report', { title: '报告', body: '详细验证', why: '交付' })
+    const report = await call('report', {
+      title: '报告',
+      body: '详细验证',
+      why: '交付',
+      issue: 'X-1',
+    })
     expectLink(report, 'P-1')
     expectLink(
       await call('post_reply', { id: 'P-1', revision: 1, patch: { body: '附录' }, why: '补充' }),
@@ -193,16 +202,6 @@ test('X 编号独立；创建、评论、状态和跟进；报告未读不变；
     await old.initialize(['harness', 'litchManager'])
     const denied = await old.fails(M.create, { managerId, title: '不应写入', body: '' })
     assert.equal(denied.data.litch, 'extensionRequired')
-    const d = env.device.managers.writer.tool(managerId, 'add', {
-      kind: 'decision',
-      decision: { title: '决策', background: '' },
-    }) as any
-    assert.equal(d.id, 'D-1')
-    const p = env.device.managers.posts.tool(managerId, 'report', {
-      title: '报告',
-      body: '正文',
-      why: '报告',
-    }).post
     const created = await client.call(M.create, {
       managerId,
       title: '跟进',
@@ -220,6 +219,19 @@ test('X 编号独立；创建、评论、状态和跟进；报告未读不变；
       }),
       created,
     )
+    // 第二版：决策与报告挂在 X-1 下；编号仍各自独立
+    const d = env.device.managers.writer.tool(managerId, 'add', {
+      kind: 'decision',
+      decision: { title: '决策', background: '' },
+      issue: 'X-1',
+    }) as any
+    assert.equal(d.id, 'D-1')
+    const p = env.device.managers.posts.tool(managerId, 'report', {
+      title: '报告',
+      body: '正文',
+      why: '报告',
+      issue: 'X-1',
+    }).post
     await env.device.managers.settleDeliveries(managerId)
     assert.ok(
       env.pi.seen.some((f) => f.method === 'turn/steer'),
@@ -262,11 +274,14 @@ test('X 编号独立；创建、评论、状态和跟进；报告未读不变；
       (await client.fails(M.comment, { ...comment, body: '同 key 不同正文' })).data.litch,
       'issueIdempotencyConflict',
     )
+    // 第二版没有跟进开关：旧客户端关跟进照收不起作用，用户评论照样送达经理
     let paused = (
       await client.call(M.follow, { managerId, id: 'X-1', revision: 1, state: 'off', why: '暂停' })
     ).issue
+    assert.equal(paused.followUp.state, 'on')
     await env.device.managers.settleDeliveries(managerId)
-    const deliveries = env.device.managers.store.deliveries(managerId).length
+    const steers = () => env.pi.seen.filter((f) => f.method === 'turn/steer').length
+    const sent = steers()
     paused = (
       await client.call(M.comment, {
         ...comment,
@@ -276,7 +291,8 @@ test('X 编号独立；创建、评论、状态和跟进；报告未读不变；
       })
     ).issue
     assert.equal(paused.discussion.comments.length, 2)
-    assert.equal(env.device.managers.store.deliveries(managerId).length, deliveries)
+    await env.device.managers.settleDeliveries(managerId)
+    assert.ok(steers() > sent, '关了跟进的评论也插话给经理')
     const changed = (
       await client.call(M.update, {
         managerId,
@@ -286,8 +302,10 @@ test('X 编号独立；创建、评论、状态和跟进；报告未读不变；
         why: '等条件',
       })
     ).issue
-    assert.equal(changed.status, 'blocked')
-    assert.equal(changed.followUp.state, 'off')
+    // 状态由四态推导：改 blocked 不起作用，D-1 待答所以是等你（旧状态 open）；标题照改
+    assert.equal(changed.status, 'open')
+    assert.equal(changed.title, '受阻')
+    assert.equal(changed.followUp.state, 'on')
     assert.equal(
       (
         await client.fails(M.update, {
@@ -310,15 +328,20 @@ test('X 编号独立；创建、评论、状态和跟进；报告未读不变；
         state: 'off',
       })
     ).issue
+    // 跟进开关已移除：旧客户端关跟进照收不起作用，版本不变，回读按推导（待答决策跟进开着）
     assert.equal(specialFollow.quick.revision, 1)
-    assert.equal(specialFollow.revision, 2)
+    assert.equal(specialFollow.revision, special.revision)
+    assert.equal(specialFollow.followUp.state, 'on')
     await client.call(M.comment, {
       managerId,
       id: special.id,
       revision: specialFollow.revision,
       body: '讨论不是答案',
     })
-    assert.equal(env.device.managers.store.object(managerId, 'D-1')?.status, 'open')
+    assert.equal(
+      (env.device.managers.store.object(managerId, 'D-1') as { status?: string } | null)?.status,
+      'open',
+    )
     await client.call(M.comment, {
       managerId,
       id: p.id,
@@ -331,7 +354,7 @@ test('X 编号独立；创建、评论、状态和跟进；报告未读不变；
       list.page.entries.map((i: any) => i.id),
       ['X-1'],
     )
-    assert.equal(list.page.entries[0].status, 'blocked')
+    assert.equal(list.page.entries[0].status, 'open')
     const board = (await old.call(MANAGER_METHOD.boardRead, { managerId })).board
     assert.equal('issues' in board, false)
     assert.equal(JSON.stringify(board).includes('X-1'), false)
@@ -432,7 +455,6 @@ test('经理评论持久未读，重连读取与 seen；用户评论唤醒闲置
 test('经理创建 issue 使用工具调用幂等键，X 关系可读，失败事务回滚评论与通知', async () => {
   const { env, client, managerId, threadId } = await setup()
   try {
-    env.device.managers.writer.tool(managerId, 'add', { kind: 'item', item: { title: '内部事项' } })
     const call = {
       harness: 'pi',
       threadId,
@@ -440,7 +462,12 @@ test('经理创建 issue 使用工具调用幂等键，X 关系可读，失败�
       callId: 'create-idem',
       namespace: 'litch_manager',
       tool: 'issue_create',
-      arguments: { title: '经理议题', body: '', related: [{ kind: 'item', target: 'I-1' }] },
+      // 关系目标不再有 item 种类；用仓库外的证据链接验证关系可读
+      arguments: {
+        title: '经理议题',
+        body: '',
+        related: [{ kind: 'url', target: 'https://example.com/spec' }],
+      },
     }
     const first = await env.device.managers.tool(call)
     assert.equal(first.success, true)
@@ -449,7 +476,7 @@ test('经理创建 issue 使用工具调用幂等键，X 关系可读，失败�
     assert.equal(issue.id, 'X-1')
     assert.equal(issue.author.kind, 'manager')
     assert.equal(issue.unread, true)
-    assert.equal(issue.relations[0].to.target, 'I-1')
+    assert.equal(issue.relations[0].to.target, 'https://example.com/spec')
     const linked = (
       await client.call(M.create, {
         managerId,
@@ -459,8 +486,8 @@ test('经理创建 issue 使用工具调用幂等键，X 关系可读，失败�
         followUp: 'off',
       })
     ).issue
-    assert.equal(linked.relations[0].by, 'user')
-    assert.equal(linked.relations[0].to.target, 'X-1')
+    // related 里的 X-n 记成相关 issue（成员表），不再是一条证据关系
+    assert.deepEqual(env.device.managers.issueMembers.relatedIssues(managerId, linked.id), ['X-1'])
     const original = env.device.managers.store.enqueue
     env.device.managers.store.enqueue = () => {
       throw new Error('模拟投递写入失败')
@@ -527,8 +554,14 @@ test('设备重启后评论与幂等回执保留，未投递事件恢复且只�
       (await after.call(M.read, { managerId, id: created.id })).issue.discussion.comments.length,
       1,
     )
+    // 第二版用户新建也排给经理：重启后先交“新建”，插话被拒时评论排在后面，等这一回合结束再开下一回合
     await until(
-      () => second!.device.managers.store.deliveries(managerId).length === 0,
+      () => {
+        if (second!.device.managers.store.deliveries(managerId).length === 0) return true
+        if (env.pi.running(threadId) && env.pi.seen.some((f) => f.method === 'turn/steer'))
+          env.pi.end(threadId, 'completed', '完成')
+        return false
+      },
       '重启后出队',
       5000,
     )
@@ -551,18 +584,40 @@ test('v6 连续升级保留 D/R/P/S/I、问答、关联、报告已阅；不建�
     writer.tool(managerId, 'add', {
       kind: 'decision',
       decision: { title: 'D', background: '依据' },
+      newIssue: { title: '旧库' },
     })
-    writer.tool(managerId, 'add', { kind: 'item', item: { title: 'I' } })
+    // v6 时代的事项是旧形状：直接按旧形状落库，升级时由第二版迁移改成待办
+    store.db.prepare('INSERT INTO objects VALUES(?,?,?)').run(
+      managerId,
+      'I-1',
+      JSON.stringify({
+        id: 'I-1',
+        title: 'I',
+        status: 'backlog',
+        owner: { kind: 'manager' },
+        blockedBy: [],
+        why: '',
+        links: [],
+        basis: [],
+        unverified: [],
+        revision: 1,
+        checked: null,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    )
     writer.tool(managerId, 'add', {
       kind: 'request',
       request: { title: 'R', description: '操作' },
       revision: 0,
       why: '请你做',
+      issue: 'X-1',
     })
     const report = posts.tool(managerId, 'report', {
       title: 'P',
       body: '结论',
       why: '汇报',
+      issue: 'X-1',
       related: [{ kind: 'issue', target: 'D-1' }],
     }).post
     posts.read(managerId, report.id, report.revision)
@@ -630,7 +685,7 @@ test('v6 连续升级保留 D/R/P/S/I、问答、关联、报告已阅；不建�
       historical.close()
     }
     db.exec(
-      'DROP TABLE manager_reset_requests; DROP TABLE manager_resets; DROP TABLE manager_history; DROP TABLE issues; DROP TABLE issue_comments; DROP TABLE issue_notifications; DROP TABLE issue_idempotency; DROP TABLE issue_meta; DROP TABLE issue_history; PRAGMA user_version=6',
+      "DROP TABLE manager_reset_requests; DROP TABLE manager_resets; DROP TABLE manager_history; DROP TABLE issues; DROP TABLE issue_comments; DROP TABLE issue_notifications; DROP TABLE issue_idempotency; DROP TABLE issue_meta; DROP TABLE issue_history; DELETE FROM counters WHERE kind='issue'; PRAGMA user_version=6",
     )
     db.close()
     second = rig({ pi: env.pi }, {}, { stateDir: env.stateDir })
@@ -639,7 +694,13 @@ test('v6 连续升级保留 D/R/P/S/I、问答、关联、报告已阅；不建�
       after.db.prepare('PRAGMA user_version').get()?.user_version,
       MANAGER_SCHEMA_VERSION,
     )
-    assert.deepEqual(after.objects(managerId), before.objects)
+    // D/R 原样保留；旧事项 I-1 迁成待办（第二版迁移的既定改写）
+    const notTodo = (list: { id: string }[]) => list.filter((one) => !one.id.startsWith('I-'))
+    assert.deepEqual(notTodo(after.objects(managerId)), notTodo(before.objects))
+    const todo = after.object(managerId, 'I-1') as unknown as Record<string, unknown>
+    assert.equal(todo.state, 'open')
+    assert.equal(todo.title, 'I')
+    assert.equal('status' in todo, false)
     assert.deepEqual(after.questions(managerId), before.questions)
     assert.deepEqual(after.publishedReports(managerId), before.reports)
     assert.deepEqual(after.relations(managerId), before.relations)
@@ -677,14 +738,13 @@ test('v6 连续升级保留 D/R/P/S/I、问答、关联、报告已阅；不建�
   }
 })
 
-test('升级后从最近一次实际转为受阻的历史恢复等待原因，列表和详情不写回旧记录', async (t) => {
+test('第二版迁移把受阻原因（含历史里最近一次转为受阻的说明）写进 wait，旧连接的列表不再带 blockedReason', async () => {
   const { env, client, managerId } = await setup()
   let upgraded: ReturnType<typeof rig> | undefined
   try {
     const { store } = env.device.managers
     const seed = async (title: string) =>
-      (await client.call(M.create, { managerId, title, body: '旧版描述', followUp: 'off' }))
-        .issue as ManagerIssue
+      (await client.call(M.create, { managerId, title, body: '旧版描述' })).issue as ManagerIssue
     const change = (before: ManagerIssue, status: ManagerIssue['status'], why: string) => {
       const after = { ...before, status }
       store.recordIssue(managerId, before.id, 'manager', before, after, why)
@@ -695,22 +755,19 @@ test('升级后从最近一次实际转为受阻的历史恢复等待原因，�
     const doing = change(first, 'in_progress', '评审已完成')
     const reason = '等作者补齐验证；周三复查'
     const latest = change(doing, 'blocked', `  ${reason}  `)
-    const edited = { ...latest, title: '在等作者补验证' }
-    store.recordIssue(managerId, old.id, 'manager', latest, edited, '只改标题')
-    store.saveIssue(managerId, old.id, edited)
+    store.saveIssue(managerId, old.id, { ...latest, title: '在等作者补验证' })
 
     const noReason = await seed('没有可恢复的原因')
-    const oldReason = change(noReason, 'blocked', '上一轮等合并')
-    const reopened = change(oldReason, 'open', '已不等这一项')
+    const reopened = change(change(noReason, 'blocked', '上一轮等合并'), 'open', '已不等这一项')
     store.saveIssue(managerId, noReason.id, {
       ...change(reopened, 'blocked', '   '),
       blockedReason: '   ',
     })
 
-    const explicit = await seed('新版已经记录原因')
+    const explicit = await seed('旧版已经记录原因')
     store.saveIssue(managerId, explicit.id, {
-      ...change(explicit, 'blocked', '不应覆盖新版原因'),
-      blockedReason: '新版已记原因',
+      ...change(explicit, 'blocked', '不应覆盖记下的原因'),
+      blockedReason: '已记原因',
     })
     const active = await seed('已继续处理')
     store.saveIssue(
@@ -718,63 +775,30 @@ test('升级后从最近一次实际转为受阻的历史恢复等待原因，�
       active.id,
       change(change(active, 'blocked', '已经过期的原因'), 'in_progress', '恢复处理'),
     )
-    const snapshots = [old, noReason, explicit, active].map(({ id }) => store.issue(managerId, id))
     const history = store.issueChanges(managerId)
     await env.device.close()
+    // 退回第二版之前，重启时跑迁移。
+    const db = new DatabaseSync(join(env.stateDir, 'manager.sqlite'))
+    restoreManagerV1Schema(db)
+    db.close()
 
     upgraded = rig({ pi: env.pi }, {}, { stateDir: env.stateDir })
     const reopenedStore = upgraded.device.managers.store
-    const readReasons = reopenedStore.issueBlockedReasons.bind(reopenedStore)
-    const queried: string[][] = []
-    t.mock.method(
-      reopenedStore,
-      'issueBlockedReasons',
-      (ownerId: string, ids: readonly string[]) => {
-        queried.push([...ids])
-        return readReasons(ownerId, ids)
-      },
-    )
+    const wait = (id: string) =>
+      (reopenedStore.issue(managerId, id) as unknown as { wait?: { what: string } }).wait?.what
+    assert.equal(wait(old.id), reason)
+    assert.equal(wait(noReason.id), 'Blocked before the upgrade')
+    assert.equal(wait(explicit.id), '已记原因')
+    assert.equal(wait(active.id), undefined)
+    for (const id of [old.id, noReason.id, explicit.id, active.id])
+      assert.equal('blockedReason' in (reopenedStore.issue(managerId, id) as object), false)
     const api = upgraded.connect()
     await api.initialize(['harness', 'litchManagerIssues'])
     const { page } = await api.call(M.list, { managerId, kinds: ['ordinary'], order: 'oldest' })
-    const heads = new Map(
-      (page.entries as ManagerIssueHead[]).map(({ id, blockedReason }) => [id, blockedReason]),
-    )
-    assert.equal(heads.get(old.id), reason)
-    assert.equal(heads.get(noReason.id), undefined)
-    assert.equal(heads.get(explicit.id), '新版已记原因')
-    assert.equal(heads.get(active.id), undefined)
-    assert.deepEqual(
-      queried,
-      [
-        (page.entries as ManagerIssueHead[])
-          .filter(({ id }) => id === old.id || id === noReason.id)
-          .map(({ id }) => id),
-      ],
-      '整页缺失项只批量查询一次，已有原因和非受阻项不参与',
-    )
-    const readPage = (id: string) =>
-      api.call(M.list, {
-        managerId,
-        kinds: ['ordinary'],
-        order: 'oldest',
-        limit: 1,
-        cursor: String((page.entries as ManagerIssueHead[]).findIndex((entry) => entry.id === id)),
-      })
-    queried.length = 0
-    await readPage(explicit.id)
-    await readPage(active.id)
-    assert.deepEqual(queried, [], '当前页不缺等待原因时不查历史')
-    await readPage(old.id)
-    assert.deepEqual(queried, [[old.id]], '分页之后只查本页的缺失项')
-    const detail = (id: string) => api.call(M.read, { managerId, id })
-    assert.equal((await detail(old.id)).issue.blockedReason, reason)
-    assert.equal((await detail(noReason.id)).issue.blockedReason, undefined)
-    assert.equal((await detail(explicit.id)).issue.blockedReason, '新版已记原因')
-    assert.deepEqual(
-      [old, noReason, explicit, active].map(({ id }) => reopenedStore.issue(managerId, id)),
-      snapshots,
-    )
+    const heads = new Map((page.entries as ManagerIssueHead[]).map((head) => [head.id, head]))
+    assert.ok([...heads.values()].every((head) => !('blockedReason' in head)))
+    assert.equal(heads.get(active.id)?.status === 'blocked', false)
+    // 迁移只追加，旧审计原样
     assert.deepEqual(reopenedStore.issueChanges(managerId), history)
   } finally {
     if (upgraded) await upgraded.close()
@@ -785,20 +809,23 @@ test('升级后从最近一次实际转为受阻的历史恢复等待原因，�
 test('issue 讨论过滤在计数和分页前生效；开启标记持久化且不改变快速动作', async () => {
   const { env, client, managerId } = await setup()
   try {
+    // 第二版：决策和报告挂在 X-1 下，先开 issue
+    await client.call(M.create, { managerId, title: '议题', body: '' })
     const decisions = Array.from(
       { length: 3 },
       (_, i) =>
         env.device.managers.writer.tool(managerId, 'add', {
           kind: 'decision',
           decision: { title: `决策 ${i}`, background: '' },
+          issue: 'X-1',
         }) as any,
     )
     const report = env.device.managers.posts.tool(managerId, 'report', {
       title: '报告',
       body: '报告正文',
       why: '测试',
+      issue: 'X-1',
     }).post
-    await client.call(M.create, { managerId, title: '议题', body: '' })
     const query = {
       managerId,
       kinds: ['ordinary', 'decision', 'report'],
@@ -900,7 +927,7 @@ test('新设备对未声明讨论子能力的连接不回传标记，并拒绝�
   }
 })
 
-test('报告默认跟进：用户评论插话或唤醒一次，显式暂停及经理评论不唤醒', async () => {
+test('报告上的用户评论插话或唤醒一次；关跟进不起作用，经理评论不唤醒', async () => {
   const { env, client, managerId, threadId } = await setup()
   try {
     const { posts, issues, store } = env.device.managers
@@ -908,6 +935,7 @@ test('报告默认跟进：用户评论插话或唤醒一次，显式暂停及�
       title: '星云验收报告',
       body: '隔离报告正文',
       why: '记录验收',
+      newIssue: { title: '星云验收' },
     }).post
     const read = () => issues.get(managerId, post.id)
     const deliveries = () =>
@@ -950,6 +978,7 @@ test('报告默认跟进：用户评论插话或唤醒一次，显式暂停及�
     assert.equal(store.deliveries(managerId).length, 0)
     assert.equal(read().unread, false, '用户评论保留报告已阅状态')
 
+    // 跟进开关已移除：关跟进照收不起作用，之后的用户评论照样唤醒经理
     const paused = (
       await client.call(M.follow, {
         managerId,
@@ -958,37 +987,31 @@ test('报告默认跟进：用户评论插话或唤醒一次，显式暂停及�
         state: 'off',
       })
     ).issue
+    assert.equal(paused.followUp.state, 'on')
     await env.device.managers.settleDeliveries(managerId)
     env.pi.end(threadId, 'completed', '完成')
-    await until(() => !env.device.sessionTree.isActive(threadId), '暂停后经理空闲')
-    const calls = env.pi.seen.length
+    await until(() => !env.device.sessionTree.isActive(threadId), '关跟进后经理空闲')
     const saved = (
       await client.call(M.comment, {
         ...comment,
         revision: paused.revision,
-        body: '星云报告评论：暂停期间仅保存',
+        body: '星云报告评论：关了跟进也送达',
         idempotencyKey: 'nebula-report-paused',
       })
     ).issue
-    await env.device.managers.settleDeliveries(managerId)
     assert.equal(saved.discussion.comments.length, 3)
-    assert.equal(env.pi.seen.length, calls)
-    assert.equal(env.pi.running(threadId), false)
-    assert.equal(store.deliveries(managerId).length, 0)
-    const resumed = (
-      await client.call(M.follow, {
-        managerId,
-        id: post.id,
-        revision: saved.revision,
-        state: 'on',
-      })
-    ).issue
+    await until(() => env.pi.running(threadId), '关跟进后的评论仍唤醒经理')
+    await env.device.managers.settleDeliveries(managerId)
+    assert.equal(deliveries().length, 3)
+    env.pi.end(threadId, 'completed', '完成')
+    await until(() => !env.device.sessionTree.isActive(threadId), '再次空闲')
+    const calls = env.pi.seen.length
     issues.call(
       M.comment,
       {
         managerId,
         id: post.id,
-        revision: resumed.revision,
+        revision: saved.revision,
         body: '经理记录核对结果',
         why: '记录',
       },
@@ -996,31 +1019,45 @@ test('报告默认跟进：用户评论插话或唤醒一次，显式暂停及�
     )
     await env.device.managers.settleDeliveries(managerId)
     assert.equal(env.pi.running(threadId), false, '经理评论不唤醒自己')
-    assert.equal(env.pi.seen.length, calls, '恢复跟进不回放历史评论')
+    assert.equal(env.pi.seen.length, calls)
+    assert.equal(store.deliveries(managerId).length, 0)
   } finally {
     await env.close()
   }
 })
 
-test('报告缺省开启且不持久化推导暂停；其他类型保持状态推导与显式开关', async () => {
+test('跟进状态按类型推导、不再有显式开关：待答决策与报告、请求、建议跟进，已处理决策不跟进；开关请求照收不起作用', async () => {
   const { env, client, managerId, threadId } = await setup()
   let second: ReturnType<typeof rig> | undefined
   try {
     const { store, writer, posts, issues } = env.device.managers
+    const ordinary = (
+      await client.call(M.create, {
+        managerId,
+        title: '星云普通议题',
+        body: '',
+        followUp: 'off',
+      })
+    ).issue
+    // 第二版：未结束的 X-n 总是跟进，旧参数照收不起作用
+    assert.equal(ordinary.followUp.state, 'on')
     writer.tool(managerId, 'add', {
       kind: 'decision',
       decision: { title: '星云决策', background: '' },
+      issue: ordinary.id,
     })
     writer.tool(managerId, 'add', {
       kind: 'request',
       request: { title: '星云请求', description: '' },
       revision: 0,
       why: '请求',
+      issue: ordinary.id,
     })
     const report = posts.tool(managerId, 'report', {
       title: '星云报告',
       body: '报告正文',
       why: '汇报',
+      issue: ordinary.id,
     }).post
     const proposal = env.device.sessionTree.propose({
       threadId,
@@ -1033,14 +1070,6 @@ test('报告缺省开启且不持久化推导暂停；其他类型保持状态�
       cwd: env.stateDir,
       wakeParent: false,
     })
-    const ordinary = (
-      await client.call(M.create, {
-        managerId,
-        title: '星云普通议题',
-        body: '',
-        followUp: 'off',
-      })
-    ).issue
     const suggestionId = `S-${proposal.id}`
     for (const status of ['open', 'answered', 'ignored', 'expired', 'withdrawn'] as const) {
       const decision = store.object(managerId, 'D-1')!
@@ -1069,17 +1098,6 @@ test('报告缺省开启且不持久化推导暂停；其他类型保持状态�
     }
     posts.read(managerId, report.id, report.revision)
     assert.equal(issues.get(managerId, report.id).followUp.state, 'on', '已阅报告仍跟进')
-    // 老版本评论/打开讨论只保存这两个字段，不会把 special() 的推导状态写入 meta。
-    store.saveIssueMeta(managerId, report.id, {
-      revision: 1,
-      updatedAt: report.updatedAt,
-      discussionOpened: true,
-    })
-    const pausedReport = posts.tool(managerId, 'report', {
-      title: '显式暂停报告',
-      body: '报告正文',
-      why: '汇报',
-    }).post
     const page = (followUp: 'on' | 'off') =>
       issues.list(managerId, {
         managerId,
@@ -1089,51 +1107,37 @@ test('报告缺省开启且不持久化推导暂停；其他类型保持状态�
       })
     assert.equal(page('on').total, 4)
     assert.deepEqual(
-      page('off')
-        .entries.map((one) => one.id)
-        .sort(),
-      ['D-1', ordinary.id].sort(),
+      page('off').entries.map((one) => one.id),
+      ['D-1'],
     )
+    // 用户关跟进：照收，不写 meta、不改版本、回读仍是 on
+    const before = issues.get(managerId, report.id)
     const paused = (
       await client.call(M.follow, {
         managerId,
-        id: pausedReport.id,
-        revision: issues.get(managerId, pausedReport.id).revision,
+        id: report.id,
+        revision: before.revision,
         state: 'off',
       })
     ).issue
-    assert.equal(page('on').total, 3)
-    assert.equal(page('off').total, 3)
-    assert.equal(issues.get(managerId, pausedReport.id).followUp.changedBy, 'user')
+    assert.equal(paused.followUp.state, 'on')
+    assert.equal(paused.revision, before.revision)
+    assert.equal(store.issueMeta(managerId, report.id), null)
+    assert.equal(page('on').total, 4)
+    // 经理关跟进：明确报错并给出新规则
+    assert.throws(
+      () =>
+        issues.call(
+          M.follow,
+          { managerId, id: report.id, revision: before.revision, state: 'off', why: '暂不跟进' },
+          'manager',
+        ),
+      /Follow-up was removed/,
+    )
     await env.device.close()
     second = rig({ pi: env.pi }, {}, { stateDir: env.stateDir })
     assert.equal(second.device.managers.issues.get(managerId, report.id).followUp.state, 'on')
-    assert.equal(
-      second.device.managers.issues.get(managerId, pausedReport.id).followUp.state,
-      'off',
-    )
-    assert.equal(
-      second.device.managers.issues.get(managerId, pausedReport.id).revision,
-      paused.revision,
-    )
-    assert.equal(second.device.managers.issues.get(managerId, ordinary.id).followUp.state, 'off')
-    // 由经理显式暂停同样保持关闭，不与默认状态混淆。
-    second.device.managers.issues.call(
-      M.follow,
-      {
-        managerId,
-        id: report.id,
-        revision: second.device.managers.issues.get(managerId, report.id).revision,
-        state: 'off',
-        why: '暂不跟进',
-      },
-      'manager',
-    )
-    assert.equal(
-      second.device.managers.issues.get(managerId, report.id).followUp.changedBy,
-      'manager',
-    )
-    assert.equal(second.device.managers.issues.get(managerId, report.id).followUp.state, 'off')
+    assert.equal(second.device.managers.issues.get(managerId, ordinary.id).followUp.state, 'on')
   } finally {
     if (second) await second.close()
     else await env.close()

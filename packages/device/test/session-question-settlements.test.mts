@@ -45,6 +45,8 @@ async function setup() {
       title: '工作线',
       ...brief('测试问题'),
       initiation: 'user_asked',
+      // 经理派线要说明归属；这里只测代答
+      noIssue: true,
       harness: 'pi',
     }),
   ).thread_id

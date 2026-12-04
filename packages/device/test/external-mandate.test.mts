@@ -156,10 +156,10 @@ test('并入重验议题版本和范围，暂停/换线程拒绝旧处置，写�
   assert.equal(f.store.queue.outbox({}).entries.length, 0)
 })
 
-test('终态上的新请求只能明确建内部后续，不能改变旧绑定或获得回写权限', async (t) => {
+test('终态上的新请求要重开原议题后再接，原线程始终只有一个绑定', async (t) => {
   const f = externalFixture(t)
   const label = f.event('labeled', { target: { labelId: '42', labelName: 'litch' } })
-  const old = f.issue('m1', { status: 'closed' })
+  const old = f.issue('m1', { outcome: 'dropped' })
   f.bind(label, old)
   const [row] = await f.collect(label)
   const intake = f.store.intake(row!.intakeId!)!
@@ -173,11 +173,23 @@ test('终态上的新请求只能明确建内部后续，不能改变旧绑定�
   }
   const conflict = await f.mandates.decide(f.context, params)
   assert.equal(conflict.outcome === 'conflict' && conflict.reason, 'binding')
-  const result = await f.mandates.decide(f.context, { ...params, relatedIssueId: old })
-  assert.equal(result.outcome, 'applied')
-  if (result.outcome === 'applied') assert.deepEqual(result.mandate?.authorizedScope.actions, [])
+  const target = {
+    issue: old,
+    intakeId: intake.intakeId,
+    expectedRevision: intake.revision,
+    idempotencyKey: 'accept-into-original',
+  }
+  await assert.rejects(
+    f.tools.call(f.context, 'external_accept', target),
+    /Reopen the target issue/,
+  )
+  const { outcome: _outcome, ...reopened } = f.manager.issue('m1', old) as Record<string, unknown>
+  f.manager.saveIssue('m1', old, reopened)
+  const result = await f.tools.call(f.context, 'external_accept', target)
+  assert.deepEqual(result, await f.tools.call(f.context, 'external_accept', target))
+  assert.equal((result as { outcome: string }).outcome, 'applied')
   assert.equal(f.store.ref(label.targetEvidence.subject)?.issueId, old)
-  assert.equal((f.manager.issue('m1', old) as { status: string }).status, 'closed')
+  assert.equal(f.manager.db.prepare('SELECT count(*) AS n FROM issues').get()?.n, 1)
 })
 
 test('决策只采纳当前 owner 原评论；版本、范围、Agent 标记与旧连接裁剪', async (t) => {
