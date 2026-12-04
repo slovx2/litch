@@ -82,7 +82,7 @@ import {
 } from './ManagerOverview'
 import { PagedBoard } from './PagedBoard'
 import { issueCounts, managerRowState, orderedIssues } from './presentation'
-import { RefreshBar } from './RefreshBar'
+import { RefreshDot } from './RefreshDot'
 import { useManagerReset } from './use-reset'
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ManagerConsole'>
@@ -543,6 +543,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
     commands: v2Commands,
     active: v2On && tab === 'issues' && focused,
     disabled: readOnlyReason,
+    fresh: captured,
     onOpen: openIssueDetail,
     onOpenItem: (id) => openIssue(id),
   })
@@ -800,7 +801,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
             }}
           />
         ) : null}
-        <RefreshBar
+        <RefreshDot
           active={
             tab !== 'chat' &&
             !outside &&

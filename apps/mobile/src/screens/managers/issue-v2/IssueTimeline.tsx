@@ -44,7 +44,7 @@ export function IssueTimeline({
   return (
     <View style={styles.block} testID="iv2-timeline">
       <View style={styles.head}>
-        <Text style={{ flex: 1, color: c.ink2, fontSize: font.size.meta + 1, fontWeight: '600' }}>
+        <Text style={{ flex: 1, color: c.ink2, fontSize: font.size.meta, fontWeight: '600' }}>
           {t('mgr.x.sec.timeline')}
         </Text>
         {compact ? null : (
@@ -118,11 +118,12 @@ function EventRow({ event, now }: { event: ManagerIssueEvent; now: number }) {
   const talk = event.kind === 'comment' || event.kind === 'question' || event.kind === 'answer'
   return (
     <View style={styles.row} testID={`iv2-event:${event.seq}`}>
-      <Text style={[styles.text, { color: talk ? c.ink : c.ink2, fontSize: font.size.meta + 1 }]}>
-        <Text style={{ color: c.ink, fontWeight: '600' }}>{line.who}</Text> {line.text}
+      <Text style={[styles.text, { color: c.ink, fontSize: font.size.meta }]}>
+        <Text style={{ fontWeight: '600' }}>{line.who}</Text>{' '}
+        <Text style={{ color: talk ? c.ink : c.ink2 }}>{line.text}</Text>
         {line.note ? <Text style={{ color: c.ink3 }}> · {line.note}</Text> : null}
       </Text>
-      <Text style={{ color: c.ink3, fontSize: font.size.meta }}>{shortAgo(event.at, now, t)}</Text>
+      <Text style={{ color: c.ink3, fontSize: font.size.small }}>{shortAgo(event.at, now, t)}</Text>
     </View>
   )
 }
@@ -146,7 +147,7 @@ function FoldedRows({
         hitSlop={6}
         onPress={() => setOpen(!open)}
       >
-        <Text style={{ color: c.ink3, fontSize: font.size.meta + 1 }}>
+        <Text style={{ color: c.ink3, fontSize: font.size.meta }}>
           {open ? '▾' : '▸'} {label}
         </Text>
       </Pressable>
@@ -156,11 +157,11 @@ function FoldedRows({
 }
 
 const styles = StyleSheet.create({
-  block: { gap: 8 },
+  block: { gap: 6 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   seg: { flexDirection: 'row', borderWidth: 1, padding: 2, gap: 2 },
   segItem: { paddingHorizontal: 10, paddingVertical: 4 },
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  text: { flex: 1, lineHeight: 20 },
+  text: { flex: 1 },
   fold: { gap: 6 },
 })

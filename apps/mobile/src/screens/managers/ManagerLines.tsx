@@ -17,7 +17,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { StyleSheet, Text, View } from 'react-native'
 import type { ManagerIssueRef } from '../../../../../packages/core/src/model-manager-issue-v2.mts'
 import {
   groupManagerItemsByIssue,
@@ -27,12 +27,12 @@ import { ago } from '../../../../../packages/ui/src/app/format.ts'
 import { useReplica } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { Empty, Row } from '../../ui/kit/controls'
-import { Fold, Icon } from '../../ui/kit/Icon'
+import { Fold } from '../../ui/kit/Icon'
 import { StatusMark } from '../../ui/kit/marks'
 import { useTheme } from '../../ui/theme'
 import type { IssueV2Commands } from './issue-v2/data'
 import { type PickedIssue, PickerSheet } from './issue-v2/PickerSheet'
-import { IssueGroupHead } from './issue-v2/parts'
+import { IssueGroupHead, IssuePickButton } from './issue-v2/parts'
 import { lineRowParts } from './presentation'
 
 /** 工作线页按 issue 分组要的东西（经理页在设备有 issue 第二版时给） */
@@ -196,7 +196,7 @@ function GroupedLines({
   row(each: ManagerLineRow): React.ReactNode
 }) {
   const t = useT()
-  const { c, font, radius } = useTheme()
+  const { c } = useTheme()
   const [view, setViewState] = useState(
     () => linesViews.get(byIssue.memoryKey) ?? { only: null, collapsed: [] },
   )
@@ -230,24 +230,13 @@ function GroupedLines({
   return (
     <>
       <View style={[styles.bar, { borderBottomColor: c.line1 }]}>
-        <Pressable
-          accessibilityRole="button"
+        <IssuePickButton
+          label={label}
+          on={only !== null}
           testID="lines-issue-filter"
           onPress={() => setPicking(true)}
-          style={({ pressed }) => [
-            styles.pick,
-            {
-              borderRadius: radius.m,
-              borderColor: only === null ? c.line2 : c.accent,
-              backgroundColor: pressed ? c.press : 'transparent',
-            },
-          ]}
-        >
-          <Text numberOfLines={1} style={{ color: c.ink2, fontSize: font.size.meta + 1 }}>
-            {label}
-          </Text>
-          <Icon name="caret" size={12} color={c.ink3} />
-        </Pressable>
+          onClear={() => setView({ only: null })}
+        />
       </View>
       {!sorted.length ? (
         <Text style={[styles.note, { color: c.ink3 }]}>{t('manager.none')}</Text>
@@ -305,18 +294,11 @@ function GroupedLines({
 const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  pick: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    minHeight: 36,
-    maxWidth: '100%',
-    paddingHorizontal: 12,
-    borderWidth: 1,
+    borderBottomWidth: 1,
   },
   groupHead: { paddingHorizontal: 12 },
   note: { padding: 12 },

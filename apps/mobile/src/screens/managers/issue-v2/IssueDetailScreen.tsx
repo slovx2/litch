@@ -4,18 +4,18 @@
 import { keys, type ManagerBoardTopicView, type ManagerView } from '@litch/core'
 import type { NativeStackScreenProps } from '@react-navigation/native-stack'
 import { useState } from 'react'
-import { StyleSheet, Text, TextInput, View } from 'react-native'
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import type { ManagerIssueNumber } from '../../../../../../packages/core/src/model-manager-issue-v2.mts'
 import type { RootStackParamList } from '../../../nav/routes'
 import { useKey } from '../../../shell/services'
 import { useT } from '../../../ui/i18n'
 import { Button, Empty } from '../../../ui/kit/controls'
-import { Dialog, Sheet, type SheetAction } from '../../../ui/kit/overlays'
+import { Dialog, type SheetAction } from '../../../ui/kit/overlays'
 import { Screen } from '../../../ui/kit/Screen'
 import { useTheme } from '../../../ui/theme'
 import { BoardActionScrollView } from '../CardActions'
 import { errorText, issueV2View, useIssueV2Commands, useIssueV2Watch, useNow } from './data'
-import { IssueBlocks, type IssueLinks } from './IssueBlocks'
+import { IssueBlocks, type IssueLinks, NeedCards } from './IssueBlocks'
 import { IssueFolds } from './IssueFolds'
 import { closeBlock } from './labels'
 import { PickerSheet } from './PickerSheet'
@@ -26,7 +26,7 @@ export function IssueDetailScreen({ route, navigation }: Props) {
   const { deviceId, managerId } = route.params
   const id = route.params.id as ManagerIssueNumber
   const t = useT()
-  const { c, font, radius, hit } = useTheme()
+  const { c, font, radius } = useTheme()
   const now = useNow()
   const manager = useKey<ManagerView>(keys.manager(deviceId, managerId))
   const view = useKey<ManagerBoardTopicView>(keys.managerBoard(deviceId, managerId))
@@ -147,7 +147,21 @@ export function IssueDetailScreen({ route, navigation }: Props) {
           now={now}
           links={links}
         />
-        {contents ? <IssueFolds issue={issue} contents={contents} links={links} /> : null}
+        {contents ? (
+          <IssueFolds
+            issue={issue}
+            contents={contents}
+            links={links}
+            renderReports={(reports) => (
+              <NeedCards
+                manager={manager}
+                view={view}
+                needs={reports.map((head) => ({ kind: 'object', head, related: false }))}
+                links={links}
+              />
+            )}
+          />
+        ) : null}
       </BoardActionScrollView>
       <View style={[styles.bar, { borderTopColor: c.line1, backgroundColor: c.panel }]}>
         {ended ? (
@@ -168,7 +182,7 @@ export function IssueDetailScreen({ route, navigation }: Props) {
             style={[
               styles.input,
               {
-                minHeight: hit - 4,
+                minHeight: 40,
                 color: c.ink,
                 borderColor: c.line2,
                 borderRadius: radius.m,
@@ -187,7 +201,7 @@ export function IssueDetailScreen({ route, navigation }: Props) {
           />
         </View>
       </View>
-      <Sheet visible={menu} title={id} actions={actions} onClose={() => setMenu(false)} />
+      {menu ? <IssueMenu actions={actions} onClose={() => setMenu(false)} /> : null}
       {closing ? (
         <ReasonDialog
           outcome={closing}
@@ -207,6 +221,63 @@ export function IssueDetailScreen({ route, navigation }: Props) {
         />
       ) : null}
     </Screen>
+  )
+}
+
+/**
+ * ⋯ 的下拉小菜单：挂在顶栏右下，点外侧收起。不能点的项淡色，原因写在菜单末尾（去重后一行一条）。
+ */
+function IssueMenu({ actions, onClose }: { actions: SheetAction[]; onClose(): void }) {
+  const t = useT()
+  const { c, font, radius } = useTheme()
+  const reasons = [...new Set(actions.flatMap((action) => action.disabled ?? []))]
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t('app.cancel')}
+        onPress={onClose}
+        style={StyleSheet.absoluteFill}
+      />
+      <View
+        role="menu"
+        testID="iv2-menu-list"
+        style={[
+          styles.menu,
+          { borderColor: c.line2, borderRadius: radius.m, backgroundColor: c.raised },
+        ]}
+      >
+        {actions.map((action) => (
+          <Pressable
+            key={action.label}
+            role="menuitem"
+            aria-disabled={Boolean(action.disabled)}
+            accessibilityLabel={
+              action.disabled ? `${action.label} · ${action.disabled}` : action.label
+            }
+            disabled={Boolean(action.disabled)}
+            testID={action.testID}
+            onPress={() => {
+              onClose()
+              action.onPress()
+            }}
+            style={({ pressed }) => [
+              styles.menuItem,
+              { backgroundColor: pressed ? c.press : 'transparent' },
+            ]}
+          >
+            <Text style={{ color: action.disabled ? c.ink3 : c.ink, fontSize: font.size.body }}>
+              {action.label}
+            </Text>
+          </Pressable>
+        ))}
+        {reasons.map((reason) => (
+          <Text key={reason} style={[styles.menuNote, { color: c.ink3 }]}>
+            {reason}
+          </Text>
+        ))}
+      </View>
+    </>
   )
 }
 
@@ -268,10 +339,22 @@ function ReasonDialog({
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  body: { padding: 12, gap: 18 },
-  bar: { gap: 4, padding: 8, borderTopWidth: StyleSheet.hairlineWidth },
-  barRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  body: { padding: 12, gap: 16 },
+  bar: { gap: 4, padding: 10, borderTopWidth: 1 },
+  barRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   input: { flex: 1, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 8, maxHeight: 140 },
   reason: { borderWidth: 1, paddingHorizontal: 10, paddingVertical: 8 },
+  menu: {
+    position: 'absolute',
+    top: 4,
+    right: 8,
+    zIndex: 10,
+    minWidth: 180,
+    maxWidth: 260,
+    padding: 4,
+    borderWidth: 1,
+  },
+  menuItem: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 10 },
+  menuNote: { paddingHorizontal: 10, paddingBottom: 6, fontSize: 12 },
   dialogButtons: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
 })

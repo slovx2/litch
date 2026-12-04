@@ -1,16 +1,15 @@
-// issue 选择器（71 号 8.7 手机）：底部弹层，顶部搜索框（打开时不弹键盘，点了才弹），
+// issue 选择器（71 号 8.7 手机）：约七成屏高的底部弹层，顶部搜索框（打开时不弹键盘，点了才弹），
 // 列未结束的 issue、最近更新在前，滚到底自动加载下一页，点选即关闭。
 // 筛选场景（条目页）多两个固定项“全部 issue”“无 issue”；改归属线时另有“不属于任何 issue”。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import type {
   ManagerIssueHeadV2,
   ManagerIssueNumber,
 } from '../../../../../../packages/core/src/model-manager-issue-v2.mts'
 import { useT } from '../../../ui/i18n'
-import { Icon } from '../../../ui/kit/Icon'
 import { useTheme } from '../../../ui/theme'
-import { DiscussionDrawer } from '../DiscussionDrawer'
+import { BottomSheet } from './BottomSheet'
 import { errorText, type IssueV2Commands, useNow } from './data'
 import { shortAgo } from './labels'
 import { StateMark } from './parts'
@@ -39,7 +38,7 @@ export function PickerSheet({
   onClose(): void
 }) {
   const t = useT()
-  const { c, font, radius, hit } = useTheme()
+  const { c, font, radius } = useTheme()
   const now = useNow()
   const [text, setText] = useState('')
   const [entries, setEntries] = useState<ManagerIssueHeadV2[]>([])
@@ -78,129 +77,134 @@ export function PickerSheet({
     onPick(next)
     onClose()
   }
-  const option = (key: string, label: string, next: PickedIssue, mark?: boolean) => (
-    <Pressable
-      key={key}
-      accessibilityRole="radio"
-      accessibilityState={{ checked: value === next }}
-      testID={`iv2-pick:${key}`}
-      onPress={() => pick(next)}
-      style={({ pressed }) => [
-        styles.option,
-        { minHeight: hit, backgroundColor: pressed ? c.press : 'transparent' },
-      ]}
-    >
-      <Text style={{ flex: 1, color: c.ink, fontSize: font.size.body }}>{label}</Text>
-      {mark ? <Icon name="check" size={16} color={c.accent} /> : null}
-    </Pressable>
-  )
+  const query = () => ([...text.trim()].length >= 2 ? text.trim() : '')
   const current = typeof value === 'string' && value !== 'none' ? value : null
   const listed = entries.filter((head) => head.id !== exclude)
-  const rows = current
+  const heads = current
     ? [
         ...listed.filter((head) => head.id === current),
         ...listed.filter((head) => head.id !== current),
       ]
     : listed
+  // 先固定项（筛选：全部 issue、无 issue；改归属线：不属于任何 issue），搜索时不列
+  const fixedRows: Row[] = query()
+    ? []
+    : fixed === 'filter'
+      ? [
+          { key: 'all', text: t('mgr.x.pick.all'), pick: null },
+          { key: 'none', text: t('mgr.x.pick.none'), pick: 'none' },
+        ]
+      : fixed === 'line'
+        ? [{ key: 'none', text: t('mgr.x.pick.noneLine'), pick: 'none' }]
+        : []
+  const rows: Row[] = [
+    ...fixedRows,
+    ...heads.map((head) => ({ key: head.id, text: head.title, pick: head.id, head })),
+  ]
   return (
-    <DiscussionDrawer
-      visible
-      id=""
-      title={title}
-      backLabel={t('app.cancel')}
-      testID="iv2-picker"
-      stickToEnd={false}
-      onClose={onClose}
-      onBack={onClose}
-      onEnd={() => {
-        if (cursor && !busy) load([...text.trim()].length >= 2 ? text.trim() : '', cursor)
-      }}
-      header={
-        <View style={[styles.search, { borderBottomColor: c.line1 }]}>
-          <View
-            style={[
-              styles.field,
-              { borderColor: c.line2, borderRadius: radius.s, backgroundColor: c.sunken },
-            ]}
-          >
-            <Icon name="search" size={15} color={c.ink3} />
-            <TextInput
-              value={text}
-              onChangeText={setText}
-              placeholder={t('mgr.x.pick.search')}
-              placeholderTextColor={c.ink3}
-              accessibilityLabel={t('mgr.x.pick.search')}
-              autoCorrect={false}
-              autoCapitalize="none"
-              testID="iv2-pick-search"
-              style={[styles.input, { color: c.ink, fontSize: font.size.body }]}
-            />
-          </View>
-        </View>
-      }
-    >
-      <View role="radiogroup">
-        {fixed === 'filter'
-          ? [
-              option('all', t('mgr.x.pick.all'), null, value === null),
-              option('none', t('mgr.x.pick.none'), 'none', value === 'none'),
-            ]
-          : null}
-        {fixed === 'line' ? option('none', t('mgr.x.pick.noneLine'), 'none') : null}
-        {fixed !== 'none' ? <View style={[styles.rule, { backgroundColor: c.line1 }]} /> : null}
-        {rows.map((head) => (
-          <Pressable
-            key={head.id}
-            accessibilityRole="radio"
-            accessibilityState={{ checked: head.id === current }}
-            accessibilityLabel={`${head.id} ${head.title}`}
-            testID={`iv2-pick:${head.id}`}
-            onPress={() => pick(head.id)}
-            style={({ pressed }) => [
-              styles.option,
-              { minHeight: hit, backgroundColor: pressed ? c.press : 'transparent' },
-            ]}
-          >
-            <StateMark state={head.state} outcome={head.outcome} />
-            <Text style={{ color: c.ink3, fontFamily: font.mono, fontSize: 12 }}>{head.id}</Text>
-            <Text numberOfLines={1} style={{ flex: 1, color: c.ink, fontSize: font.size.body }}>
-              {head.title}
-            </Text>
-            {head.id === current ? <Icon name="check" size={16} color={c.accent} /> : null}
-            <Text style={{ color: c.ink3, fontSize: font.size.meta }}>
-              {shortAgo(head.updatedAt, now, t)}
-            </Text>
-          </Pressable>
-        ))}
-        {error ? (
-          <Text accessibilityRole="alert" style={[styles.note, { color: c.err }]}>
-            {error}
-          </Text>
-        ) : busy ? (
-          <Text style={[styles.note, { color: c.ink3 }]}>{t('manager.loading')}</Text>
-        ) : !rows.length ? (
-          <Text style={[styles.note, { color: c.ink3 }]}>{t('mgr.x.pick.empty')}</Text>
-        ) : null}
+    <BottomSheet title={title} ratio={0.7} testID="iv2-picker" onClose={onClose}>
+      <View style={styles.search}>
+        <TextInput
+          value={text}
+          onChangeText={setText}
+          placeholder={t('mgr.x.pick.search')}
+          placeholderTextColor={c.ink3}
+          accessibilityLabel={t('mgr.x.pick.search')}
+          autoCorrect={false}
+          autoCapitalize="none"
+          testID="iv2-pick-search"
+          style={[
+            styles.input,
+            {
+              color: c.ink,
+              borderColor: c.line2,
+              borderRadius: radius.m,
+              backgroundColor: c.sunken,
+              fontSize: font.size.body,
+            },
+          ]}
+        />
       </View>
-    </DiscussionDrawer>
+      <FlatList
+        data={rows}
+        keyExtractor={(row) => row.key}
+        keyboardShouldPersistTaps="handled"
+        accessibilityRole="radiogroup"
+        onEndReachedThreshold={0.3}
+        onEndReached={() => {
+          if (cursor && !busy) load(query(), cursor)
+        }}
+        ListFooterComponent={
+          error ? (
+            <Text accessibilityRole="alert" style={[styles.note, { color: c.err }]}>
+              {error}
+            </Text>
+          ) : busy ? (
+            <Text style={[styles.note, { color: c.ink3 }]}>{t('manager.loading')}</Text>
+          ) : !heads.length ? (
+            <Text style={[styles.note, { color: c.ink3 }]}>{t('mgr.x.pick.empty')}</Text>
+          ) : null
+        }
+        renderItem={({ item }) => {
+          const selected = item.head ? item.head.id === current : value === item.pick
+          return (
+            <Pressable
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selected }}
+              accessibilityLabel={item.head ? `${item.head.id} ${item.text}` : item.text}
+              testID={`iv2-pick:${item.key}`}
+              onPress={() => pick(item.pick)}
+              style={({ pressed }) => [
+                styles.option,
+                { backgroundColor: pressed ? c.sunken : 'transparent' },
+              ]}
+            >
+              {item.head ? (
+                <>
+                  <StateMark state={item.head.state} outcome={item.head.outcome} />
+                  <Text style={{ color: c.ink3, fontFamily: font.mono, fontSize: 12 }}>
+                    {item.head.id}
+                  </Text>
+                </>
+              ) : null}
+              <Text
+                numberOfLines={1}
+                style={{ flex: 1, color: selected ? c.accent : c.ink, fontSize: font.size.body }}
+              >
+                {item.text}
+              </Text>
+              {selected ? (
+                <Text style={{ color: c.accent, fontSize: font.size.body }}>✓</Text>
+              ) : null}
+              {item.head ? (
+                <Text style={{ color: c.ink3, fontSize: 12 }}>
+                  {shortAgo(item.head.updatedAt, now, t)}
+                </Text>
+              ) : null}
+            </Pressable>
+          )
+        }}
+      />
+    </BottomSheet>
   )
 }
 
+interface Row {
+  key: string
+  text: string
+  pick: PickedIssue
+  head?: ManagerIssueHeadV2
+}
+
 const styles = StyleSheet.create({
-  search: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  field: {
+  search: { paddingHorizontal: 12, paddingBottom: 8 },
+  input: { minHeight: 40, paddingHorizontal: 10, borderWidth: 1 },
+  option: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    borderWidth: 1,
-    paddingHorizontal: 10,
+    gap: 8,
+    minHeight: 46,
+    paddingHorizontal: 14,
   },
-  input: { flex: 1, minHeight: 40, paddingVertical: 6 },
-  option: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 },
-  rule: { height: StyleSheet.hairlineWidth, marginVertical: 4 },
-  note: { paddingVertical: 12, textAlign: 'center' },
+  note: { padding: 14, fontSize: 14 },
 })

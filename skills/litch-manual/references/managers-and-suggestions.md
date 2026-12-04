@@ -28,7 +28,7 @@ On desktop, Enlarge opens the same viewer as in conversations: fit the whole dia
 
 - 进入经理页默认落在 issue 列表；对话在页签最后。
 - 列表顶上是搜索框，下面一行三个状态按钮“等你 n / 卡住 n / 进行中 n”，单选，再点一次回到全部；两行滚动时吸在顶上。需要你、来源、相关这几项筛选只在桌面有。
-- 快速记录：顶栏右侧强调色的“＋”拉起约占屏高 85% 的底部弹层（可拖到全屏），打开即弹键盘，底部只有“新建 issue”；下拉或点外侧关闭。草稿同样按设备和经理存在本机。提交后顶部提示“已记为 X-n”，点它进详情。
+- 快速记录：顶栏右侧强调色的“＋”拉起约占屏高 85% 的底部弹层（可拖到全屏），打开即弹键盘，底部只有“新建 issue”；下拉、点 ✕ 或点外侧关闭。草稿同样按设备和经理存在本机。提交后底部提示“已记为 X-n”，列表里这一条加粗框，点提示进详情。
 - 详情整屏显示；完成、放弃、重开、合并到…在右上角 ⋯ 里，不能结束时菜单项写明原因；评论框在页底。
 - 决策、建议、请你做、报告页顶上一行两个按钮：左边“全部 issue”打开底部弹层选 issue（可搜索，也可选“无 issue”），右边“筛选”打开原有的底部抽屉（状态、排序，另有“按 issue 分组”开关）。
 - 工作线页同样按归属 issue 分组，顶上只有“全部 issue”选择器（选一个 issue 时也列出与它相关的线）。各页组头在编号前标出该 issue 的状态。
@@ -48,7 +48,7 @@ On the phone:
 
 - Opening a manager lands on the issue list; Chat is the last tab.
 - The list has a search box with three state buttons below it — Waiting on you n, Stuck n, In progress n. Pick one to show only that state; tap it again for all. Both rows stay pinned while scrolling. Needs you, Source and Related filters are desktop only.
-- **Quick capture**: the accent **+** in the header opens a bottom sheet about 85% of the screen tall (drag up for full screen) with the keyboard up and a single **New issue** button. Swipe down or tap outside to close. The draft is kept per device and manager. After submitting, a "Saved as X-n" banner appears at the top; tap it to open the issue.
+- **Quick capture**: the accent **+** in the header opens a bottom sheet about 85% of the screen tall (drag up for full screen) with the keyboard up and a single **New issue** button. Swipe down, tap ✕ or tap outside to close. The draft is kept per device and manager. After submitting, a "Saved as X-n" banner appears at the bottom and the new row is outlined; tap the banner to open the issue.
 - Issue details open full screen. Done, Drop, Reopen and Merge into… are in the ⋯ menu, which states why ending is unavailable; the comment box is at the bottom.
 - Decisions, Suggestions, For you and Reports have two buttons on top: **All issues** opens a searchable bottom sheet to pick an issue (or **No issue**), and **Filters** opens the existing drawer with Status, Sort and a **Group by issue** switch.
 - Lines are grouped by owning issue too, with only the **All issues** picker on top (picking an issue also lists lines related to it). Group headers on every tab show the issue's state before its number.
@@ -931,7 +931,7 @@ Opening a conversation from a suggestion source, decision, item or other board l
 
 桌面和手机的分页看板按设备、经理、页签、状态筛选和排序分别记住展开的卡片与滚动位置；切换后返回、离开经理再返回均会恢复。每个列表最多展开一张卡，列表和详情加载完成后恢复位置；原卡已处理或不在当前筛选中时保持收起，滚动到原位置附近。阅读位置与对话滚动一样仅保留在当前客户端会话内，重启后不保留；排序偏好仍保存在本机。
 
-切换页签、筛选或在经理之间切换时，先显示上次读到的内容，同时在后台读取最新数据：桌面看板右上角亮起一个小呼吸点（悬停显示“正在刷新”），手机页签行下方出现一条细进度条，都不占位置、不遮挡内容，也不影响阅读和操作；读取很快时不显示，桌面的呼吸点在读取持续约 0.4 秒后才出现，结束后稍停再淡出。新数据有变化时直接替换，保持滚动位置和展开的卡片，没有变化时保持原样；点下即生效的答复、忽略等操作不会被后台读取改回旧状态。只有第一次打开、没有任何已读内容时才显示“正在读取看板…”。已有内容时读取失败，只在顶部提示原因和“重试”，内容照常显示。最近打开过的八个经理看板保留在内存中。
+切换页签、筛选或在经理之间切换时，先显示上次读到的内容，同时在后台读取最新数据：桌面看板和手机内容区的右上角会亮起一个小呼吸点（桌面悬停显示“正在刷新”），不占位置、不遮挡内容，也不影响阅读和操作；读取很快时不显示，约 0.4 秒后才出现，桌面结束后稍停再淡出。新数据有变化时直接替换，保持滚动位置和展开的卡片，没有变化时保持原样；点下即生效的答复、忽略等操作不会被后台读取改回旧状态。只有第一次打开、没有任何已读内容时才显示“正在读取看板…”。已有内容时读取失败，只在顶部提示原因和“重试”，内容照常显示。最近打开过的八个经理看板保留在内存中。
 
 控制台卡片标题行的讨论图标显示回复数；当前客户端内新到的回复、等待回复或未发出的追问带小点。点开后，全部问答按时间排在看板底部分屏，卡片列表独立滚动，当前卡片有选中记号。一次只打开一条讨论，换帖子会替换内容。拖动分隔条调整高度并保存在本机；聚焦分隔条后也可用上下方向键调整。点“查看正文”定位卡片，点关闭图标或按 Esc 关闭，未发出的草稿保留。窄窗口仍为卡片列表留出空间。
 
@@ -945,7 +945,7 @@ The desktop board follows the conversation text size, including overview, consol
 
 On desktop and mobile, paged boards remember the expanded card and scroll position separately for each device, manager, tab, status filter and sort order. Returning to a tab or manager restores its position after the list and card details load. Each list keeps at most one card expanded. If the card is no longer in the list, it stays collapsed and the list returns as close as possible to the previous position. Like conversation scroll positions, this reading state lasts for the current client session; the sort preference remains saved locally.
 
-Switching tabs, filters or managers shows the content you last loaded right away while the board updates in the background. On desktop a small pulsing dot lights up at the board’s top-right corner (hover for **Refreshing**); on the phone a thin progress line appears under the tab row. Neither takes up space, covers the content or blocks reading and actions. Quick reads show nothing: the desktop dot appears only after about 0.4 seconds and fades out shortly after the read ends. Changes replace the content in place, keeping the scroll position and the expanded card; unchanged content stays as it is. Background reads never revert answers, ignores or other actions that took effect immediately. **Loading board…** appears only the first time, when nothing has been loaded yet. If a read fails while content is shown, the reason and **Retry** appear at the top and the content stays visible. The eight most recently opened manager boards are kept in memory.
+Switching tabs, filters or managers shows the content you last loaded right away while the board updates in the background. A small pulsing dot appears in the top right of the desktop board and the phone’s content area (hover over it on desktop to see **Refreshing**). It takes up no space, covers no content and does not interrupt reading or actions. The dot stays hidden for quick reads and appears only after about 0.4 seconds. On desktop, it pauses briefly after the read ends, then fades out. Changes replace the content in place, keeping the scroll position and the expanded card; unchanged content stays as it is. Background reads never revert answers, ignores or other actions that took effect immediately. **Loading board…** appears only the first time, when nothing has been loaded yet. If a read fails while content is shown, the reason and **Retry** appear at the top and the content stays visible. The eight most recently opened manager boards are kept in memory.
 
 The discussion icon in each console card header shows its reply count. A dot indicates a new reply received in this client session, a pending reply or an unsent question. Open it to read all questions and answers chronologically in a pane below the board. The card list scrolls independently and highlights the selected card. Opening another post replaces the single pane. Drag its separator to resize it; the height is saved locally. The focused separator also accepts the Up and Down keys. Select View description to locate the card, or close with the icon or Esc. Drafts survive closing, and narrow windows retain space for the card list.
 

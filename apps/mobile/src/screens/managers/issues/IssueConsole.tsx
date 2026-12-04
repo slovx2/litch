@@ -53,14 +53,14 @@ import {
 import { useChannel } from '../../../shell/services'
 import { useT } from '../../../ui/i18n'
 import { Button } from '../../../ui/kit/controls'
-import { Icon, IconButton } from '../../../ui/kit/Icon'
+import { Caret, Icon, IconButton } from '../../../ui/kit/Icon'
 import { useTheme } from '../../../ui/theme'
 import { DiscussionDrawer } from '../DiscussionDrawer'
 import { Issue } from '../Issue'
 import { IssueContext } from '../IssueRelations'
 import type { IssueV2Commands } from '../issue-v2/data'
 import { type PickedIssue, PickerSheet } from '../issue-v2/PickerSheet'
-import { IssueGroupHead } from '../issue-v2/parts'
+import { IssueGroupHead, IssuePickButton } from '../issue-v2/parts'
 import {
   type IssueCommands,
   type ItemScope,
@@ -334,28 +334,13 @@ export function useIssueConsole({
   // 第二版：一行两个按钮，左边按 issue 筛（选择器），右边“筛选”（现有抽屉：状态、排序、分组）
   const header = v2 ? (
     <View style={[styles.v2Head, { borderBottomColor: c.line1 }]}>
-      <Pressable
-        accessibilityRole="button"
+      <IssuePickButton
+        label={issueLabel}
+        on={itemView.issue !== null}
         testID="items-issue-filter"
         onPress={() => setPicking(true)}
-        style={({ pressed }) => [
-          styles.v2Button,
-          {
-            flexShrink: 1,
-            borderRadius: radius.m,
-            borderColor: itemView.issue === null ? c.line2 : c.accent,
-            backgroundColor: pressed ? c.press : 'transparent',
-          },
-        ]}
-      >
-        <Text
-          numberOfLines={1}
-          style={{ flexShrink: 1, color: c.ink2, fontSize: font.size.meta + 1 }}
-        >
-          {issueLabel}
-        </Text>
-        <Icon name="caret" size={12} color={c.ink3} />
-      </Pressable>
+        onClear={() => setItemView({ issue: null })}
+      />
       <Pressable
         accessibilityRole="button"
         aria-label={
@@ -374,10 +359,13 @@ export function useIssueConsole({
         ]}
       >
         <Icon name="filter" size={14} color={activeFilters ? c.accent : c.ink2} />
-        <Text style={{ color: activeFilters ? c.accent : c.ink2, fontSize: font.size.meta + 1 }}>
+        <Text style={{ color: activeFilters ? c.accent : c.ink2, fontSize: font.size.body - 1 }}>
           {t('issue.filter.title')}
-          {activeFilters ? ` ${activeFilters}` : ''}
         </Text>
+        {activeFilters ? (
+          <Text style={{ color: c.accent, fontSize: 12, fontWeight: '600' }}>{activeFilters}</Text>
+        ) : null}
+        <Caret open color={activeFilters ? c.accent : c.ink3} />
       </Pressable>
     </View>
   ) : (
@@ -952,14 +940,14 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: 1,
   },
   v2Button: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
     minHeight: 36,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     borderWidth: 1,
   },
   markRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

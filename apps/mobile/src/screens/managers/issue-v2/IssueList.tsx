@@ -1,5 +1,5 @@
 // issue 列表（71 号 8.6）：顶上固定一块搜索框和三个状态数量按钮（等你 n / 卡住 n / 进行中 n，单选，再点回到全部），
-// 下面是等你、卡住、进行中三组（各自“再显示 30 条”），然后“不属于任何 issue”（默认收起，可归到 issue），
+// 下面是等你、卡住、进行中三组（各自“加载更多 · 已显示/共 n”），然后“不属于任何 issue”（默认收起，可归到 issue），
 // 最后“已结束 n”（点开才读，按结束时间倒序）。状态筛选只作用于三个未结束分组；搜索对已结束组同样生效。
 // 列表与计数都来自核心缓存（managers.issues.query / more），筛选由核心按设备 + 经理记住。
 import type { ManagerView } from '@litch/core'
@@ -31,6 +31,7 @@ export function useIssueList({
   commands,
   active,
   disabled,
+  fresh,
   onOpen,
   onOpenItem,
 }: {
@@ -41,6 +42,8 @@ export function useIssueList({
   active: boolean
   /** 不能改归属的原因（离线、经理已结束） */
   disabled: string | null
+  /** 刚快速记录的那条：提示条显示期间加强调色粗框 */
+  fresh: string | null
   onOpen(id: string): void
   onOpenItem(id: string): void
 }): { header: ReactNode; body: ReactNode; overlays: ReactNode } {
@@ -98,10 +101,9 @@ export function useIssueList({
       <View
         style={[
           styles.search,
-          { borderColor: c.line2, borderRadius: radius.m, backgroundColor: c.raised },
+          { borderColor: c.line2, borderRadius: radius.m, backgroundColor: c.sunken },
         ]}
       >
-        <Icon name="search" size={16} color={c.ink3} />
         <TextInput
           value={text}
           onChangeText={setText}
@@ -131,41 +133,35 @@ export function useIssueList({
           const on = only === state
           const tint = stateTint(state, c)
           const n = counts?.[state] ?? 0
+          const off = counts !== null && !n && !on
           return (
             <Pressable
               key={state}
               role="radio"
               aria-checked={on}
+              aria-disabled={off}
+              disabled={off}
               testID={`iv2-state-filter:${state}`}
               hitSlop={{ top: 6, bottom: 6 }}
               onPress={() => pickState(state)}
-              style={({ pressed }) => [
+              style={[
                 styles.stateButton,
                 {
-                  borderRadius: radius.l,
+                  borderRadius: radius.m,
                   borderColor: on ? tint : c.line2,
-                  backgroundColor: on ? c.sunken : pressed ? c.press : 'transparent',
+                  backgroundColor: on ? `${tint}1f` : 'transparent',
+                  opacity: off ? 0.5 : 1,
                 },
               ]}
             >
               <Text
                 style={{
                   color: on ? tint : c.ink2,
-                  fontSize: font.size.meta + 1,
+                  fontSize: font.size.meta,
                   fontWeight: on ? '600' : '400',
                 }}
               >
-                {t(`mgr.x.state.${state}`)}
-              </Text>
-              <Text
-                style={{
-                  color: n ? tint : c.ink3,
-                  fontSize: font.size.meta + 1,
-                  fontWeight: '600',
-                  fontVariant: ['tabular-nums'],
-                }}
-              >
-                {counts ? n : '–'}
+                {t(`mgr.x.state.${state}`)} {counts ? n : '–'}
               </Text>
             </Pressable>
           )
@@ -210,12 +206,19 @@ export function useIssueList({
       const group = list.groups[state]
       return (
         <View key={state} style={styles.group} testID={`iv2-group:${state}`}>
-          <GroupTitle state={state} count={group.total} />
+          <GroupTitle state={state} />
           {group.entries.map((head) => (
-            <IssueRow key={head.id} head={head} now={now} onOpen={onOpen} />
+            <IssueRow
+              key={head.id}
+              head={head}
+              now={now}
+              fresh={head.id === fresh}
+              onOpen={onOpen}
+            />
           ))}
           {group.nextCursor ? (
             <MoreButton
+              shown={group.entries.length}
               total={group.total}
               loading={loading(`group:${state}`)}
               testID={`iv2-more:${state}`}
@@ -249,6 +252,7 @@ export function useIssueList({
           label={t('mgr.x.none')}
           count={noneTotal}
           testID="iv2-none-toggle"
+          rule
           onPress={() => {
             const next = !noneOpen
             setNoneOpen(next)
@@ -258,15 +262,13 @@ export function useIssueList({
           extra={<NoneTip open={tip} onToggle={() => setTip(!tip)} />}
           trailing={
             none.needs ? (
-              <Text style={{ color: c.wait, fontSize: font.size.meta + 1 }}>
+              <Text style={{ color: c.wait, fontSize: font.size.meta }}>
                 {t('mgr.x.none.needs', { n: none.needs })}
               </Text>
             ) : null
           }
         />
-        {tip ? (
-          <Text style={{ color: c.ink3, fontSize: font.size.meta }}>{t('mgr.x.none.tip')}</Text>
-        ) : null}
+        {tip ? <Text style={{ color: c.ink3, fontSize: 12 }}>{t('mgr.x.none.tip')}</Text> : null}
         {noneOpen
           ? none.entries.map((entry) => (
               <UnassignedRow
@@ -280,6 +282,7 @@ export function useIssueList({
           : null}
         {noneOpen && none.nextCursor ? (
           <MoreButton
+            shown={none.entries.length}
             total={none.total}
             loading={loading('group:none')}
             testID="iv2-more:none"
@@ -311,11 +314,12 @@ export function useIssueList({
               <IssueRow key={head.id} head={head} now={now} onOpen={onOpen} />
             ))
           ) : (
-            <Text style={{ color: c.ink3, padding: 8 }}>{t('manager.loading')}</Text>
+            <Text style={{ color: c.ink3, fontSize: font.size.meta }}>{t('manager.loading')}</Text>
           )
         ) : null}
         {endedOpen && ended.nextCursor ? (
           <MoreButton
+            shown={ended.entries.length}
             total={ended.total}
             loading={loading('group:ended')}
             testID="iv2-more:ended"
@@ -362,7 +366,7 @@ const unassignedKey = (entry: ManagerIssueUnassignedEntry) =>
 /** 问号：点开在组头下面写一行说明（手机没有悬停） */
 function NoneTip({ open, onToggle }: { open: boolean; onToggle(): void }) {
   const t = useT()
-  const { c } = useTheme()
+  const { c, font } = useTheme()
   return (
     <Pressable
       accessibilityRole="button"
@@ -372,7 +376,9 @@ function NoneTip({ open, onToggle }: { open: boolean; onToggle(): void }) {
       testID="iv2-none-tip"
       onPress={onToggle}
     >
-      <Icon name="help" size={15} color={c.ink3} />
+      <View style={[styles.tip, { borderColor: c.line3 }]}>
+        <Text style={{ color: c.ink3, fontSize: font.size.small }}>?</Text>
+      </View>
     </Pressable>
   )
 }
@@ -390,15 +396,13 @@ function UnassignedRow({
   onMove(object: string, line: boolean): void
 }) {
   const t = useT()
-  const { c, font, radius, hit } = useTheme()
+  const { c, font, radius } = useTheme()
   const origin = t(`mgr.x.origin.${entry.origin}`)
   const view =
     entry.kind === 'object'
       ? {
           id: entry.head.id as string,
-          kind: ITEM_KINDS.has(entry.head.kind)
-            ? t(`issue.kind.${entry.head.kind as 'decision'}`)
-            : t('mgr.x.kind.todo'),
+          kind: ITEM_KINDS.has(entry.head.kind) ? null : t('mgr.x.kind.todo'),
           title: entry.head.title,
           needs: entry.head.pending,
           object: entry.head.id as string,
@@ -434,6 +438,7 @@ function UnassignedRow({
               line: true,
             }
   const openable = entry.kind === 'object'
+  const moveLabel = t('mgr.x.move')
   return (
     <View
       style={[
@@ -450,30 +455,34 @@ function UnassignedRow({
       >
         <View style={styles.looseHead}>
           {view.id ? (
-            <Text style={{ color: c.ink3, fontFamily: font.mono, fontSize: 12 }}>{view.id}</Text>
+            <Text style={{ color: c.ink3, fontFamily: font.mono, fontSize: font.size.small }}>
+              {view.id}
+            </Text>
           ) : null}
-          <Tag text={view.kind} />
-          <Tag text={origin} />
+          {view.kind ? <Tag text={view.kind} tone={c.ink3} /> : null}
+          <Tag text={origin} tone={c.ink3} />
           {view.needs ? (
-            <Text style={{ color: c.wait, fontSize: font.size.meta }}>{t('mgr.x.why.needs')}</Text>
+            <Text style={{ color: c.wait, fontSize: 12 }}>{t('mgr.x.sec.needs')}</Text>
           ) : null}
         </View>
-        <Text numberOfLines={2} style={{ color: c.ink, fontSize: font.size.body }}>
+        <Text
+          numberOfLines={view.line ? 1 : 2}
+          style={{ color: c.ink, fontSize: font.size.body, fontWeight: '600' }}
+        >
           {view.title}
         </Text>
       </Pressable>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={disabled ? `${t('mgr.x.move')} · ${disabled}` : t('mgr.x.move')}
+        accessibilityLabel={disabled ? `${moveLabel} · ${disabled}` : moveLabel}
         accessibilityState={{ disabled: Boolean(disabled) }}
         disabled={Boolean(disabled)}
         testID={`iv2-move:${view.object}`}
         onPress={() => onMove(view.object, view.line)}
-        style={[styles.move, { minHeight: hit }]}
+        hitSlop={6}
+        style={styles.move}
       >
-        <Text style={{ color: disabled ? c.ink3 : c.accent, fontSize: font.size.meta + 1 }}>
-          {t('mgr.x.move')}
-        </Text>
+        <Text style={{ color: disabled ? c.ink3 : c.accent, fontSize: 12 }}>{moveLabel}</Text>
       </Pressable>
     </View>
   )
@@ -483,9 +492,8 @@ const styles = StyleSheet.create({
   head: {
     gap: 8,
     paddingHorizontal: 12,
-    paddingTop: 8,
-    paddingBottom: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
   },
   search: {
     flexDirection: 'row',
@@ -496,15 +504,8 @@ const styles = StyleSheet.create({
   },
   searchInput: { flex: 1, minHeight: 40, paddingVertical: 6 },
   states: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  stateButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    minHeight: 32,
-    paddingHorizontal: 12,
-    borderWidth: 1,
-  },
-  body: { padding: 12, gap: 12 },
+  stateButton: { minHeight: 30, justifyContent: 'center', paddingHorizontal: 10, borderWidth: 1 },
+  body: { padding: 12, gap: 8 },
   group: { gap: 8 },
   failure: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   empty: {
@@ -514,8 +515,16 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderStyle: 'dashed',
   },
-  loose: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, padding: 10 },
+  tip: {
+    width: 18,
+    height: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderRadius: 9,
+  },
+  loose: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, padding: 12 },
   looseMain: { flex: 1, gap: 4 },
   looseHead: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
-  move: { justifyContent: 'center', paddingHorizontal: 4 },
+  move: { justifyContent: 'center', paddingHorizontal: 6, paddingVertical: 4 },
 })

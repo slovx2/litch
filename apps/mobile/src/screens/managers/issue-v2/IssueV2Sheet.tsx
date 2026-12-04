@@ -86,7 +86,7 @@ export function Toast({
   onPress(): void
   onDone(): void
 }) {
-  const { c, radius, font } = useTheme()
+  const { c, radius } = useTheme()
   useEffect(() => {
     const timer = setTimeout(onDone, 3000)
     return () => clearTimeout(timer)
@@ -97,9 +97,9 @@ export function Toast({
       accessibilityLiveRegion="polite"
       testID="iv2-toast"
       onPress={onPress}
-      style={[styles.toast, { backgroundColor: c.invBg, borderRadius: radius.m }]}
+      style={[styles.toast, { backgroundColor: c.ink, borderRadius: radius.l }]}
     >
-      <Text style={{ color: c.invFg, fontSize: font.size.meta + 1 }}>{text} ↗</Text>
+      <Text style={{ color: c.win, fontSize: 14, fontWeight: '600' }}>{text} ↗</Text>
     </Pressable>
   )
 }
@@ -107,10 +107,11 @@ export function Toast({
 const styles = StyleSheet.create({
   toast: {
     position: 'absolute',
-    top: 8,
-    alignSelf: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    left: 16,
+    right: 16,
+    bottom: 24,
+    alignItems: 'center',
+    padding: 12,
     zIndex: 10,
   },
 })
