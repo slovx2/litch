@@ -438,7 +438,7 @@ function UnassignedRow({
               line: true,
             }
   const openable = entry.kind === 'object'
-  const moveLabel = t(view.line ? 'mgr.x.moveLine' : 'mgr.x.move')
+  const moveLabel = t('mgr.x.move')
   return (
     <View
       style={[
