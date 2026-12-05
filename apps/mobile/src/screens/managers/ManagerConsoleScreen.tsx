@@ -43,6 +43,7 @@ import type { ManagerIssueNumber } from '../../../../../packages/protocol/src/ma
 import type { ManagerPost } from '../../../../../packages/protocol/src/manager-posts.mjs'
 import { idleCompactLabel } from '../../../../../packages/ui/src/manager/idle-compact-label.ts'
 import { sessionMark } from '../../../../../packages/ui/src/sidebar/session-mark.ts'
+import { clearChatMissing, useChatRevealMissing } from '../../detail/chat-reveal'
 import { useSessionPage } from '../../detail/session-page'
 import { usePane } from '../../nav/pane'
 import type { ManagerTab, RootStackParamList } from '../../nav/routes'
@@ -71,6 +72,7 @@ import { CaptureSheet } from './issue-v2/CaptureSheet'
 import { issueV2On, issueV2View, once, useIssueV2Commands } from './issue-v2/data'
 import { useIssueList } from './issue-v2/IssueList'
 import { IssueV2Sheet, Toast } from './issue-v2/IssueV2Sheet'
+import { OriginalSheet } from './issue-v2/OriginalSheet'
 import { useIssueCounts, useManagerIssues } from './issues/data'
 import { type IssuePreset, useIssueConsole } from './issues/IssueConsole'
 import { type LinesByIssue, LinesIssueContext, ManagerLines } from './ManagerLines'
@@ -456,6 +458,23 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
     }
   }, [managerId, idsKey, openIssue, pagingOn, resolveReferences, v2On])
   const v2Commands = useIssueV2Commands(manager)
+  // 对话归纳：被归纳过的用户消息下方“→ X-n”，X-n 进详情，条目打开卡片
+  const chatOn = v2On && view?.features.issueChat === true
+  const chatMarks = useMemo(
+    () =>
+      chatOn
+        ? {
+            managerId,
+            open: (id: string) =>
+              id.startsWith('X-')
+                ? navigation.push('ManagerIssue', { deviceId, managerId, id })
+                : issues.open(id),
+          }
+        : null,
+    [chatOn, managerId, deviceId, navigation, issues],
+  )
+  // 时间线“原文 ↗”在对话里没找到那条消息：读设备保存的原文
+  const missingOriginal = useChatRevealMissing(deviceId)
   const page = useSessionPage({
     deviceId,
     sessionId: manager.threadId,
@@ -472,6 +491,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
           setCaptured(id)
         }
       : undefined,
+    chatMarks,
   })
   const openSession = (sessionId: string, title?: string) =>
     navigation.push('Detail', { deviceId, sessionId, ...(title ? { title } : {}) })
@@ -1157,6 +1177,9 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
       ) : null}
       {issueUI.overlays}
       {issueList.overlays}
+      {missingOriginal ? (
+        <OriginalSheet target={missingOriginal} commands={v2Commands} onClose={clearChatMissing} />
+      ) : null}
       {capturing ? (
         <CaptureSheet
           deviceId={deviceId}

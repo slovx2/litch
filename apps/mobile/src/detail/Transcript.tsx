@@ -3,7 +3,13 @@
 // 内容变高、键盘升起都不用 JS 追底。“保持可见位置”一直开着：原型在贴底时把它关掉，可开关一次列表就插拔一次
 // 它的锚点视图，刚打开长会话就快速甩动时安卓 Fabric 挂载会崩（Unable to add a view into a view that is not a ViewGroup，
 // 2026-10-17 复现：开关时 15 次崩 5–7 次，一直开 15 次 0 次）。一直开着贴底也没受影响（T1 的偏差仍是 0.00x dp）。
-import { type DeviceView, keys, parseManagerBoardHref } from '@litch/core'
+import {
+  type DeviceView,
+  keys,
+  type ManagerChatMessageRef,
+  parseManagerBoardHref,
+  resolveManagerChatMessage,
+} from '@litch/core'
 import { useNavigation } from '@react-navigation/native'
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import { FlashList, type FlashListRef, type ListRenderItem } from '@shopify/flash-list'
@@ -49,6 +55,12 @@ import {
   TodoCell,
   UserCell,
 } from './cells'
+import {
+  flashMessage,
+  reportChatMissing,
+  takeChatReveal,
+  useChatRevealWaiting,
+} from './chat-reveal'
 import { useCommentJump } from './comments/context'
 import {
   BackgroundContext,
@@ -453,6 +465,7 @@ export function Transcript({ store, bottomOffset, markers, readingMemory }: Prop
   const actions = useActions(store)
   const background = useSessionBackground(store)
   useReveal(store, listRef, snapshot.rows, limit, setLimit, actions.say)
+  useChatReveal(store, listRef, snapshot.rows, limit, setLimit)
   useCommentJump(listRef, snapshot.rows, limit, setLimit)
   const renderItem = useCallback<ListRenderItem<Row>>(({ item }) => renderRow(item), [])
   const ScrollComponent = useMemo(
@@ -585,6 +598,46 @@ function useReveal(
     flash(target)
     setTarget(null)
   }, [target, all, limit, setLimit, listRef, say, t])
+}
+
+/**
+ * issue 时间线“原文 ↗”跳来：按回合和序号在会话里找那条用户消息，滚到中间、气泡闪一下。
+ * 还没排出来的就多排几页；会话里没有（没加载到的更早历史、已删）交给经理页读原文
+ */
+function useChatReveal(
+  store: SessionStore,
+  listRef: RefObject<FlashListRef<Row> | null>,
+  all: Row[],
+  limit: number,
+  setLimit: (limit: number) => void,
+) {
+  const waiting = useChatRevealWaiting(store.deviceId, store.sessionId)
+  const [target, setTarget] = useState<ManagerChatMessageRef | null>(null)
+  useEffect(() => {
+    if (waiting) setTarget(takeChatReveal(store.deviceId, store.sessionId))
+  }, [waiting, store])
+  useEffect(() => {
+    if (!target) return
+    // 会话还没读到时等快照到了再找
+    const view = store.currentView()
+    if (!view) return
+    const found = resolveManagerChatMessage(view, target)
+    const index = found
+      ? all.findIndex((row) => row.type === 'user' && row.key === found.itemId)
+      : -1
+    if (!found || index < 0) {
+      reportChatMissing(store.deviceId, target)
+      setTarget(null)
+      return
+    }
+    if (index >= limit) {
+      setLimit(index + PAGE)
+      return
+    }
+    listRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true })
+    flashMessage(found.itemId)
+    setTarget(null)
+  }, [target, all, limit, setLimit, listRef, store])
 }
 
 const keyOf = (row: Row) => row.key

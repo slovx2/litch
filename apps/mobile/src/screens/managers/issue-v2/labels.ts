@@ -132,6 +132,10 @@ function eventText(event: ManagerIssueEvent, t: Translator): string {
         id: event.body.id,
         result: t(`mgr.x.result.${event.body.result}`),
       })
+    case 'item_discussed':
+      return t(`mgr.x.ev.discussed.${event.body.role}`, { id: event.body.id })
+    case 'user_words':
+      return t('mgr.x.ev.words', { text: event.body.text })
     case 'todo_added':
       return t('mgr.x.ev.todoAdded', { title: event.body.title })
     case 'todo_closed':
@@ -208,6 +212,8 @@ export function foldText(
   if (row.kind === 'lineReports')
     return t('mgr.x.fold.lineReports', { title: row.title, n: row.events.length })
   if (row.kind === 'minor') return t('mgr.x.fold.minor', { n: row.events.length })
+  if (row.kind === 'discussion')
+    return t('mgr.x.fold.discussion', { id: row.objectId, n: row.count })
   return t('mgr.x.fold.todos', { n: row.events.length })
 }
 

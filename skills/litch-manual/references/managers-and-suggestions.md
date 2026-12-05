@@ -36,6 +36,10 @@ On desktop, Enlarge opens the same viewer as in conversations: fit the whole dia
 - 工作线页同样按归属 issue 分组，顶上只有“全部 issue”选择器（选一个 issue 时也列出与它相关的线）。各页组头在编号前标出该 issue 的状态。
 - 经理对话里点 X-n 拉起半屏卡，只显示状态和现状、需要你、最近 5 条时间线；标题行的图标打开完整详情。
 - “发成 issue”在对话输入框的更多菜单（＋）里，没有快捷键；输入框为空或带图片、附件时不能点，菜单项写明原因。
+- 时间线里条目上的讨论写成一行，如“你 在 D-40 追问”；同一条目上连续几条折成“D-40 上讨论 3 条”。点开在原处展开完整讨论，这一段的几条高亮，更早的收成“更早 n 条”，底部“打开卡片 ↗”进条目页。已作答的条目有讨论时，行尾有“展开”。
+- 经理从对话里归纳的你的话显示为“你 · 经理归纳”和引号里的文字。点“原文 ↗”切到对话页签，滚到那条消息并闪一下；对话里找不到（更早的历史、经理重置前的会话）时弹出设备保存的原文，设备保留 90 天。
+- 经理对话里被归纳过的消息，气泡下方写“→ X-17”或“→ X-12 · D-40”：点 X-n 进 issue 详情，点条目编号打开条目卡。条目卡讨论里的这类发言写作“你 · 经理归纳”。
+- 设备支持对话归纳时，列表在“不属于任何 issue”之后多一组“外部 n”：外部来的、你没参与过、也不在等你的 issue，默认收起，问号点开有说明。搜索时没有这一组，命中的照常进上面的分组。手机没有来源筛选。
 
 When the device service supports issue v2, the manager board centers on issues. Tabs are Issues, Decisions, Suggestions, For you, Reports and Lines, followed by GitHub, Feishu and Reviews as before; the status card is gone. The Issues count is the number of items waiting for you. Older device services keep the v1 board described below. You can import older board exports; their items become manager to-dos, and their issue states and item links carry over.
 
@@ -58,6 +62,10 @@ On the phone:
 - Lines are grouped by owning issue too, with only the **All issues** picker on top (picking an issue also lists lines related to it). Group headers on every tab show the issue's state before its number.
 - Tapping X-n in the manager chat opens a half-height card with the state and summary, Needs you and the last 5 timeline entries; the icon in its title row opens the full issue.
 - **Send as issue** is in the composer's more menu (+) with no shortcut. It is disabled, with the reason shown, when the box is empty or has images or attachments.
+- Discussion on an item appears in the timeline as one line, such as "You asked on D-40"; consecutive entries on the same item fold into "3 messages on D-40". Tap to expand the full discussion in place: entries from that stretch are highlighted, older ones fold into "n earlier", and **Open card ↗** at the bottom opens the item. Answered items with a discussion get **Expand** at the end of the row.
+- Your words that the manager recorded from the chat show as "You · From chat" with the quoted text. **Original ↗** switches to Chat, scrolls to that message and flashes it; if the chat no longer has it (older history, or a session from before a manager reset), the copy saved on the device opens instead. The device keeps it for 90 days.
+- In the manager chat, messages the manager recorded show "→ X-17" or "→ X-12 · D-40" under the bubble. Tap an X-n to open the issue, or an item number to open its card. In the card's discussion these entries read "You · From chat".
+- When the device supports chat recording, the list gains an **External n** group after **Not in any issue**: issues from outside that you haven't taken part in and that aren't waiting on you. It starts collapsed; the question mark explains it. Searching hides the group and its matches appear in the groups above. The phone has no source filter.
 
 ### issue 与评论 / Issues and comments
 

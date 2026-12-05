@@ -464,32 +464,40 @@ export function Issue({
             {
               id: `${q.id}-q`,
               at: q.at,
-              who: t('manager.questionYou'),
+              // 经理从对话里归纳进来的用户发言：名字后面写“经理归纳”，没有答复
+              who:
+                q.mode === 'distilled'
+                  ? `${t('manager.questionYou')} · ${t('mgr.x.distilled')}`
+                  : t('manager.questionYou'),
               text: q.question,
               waiting: false,
             },
           ]
         : []),
-      {
-        id: `${q.id}-a`,
-        at: q.answeredAt ?? q.at,
-        who: t(
-          q.mode === 'manager'
-            ? 'manager.questionManagerSpeaker'
-            : 'manager.questionTemporarySpeaker',
-        ),
-        // 还在等的回答不写成一段正文，名字后面挂一个“等待回复”的小标签
-        waiting: q.status === 'running' && !q.answer && !q.updatedPost,
-        text:
-          q.answer ??
-          (q.updatedPost
-            ? t('manager.postUpdatedReply')
-            : q.status === 'failed'
-              ? t('manager.questionFailed')
-              : q.status === 'running'
-                ? ''
-                : t('manager.questionPending')),
-      },
+      ...(q.mode === 'distilled'
+        ? []
+        : [
+            {
+              id: `${q.id}-a`,
+              at: q.answeredAt ?? q.at,
+              who: t(
+                q.mode === 'manager'
+                  ? 'manager.questionManagerSpeaker'
+                  : 'manager.questionTemporarySpeaker',
+              ),
+              // 还在等的回答不写成一段正文，名字后面挂一个“等待回复”的小标签
+              waiting: q.status === 'running' && !q.answer && !q.updatedPost,
+              text:
+                q.answer ??
+                (q.updatedPost
+                  ? t('manager.postUpdatedReply')
+                  : q.status === 'failed'
+                    ? t('manager.questionFailed')
+                    : q.status === 'running'
+                      ? ''
+                      : t('manager.questionPending')),
+            },
+          ]),
     ])
     .sort((a, b) => a.at - b.at)
   // 入口：回复数，有新回复、在等回复或有没发出的追问时加一个小点；读屏名称写全

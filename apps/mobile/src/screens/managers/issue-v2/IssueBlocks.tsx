@@ -11,6 +11,7 @@ import {
 import { useEffect, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import type {
+  ManagerChatMessageRef,
   ManagerIssueDetailView,
   ManagerIssueNeed,
   ManagerIssueNumber,
@@ -30,6 +31,8 @@ export interface IssueLinks {
   onOpenIssue(id: string): void
   onOpenItem(id: string): void
   onOpenSession(threadId: string, title?: string): void
+  /** 时间线“原文 ↗”：切到经理对话定位那条消息 */
+  onOpenOriginal?(ref: ManagerChatMessageRef): void
 }
 
 export function IssueBlocks({
@@ -162,6 +165,8 @@ export function IssueBlocks({
         loading={(key) => v2.loading.includes(key)}
         now={now}
         compact={compact}
+        discussions={v2.discussions}
+        links={compact ? undefined : links}
       />
     </View>
   )
