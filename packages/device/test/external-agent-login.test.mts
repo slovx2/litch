@@ -71,7 +71,12 @@ const gitFill = (
 
 test('注入后 gh/Git 在任何目录都用经理身份；凭据轮换跟新代，失效、撤销时报错不回退宿主', async (t) => {
   if (process.platform === 'win32') return t.skip('Git/gh Unix 夹具')
-  const f = await externalFixture(t)
+  let differentAccount = false
+  const f = await externalFixture(t, (_req, res, url) => {
+    if (!differentAccount || url.pathname !== '/user') return false
+    respond(res, { id: '88', login: 'another-account' })
+    return true
+  })
   const fixtureGh = join(f.dir, 'fixture-system-gh')
   const fixtureHost = join(f.dir, 'system-gh-config')
   fakeGh(fixtureGh)
@@ -126,7 +131,8 @@ test('注入后 gh/Git 在任何目录都用经理身份；凭据轮换跟新代
   assert.equal(line.resolution.state, 'active')
   assert.ok(manager.ghPath && line.ghPath)
   const ghPath = manager.ghPath
-  const hosts = join(dirname(ghPath), `owner-${resource}`, 'hosts.yml')
+  const hosts = join(dirname(ghPath), `owner-${resource}-g1`, 'hosts.yml')
+  const rotatedHosts = join(dirname(ghPath), `owner-${resource}-g2`, 'hosts.yml')
   assert.doesNotMatch(JSON.stringify(manager.env), /github_pat_/)
   assert.equal(manager.env.GH_TOKEN, env.GH_TOKEN)
   // 句柄编在助手路径里：用哪个会话的环境，就跑哪个会话的 gh。
@@ -162,6 +168,15 @@ test('注入后 gh/Git 在任何目录都用经理身份；凭据轮换跟新代
   )
   assert.equal(statSync(hosts).mode & 0o777, 0o600)
 
+  differentAccount = true
+  const wrongGh = await gh(['pr', 'comment', '829', '--body', 'fixture'])
+  assert.equal(wrongGh.out, '')
+  assert.match(wrongGh.err, /github_bot_identity_changed/)
+  const wrongGit = await gitFill(manager.env, outside)
+  assert.doesNotMatch(wrongGit.out, /host-fixture|github_pat_/)
+  assert.match(wrongGit.err, /github_bot_identity_changed/)
+  differentAccount = false
+
   const rotate = await f.secrets.rotate({
     operationId: 'agent-rotate',
     expectedGeneration: 1,
@@ -169,12 +184,13 @@ test('注入后 gh/Git 在任何目录都用经理身份；凭据轮换跟新代
     token: token('rotated'),
   })
   assert.equal(rotate.record?.generation, 2)
-  assert.match(readFileSync(hosts, 'utf8'), new RegExp(token('rotated')))
+  assert.equal(existsSync(hosts), false, '旧命令的配置不会换成未经该命令核对的新代')
   assert.match((await gitFill(manager.env, outside)).out, new RegExp(token('rotated')))
   assert.match(
     (await gh(['release', 'upload', 'evidence', 'a.png'])).out,
     new RegExp(token('rotated')),
   )
+  assert.match(readFileSync(rotatedHosts, 'utf8'), new RegExp(token('rotated')))
 
   // 来源暂停只停采集，不影响经理身份的注入。
   assert.equal(
@@ -189,7 +205,7 @@ test('注入后 gh/Git 在任何目录都用经理身份；凭据轮换跟新代
   turnedOff = true
   service.refresh()
   assert.equal(service.environment(actor, env).env, env)
-  assert.equal(existsSync(hosts), false)
+  assert.equal(existsSync(rotatedHosts), false)
   const off = await gh(['api', '/user'])
   assert.equal(off.code, 1)
   assert.match(off.err, /github_agent_injection_off/)
@@ -234,7 +250,7 @@ test('注入后 gh/Git 在任何目录都用经理身份；凭据轮换跟新代
     }).record?.state,
     'revoked',
   )
-  assert.equal(existsSync(hosts), false)
+  assert.equal(existsSync(rotatedHosts), false)
   assert.equal(service.environment(actor, env).resolution.state, 'broken')
   assert.doesNotMatch((await gitFill(manager.env, outside)).out, /github_pat_|host-fixture/)
   assert.equal((await gh(['api', '/user'])).code, 1)

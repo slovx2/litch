@@ -14,6 +14,7 @@ import {
   isManagedGithubToken,
   login,
   numericId,
+  object,
   sendGithub,
 } from './github/write-api.mjs'
 import { ExternalPrivateFiles, privateName } from './secrets-files.mjs'
@@ -599,6 +600,26 @@ export class ExternalGithubSecrets {
     if (repoId && !stored.repos.some((repo) => repo.repoId === repoId))
       throw new GithubWriteFault('github_repository_outside_credential')
     return { ...stored, metadata }
+  }
+
+  /** 验证即将使用的凭据本身；登记过的账号名和文件中的登录名都不能证明当前身份。 */
+  async verifyAccount(
+    snapshot: GithubCredentialSnapshot,
+    beforeDispatch?: () => void,
+  ): Promise<void> {
+    try {
+      const { body } = await this.send(snapshot.token, '/user', {
+        signal: AbortSignal.timeout(4000),
+        ...(beforeDispatch ? { beforeDispatch } : {}),
+      })
+      if (numericId(object(body).id) !== snapshot.metadata.botUserId)
+        throw new GithubWriteFault('github_bot_identity_changed')
+    } catch (error) {
+      this.invalidate(snapshot.metadata, error)
+      throw error
+    }
+    if (!this.isCurrent(snapshot.metadata))
+      throw new GithubWriteFault('github_credential_generation_changed')
   }
 
   isCurrent(snapshot: ExternalCredential): boolean {

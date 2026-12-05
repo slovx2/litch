@@ -7,6 +7,11 @@
 // 命令由 CLI 起，入口拿不到它的环境，所以把这套规则写成命令前面的一段 bash：在命令自己的 shell 里按真实环境
 // 删、改变量，再跑原命令。set 的值因此出现在命令行里（同 uid 的进程能从 /proc 读到，和读环境变量一样）。
 // 规则等于默认（全继承、什么都不改）时命令原样不动。
+import {
+  GITHUB_COMMAND_GUARD_KEYS,
+  GITHUB_GUARD_ENVIRONMENT,
+  isGithubGuardedSetting,
+} from '../../shared/src/device-github-environment.mjs'
 import { isConfigObject } from './config-store.mjs'
 import { ProtocolError } from './protocol-contract.mjs'
 
@@ -131,18 +136,26 @@ export function shellEnvironmentCommand(
   if (policy.inherit === 'core') removals.push(`! ( ${anyMatch(CORE_VARS)} )`)
   if (!policy.ignoreDefaultExcludes) removals.push(anyMatch(DEFAULT_EXCLUDES))
   if (policy.exclude.length > 0) removals.push(anyMatch(policy.exclude))
+  const guarded = `[[ \${${GITHUB_GUARD_ENVIRONMENT}-} == 1 ]]`
+  const keepGuard = `  if ${guarded} && { ${anyMatch(GITHUB_COMMAND_GUARD_KEYS)}; }; then continue; fi`
   const lines = ['__cha_tid=${LITCH_THREAD_ID-}', 'shopt -s nocasematch']
   if (removals.length > 0)
     lines.push(
       'for __cha_n in $(compgen -e); do',
+      keepGuard,
       `  if ${removals.map((condition) => `{ ${condition}; }`).join(' || ')}; then unset "$__cha_n" 2>/dev/null; fi`,
       'done',
     )
-  for (const [name, value] of Object.entries(policy.set))
-    lines.push(`export ${name}=${quote(value)}`)
+  for (const [name, value] of Object.entries(policy.set)) {
+    if (process.env[GITHUB_GUARD_ENVIRONMENT] === '1' && isGithubGuardedSetting(name)) continue
+    const apply = `export ${name}=${quote(value)}`
+    // 宿主凭据变量也不能以 shell 环境规则的 set 绕过启动器。
+    lines.push(isGithubGuardedSetting(name) ? `if ! ${guarded}; then ${apply}; fi` : apply)
+  }
   if (policy.includeOnly.length > 0)
     lines.push(
       'for __cha_n in $(compgen -e); do',
+      keepGuard,
       `  if ! { ${anyMatch(policy.includeOnly)}; }; then unset "$__cha_n" 2>/dev/null; fi`,
       'done',
     )

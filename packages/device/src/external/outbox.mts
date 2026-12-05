@@ -336,6 +336,7 @@ export class ExternalGithubOutbox {
       const context = this.context(entry, source, repo, 'send')
       credential = context.credential
       const prepared = await prepareGithubWrite(context)
+      await this.secrets.verifyAccount(credential, context.beforeDispatch)
       const send: GithubSender = (token, path, options) => {
         if (!options?.post) throw new GithubWriteFault('github_write_request_invalid')
         return context.send(token, path, {

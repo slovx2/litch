@@ -436,7 +436,6 @@ func (c configuration) environment() []string {
 
 // 仅实际运行时继承这些入口，按启动命令的线程向本机设备解析凭据。
 func (c configuration) agentEnvironment() []string {
-	const harnessKey = "LITCH_DEVICE_GITHUB_HARNESS"
 	commands := filepath.Join(c.deviceDirectory(), "external-agent-gh", "command")
 	environment := c.environment()
 	var path string
@@ -449,7 +448,7 @@ func (c configuration) agentEnvironment() []string {
 	result := make([]string, 0, len(environment)+3)
 	for _, entry := range environment {
 		name, _, _ := strings.Cut(entry, "=")
-		if !strings.EqualFold(name, "PATH") && name != harnessKey {
+		if !strings.EqualFold(name, "PATH") && !strings.EqualFold(name, githubHarnessEnvironment) {
 			result = append(result, entry)
 		}
 	}
@@ -457,7 +456,7 @@ func (c configuration) agentEnvironment() []string {
 		commandsPath := commands + string(os.PathListSeparator) + path
 		result = append(result, "PATH="+commandsPath)
 	}
-	return append(result, harnessKey+"="+c.harness)
+	return guardAgentGithubEnvironment(append(result, githubHarnessEnvironment+"="+c.harness), commands)
 }
 
 // 不含自动选择后注入的 CLI 变量，用于准确判断用户配置与选择来源。

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -205,12 +206,36 @@ func inspectCodex(ctx context.Context, c configuration) (path, version string, e
 // 它只认 unix://，Windows 上也是（那边是 AF_UNIX，套接字放在哪见 codexSocketPath）。
 // 工作目录放在用户主目录：它不属于任何项目，不该捡到服务启动时所在目录里的项目配置。
 func codexCommand(c configuration, path string) *exec.Cmd {
-	process := hostCLICommand(context.Background(), path, c.environment(), "app-server", "--listen", "unix://"+codexSocketPath(c))
-	process.Env = c.agentEnvironment()
+	environment := c.agentEnvironment()
+	args := []string{"app-server", "--listen", "unix://" + codexSocketPath(c)}
+	args = append(args, codexGithubEnvironmentArgs(environment)...)
+	process := hostCLICommand(context.Background(), path, c.environment(), args...)
+	process.Env = environment
 	if home, err := os.UserHomeDir(); err == nil {
 		process.Dir = home
 	}
 	return process
+}
+
+// Codex 的 inherit=core/none 或 exclude 会丢启动环境，在它的策略 set 阶段补上固定防护。
+func codexGithubEnvironmentArgs(environment []string) []string {
+	var args []string
+	add := func(name, value string) {
+		quoted, _ := json.Marshal(value)
+		args = append(args, "--config", "shell_environment_policy.set."+name+"="+string(quoted))
+	}
+	for _, entry := range environment {
+		name, value, _ := strings.Cut(entry, "=")
+		switch name {
+		case githubGuardEnvironment, githubHarnessEnvironment, deviceSocketEnvironment,
+			"GH_CONFIG_DIR", "GH_PROMPT_DISABLED", "GIT_ALLOW_PROTOCOL":
+			add(name, value)
+		}
+	}
+	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"} {
+		add(name, "")
+	}
+	return args
 }
 
 // 设置里原生 codex 那一组的说明文字。

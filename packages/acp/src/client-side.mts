@@ -6,6 +6,10 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
+import {
+  GITHUB_GUARD_ENVIRONMENT,
+  isGithubGuardedSetting,
+} from '../../shared/src/device-github-environment.mjs'
 import { HandlerError } from './connection.mjs'
 
 const absolute = (value: unknown, name: string): string => {
@@ -82,7 +86,11 @@ export class Terminals {
     const args: string[] = Array.isArray(params.args) ? params.args.map(String) : []
     const env = { ...process.env }
     for (const entry of Array.isArray(params.env) ? params.env : [])
-      if (typeof entry?.name === 'string') env[entry.name] = String(entry.value ?? '')
+      if (
+        typeof entry?.name === 'string' &&
+        !(process.env[GITHUB_GUARD_ENVIRONMENT] === '1' && isGithubGuardedSetting(entry.name))
+      )
+        env[entry.name] = String(entry.value ?? '')
     // 会话号交给命令（litch-machine 按它把确认卡片放进这个会话）：这里的会话号就是 ACP 的 sessionId。
     // 只有经客户端终端跑的命令有；agent 自己起的 shell 不经这里，给不了
     const sessionId = typeof params.sessionId === 'string' ? params.sessionId : ''

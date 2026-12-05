@@ -63,6 +63,11 @@ export class DeviceAgentLaunch {
     const files = new ExternalPrivateFiles(join(stateDirectory, 'external-agent-gh', 'command'))
     await files.prepare()
     if (this.closed) return
+    // 对应启动器的 GH_CONFIG_DIR：登录 shell 重设 PATH 后，系统 gh 只能看到无效配置路径。
+    files.write(
+      'github-identity-required',
+      'GitHub commands need the managed Litch session entry.\n',
+    )
     for (const tool of ['gh', 'git', 'lark-cli'] as const) {
       const name = windows ? `${tool}.cmd` : tool
       files.write(name, agentCommandShim(files.directory, tool, adapter))
@@ -199,7 +204,20 @@ export class DeviceAgentLaunch {
     )
       return {}
     const actor = this.actor(raw.threadId, raw.harness)
-    if (!actor || !this.options.configuration.assignmentForManager(actor.managerId)) return {}
+    if (!actor) {
+      const { managers } = this.options
+      const index = managers.tree.host.index
+      if (
+        !managers.lines.mark(raw.threadId) &&
+        !index.archived(raw.threadId) &&
+        index.lookup(raw.threadId) === raw.harness &&
+        !managers.resets.refusal(raw.threadId) &&
+        !managers.resets.held(raw.threadId)
+      )
+        return { host: true }
+      return { error: 'github_agent_context_missing' }
+    }
+    if (!this.injects(actor.managerId)) return { host: true }
     const base: NodeJS.ProcessEnv = {}
     for (const [key, value] of Object.entries(raw.base))
       if (
@@ -209,16 +227,18 @@ export class DeviceAgentLaunch {
       )
         base[key] = value
     const login = await this.service()
-    if (!login || this.closed || !this.actor(raw.threadId, raw.harness)) return {}
+    if (!login || this.closed || !this.actor(raw.threadId, raw.harness))
+      return { error: 'github_agent_unavailable' }
     const lease = login.environment(actor, base)
     // broken 也给租约：由助手报出凭据为何不可用，不让命令落回宿主 gh。
-    if (lease.resolution.state === 'host' || !lease.ghPath) return {}
+    if (lease.resolution.state === 'host' || !lease.ghPath)
+      return { error: 'github_agent_unavailable' }
     const id = randomUUID()
     // 进程被硬杀时，定期释放不再由命令归还的句柄。
     this.sweep()
     if (this.leases.size >= 128) {
       lease.dispose()
-      return {}
+      return { error: 'github_agent_unavailable' }
     }
     this.leases.set(id, { dispose: lease.dispose, at: Date.now() })
     return { lease: id, ghPath: lease.ghPath, ghArgs: lease.ghArgs, env: lease.env }

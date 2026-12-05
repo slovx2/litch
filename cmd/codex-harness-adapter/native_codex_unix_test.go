@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,7 +36,7 @@ import path from 'node:path';
 const args = process.argv.slice(2);
 if (args.length === 1 && args[0] === '--version') {
   console.log('codex-cli ' + %q);
-} else if (args.length === 3 && args[0] === 'app-server' && args[1] === '--listen' && args[2].startsWith('unix://')) {
+} else if (args[0] === 'app-server' && args[1] === '--listen' && args[2]?.startsWith('unix://')) {
   const socket = args[2].slice(7);
   console.error('fake codex app-server started');
   fs.writeFileSync(path.join(path.dirname(socket), 'fixture-env.json'), JSON.stringify({
@@ -129,8 +130,13 @@ func TestControlManagesNativeCodex(t *testing.T) {
 		t.Fatalf("启用之后没有起来: %+v", result)
 	}
 	started := readCodexFixture(t, codex)
-	if want := []string{"app-server", "--listen", "unix://" + filepath.Join(cfg.home, "codex", "runtime.sock")}; strings.Join(started.Args, "\n") != strings.Join(want, "\n") {
+	if want := []string{"app-server", "--listen", "unix://" + filepath.Join(cfg.home, "codex", "runtime.sock")}; len(started.Args) < 3 || strings.Join(started.Args[:3], "\n") != strings.Join(want, "\n") {
 		t.Fatalf("起 app-server 的命令行不对:\n得到 %q\n应为 %q", started.Args, want)
+	}
+	for _, want := range []string{`shell_environment_policy.set.GIT_ALLOW_PROTOCOL="file"`, `shell_environment_policy.set.GH_TOKEN=""`} {
+		if !slices.Contains(started.Args, want) {
+			t.Fatalf("Codex 的 shell 策略未保留 GitHub 防护: %q", started.Args)
+		}
 	}
 	home, _ := os.UserHomeDir()
 	wantCwd, _ := filepath.EvalSymlinks(home)
