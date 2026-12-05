@@ -15,6 +15,7 @@ import {
   managerSessionRules,
   managerSettingsRules,
 } from '../../protocol/src/client-tools-manager.mjs'
+import { MANAGER_CHAT_TOOL } from '../../protocol/src/client-tools-manager-chat.mjs'
 import {
   archiveRule,
   FRESH_BRIEF,
@@ -151,16 +152,22 @@ test('决策、看板与部分成功答复的类型和 schema 对齐', () => {
 
 test('经理工具登记完整，通过原生 Codex 约束，命名空间说明不超过 1024 字', () => {
   assert.equal(clientToolSpec(CLIENT_TOOL_NAMESPACE.manager), MANAGER_TOOLS)
+  const names = MANAGER_TOOLS.tools.map((tool) => tool.name)
+  const chat: readonly string[] = Object.values(MANAGER_CHAT_TOOL)
   assert.deepEqual(
-    MANAGER_TOOLS.tools.map((tool) => tool.name),
-    Object.values(MANAGER_TOOL),
+    names.filter((name) => !chat.includes(name)),
+    Object.values(MANAGER_TOOL).filter((name) => !chat.includes(name)),
+  )
+  assert.deepEqual(
+    names.slice(names.indexOf(MANAGER_TOOL.postReply) + 1, names.indexOf(MANAGER_TOOL.summary)),
+    chat,
   )
   assert.deepEqual(dynamicToolProblems([MANAGER_TOOLS]), [])
   assert.ok([...MANAGER_TOOLS.description].length <= 1024)
 })
 
 test('工具 schema 校验字段形状，拒绝写系统字段、工作线和跨板 id；kind 对应关系由设备校验', () => {
-  const cases: Record<string, { valid: unknown; invalid: unknown[] }> = {
+  const cases: Record<string, { valid: unknown; alsoValid?: unknown[]; invalid: unknown[] }> = {
     issue_create: {
       valid: { title: '跟进', summary: '等复现' },
       invalid: [{ body: '缺标题' }, { title: '跟进', followUp: 'on' }],
@@ -216,6 +223,44 @@ test('工具 schema 校验字段形状，拒绝写系统字段、工作线和跨
       valid: { id: 'P-1', revision: 1, text: '回复', why: '说明' },
       invalid: [{ id: 'P-1', text: '缺版本' }],
     },
+    chat_distill: {
+      valid: { target: 'X-1', text: '从原页面继续。', messages: ['U-31', 'U-32'] },
+      alsoValid: [{ target: 'D-1', text: '保留旧链接。' }],
+      invalid: [
+        { text: '缺目标' },
+        { target: 'X-1', text: '' },
+        { target: 'X-1', text: '一'.repeat(2001) },
+        { target: 'X-1', text: '原页面', messages: [] },
+        { target: 'X-1', text: '原页面', messages: ['U-31', 'U-31'] },
+        { target: 'X-1', text: '原页面', messages: [31] },
+        { target: 'X-1', text: '原页面', managerId: 'other' },
+      ],
+    },
+    chat_skip: {
+      valid: { messages: ['U-31'], reason: '已当场答复' },
+      invalid: [
+        { messages: ['U-31'] },
+        { messages: [], reason: '无' },
+        { messages: ['U-31'], reason: '' },
+        { messages: ['U-31', 'U-31'], reason: '已答复' },
+        { messages: 'U-31', reason: '已答复' },
+        { messages: ['U-31'], reason: '已答复', managerId: 'other' },
+      ],
+    },
+    chat_messages: {
+      valid: {},
+      alsoValid: [
+        { status: 'all', limit: 30 },
+        { status: 'pending', limit: 1 },
+      ],
+      invalid: [
+        { status: 'distilled' },
+        { limit: 0 },
+        { limit: 31 },
+        { limit: 1.5 },
+        { managerId: 'other' },
+      ],
+    },
     reply: {
       valid: { id: 'D-1', revision: 2, text: '说明' },
       invalid: [{ id: 'D-1', text: '缺版本' }],
@@ -223,6 +268,15 @@ test('工具 schema 校验字段形状，拒绝写系统字段、工作线和跨
     endorse: { valid: { proposalId: 'p1' }, invalid: [{ proposalId: 'p1', managerId: 'other' }] },
     dismiss: { valid: { proposalId: 'p1', reason: '重复' }, invalid: [{ proposalId: 'p1' }] },
     summary: { valid: {}, invalid: [{ managerId: 'other' }] },
+    board_list: {
+      valid: { kind: 'todo', issue: 'X-1', status: 'open', limit: 20 },
+      invalid: [
+        {},
+        { kind: 'line' },
+        { kind: 'todo', issue: 1 },
+        { kind: 'todo', managerId: 'other' },
+      ],
+    },
     get: { valid: { id: 'D-1' }, invalid: [{}] },
     add: {
       valid: {
@@ -267,16 +321,18 @@ test('工具 schema 校验字段形状，拒绝写系统字段、工作线和跨
   for (const tool of MANAGER_TOOLS.tools) {
     const check = ajv.compile(tool.inputSchema)
     const sample = cases[tool.name]
-    assert.ok(sample)
-    assert.equal(check(sample.valid), true, `${tool.name}: ${ajv.errorsText(check.errors)}`)
+    assert.ok(sample, `${tool.name} 缺契约样例`)
+    for (const valid of [sample.valid, ...(sample.alsoValid ?? [])])
+      assert.equal(check(valid), true, `${tool.name}: ${ajv.errorsText(check.errors)}`)
     for (const invalid of sample.invalid) assert.equal(check(invalid), false, tool.name)
   }
 })
 
 test('角色规则保持预算，允许说明选项推荐；经理自行归档自己的线，其他会话仍须同意', () => {
   const role = managerRoleRules('scope-token')
-  // 5500 英文字符约为 1300 token 预算；实际分词随 harness 而异。
-  assert.ok(role.length < 5500, String(role.length))
+  // 给用户消息归纳与收尾提醒预留长度，仍限制整段常驻角色规则。
+  assert.ok(role.length <= 6000, String(role.length))
+  assert.match(role, /chat_messages.*chat_distill.*chat_skip/)
   assert.match(role, /scope-token/)
   assert.match(role, /Do not implement code yourself/)
   assert.match(role, /verify recorded basis/)
