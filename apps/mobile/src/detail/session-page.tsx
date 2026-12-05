@@ -27,6 +27,7 @@ import { usePane } from '../nav/pane'
 import type { RootStackParamList } from '../nav/routes'
 import { useManagerOrigin } from '../screens/managers/use-origin'
 import { ProposalsStrip } from '../screens/proposals/ProposalsStrip'
+import { sessionReportMenu } from '../screens/sessions/menus'
 import { useSessionTask } from '../screens/tasks/session-task'
 import { useChannel, useKey, useServices } from '../shell/services'
 import { useT } from '../ui/i18n'
@@ -230,8 +231,26 @@ export function useSessionPage({
         setFailure(t('context.compactFailed', { reason: whyNot(reason, t) })),
       )
   }
-  const actions = [
+  const report = sessionReportMenu(summary, device, t)
+  const actions: SheetAction[] = [
     ...extra,
+    ...(report
+      ? [
+          {
+            label: report.label,
+            disabled: report.disabled,
+            testID: 'detail:menu:report',
+            onPress: () =>
+              run(
+                channel.command('session.report.set', {
+                  deviceId,
+                  sessionId,
+                  reportParent: report.reportParent,
+                }),
+              ),
+          },
+        ]
+      : []),
     ...(cwd && !manager
       ? [
           {

@@ -96,6 +96,13 @@ export const SCENES: Scene[] = [
     ],
   },
   {
+    id: 'session-report-parent',
+    group: '会话',
+    name: '子会话 · 停止回报主对话',
+    note: '在工作线详情点右上 ⋯ 停止回报；再次打开菜单可恢复回报。',
+    steps: [sessions('local'), open('local', 'manager-k2')],
+  },
+  {
     id: 'manager-reset',
     group: '经理',
     name: '经理接班设置',
