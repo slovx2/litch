@@ -919,8 +919,11 @@ A running client tool does not mean the session needs user input. Browser sign-i
 
 ### Stop or resume reporting
 
-Right-click a child session on desktop, or long-press it on the phone, then choose **Stop reporting to
-parent** or **Resume reporting to parent**. Manager worklines have the same menu. It requires an online
+在手机上，长按会话树中的子会话，或打开子会话详情右上角的「⋯」，选择「停止回报主对话」或「恢复回报主对话」。经理工作线也可打开对话后从同一个菜单操作。
+
+On desktop, right-click a child session. On the phone, long-press it in the session tree or open
+the **⋯** menu in its conversation. Choose **Stop reporting to parent** or **Resume reporting to
+parent**. The same controls apply to manager worklines. It requires an online
 device supporting the feature; a stopped row shows **Reports off**. The setting is stored on that
 device and survives reconnects/restarts.
 

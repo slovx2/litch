@@ -79,13 +79,6 @@ export function useSheet({
       const summary = latest ?? menu.summary
       const entries = sessionMenu(summary, device, workspaces, t)
       const run = {
-        report: () =>
-          act(
-            channel.command('session.report.set', {
-              ...target(summary),
-              reportParent: summary.lineage?.reportParent === false,
-            }),
-          ),
         pin: () => act(channel.command('session.place', { ...target(summary), place: 'pinned' })),
         unpin: () => act(channel.command('session.place', { ...target(summary), place: null })),
         unsection: () => act(channel.command('session.place', { ...target(summary), place: null })),
@@ -101,7 +94,16 @@ export function useSheet({
           danger: entry.danger,
           disabled: entry.disabled,
           testID: `menu:${entry.act}`,
-          onPress: run[entry.act],
+          onPress:
+            entry.act === 'report'
+              ? () =>
+                  act(
+                    channel.command('session.report.set', {
+                      ...target(summary),
+                      reportParent: entry.reportParent,
+                    }),
+                  )
+              : run[entry.act],
         })),
       ]
       return { title: titleOf(summary, t), actions }

@@ -22,22 +22,37 @@ export interface MenuEntry<A extends string> {
   disabled?: string
 }
 
+type ReportMenuEntry = MenuEntry<'report'> & { reportParent: boolean }
+type SessionMenuEntry = MenuEntry<Exclude<SessionAct, 'report'>> | ReportMenuEntry
+
+/** 会话树和详情菜单共用这项；回报是设备上的设置，不依赖 harness 在线。 */
+export function sessionReportMenu(
+  summary: SessionSummary | undefined,
+  device: DeviceView | undefined,
+  t: Translator,
+): ReportMenuEntry | null {
+  if (!summary?.lineage || !device?.reportControl) return null
+  const reportParent = summary.lineage.reportParent === false
+  return {
+    act: 'report',
+    reportParent,
+    label: t(reportParent ? 'tree.report.resume' : 'tree.report.stop'),
+    ...(device.connection === 'online' ? {} : { disabled: t('tree.report.offline') }),
+  }
+}
+
 export function sessionMenu(
   summary: SessionSummary,
   device: DeviceView | undefined,
   workspaces: WorkspaceView[],
   t: Translator,
-): MenuEntry<SessionAct>[] {
+): SessionMenuEntry[] {
   const harness = device?.harnesses.find((entry) => entry.id === summary.harness)
   const online = device?.connection === 'online' && harness?.state === 'ready'
   const can = summary.abilities ?? harness?.abilities
-  const entries: MenuEntry<SessionAct>[] = []
-  if (summary.lineage && device?.reportControl)
-    entries.push({
-      act: 'report',
-      label: t(summary.lineage.reportParent === false ? 'tree.report.resume' : 'tree.report.stop'),
-      ...(device.connection === 'online' ? {} : { disabled: t('tree.report.offline') }),
-    })
+  const entries: SessionMenuEntry[] = []
+  const report = sessionReportMenu(summary, device, t)
+  if (report) entries.push(report)
   if (device?.organizable) {
     if (summary.pinned) entries.push({ act: 'unpin', label: t('session.unpin') })
     else {
