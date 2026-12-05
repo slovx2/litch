@@ -4,10 +4,36 @@ import type { AbortSignalLike } from '../channel/protocol.mjs'
 import type { ConnectGuide, ConnectStage } from '../model.mjs'
 import { describeText, type Text } from '../phrase.mjs'
 
+export type ClientCloseSource =
+  | 'clientClose'
+  | 'retry'
+  | 'stop'
+  | 'pause'
+  | 'superseded'
+  | 'handshakeTimeout'
+  | 'handshakeRejected'
+
+/** 只记枚举和数字，关闭帧正文与 SSH 错误原文不进这份摘要。 */
+export interface TransportCloseSummary {
+  initiator: 'client' | 'peer' | 'transport'
+  source:
+    | ClientCloseSource
+    | 'heartbeat'
+    | 'busyDeadline'
+    | 'wsClose'
+    | 'wsError'
+    | 'wsClosingStalled'
+    | 'sshEof'
+    | 'sshExit'
+  probe: 'notStarted' | 'pending' | 'reachable' | 'failed'
+  wsCode?: number
+  sshExitCode?: number
+}
+
 export interface TransportHandlers {
   message(text: string): void
   /** 通道断了。reason 是给人看的原因，正常关闭时为 null */
-  close(reason: Text | null): void
+  close(reason: Text | null, summary?: TransportCloseSummary): void
   /**
    * 链路还通、对面却一阵子没回音（设备忙）：true；又有了动静：false。
    * 只有能区分“链路断了”和“设备忙”的传输才报（远程 ssh）；报了 true 也可能随后因等太久而 close
@@ -16,10 +42,12 @@ export interface TransportHandlers {
 }
 
 export interface Transport {
+  /** 特定传输的应用握手预算；未提供就沿用核心默认值。 */
+  readonly handshakeTimeoutMs?: number
   send(text: string): void
   /** 只调用一次。打开之后、调用这个之前到达的帧由实现负责留着 */
   listen(handlers: TransportHandlers): void
-  close(): void
+  close(source?: ClientCloseSource): void
 }
 
 /** 在哪一步失败（ConnectStage）见 model.mts */

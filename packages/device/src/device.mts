@@ -81,6 +81,7 @@ import { type DeviceFeishuOptions, DeviceFeishuService } from './feishu/service.
 import type { FlowLimits } from './flow.mjs'
 import { deviceInfo, deviceVersion, HarnessCatalog } from './harness-info.mjs'
 import { WorkspaceImporter } from './importer.mjs'
+import type { LoopWatch } from './loop-watch.mjs'
 import { DeviceMachineApprovals } from './machine-approvals.mjs'
 import { DeviceManagement } from './management.mjs'
 import { DeviceManagers } from './manager.mjs'
@@ -182,6 +183,7 @@ export interface DeviceOptions {
   log?(line: string): void
   /** 结构化的摘要（logs/device.jsonl）：连接、每个客户端请求的成败和耗时。不给就不记 */
   trace?: DeviceTrace
+  loopWatch?: LoopWatch
   /** 定时任务的时钟和时限。只有测试会改 */
   tasks?: { clock?: TaskClock; timing?: Partial<TaskTiming>; maxTimerMs?: number }
   /** 内部连接替引擎看着没人拿的请求：先等多久、隔多久再看（毫秒），见 engine-link.mts。只有测试会改 */
@@ -722,14 +724,18 @@ export class DeviceServer {
     this.sessionTree.onTurnEnded((id) => this.nativeBackground.schedule(id))
     info.extensions.push(EXTENSION.nativeBackgroundWake)
     this.modelRanking = new DeviceModelRanking(this.sessionTree, this.control)
-    this.managers = new DeviceManagers(
-      this.sessionTree,
-      options.stateDir,
-      (harness, thread) => {
-        this.titles?.born(harness, thread)
-      },
-      options.managerIdleCompactClock,
-    )
+    const openManagers = () =>
+      new DeviceManagers(
+        this.sessionTree,
+        options.stateDir,
+        (harness, thread) => {
+          this.titles?.born(harness, thread)
+        },
+        options.managerIdleCompactClock,
+      )
+    this.managers = options.loopWatch
+      ? options.loopWatch.measure('manager.startup', openManagers)
+      : openManagers()
     this.sessionTree.managers = this.managers
     this.timedApprovals.managerRoot = (id) => this.managers.store.forThread(id)?.id
     // 遇到另一位经理的主会话就止步，不能因两棵树有祖先关系把授权扩到另一位经理。
@@ -1010,6 +1016,7 @@ export class DeviceServer {
       power: () => this.power,
       recovery: this.recovery,
       recoveryActions: this.recoveryActions,
+      ...(options.loopWatch ? { loopWatch: options.loopWatch } : {}),
       ...(options.trace ? { trace: options.trace } : {}),
       harnesses: () => this.harnesses(),
       management: new DeviceManagement({

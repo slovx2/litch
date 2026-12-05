@@ -106,8 +106,11 @@ computer" 0.10.0, session trees and scheduled tasks 0.11.0, phone pairing 0.12.0
   device is busy, for example on a slow disk), Litch keeps the connection and the device row shows
   "Slow to respond" (中文“响应慢”); content stays on screen and requests keep waiting. It clears by
   itself when the device answers again. After about 60 seconds without an answer Litch reconnects.
-  A link that is really down is still detected within the usual heartbeat time. The phone app uses
-  SSH keepalives answered by the SSH server, so a busy device does not drop it.
+  If the separate SSH reachability check is still running when the heartbeat expires, Litch waits
+  up to 25 seconds from the ping. An SSH connection that closes is handled immediately. The phone
+  app uses SSH keepalives answered by the SSH server, so a busy device does not drop it.
+- On desktop SSH connections, a device has up to 25 seconds to answer the initial handshake.
+  If the connection closes sooner, Litch reconnects without waiting for that timeout.
 - If Litch cannot read a device's capabilities after connecting, it retries on the same connection.
   The desktop sidebar shows “Slow to respond” and keeps the last known manager list while retrying.
 - After reconnecting, Litch rereads sessions, boards and read state a few requests at a time instead

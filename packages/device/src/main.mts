@@ -132,9 +132,9 @@ async function main(): Promise<void> {
     )
   const summary = logDir ? createJsonlLog(join(logDir, 'device.jsonl'), { source: 'device' }) : null
   summary?.write('start', { version: deviceVersion(), node: process.versions.node })
-  const stopWatch = summary
+  const loopWatch = summary
     ? watchEventLoop((stall) => summary.write('eventLoop.stall', { ...stall }, 'warn'))
-    : () => {}
+    : null
   const controlPath = controlSocketPath(args.stateDir)
   const control = socketExists(controlPath) ? new SocketControl(controlPath, log) : undefined
   const runtimeRoot = process.env.LITCH_DEVICE_RUNTIME_ROOT
@@ -146,6 +146,7 @@ async function main(): Promise<void> {
     ...(process.platform === 'linux' ? { chromeBinary: adapterCliPath() } : {}),
     log,
     ...(summary ? { trace: summary.write } : {}),
+    ...(loopWatch ? { loopWatch } : {}),
     ...(args.processes ? { processes: args.processes } : {}),
     ...(args.wrapUp === undefined ? {} : { wrapUp: args.wrapUp }),
     ...(args.wrapUpReminder === undefined ? {} : { wrapUpReminder: args.wrapUpReminder }),
@@ -183,7 +184,7 @@ async function main(): Promise<void> {
   const close = async () => {
     if (closing) return
     closing = true
-    stopWatch()
+    loopWatch?.stop()
     await Promise.all(listeners.map((listener) => listener.close()))
     control?.close()
     await device.close()
