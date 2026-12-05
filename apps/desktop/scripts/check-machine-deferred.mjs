@@ -125,6 +125,7 @@ async function runPage(config) {
     ...(config.cu ? { computer: true } : {}),
     ...(config.site ? { browser: true } : {}),
   })
+  if (config.line) await command('device.machine.set', { deviceId, approval: 'each' })
   console.log('MACHINE_READY')
   window.machineCheck = async (sessionId, fixtureApp) => {
     const selector = `[data-session="${sessionId}"] .ss-row`
@@ -159,6 +160,45 @@ async function runPage(config) {
           ![...turns.values()].includes('running'),
       )
     const card = '[data-machine-deferred="true"]'
+    if (config.line) {
+      document.querySelector('[data-act="onboard-close"]')?.click()
+      await wait('验收界面没有新手引导遮挡', () => !document.querySelector('[data-onboarding]'))
+      const title = 'Mac 打包验收工作线'
+      const { sessionId: lineId } = await command('session.spawn', {
+        deviceId,
+        parentId: sessionId,
+        kind: 'fresh',
+        title,
+        prompt: `本机：exec ${JSON.stringify({
+          command: `printf '%s' LINE_MACHINE_PROOF > ${config.first}; printf '%s' LINE_MACHINE_PROOF`,
+          yield_ms: 1000,
+          timeout_ms: 3_600_000,
+        })}`,
+        background: '这是隔离环境里的假模型验收，只执行明确给出的本机工具调用。',
+        wakeParent: false,
+        worktree: false,
+      })
+      console.log(`MACHINE_LINE ${lineId}`)
+      await wait('经理对话显示工作线审批', () => {
+        const approval = document.querySelector(`${card}[data-action="exec"]`)
+        return (
+          approval?.innerText.includes(title) && approval.innerText.includes('LINE_MACHINE_PROOF')
+        )
+      })
+      document.querySelector('[data-inbox-tab="reviews"]').click()
+      await wait('看板审批页显示同一条线和操作', () => {
+        const approval = document.querySelector(`.mg-body ${card}[data-action="exec"]`)
+        return (
+          approval?.innerText.includes(title) && approval.innerText.includes('LINE_MACHINE_PROOF')
+        )
+      })
+      console.log('MACHINE_PENDING')
+      await wait('审批前核对已完成', () => window.machinePermit)
+      document.querySelector(`.mg-chat ${card} [data-option="once"]`).click()
+      await wait('批准后两个入口都撤卡', () => !document.querySelector(card))
+      console.log('MACHINE_LINE_DONE')
+      return
+    }
     if (config.site) {
       const access = `${card}[data-action="access"]`
       const request = async (path) => {
@@ -328,6 +368,7 @@ async function runPage(config) {
 
 try {
   const browserOnly = process.argv.includes('--browser-only')
+  const lineOnly = process.argv.includes('--line')
   const cu = browserOnly ? undefined : process.env.LITCH_TEST_COMPUTER_APP
   const cuSelf = cu ? process.env.LITCH_TEST_COMPUTER_SELF_APP : undefined
   const wantsClaude = browserOnly || !!cu
@@ -384,6 +425,7 @@ try {
     }),
   )
   const config = {
+    line: lineOnly,
     cwd: local.root,
     first: join(local.root, 'approved'),
     second: join(local.root, 'timed'),
@@ -430,6 +472,8 @@ app.on('browser-window-created', (_event, win) => {
       run.catch(() => {});
       const approval = ${JSON.stringify(permissionFile)};
       while (!existsSync(approval)) await Promise.race([run, new Promise((done) => setTimeout(done, 50))]);
+      const screenshot = ${JSON.stringify(process.env.LITCH_TEST_MACHINE_SCREENSHOT ?? '')};
+      if (screenshot) writeFileSync(screenshot, (await win.webContents.capturePage()).toPNG());
       await win.webContents.executeJavaScript('window.machinePermit = true');
       await run;
       let sequence = 0;
@@ -565,13 +609,30 @@ await import(${JSON.stringify(pathToFileURL(join(repo, 'apps/desktop/dist/main.m
   assert.ok(log().includes(pendingMarker))
   if (browserOnly) assert.deepEqual(siteHits, [], '批准前不能访问测试站点')
   else assert.equal(existsSync(config.first), false, '批准前不能写入')
+  const sourceId = lineOnly ? line(log, 'MACHINE_LINE ') : threadId
   await until(
     '审批卡不阻塞原回合',
-    () => client.call('thread/read', { threadId, includeTurns: true }),
+    () => client.call('thread/read', { threadId: sourceId, includeTurns: true }),
     ({ thread }) => thread.turns.at(-1)?.status === 'completed',
   )
   writeFileSync(permissionFile, '')
-  if (browserOnly) {
+  if (lineOnly) {
+    await until('经理完成答卡', log, (output) => output.includes('MACHINE_LINE_DONE'))
+    await until('批准后命令执行', () => existsSync(config.first), Boolean)
+    assert.equal(readFileSync(config.first, 'utf8'), 'LINE_MACHINE_PROOF')
+    const hasResult = ({ thread }) =>
+      JSON.stringify(thread.turns).includes('The approved operation finished.')
+    await until(
+      '工作线收到后台结果',
+      () => client.call('thread/read', { threadId: sourceId, includeTurns: true }),
+      hasResult,
+    )
+    assert.equal(
+      hasResult(await client.call('thread/read', { threadId, includeTurns: true })),
+      false,
+    )
+    console.log('真实隐藏 Mac：经理对话批准工作线的长命令，后台结果只回到工作线。')
+  } else if (browserOnly) {
     await until(
       '站点批准、唤醒和总是允许',
       log,

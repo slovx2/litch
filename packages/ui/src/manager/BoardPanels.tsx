@@ -1,4 +1,4 @@
-import { type DeviceView, keys, type ManagerBoardPages } from '@litch/core'
+import { type DeviceView, keys, type ManagerBoardPages, type SessionSummary } from '@litch/core'
 import { type ReactNode, useLayoutEffect, useRef } from 'react'
 import type { ManagerItemId, ManagerItemView } from '../../../core/src/model-manager.mts'
 import { requestOpenSession } from '../app/actions.ts'
@@ -77,6 +77,7 @@ export function LineCard({
 }) {
   const t = useT()
   const device = useKey<DeviceView>(keys.device(deviceId))
+  const summary = useKey<SessionSummary>(keys.summary(deviceId, line.threadId))
   return (
     <article className="mg-card">
       <header>
@@ -84,6 +85,9 @@ export function LineCard({
           {head?.checkedAt === null ? t('manager.paging.unchecked') : t(`manager.${line.status}`)}
         </span>
         <b className="grow">{line.title}</b>
+        {summary?.machineApproval ? (
+          <span className="pill wait">{t('sidebar.waitApproval')}</span>
+        ) : null}
         {mark}
         <span className="chip" title={nameOf(device, line.harness, t)}>
           {badgeOf(device, line.harness)}

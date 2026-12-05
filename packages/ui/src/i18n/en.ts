@@ -1991,6 +1991,7 @@ export const en: Record<MessageKey, Entry> = {
   'machine.ask.fromRemote': 'From remote device',
   'machine.ask.fromLocal': 'From',
   'machine.ask.harnessUnknown': 'Unknown',
+  'machine.ask.workline': 'Workline',
   'machine.ask.session': 'Session',
   'machine.ask.thisSession': 'This session',
   'machine.ask.cwd': 'Folder',
@@ -2001,6 +2002,7 @@ export const en: Record<MessageKey, Entry> = {
   'machine.ask.less': 'Show less',
   'machine.ask.flagged': 'The command mentions blocked places',
   'machine.ask.expires': 'Expires in {time}',
+  'machine.deferred.line': 'Workline: {title}',
   'machine.deferred.waiting': 'Nonblocking · Waiting for your approval',
   'machine.deferred.onMac': 'Approve on the desktop running this operation: {name}.',
   'machine.deferred.phoneFailed':

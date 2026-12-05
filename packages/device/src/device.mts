@@ -666,6 +666,7 @@ export class DeviceServer {
         return [...blocked.values()]
       },
       announce: (method, params, extension) => this.announce(method, params, extension),
+      machineLineageChanged: () => this.machineApprovals?.lineageChanged(),
       threadStarted: (harness, thread) => {
         for (const session of this.sessions) session.threadStarted(harness, thread)
       },
@@ -927,6 +928,20 @@ export class DeviceServer {
     const clientInvoke = new ClientToolInvoker({ router, index: this.index, log })
     this.machineApprovals = new DeviceMachineApprovals({
       db: this.sessionsDb,
+      line: (threadId) => {
+        const roots = timedRoots()
+        if (roots.has(threadId)) return
+        const owner = timedOwner(threadId, roots)
+        const manager = owner ? this.managers.store.manager(owner) : null
+        const child = this.sessionTree.store.parentOf(threadId)
+        if (
+          manager &&
+          manager.status !== 'ended' &&
+          child &&
+          !this.index.archived(manager.threadId)
+        )
+          return { managerThreadId: manager.threadId, title: child.title }
+      },
       source: (peer, threadId, callId, namespace) =>
         router.ownsApprovalCall(peer, threadId, callId, namespace) ||
         clientInvoke.ownsApprovalCall(peer, threadId, callId, namespace),

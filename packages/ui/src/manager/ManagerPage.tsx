@@ -39,6 +39,10 @@ import { reasonText } from '../external/Preview.tsx'
 import { useManagerFeishuApp } from '../feishu/data.ts'
 import { FeishuInbox, useFeishuInboxSummary } from '../feishu/Inbox.tsx'
 import { Reviews, useReviewsSummary } from '../feishu/Reviews.tsx'
+import {
+  MachineApprovalCards,
+  useConversationMachineApprovals,
+} from '../machine/DeferredMachineCards.tsx'
 import { SessionTodo } from '../rail/InfoRail.tsx'
 import { onFindPreparing } from '../search/actions.ts'
 import { Transcript } from '../transcript/Transcript.tsx'
@@ -210,9 +214,11 @@ export function ManagerPage({
     useManagerFeishuApp(manager.deviceId, manager.id, device?.feishu === true) !== null
   const feishu = feishuBound && outside === 'feishu'
   const feishuQueued = useFeishuInboxSummary(manager, feishuBound)
-  // 审批页签：设备有审批扩展（reviews 快照 available）时才有，计数是这位经理的待批数
+  // 经理对话和审批页签用同一批操作卡，飞书发言仍走自己的审批流程。
   const reviewsSummary = useReviewsSummary(manager, device?.feishu === true)
-  const reviewsShown = reviewsSummary.available
+  const machineCards = useConversationMachineApprovals(manager.deviceId, manager.threadId)
+  const reviewsPending = reviewsSummary.pending + machineCards.length
+  const reviewsShown = reviewsSummary.available || machineCards.length > 0
   const reviews = reviewsShown && outside === 'reviews'
   /** Console 正停在某个外部页签，看板类别都不算选中 */
   const outsideOn = github || feishu || reviews
@@ -630,9 +636,7 @@ export function ManagerPage({
           }}
         >
           {t('feishu.review.tab')}
-          {reviewsSummary.pending ? (
-            <span className="pill wait">{reviewsSummary.pending}</span>
-          ) : null}
+          {reviewsPending ? <span className="pill wait">{reviewsPending}</span> : null}
         </button>
       ) : null}
     </>
@@ -914,11 +918,21 @@ export function ManagerPage({
               <FeishuInbox key={manager.id} manager={manager} />
             ) : null}
             {reviews && (consoleTab || v2) ? (
-              <Reviews
-                key={manager.id}
-                manager={manager}
-                online={device?.connection === 'online'}
-              />
+              <>
+                <MachineApprovalCards
+                  deviceId={manager.deviceId}
+                  sessionId={manager.threadId}
+                  cards={machineCards}
+                />
+                {reviewsSummary.available ? (
+                  <Reviews
+                    key={manager.id}
+                    manager={manager}
+                    online={device?.connection === 'online'}
+                    hideEmpty={machineCards.length > 0}
+                  />
+                ) : null}
+              </>
             ) : null}
             {/* 有上次的内容时，读取出错只在顶上提示一行，内容照常显示 */}
             {outsideShownNow ? null : error && !shown ? (

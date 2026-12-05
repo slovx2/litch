@@ -65,7 +65,10 @@ function useLineSummaries(deviceId: string, ids: readonly string[]) {
     () =>
       key
         .split('\n')
-        .map((id) => store.get<SessionSummary>(keys.summary(deviceId, id))?.updatedAt ?? 0)
+        .map((id) => {
+          const summary = store.get<SessionSummary>(keys.summary(deviceId, id))
+          return `${summary?.updatedAt ?? 0}:${!!summary?.machineApproval}`
+        })
         .join(','),
     [store, deviceId, key],
   )
@@ -81,9 +84,11 @@ function LineRow({
   row,
   onOpen,
   head,
+  machineApproval,
 }: {
   row: ManagerLineRow
   onOpen(): void
+  machineApproval: boolean
   head?:
     | import('../../../../../packages/protocol/src/manager-paging.mts').ManagerLineHead
     | undefined
@@ -92,6 +97,7 @@ function LineRow({
   const { c, font, radius } = useTheme()
   const parts = lineRowParts(row)
   const detail = [
+    machineApproval ? t('sidebar.waitApproval') : null,
     head?.checkedAt === null ? t('manager.paging.unchecked') : t(parts.state),
     parts.branch,
     parts.merged ? t('manager.merged') : null,
@@ -163,6 +169,7 @@ export function ManagerLines({
     <LineRow
       key={each.line.threadId}
       row={each}
+      machineApproval={summaryOf(each.line.threadId)?.machineApproval === true}
       head={lineHeads?.find((head) => head.threadId === each.line.threadId)}
       onOpen={() => onOpen(each.line.threadId, each.line.title)}
     />

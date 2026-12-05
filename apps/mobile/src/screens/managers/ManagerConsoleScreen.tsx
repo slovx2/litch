@@ -43,6 +43,10 @@ import type { ManagerIssueNumber } from '../../../../../packages/protocol/src/ma
 import type { ManagerPost } from '../../../../../packages/protocol/src/manager-posts.mjs'
 import { idleCompactLabel } from '../../../../../packages/ui/src/manager/idle-compact-label.ts'
 import { sessionMark } from '../../../../../packages/ui/src/sidebar/session-mark.ts'
+import {
+  MachineApprovalCards,
+  useConversationMachineApprovals,
+} from '../../detail/requests/DeferredMachineCards'
 import { useSessionPage } from '../../detail/session-page'
 import { usePane } from '../../nav/pane'
 import type { ManagerTab, RootStackParamList } from '../../nav/routes'
@@ -201,9 +205,11 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
       : requested
   // 飞书页签：设备支持飞书、且这个经理绑了应用时才有
   const feishu = useManagerFeishuApp(deviceId, managerId, device?.feishu === true) !== null
-  // 审批页签：设备有审批扩展（reviews 快照 available）时才有，计数是这位经理的待批数
+  // 对话和审批页签共用由所属经理可见的本机操作卡。
   const reviewsSummary = useReviewsSummary(manager, device?.feishu === true)
-  const reviews = reviewsSummary.available
+  const machineCards = useConversationMachineApprovals(deviceId, manager.threadId)
+  const reviews = reviewsSummary.available || machineCards.length > 0
+  const reviewsPending = reviewsSummary.pending + machineCards.length
   const tab: ManagerTab =
     (asked === 'github' && !github) ||
     (asked === 'feishu' && !feishu) ||
@@ -651,12 +657,12 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
           }
         : null
     if (key === 'reviews')
-      return reviewsSummary.pending
+      return reviewsPending
         ? {
             kind: 'count',
-            text: String(reviewsSummary.pending),
+            text: String(reviewsPending),
             color: c.wait,
-            label: t('manager.pending', { n: reviewsSummary.pending }),
+            label: t('manager.pending', { n: reviewsPending }),
           }
         : null
     if (key === 'lines') {
@@ -974,11 +980,33 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
           ) : null}
           {tab === 'feishu' ? <FeishuInbox key={managerId} manager={manager} /> : null}
           {tab === 'reviews' ? (
-            <FeishuReviews
-              key={managerId}
-              manager={manager}
-              online={device?.connection === 'online'}
-            />
+            reviewsSummary.available ? (
+              <FeishuReviews
+                key={managerId}
+                manager={manager}
+                online={device?.connection === 'online'}
+                leading={
+                  machineCards.length ? (
+                    <MachineApprovalCards
+                      deviceId={deviceId}
+                      sessionId={manager.threadId}
+                      cards={machineCards}
+                    />
+                  ) : null
+                }
+              />
+            ) : (
+              <ScrollView
+                contentContainerStyle={{ paddingHorizontal: 12 }}
+                keyboardShouldPersistTaps="handled"
+              >
+                <MachineApprovalCards
+                  deviceId={deviceId}
+                  sessionId={manager.threadId}
+                  cards={machineCards}
+                />
+              </ScrollView>
+            )
           ) : null}
           <BoardActionScrollView
             testID="manager-board-scroll"

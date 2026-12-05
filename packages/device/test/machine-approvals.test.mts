@@ -6,7 +6,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 import {
   MACHINE_APPROVAL_METHOD as M,
   MACHINE_APPROVALS,
+  type MachineApprovalCard,
   MACHINE_APPROVAL_NOTIFICATION as N,
+  showsMachineApproval,
 } from '../../protocol/src/machine-approvals.mjs'
 import { parseBackgroundCompletion } from '../../protocol/src/native-background-wake.mjs'
 import type { ClientToolPeer } from '../src/client-tools.mjs'
@@ -18,6 +20,8 @@ test('只有选定桌面能提交和开始，后台任务可停止，结果送�
   const taskStatus: string[] = []
   const events: string[] = []
   const stops: string[] = []
+  let root: string | undefined = 'manager'
+  const projections: MachineApprovalCard[][] = []
   const peer = {
     declares: () => true,
     announce: (method: string) => stops.push(method),
@@ -27,7 +31,10 @@ test('只有选定桌面能提交和开始，后台任务可停止，结果送�
     db,
     source: (from, thread, call) => from === peer && thread === 'line' && call === 'original',
     allowed: () => true,
-    announce: () => {},
+    line: () => (root ? { managerThreadId: root, title: '编译工作线' } : undefined),
+    announce(method, params) {
+      if (method === N.changed) projections.push((params as { cards: MachineApprovalCard[] }).cards)
+    },
     task: (thread, task) => {
       assert.equal(thread, 'line')
       taskStatus.push(task.status)
@@ -58,7 +65,25 @@ test('只有选定桌面能提交和开始，后台任务可停止，结果送�
     expiresAt: Date.now() + 120_000,
   }
   assert.throws(() => jobs.call(mobile, true, M.open, draft), /unauthorized/)
-  jobs.call(peer, true, M.open, draft)
+  jobs.call(peer, true, M.open, {
+    ...draft,
+    line: { managerThreadId: 'forged', title: '伪造标题' },
+  })
+  const list = () => (jobs.call(mobile, true, M.list, {}) as { cards: MachineApprovalCard[] }).cards
+  const [card] = list()
+  assert.ok(card)
+  assert.deepEqual(card.line, { managerThreadId: 'manager', title: '编译工作线' })
+  assert.deepEqual(projections.at(-1), [card])
+  assert.equal(showsMachineApproval(card, 'line'), true)
+  assert.equal(showsMachineApproval(card, 'manager'), true)
+  assert.equal(showsMachineApproval(card, 'forged'), false)
+  assert.throws(() => jobs.call(peer, true, M.start, { ...key, threadId: 'manager' }), /no longer/)
+  root = undefined
+  jobs.lineageChanged()
+  assert.equal(projections.at(-1)?.[0]?.line, undefined)
+  root = 'other-manager'
+  jobs.lineageChanged()
+  assert.equal(list()[0]?.line, undefined, '既有卡不会发给别的经理')
   assert.deepEqual(taskStatus, [])
   assert.throws(() => jobs.call(mobile, true, M.start, key), /selected desktop/)
   assert.throws(() => jobs.call(mobile, false, M.list, {}), /administrator/)

@@ -64,6 +64,7 @@ import type { Workspaces } from './workspaces.mjs'
 import type { Worktrees } from './worktrees.mjs'
 
 export interface SessionTreeHost {
+  machineLineageChanged?(): void
   modelRanking?(): Promise<import('../../protocol/src/model-ranking.mjs').ModelRankingConfig>
   harnesses(): HarnessSource[]
   openEngineLink(harness: string): Promise<EngineLink>
@@ -1957,6 +1958,7 @@ export class SessionTree {
 
   /** 父子关系变了：告诉声明了 sessionTree 的连接 */
   lineageChanged(threadId: string): void {
+    this.host.machineLineageChanged?.()
     this.suggestions.changed()
     for (const manager of this.managers?.store.managers() ?? []) this.managers?.changed(manager.id)
     this.host.announce(
