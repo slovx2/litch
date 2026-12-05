@@ -420,3 +420,46 @@ test('连续导入只保留四份可读私有备份，轮换不删除无关文�
     }
   }
 })
+
+test('新建的 V2 issue、归属待办及用户参与可以随看板导出再导入', async (t) => {
+  const env = treeRig()
+  t.after(() => env.close())
+  const device = env.device.managers
+  device.store.saveManager(record(source))
+  device.store.saveManager(record(target))
+  const created = (title: string) =>
+    device.store.transaction(() =>
+      device.issueWrites.create(source, { title, via: 'manager' }, 'manager'),
+    )
+  const first = created('讨论最初的归属')
+  const passed = created('曾经接收讨论的 issue')
+  const last = created('讨论现在的归属')
+  const todo = device.writer.todoTool(source, 'todo_add', { title: '验证往返', issue: passed }) as {
+    todo: { id: string }
+  }
+  const { id } = device.writer.tool(source, 'add', {
+    kind: 'decision',
+    issue: first,
+    decision: {
+      title: '做个选择',
+      background: '',
+      options: [{ id: 'go', label: '是', description: '' }],
+    },
+  }) as { id: string }
+  device.posts.ask(source, id as `D-${number}`, 1, '用户参与了条目讨论')
+  device.store.transaction(() => device.issueWrites.move(source, id, passed, 'manager'))
+  device.store.transaction(() => device.issueWrites.move(source, id, last, 'manager'))
+  assert.equal(device.issueIndex.heads(source, [passed])[0]?.userInvolved, true)
+  assert.equal('status' in (device.store.issue(source, passed) as object), false)
+  const archive = exportManagerBoard(device.store, source, [])
+  const imported = importManagerBoard(device.store, target, archive, {
+    backupDir: join(env.stateDir, 'backup'),
+  })
+  assert.equal(imported.alreadyImported, false)
+  device.issueIndex.rebuild(target)
+  assert.equal(device.issueWrites.body(target, passed)?.title, '曾经接收讨论的 issue')
+  assert.equal(device.issueMembers.owner(target, todo.todo.id), passed)
+  assert.equal((device.store.object(target, todo.todo.id) as { state: string }).state, 'open')
+  assert.equal(device.issueIndex.heads(target, [passed])[0]?.userInvolved, true)
+  assert.equal(device.issueIndex.heads(target, [last])[0]?.userInvolved, true)
+})

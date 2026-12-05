@@ -1448,7 +1448,10 @@ for (const harness of ['claude-code', 'codex']) {
       const child = await startLine()
       for (const entry of [first, answered])
         relate({ kind: 'issue', target: entry.issueId }, { kind: 'thread', target: child.threadId })
-      await env.client.call('turn/start', { threadId: env.oldId, input: textInput('继续核对') })
+      const { turn } = await env.client.call('turn/start', {
+        threadId: env.oldId,
+        input: textInput('继续核对'),
+      })
       await until(() => env.running(harness, env.oldId), '经理正在运行')
       await until(() => env.claude.running(child.threadId), '工作线正在运行')
       env.end('claude-code', child.threadId, '真实工作线回报')
@@ -1465,6 +1468,27 @@ for (const harness of ['claude-code', 'codex']) {
         ['X-1'],
       )
       assert.equal(replies.reportHint(id, first.issueId), null, '同一 X-n 的回报不再重复提醒')
+
+      // 两条提示已在工作线回报中处理；假经理也走真实的路由工具。
+      const skipHandled = async (turnId: string, expected: string) => {
+        const managers = env.device.managers
+        const messages = managers.issues.chat.unrouted(env.oldId, turnId)
+        assert.deepEqual(
+          messages.map(({ excerpt }) => excerpt),
+          [expected],
+        )
+        const skipped = await managers.tool({
+          harness,
+          threadId: env.oldId,
+          turnId,
+          callId: `report-hint-chat-skip:${turnId}`,
+          namespace: 'litch_manager',
+          tool: 'chat_skip',
+          arguments: { messages: messages.map(({ id }) => id), reason: '已在工作线回报中处理。' },
+        })
+        assert.ok(skipped.success, JSON.stringify(skipped))
+      }
+      await skipHandled(turn.id, '继续核对')
 
       env.end(harness, env.oldId)
       await until(() => !env.tree.isActive(env.oldId), '经理回合结束')
@@ -1489,7 +1513,11 @@ for (const harness of ['claude-code', 'codex']) {
         },
         false,
       )
-      await env.client.call('turn/start', { threadId: env.oldId, input: textInput('取排队回报') })
+      const { turn: queuedTurn } = await env.client.call('turn/start', {
+        threadId: env.oldId,
+        input: textInput('取排队回报'),
+      })
+      await skipHandled(queuedTurn.id, '取排队回报')
       const pending = parentEvents('turn/start').find(
         (event) => event?.notes[0]?.excerpt === '排队等待的回报',
       )
