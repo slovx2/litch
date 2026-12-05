@@ -132,9 +132,22 @@ export async function commentsProbe(session: string): Promise<CommentsProbe> {
       const [endNode, endAt] = textAt(root, end)
       await select(textAt(root, word), [endNode, endAt + end.length])
     } else await selectWord(root, word)
-    const button = await until('浮层上的“评论”', () =>
+    const button = await until(`“${word}”浮层上的“评论”`, () =>
       one<HTMLButtonElement>('.cmt-pop [data-act="comment"]'),
-    )
+    ).catch((error: unknown) => {
+      const selection = getSelection()
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null
+      const box = range?.getBoundingClientRect()
+      throw new Error(
+        `${String(error)}；${JSON.stringify({
+          rootConnected: root.isConnected,
+          selected: selection?.toString().length,
+          rangeConnected: range?.startContainer.isConnected,
+          rangeSize: box && [box.width, box.height],
+          layers: all('.main .tr .cmt-marks').length,
+        })}`,
+      )
+    })
     button.click()
     const field = await until('评论框', () => (document.activeElement === note() ? note() : null))
     write(field, words)

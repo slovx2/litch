@@ -988,15 +988,27 @@ export async function composeProbe(real: boolean): Promise<ComposeProbe> {
       const card = one<HTMLElement>('.req')
       return card && card !== approval && card.textContent?.includes('tracker') ? card : null
     })
-    await frame()
     const declined = !approval.isConnected
-    const toolActions = [...toolCard.querySelectorAll<HTMLElement>('.req-actions .btn')].map(
-      (button) =>
-        button.dataset.option ?? (button.classList.contains('timed-open') ? 'timed' : '?'),
-    )
-    const toolAsked =
-      document.activeElement === toolCard &&
-      toolActions.join(',') === 'accept,acceptSession,acceptAlways,timed,decline,cancel'
+    const toolActions = () =>
+      [...toolCard.querySelectorAll<HTMLElement>('.req-actions .btn')]
+        .map(
+          (button) =>
+            button.dataset.option ?? (button.classList.contains('timed-open') ? 'timed' : '?'),
+        )
+        .join(',')
+    // 焦点交接和限时允许状态分别异步到达，等两个条件都满足再按回车。
+    const toolAsked = await until(
+      '工具调用审批取得焦点并显示全部选项',
+      () =>
+        document.activeElement === toolCard &&
+        toolActions() === 'accept,acceptSession,acceptAlways,timed,decline,cancel',
+      5_000,
+    ).catch((error: unknown) => {
+      throw new Error(
+        `工具调用审批：焦点=${document.activeElement === toolCard}，选项=${toolActions()}`,
+        { cause: error },
+      )
+    })
     press(toolCard, 'Enter')
     await until('审批卡片消失', () => !one('.req'))
     await frame()

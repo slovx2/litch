@@ -342,11 +342,17 @@ test('取消等候的设备码会结束 gh；超时和解析失败稳定落入�
   assert.equal(broken.code, 'github_gh_device_prompt_unrecognized')
   assert.doesNotMatch(JSON.stringify(broken), /gho_/)
   assert.deepEqual(failed.loginFiles(), [])
-  failed.changeBehavior('unsafe-url')
-  const wrong = await failed.service.add({ operationId: 'unsafe-site', scopes: [] })
+})
+
+test('拒绝设备码提示中的非 GitHub URL，不回显链接和设备码', async (t) => {
+  if (process.platform === 'win32') return t.skip('假 gh 使用 Unix 可执行脚本')
+  // URL 解析不使用专门验证无提示超时的短期限，避免等待假 gh 启动时先报超时。
+  const unsafe = await fixture(t, { behavior: 'unsafe-url' })
+  const wrong = await unsafe.service.add({ operationId: 'unsafe-site', scopes: [] })
   assert.ok(wrong.state === 'error')
   assert.equal(wrong.code, 'github_gh_device_url_untrusted')
   assert.doesNotMatch(JSON.stringify(wrong), /untrusted\.invalid|ABCD-EFGH/)
+  assert.deepEqual(unsafe.loginFiles(), [])
 })
 
 test('过期设备码可用新的操作 ID 重来；旧任务保持过期', async (t) => {
