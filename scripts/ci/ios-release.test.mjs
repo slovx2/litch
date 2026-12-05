@@ -65,6 +65,12 @@ test('分发描述文件拒绝错误团队、包名、证书和非商店分发',
     assert.throws(() => checkProfile({ ...signingProfile, ...patch }, env.LITCH_IOS_TEAM_ID))
   const xml = exportPlist(env.LITCH_IOS_TEAM_ID, signingProfile)
   assert.match(xml, /<key>signingStyle<\/key><string>manual<\/string>/)
+  assert.ok(xml.includes('<key>testFlightInternalTestingOnly</key><false/>'))
+  assert.ok(
+    exportPlist(env.LITCH_IOS_TEAM_ID, signingProfile, true).includes(
+      '<key>testFlightInternalTestingOnly</key><true/>',
+    ),
+  )
   assert.ok(xml.includes(signingProfile.UUID))
   assert.ok(xml.includes(signingProfile.certificateSHA1))
 })
@@ -126,11 +132,12 @@ test('系统 plist 解码器：只提取签名校验需要的权限字段', {
   assert.throws(() => readSigningEntitlements(xml.replace('<false/>', '<string>false</string>')))
 })
 
-test('IPA 校验拒绝错误团队、开发签名、ad-hoc、企业、过期和错版本', () => {
+test('IPA 校验拒绝错误团队、开发签名、ad-hoc、企业、过期、错版本和错 SDK', () => {
   const info = {
     CFBundleIdentifier: 'dev.litch.app',
     CFBundleShortVersionString: '0.33.0',
     CFBundleVersion: '1.0.1',
+    DTSDKName: 'iphoneos27.0',
   }
   const entitlements = {
     'com.apple.developer.team-identifier': 'ABCD123456',
@@ -146,7 +153,7 @@ test('IPA 校验拒绝错误团队、开发签名、ad-hoc、企业、过期和�
       'application-identifier': entitlements['application-identifier'],
     },
   }
-  const expected = { version: '0.33.0', build: '1.0.1', team: 'ABCD123456' }
+  const expected = { version: '0.33.0', build: '1.0.1', team: 'ABCD123456', sdk: 'iphoneos27.0' }
   verifyApp(info, entitlements, profile, expected)
   for (const patch of [
     { ProvisionedDevices: ['device'] },
@@ -167,6 +174,10 @@ test('IPA 校验拒绝错误团队、开发签名、ad-hoc、企业、过期和�
     ),
   )
   assert.throws(() => verifyApp({ ...info, CFBundleVersion: '2' }, entitlements, profile, expected))
+  assert.throws(
+    () => verifyApp({ ...info, DTSDKName: 'iphoneos26.3' }, entitlements, profile, expected),
+    /iOS SDK/,
+  )
 })
 
 test('TestFlight 不能绕过已封存候选或换 SHA，上传同一 IPA', () => {

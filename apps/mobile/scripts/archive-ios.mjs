@@ -30,7 +30,7 @@ export function releaseOptions(env) {
   return { team, build, profilePath }
 }
 
-export function exportPlist(team, profile) {
+export function exportPlist(team, profile, internalTestFlight = false) {
   assert.match(team, /^[A-Z0-9]{10}$/)
   checkProfile(profile, team)
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -43,6 +43,7 @@ export function exportPlist(team, profile) {
 <key>signingCertificate</key><string>${profile.certificateSHA1}</string>
 <key>provisioningProfiles</key><dict><key>dev.litch.app</key><string>${profile.UUID}</string></dict>
 <key>manageAppVersionAndBuildNumber</key><false/>
+<key>testFlightInternalTestingOnly</key><${internalTestFlight ? 'true' : 'false'}/>
 <key>uploadSymbols</key><true/>
 </dict></plist>\n`
 }
@@ -55,6 +56,7 @@ export function verifyApp(info, entitlements, profile, expected) {
   assert.equal(info.CFBundleIdentifier, 'dev.litch.app')
   assert.equal(info.CFBundleShortVersionString, expected.version)
   assert.equal(info.CFBundleVersion, expected.build)
+  if (expected.sdk) assert.equal(info.DTSDKName, expected.sdk, 'IPA 使用的 iOS SDK 与归档要求不符')
   assert.equal(entitlements['com.apple.developer.team-identifier'], expected.team)
   assert.equal(entitlements['get-task-allow'], false)
   assert.equal(profile.Entitlements['get-task-allow'], false)
@@ -118,7 +120,10 @@ function buildArchive(env, signingProfile) {
     join(output, 'DerivedData'),
     'archive',
   ])
-  writeFileSync(exportOptions, exportPlist(team, signingProfile))
+  writeFileSync(
+    exportOptions,
+    exportPlist(team, signingProfile, env.LITCH_IOS_INTERNAL_ONLY === '1'),
+  )
   run('xcodebuild', [
     '-exportArchive',
     '-archivePath',
@@ -146,16 +151,13 @@ function buildArchive(env, signingProfile) {
   checkProfile(profile, team)
   assert.equal(profile.UUID, signingProfile.UUID, '导出描述文件被替换')
   assert.equal(profile.certificateSHA1, signingProfile.certificateSHA1, '导出证书被替换')
-  verifyApp(
-    readAppInfo(join(app, 'Info.plist')),
-    readSigningEntitlements(entitlementXML),
-    profile,
-    {
-      team,
-      build,
-      version,
-    },
-  )
+  const info = readAppInfo(join(app, 'Info.plist'))
+  verifyApp(info, readSigningEntitlements(entitlementXML), profile, {
+    team,
+    build,
+    version,
+    sdk: env.LITCH_IOS_EXPECTED_SDK,
+  })
   // 原生资源包必须随静态桥一起进入最终 IPA。
   assert.ok(readdirSync(app).includes('LitchSshPrivacy.bundle'), 'IPA 缺少 SSH 隐私资源包')
   run('/usr/bin/plutil', ['-lint', join(app, 'LitchSshPrivacy.bundle/PrivacyInfo.xcprivacy')])
@@ -165,6 +167,7 @@ function buildArchive(env, signingProfile) {
     bundleId: 'dev.litch.app',
     version,
     build,
+    sdk: info.DTSDKName,
     team,
     sha256: createHash('sha256').update(readFileSync(ipa)).digest('hex'),
   }

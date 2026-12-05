@@ -21,7 +21,9 @@ Prepare 固定到本次工作流 SHA，门禁与五类打包并行。macOS 必�
 
 门禁必跑 CI 单测/契约/类型、桌面 smoke/critical/六入口首回合，另跑手机类型与原生 Markdown 单测。按 48 小时内全绿的祖先夜间选择完整领域；没有基线时跑全部非手机领域。
 
-用户决定：Android/iOS 模拟器 E2E 不参与任何发版候选，包含手机/共享代码变更和无基线情形。Android E2E 只在 Full 手动显式开启。手机单测和类型检查留在普通 CI；iOS 原生模拟器构建与原生单测仅在 Full/mobile 执行，不进入发版门禁。正式 APK 与包验证不豁免，不上传 TestFlight/App Store。
+用户决定：Android/iOS 模拟器 E2E 不参与任何发版候选，包含手机/共享代码变更和无基线情形。Android E2E 只在 Full 手动显式开启。手机单测和类型检查留在普通 CI；iOS 原生模拟器构建与原生单测仅在 Full/mobile 执行，不进入发版门禁。正式 APK 与包验证不豁免。
+
+启用 `ios-testflight` 时，封存成功后才在同一候选 SHA 上归档、验证并上传仅限内部测试的 iOS 构建。签名前核对托管 Xcode 和 SDK，导出后核对 IPA 实际使用的 SDK。内部组分发须在 App Store Connect 回读确认；此流程不提交 App Store 审核。
 
 成功的 `seal` 汇总生成 `verified-candidate-<attempt>`，保存 14 天；Summary 给出 source run、验证 attempt、SHA、artifact ID 和带 `sha256:` 的 archive digest。每个平台和门禁/Full 分别登记真实来源 attempt，成功包不重签、不重公证。已有成功候选时，同 SHA 再次 Prepare 会停止并提示晋级来源。
 

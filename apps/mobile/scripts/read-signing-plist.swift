@@ -5,6 +5,7 @@ struct AppInfo: Codable {
     let CFBundleIdentifier: String
     let CFBundleShortVersionString: String
     let CFBundleVersion: String
+    let DTSDKName: String?
     let CFBundleExecutable: String
 }
 

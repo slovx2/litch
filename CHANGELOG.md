@@ -5,6 +5,34 @@ The project is still private in `package.json`; this file tracks release notes
 for maintainers preparing the next public release and does not change package
 versioning or publishing metadata.
 
+## 0.56.0（2026-12-05）
+
+### 中文
+
+- 经理议题的讨论进入时间线。GitHub 和飞书的外部议题集中显示，可按需展开；经理可把对话归纳成议题或补进现有议题，点“原文”即可回到对应消息。
+- 远程设备读取超时时，已知的经理仍保留在列表里，设备会在后台重试。
+- SSH 握手等待放宽到 25 秒；断开时会记录连接失败的原因，便于排查。
+- 启用了 GitHub 机器人身份的工作线，在登录 shell 里也会继续使用指定身份。
+- 工作线请求操作 Mac 时，可在所属经理的对话或看板“审批”页批准。
+- 经理看板总览更精简；需要更多条目时，经理可用只读工具 `litch_manager.board_list` 分页查询。
+- 看板读取失败时显示出错条，区分超时、离线和其他原因，并提供重试。
+- Antigravity 调用 Litch 自有工具时不再重复弹审批；第三方 MCP 工具的审批卡会显示工具名。
+- 手机子会话详情的“⋯”菜单可以停止或恢复向主对话回报。
+- 选择“限时允许”后审批卡更快收起；切换会话后，不会再显示或操作错位的审批卡。
+
+### English
+
+- Manager issue discussions now appear on the timeline. GitHub and Feishu issues have an expandable external section. Managers can turn chat into a new issue or add it to an existing one, with a link back to the original message.
+- Known managers stay in the list when a remote device times out, and the device retries in the background.
+- SSH connections now allow up to 25 seconds for the handshake. Disconnect diagnostics make connection failures easier to investigate.
+- Worklines configured to use a GitHub bot identity keep using that identity in login shells.
+- Worklines can request Mac operations. Approve them in the parent manager’s chat or the board’s Approvals tab.
+- The manager board overview is smaller. Managers can page through more entries using the read-only `litch_manager.board_list` tool.
+- Board errors now distinguish timeouts, offline devices, and other failures, and offer a retry button.
+- Antigravity no longer asks for duplicate approval when calling Litch tools. Approval cards for third-party MCP tools show the tool name.
+- On mobile, the child session’s `…` menu can pause or resume reports to the parent conversation.
+- Approval cards close sooner after granting timed access, and switching sessions no longer shows or acts on a card from the wrong session.
+
 ## 0.55.0（2026-12-04）
 
 - 经理看板的议题改版：按“等你、卡住、进行中、已结束”分组，支持快速记录。详情汇总现状、时间线和相关工作；决策、建议、请求、报告和工作线可按议题分组或筛选。

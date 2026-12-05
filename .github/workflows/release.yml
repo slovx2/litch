@@ -490,14 +490,29 @@ jobs:
   ios-testflight:
     needs: [candidate, seal]
     if: ${{ inputs.ios-testflight && !inputs.bypass-gate && needs.seal.result == 'success' }}
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 90
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+      LITCH_IOS_EXPECTED_SDK: iphoneos27.0
       LITCH_IOS_BUILD_NUMBER: ${{ inputs.ios-build-number }}
       LITCH_IOS_TEAM_ID: ${{ vars.IOS_TEAM_ID }}
       CANDIDATE_SHA: ${{ needs.candidate.outputs.sha }}
     steps:
+      - name: 核对正式 Xcode 和 iOS SDK
+        shell: bash
+        run: |
+          test -d "$DEVELOPER_DIR"
+          xcode="$(xcodebuild -version)"
+          sdk="iphoneos$(xcrun --sdk iphoneos --show-sdk-version)"
+          printf '%s\n' "$xcode" | grep -Fx 'Xcode 27.0'
+          printf '%s\n' "$xcode" | grep -Fx 'Build version 27A266a'
+          test "$sdk" = "$LITCH_IOS_EXPECTED_SDK"
+          {
+            printf '### iOS 归档工具链\n\n'
+            printf -- '- Runner: xcode-27 / macOS %s / image %s\n' "$(sw_vers -productVersion)" "${ImageVersion:-unknown}"
+            printf -- '- %s\n' 'Xcode 27.0 (27A266a)' "$DEVELOPER_DIR" "$sdk"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.candidate.outputs.sha }}
@@ -509,9 +524,9 @@ jobs:
         with:
           go-version-file: mobile/go.mod
           cache-dependency-path: mobile/go.sum
-      - uses: ruby/setup-ruby@de492cf36cbab201753d720ce4f4e336cd688c94
+      - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
         with:
-          ruby-version: 3.4.7
+          ruby-version: 3.4.13
       - name: 安装锁定的构建依赖
         run: |
           npm ci --no-audit --no-fund

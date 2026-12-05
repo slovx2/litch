@@ -85,7 +85,7 @@ try {
     keychain,
   ])
   rmSync(p12Path)
-  const result = archive()
+  const result = archive({ ...process.env, LITCH_IOS_INTERNAL_ONLY: '1' })
   // 上传刚验证并计算摘要的同一个 IPA，不重新构建或重新导出。
   execFileSync(
     'xcrun',
