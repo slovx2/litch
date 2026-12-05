@@ -200,9 +200,11 @@ export {
   type RpcRequestOptions,
 } from './connection/rpc.mjs'
 export {
+  type ClientCloseSource,
   ConnectError,
   createTransportPair,
   type Transport,
+  type TransportCloseSummary,
   type TransportHandlers,
   type TransportOpener,
   toConnectError,

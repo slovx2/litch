@@ -2,24 +2,31 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import test from 'node:test'
-import { type LoopStall, watchEventLoop } from '../src/loop-watch.mjs'
+import { type LoopStall, rpcLoopOperation, watchEventLoop } from '../src/loop-watch.mjs'
 import { listenUnix } from '../src/sockets.mjs'
 import { FakeUpstream } from './fake-upstream.mjs'
 import { rig, settle, TestClient } from './helpers.mjs'
 
 test('主线程停顿超过门槛记一条，记下最长停了多久', async () => {
   const stalls: LoopStall[] = []
-  const stop = watchEventLoop((stall) => stalls.push(stall), { everyMs: 200, thresholdMs: 300 })
+  const watch = watchEventLoop((stall) => stalls.push(stall), { everyMs: 200, thresholdMs: 300 })
   try {
     await new Promise((resolve) => setTimeout(resolve, 250))
     assert.equal(stalls.length, 0, '空闲时不记')
-    const until = Date.now() + 600
-    while (Date.now() < until) {}
+    watch.measure(rpcLoopOperation('thread/list'), () => {
+      const until = Date.now() + 600
+      while (Date.now() < until) {}
+    })
     await new Promise((resolve) => setTimeout(resolve, 450))
     assert.equal(stalls.length, 1)
     assert.ok(stalls[0]!.maxMs >= 550 && stalls[0]!.maxMs < 2000, String(stalls[0]!.maxMs))
+    assert.equal(stalls[0]!.longestSync?.operation, 'thread/list')
+    assert.ok((stalls[0]!.longestSync?.ms ?? 0) >= 590)
+    assert.ok(stalls[0]!.utilization > 0.5)
+    assert.ok(stalls[0]!.threadCpuMs > 0)
+    assert.equal(rpcLoopOperation('未识别的外部方法'), 'rpc.other')
   } finally {
-    stop()
+    watch.stop()
   }
 })
 

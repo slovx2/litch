@@ -38,12 +38,13 @@ import { MAX_PAYLOAD, wrapSocket } from './transport-ws.mjs'
 
 /** 从起 ssh 到 WebSocket 握完手 */
 const PROXY_TIMEOUT_MS = 45_000
+const HANDSHAKE_TIMEOUT_MS = 25_000
 const HEARTBEAT = { everyMs: 20_000, timeoutMs: 15_000 }
 /**
  * 心跳没回音时区分“链路断了”和“设备忙”：心跳发出 5 秒还没动静，另起一条 ssh 看主机还通不通；
- * 到心跳超时它已经答“通”，就不断开，最多等到心跳发出后 60 秒。真断了的链路仍在心跳超时时断开
+ * 探测可达最多等到第 60 秒，探测未完成只等到第 25 秒。SSH 退出或 EOF 不等心跳。
  */
-const BUSY = { probeAfterMs: 5_000, graceMs: 60_000 }
+const BUSY = { probeAfterMs: 5_000, pendingDeadlineMs: 25_000, graceMs: 60_000 }
 
 /** 另起一条 ssh 跑一句 exit：登得上就说明主机和网络都还通 */
 function reachable(target: RemoteTarget, signal: AbortSignal): Promise<boolean> {
@@ -158,7 +159,11 @@ function openProxy(
       if (rest.length) clean.write(rest)
       upgrade(word === 'service' ? 'service' : 'codex')
     })
-    child.stdout.on('end', () => clean.end())
+    let stdoutEnded = false
+    child.stdout.on('end', () => {
+      stdoutEnded = true
+      clean.end()
+    })
 
     child.on('close', (code) => {
       exit = code
@@ -196,6 +201,7 @@ function openProxy(
             ok: true,
             peer,
             transport: wrapSocket(opened, {
+              handshakeTimeoutMs: HANDSHAKE_TIMEOUT_MS,
               heartbeat: HEARTBEAT,
               busy: { ...BUSY, probe: (probeSignal) => reachable(target, probeSignal) },
               activity(listener) {
@@ -205,12 +211,23 @@ function openProxy(
                 }
               },
               reason: dropReason,
+              sshEnding: () =>
+                stdoutEnded
+                  ? 'sshEof'
+                  : child.exitCode !== null || child.signalCode !== null
+                    ? 'sshExit'
+                    : null,
+              sshExitCode: () => child.exitCode,
               // ssh 进程没了，这条连接就是断了，进程退出本身就算数，不只靠 WebSocket 自己发现。
               // 实测有走不完的时候：ssh 的退出先于它标准输出的结束被处理时，它的标准输入已经随进程销毁，
               // WebSocket 随后去结束这条流，等一个永远不来的“写完了”，就此停在“正在关闭”上，
               // 既不报关闭也不报错，设备一直显示连着
               lost: (report) => {
-                const late = () => setTimeout(report, EXIT_GRACE_MS).unref()
+                // 先让流交付最后一帧；已经收到 EOF 不必等进程退出或握手时限。
+                const eof = () => setImmediate(() => report('sshEof')).unref()
+                if (stdoutEnded) eof()
+                else child.stdout.once('end', eof)
+                const late = () => setTimeout(() => report('sshExit'), EXIT_GRACE_MS).unref()
                 if (child.exitCode !== null || child.signalCode !== null) late()
                 else child.once('exit', late)
               },

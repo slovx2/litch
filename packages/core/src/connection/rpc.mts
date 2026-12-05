@@ -11,7 +11,7 @@ import {
 import type { AbortSignalLike, Clock } from '../channel/protocol.mjs'
 import { describeText, type Text } from '../phrase.mjs'
 import { type CoreTrace, traceError, traceParams } from '../trace.mjs'
-import type { Transport } from './transport.mjs'
+import type { ClientCloseSource, Transport } from './transport.mjs'
 
 /** 对面明确回了一个错误 */
 export class RpcError extends Error {
@@ -81,7 +81,7 @@ export interface Rpc {
    * 免得一下子全压到刚缓过来的设备上；排着的请求轮到了才开始计超时
    */
   throttle(max: number, forMs: number): void
-  close(): void
+  close(source?: ClientCloseSource): void
   readonly closed: boolean
 }
 
@@ -266,7 +266,11 @@ export function createRpc(transport: Transport, options: RpcOptions): Rpc {
 
   transport.listen({
     message: receive,
-    close: shutdown,
+    close(reason, summary) {
+      // 主动关闭时 RPC 可能已停止等待，传输仍会补报最终关闭摘要。
+      if (summary) options.trace?.('transport.close', { ...summary })
+      shutdown(reason)
+    },
     busy(next) {
       if (closed || busy === next) return
       busy = next
@@ -366,9 +370,9 @@ export function createRpc(transport: Transport, options: RpcOptions): Rpc {
       gate = { max: Math.max(1, max), until: options.clock.now() + forMs }
     },
 
-    close() {
+    close(source) {
       if (closed) return
-      transport.close()
+      transport.close(source)
       // 传输的实现应当回调 close；这里兜一下，保证等待中的请求一定会结束
       shutdown(null)
     },
