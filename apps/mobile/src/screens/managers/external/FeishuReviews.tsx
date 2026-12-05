@@ -4,7 +4,7 @@
 // 以用户身份发的、经 lark-cli 发的在第一行格式后面标出。
 // 写操作只给设备管理员连接：判断沿用飞书设置的 admin；冲突、已有结果、已过期时提示并重读这一条。
 import type { ManagerView } from '@litch/core'
-import { useCallback, useState } from 'react'
+import { type ReactNode, useCallback, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { stamp, stampFull } from '../../../../../../packages/ui/src/app/format.ts'
 import { reviewFailure } from '../../../../../../packages/ui/src/feishu/failure.ts'
@@ -256,7 +256,15 @@ function Detail({
   )
 }
 
-export function FeishuReviews({ manager, online }: { manager: ManagerView; online: boolean }) {
+export function FeishuReviews({
+  manager,
+  online,
+  leading,
+}: {
+  manager: ManagerView
+  online: boolean
+  leading?: ReactNode
+}) {
   const t = useT()
   const { c, font, radius } = useTheme()
   const channel = useChannel()
@@ -297,6 +305,7 @@ export function FeishuReviews({ manager, online }: { manager: ManagerView; onlin
         contentContainerStyle={styles.list}
         keyboardShouldPersistTaps="handled"
       >
+        {leading}
         {!view || (!view.value && !view.error) ? (
           <Empty busy title={t('feishu.loading')} />
         ) : view.error && !rows ? (
@@ -304,7 +313,9 @@ export function FeishuReviews({ manager, online }: { manager: ManagerView; onlin
             {view.error.text ? t.text(view.error.text) : view.error.message}
           </Text>
         ) : !rows || rows.length === 0 ? (
-          <Empty title={t('feishu.review.empty')} />
+          leading ? null : (
+            <Empty title={t('feishu.review.empty')} />
+          )
         ) : (
           rows.map((review) => {
             const expanded = open === review.reviewId

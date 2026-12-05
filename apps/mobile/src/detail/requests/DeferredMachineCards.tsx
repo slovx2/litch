@@ -6,6 +6,7 @@ import {
   isMachineApprovalReview,
   type MachineApprovalCard,
   type MachinePhoneDecision,
+  showsMachineApproval,
 } from '../../../../../packages/protocol/src/machine-approvals.mts'
 import { approvalKeyInfo, phoneIdFor, signWithApprovalKey } from '../../platform/approval-key'
 import { useChannel } from '../../shell/services'
@@ -26,11 +27,13 @@ function DeferredMachineCard({
   card,
   phoneId,
   waiting,
+  lineTitle,
 }: {
   deviceId: string
   card: MachineApprovalCard
   phoneId: string | null
   waiting: number
+  lineTitle?: string | undefined
 }) {
   const channel = useChannel()
   const theme = useTheme()
@@ -130,6 +133,9 @@ function DeferredMachineCard({
         ) : null
       }
     >
+      {lineTitle !== undefined ? (
+        <Why>{t('machine.deferred.line', { title: visible(lineTitle) })}</Why>
+      ) : null}
       <Why>{t(card.retry ? 'machine.deferred.retry' : 'machine.deferred.waiting')}</Why>
       <Why>
         {canAnswer
@@ -172,15 +178,38 @@ function DeferredMachineCard({
   )
 }
 
-export function DeferredMachineCards({
+export function useConversationMachineApprovals(deviceId: string, sessionId: string) {
+  const channel = useChannel()
+  const [state, setState] = useState<{ deviceId: string; cards: MachineApprovalCard[] }>()
+  useEffect(
+    () =>
+      channel.subscribe(
+        { kind: 'machineApprovals', deviceId },
+        {
+          snapshot: (cards) => setState({ deviceId, cards }),
+          delta: () => {},
+          error: () => setState(undefined),
+        },
+      ),
+    [channel, deviceId],
+  )
+  return state?.deviceId === deviceId
+    ? state.cards.filter((card) => showsMachineApproval(card, sessionId))
+    : []
+}
+
+type Conversation = { deviceId: string; sessionId: string }
+
+export function DeferredMachineCards(props: Conversation) {
+  const cards = useConversationMachineApprovals(props.deviceId, props.sessionId)
+  return <MachineApprovalCards {...props} cards={cards} />
+}
+
+export function MachineApprovalCards({
   deviceId,
   sessionId,
-}: {
-  deviceId: string
-  sessionId: string
-}) {
-  const channel = useChannel()
-  const [cards, setCards] = useState<MachineApprovalCard[]>([])
+  cards,
+}: Conversation & { cards: MachineApprovalCard[] }) {
   const [binding, setBinding] = useState<{ deviceId: string; phoneId: string } | null>(null)
   useEffect(() => {
     let active = true
@@ -190,24 +219,19 @@ export function DeferredMachineCards({
           if (active && phoneId) setBinding({ deviceId, phoneId })
         })
         .catch(() => {})
-    const close = channel.subscribe(
-      { kind: 'machineApprovals', deviceId },
-      { snapshot: setCards, delta: () => {}, error: () => setCards([]) },
-    )
     return () => {
       active = false
-      close()
     }
-  }, [channel, deviceId])
-  const mine = cards.filter((card) => card.threadId === sessionId)
-  const card = mine[0]
+  }, [deviceId])
+  const card = cards[0]
   return card ? (
     <DeferredMachineCard
       key={card.id}
       deviceId={deviceId}
       card={card}
       phoneId={binding?.deviceId === deviceId ? binding.phoneId : null}
-      waiting={mine.length - 1}
+      lineTitle={card.threadId === sessionId ? undefined : card.line?.title}
+      waiting={cards.length - 1}
     />
   ) : null
 }

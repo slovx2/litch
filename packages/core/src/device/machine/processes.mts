@@ -348,10 +348,8 @@ export async function execTool(kit: ToolKit, table: ProcessTable, raw: unknown):
         summary,
         true,
       )
-    const needsHandle =
-      yieldMs !== undefined ||
-      stdin !== undefined ||
-      (timeoutMs > 100_000 && args.timeout_ms !== undefined)
+    // 无人值守的异步执行自带后台任务；yield_ms 只控制同步调用何时返回。
+    const needsHandle = stdin !== undefined
     const refused = await approved(
       kit,
       {
@@ -368,7 +366,8 @@ export async function execTool(kit: ToolKit, table: ProcessTable, raw: unknown):
     )
     if (refused) return refused
     // 给了 stdin 就写完关掉；没给但要先回（yield_ms）的留着，好用 process write；别的起来就关，免得等输入的命令一直卡着
-    const keepStdin = stdin !== undefined || yieldMs !== undefined
+    const keepStdin =
+      stdin !== undefined || (!kit.context.deferredExecution && yieldMs !== undefined)
     const proc = await table.start(
       target,
       kit.context.owner,

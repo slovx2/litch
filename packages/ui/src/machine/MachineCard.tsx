@@ -46,7 +46,7 @@ interface MachineCardProps {
   /** 哪个 harness（给人看的名字）。不知道是 null */
   harness: string | null
   /** 哪个会话：here 是对话里的卡片（就是眼前这个）；title 是知道名字的；null 是不知道是哪个会话 */
-  session: 'here' | { title: string } | null
+  session: 'here' | { title: string; workline?: true } | null
   /** 什么时候作废（全局待处理才有） */
   expiresAt: number | null
   /** acceptSession 写成什么：会话里是“本会话都允许”，全局待处理里是“这台设备找不到会话的都允许” */
@@ -143,7 +143,11 @@ function MachineCard(props: MachineCardProps) {
             {t('devices.harness')} <b>{harness ?? t('machine.ask.harnessUnknown')}</b>
           </span>
           <span data-session={session === null ? 'unknown' : 'known'}>
-            {t('machine.ask.session')}{' '}
+            {t(
+              session && session !== 'here' && session.workline
+                ? 'machine.ask.workline'
+                : 'machine.ask.session',
+            )}{' '}
             <b className={session === null ? 'mach-unknown' : undefined}>
               {session === 'here'
                 ? t('machine.ask.thisSession')
@@ -383,7 +387,13 @@ export function MachineSessionCard(props: CardProps<ClientAskRequest> & { ask: M
   )
 }
 
-export function MachineDeferredCard({ entry }: { entry: MachineDeferredView }) {
+export function MachineDeferredCard({
+  entry,
+  lineTitle,
+}: {
+  entry: MachineDeferredView
+  lineTitle?: string | undefined
+}) {
   const { deviceId, threadId, ask, id } = entry
   const t = useT()
   const { channel } = useServices()
@@ -441,7 +451,11 @@ export function MachineDeferredCard({ entry }: { entry: MachineDeferredView }) {
         remote: true,
       }}
       harness={summary ? nameOf(device, summary.harness, t) : null}
-      session="here"
+      session={
+        lineTitle === undefined
+          ? 'here'
+          : { title: summary ? t.text(summary.title) : lineTitle, workline: true }
+      }
       expiresAt={entry.expiresAt}
       sessionText="machine.option.session"
       busy={busy}

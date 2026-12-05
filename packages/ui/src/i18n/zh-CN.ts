@@ -1902,6 +1902,7 @@ export const zhCN = {
   'machine.ask.fromRemote': '来自远程设备',
   'machine.ask.fromLocal': '来自',
   'machine.ask.harnessUnknown': '未知',
+  'machine.ask.workline': '工作线',
   'machine.ask.session': '会话',
   'machine.ask.thisSession': '当前会话',
   'machine.ask.cwd': '目录',
@@ -1912,6 +1913,7 @@ export const zhCN = {
   'machine.ask.less': '收起',
   'machine.ask.flagged': '命令涉及禁止的位置',
   'machine.ask.expires': '{time} 后失效',
+  'machine.deferred.line': '工作线：{title}',
   'machine.deferred.waiting': '不阻塞 · 等你批准',
   'machine.deferred.onMac': '请在执行此操作的桌面端（{name}）上批准。',
   'machine.deferred.phoneFailed':
