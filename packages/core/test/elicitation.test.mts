@@ -1,10 +1,51 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { ACP_MCP_APPROVAL_DECISIONS } from '../../protocol/src/timed-approvals.mjs'
 import type { ApprovalRequest, FormRequest } from '../src/model.mjs'
 import { projectRequest } from '../src/projection/requests.mjs'
+import { timedTargetOf } from '../src/timed-approval-view.mjs'
 
 const METHOD = 'mcpServer/elicitation/request'
 const base = { threadId: 't', turnId: 'turn-1', serverName: 'tracker' }
+
+test('ACP 工具审批显示工具名，无法确定服务或没有一次性选项时不提供限时授权', () => {
+  const project = (serverName: string, decisions: string[]) =>
+    projectRequest(
+      METHOD,
+      {
+        ...base,
+        serverName,
+        mode: 'form',
+        message: '',
+        requestedSchema: { type: 'object', properties: {} },
+        _meta: {
+          codex_approval_kind: 'mcp_tool_call',
+          tool_title: 'mcp_tracker_search',
+          [ACP_MCP_APPROVAL_DECISIONS]: decisions,
+        },
+      },
+      'r-acp',
+    )
+  const unscoped = project('', ['accept', 'decline', 'cancel'])
+  assert.ok(unscoped)
+  assert.equal(unscoped.view.kind, 'approval')
+  assert.equal(unscoped.view.subject, 'tool')
+  assert.equal(unscoped.view.tool?.title, 'mcp_tracker_search')
+  assert.equal(timedTargetOf(unscoped.view), null)
+  assert.deepEqual(unscoped.answer({ optionId: 'accept' }), {
+    action: 'accept',
+    content: {},
+    _meta: null,
+  })
+  const noOnce = project('tracker', ['decline', 'cancel'])
+  assert.ok(noOnce?.view.kind === 'approval')
+  assert.deepEqual(
+    noOnce.view.options.map(({ id }) => id),
+    ['decline', 'cancel'],
+  )
+  assert.equal(noOnce.answer({ optionId: 'accept' }), null)
+  assert.equal(timedTargetOf(noOnce.view), null)
+})
 
 test('征询：带着工具调用标记的是一次审批，能记住多久看请求里声明了什么', () => {
   const pending = projectRequest(

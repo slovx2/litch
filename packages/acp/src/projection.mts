@@ -559,7 +559,12 @@ export class Projection {
     }
     if (!done) return
     const failed = update.status === 'failed'
-    item.status = state.declined ? 'declined' : itemStatus(update.status)
+    // 标准 MCP 条目只有 failed，没有命令和文件条目的 declined。
+    item.status = state.declined
+      ? item.type === 'mcpToolCall'
+        ? 'failed'
+        : 'declined'
+      : itemStatus(update.status)
     if (item.type === 'commandExecution') {
       if (state.declined) Object.assign(item, { aggregatedOutput: null, exitCode: null })
       else {
@@ -577,7 +582,11 @@ export class Projection {
       item.durationMs = Math.max(0, Date.now() - state.startedMs)
     } else {
       item.result = Array.isArray(update.content) || !item.result ? mcpResult(update) : item.result
-      item.error = failed ? { message: contentText(update.content) || '工具调用失败' } : null
+      item.error = state.declined
+        ? { message: '工具调用未获允许' }
+        : failed
+          ? { message: contentText(update.content) || '工具调用失败' }
+          : null
       item.durationMs = Math.max(0, Date.now() - state.startedMs)
     }
     // 回放的时长不是真的（调用和结果是一口气回放过来的）
@@ -788,7 +797,7 @@ export class Projection {
     this.reportUsage(notify)
   }
 
-  /** 用户在审批里拒绝了：条目收尾时记成 declined（命令没跑） */
+  /** 用户拒绝了；命令没跑，MCP 工具按标准记为失败。 */
   decline(toolCallId: string): void {
     const state = this.tools.get(toolCallId)
     if (state) state.declined = true
@@ -815,13 +824,17 @@ export class Projection {
       if (state.turn !== turn || state.item.status !== 'inProgress') continue
       if (preserveTools) continue
       state.item.status = state.declined
-        ? 'declined'
+        ? state.item.type === 'mcpToolCall'
+          ? 'failed'
+          : 'declined'
         : turn.status === 'completed' && this.replaying
           ? 'completed'
           : 'failed'
       if (state.item.type === 'fileChange' && !state.item.changes.length)
         state.item.changes = [...state.writes.values()]
       if (state.item.type === 'dynamicToolCall') state.item.success ??= false
+      if (state.item.type === 'mcpToolCall' && state.declined)
+        state.item.error = { message: '工具调用未获允许' }
       notify('item/completed', { turnId: turn.id, item: state.item })
     }
     turn.completedAt = Math.floor(time / 1000)

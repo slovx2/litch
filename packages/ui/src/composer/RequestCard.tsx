@@ -76,9 +76,11 @@ function Approval(props: CardProps<ApprovalRequest>) {
       <div className="req-body">
         {tool ? (
           <div className="req-meta">
-            <span>
-              {t('request.tool.server')} <b>{tool.server}</b>
-            </span>
+            {tool.server ? (
+              <span>
+                {t('request.tool.server')} <b>{tool.server}</b>
+              </span>
+            ) : null}
             {tool.title ? (
               <span>
                 {t('request.tool.name')} <b>{tool.title}</b>

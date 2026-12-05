@@ -288,6 +288,8 @@ agy 拒绝），Litch 只为这个会话自动批准每次工具请求，不弹�
 Antigravity 订阅会话可在用户回合里调用收尾工具。模型没调用时，Litch 不再追加“提醒收尾”回合，
 避免模型为了查找收尾工具而额外运行工具、请求审批。
 
+收尾等由 Litch 提供的工具在各权限档位都直接交给 Litch 执行；如果实际操作需要用户许可，仍由执行方询问。第三方 MCP 请求审批时显示工具名；agy 没有明确给出服务名时，不提供服务级限时允许。
+
 agy 支持追加系统提示时（握手声明，agy 1.5.18 起已有），Litch 的会话说明（工具、经理、呈现风格等规则）
 在新建会话时追加到 agy 的系统提示末尾，由 agy 随会话保存，之后恢复会话不再重复发送；不支持时仍随
 Litch 的 MCP 服务提供，agy 可能读不到。在此之前创建、或创建时 agy 还不支持的会话，每次恢复时临时附上。
@@ -321,6 +323,10 @@ command titles are omitted from approval reasons on desktop and mobile.
 
 Antigravity subscription sessions can use the wrap-up tool during the user turn. If the model skips
 it, Litch does not start a reminder turn that could trigger extra tool approvals.
+
+Litch handles wrap-up and its other tools directly in every permission mode. Actions that need
+permission still ask through the tool that performs them. Third-party MCP approvals show the tool
+name. Timed approval for a whole server is unavailable when agy does not identify the server.
 
 When agy declares system-prompt appending (present since agy 1.5.18), Litch's session instructions
 (tool, manager and presentation rules) are appended to agy's system prompt when the session is created.

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { SESSION_TOOLS } from '../../protocol/src/client-tools-sessions.mjs'
+import { ACP_MCP_APPROVAL_DECISIONS } from '../../protocol/src/timed-approvals.mjs'
 import { requestPermission } from '../src/approvals.mjs'
 import { declarationFor } from '../src/declaration.mjs'
 import { AcpServer } from '../src/server.mjs'
@@ -32,15 +34,18 @@ test('agy 默认仍按原生配置审批，完全访问与原生模式均可在�
   assert.ok(configured.every((preset) => preset.switchInSession && preset.switchDuringTurn))
 })
 
-async function setup() {
-  const isolated = await isolate({ CHA_ACP_AGENT: 'agy' })
+async function setup(extra: NodeJS.ProcessEnv = {}) {
+  const isolated = await isolate({ CHA_ACP_AGENT: 'agy', ...extra })
   isolated.env.CHA_AGY_CLI = isolated.env.CHA_ACP_CLI
   isolated.env.CHA_AGY_ARGS = isolated.env.CHA_ACP_ARGS
   const server = new AcpServer(isolated.home, isolated.env)
   const desktop = client(server)
   const s = { ...isolated, server, desktop }
   await desktop.call('initialize', {
-    capabilities: { litchExtensions: ['threadCapabilities'] },
+    capabilities: {
+      litchExtensions: ['threadCapabilities', 'clientTools'],
+      litchClientTools: { namespaces: ['litch_sessions'] },
+    },
   })
   return s
 }
@@ -167,6 +172,141 @@ const AUTO_MODES = JSON.stringify([
   { id: 'auto', name: 'Auto' },
   { id: 'plan', name: 'Plan' },
 ])
+
+test('agy 的 Run mcp_litch_sessions_wrap_up 在各权限档只交给 Litch 执行', async () => {
+  const s = await setup({ FAKE_ACP_MODES: AUTO_MODES })
+  const { desktop } = s
+  try {
+    desktop.onRequest((request) =>
+      request.method === 'item/tool/call'
+        ? { success: true, contentItems: [{ type: 'inputText', text: '已收尾' }] }
+        : { decision: 'accept' },
+    )
+    for (const permissions of [
+      ':danger-full-access',
+      'acp:mode:default',
+      'acp:mode:accept-edits',
+      'acp:mode:plan',
+    ]) {
+      const started = await desktop.call('thread/start', {
+        cwd: s.cwd,
+        permissions,
+        dynamicTools: [SESSION_TOOLS],
+      })
+      const before = desktop.requests.length
+      const done = await turn(
+        s,
+        started.thread.id,
+        text('tool ask-agy sessions_wrap_up {"suggestions":[]}'),
+      )
+      const requests = desktop.requests.slice(before)
+      assert.deepEqual(
+        requests.map((request) => ({
+          method: request.method,
+          namespace: request.params.namespace,
+          tool: request.params.tool,
+          command: request.params.command,
+        })),
+        [
+          {
+            method: 'item/tool/call',
+            namespace: 'litch_sessions',
+            tool: 'wrap_up',
+            command: undefined,
+          },
+        ],
+        permissions,
+      )
+      assert.equal(done.items.filter((item: any) => item.type === 'dynamicToolCall').length, 1)
+    }
+    assert.deepEqual([...violations], [])
+  } finally {
+    await dispose(s)
+  }
+})
+
+const reportPermission = (title: string, kind = 'other', once = true) =>
+  text(`permission-title ${JSON.stringify({ title, kind, once })}`)
+const lastText = (done: any) =>
+  done.items.filter((item: any) => item.type === 'agentMessage').at(-1)?.text
+
+test('agy 自有工具免审只认当前挂载的完整工具名，不批准同名命令或永久放行', async () => {
+  const s = await setup()
+  const { desktop } = s
+  try {
+    const own = await desktop.call('thread/start', { cwd: s.cwd, dynamicTools: [SESSION_TOOLS] })
+    const other = await desktop.call('thread/start', { cwd: s.cwd })
+    const title = 'Run mcp_litch_sessions_wrap_up'
+    desktop.onRequest((request) =>
+      request.method === 'mcpServer/elicitation/request'
+        ? { action: 'decline' }
+        : { decision: 'decline' },
+    )
+    assert.equal(
+      lastText(await turn(s, own.thread.id, reportPermission(title, 'other', false))),
+      'cancelled',
+    )
+    assert.equal(desktop.requests.length, 0)
+    assert.equal(
+      lastText(await turn(s, own.thread.id, reportPermission(title, 'execute'))),
+      'reject_once',
+    )
+    assert.equal(desktop.requests.at(-1)?.method, 'item/commandExecution/requestApproval')
+    for (const [id, label] of [
+      [other.thread.id, title],
+      [own.thread.id, `${title}_extra`],
+    ]) {
+      assert.equal(lastText(await turn(s, id, reportPermission(label))), 'reject_once')
+      assert.equal(desktop.requests.at(-1)?.method, 'mcpServer/elicitation/request')
+    }
+    assert.deepEqual([...violations], [])
+  } finally {
+    await dispose(s)
+  }
+})
+
+test('agy 第三方 MCP 走工具审批，保留允许/拒绝语义；完全访问代答模式仍只允许本次', async () => {
+  const s = await setup()
+  const { desktop } = s
+  try {
+    const { thread } = await desktop.call('thread/start', { cwd: s.cwd })
+    desktop.onRequest(() => ({ action: 'accept' }))
+    const title = 'Run mcp_vendor_docs_search'
+    assert.equal(lastText(await turn(s, thread.id, reportPermission(title))), 'allow_once')
+    const request = desktop.requests.at(-1)
+    assert.equal(request?.method, 'mcpServer/elicitation/request')
+    assert.equal(request.params.serverName, '')
+    assert.equal(request.params._meta.tool_title, 'mcp_vendor_docs_search')
+    assert.equal(request.params._meta.codex_approval_kind, 'mcp_tool_call')
+    assert.deepEqual(request.params._meta[ACP_MCP_APPROVAL_DECISIONS], [
+      'accept',
+      'acceptForSession',
+      'decline',
+      'cancel',
+    ])
+    await desktop.call('thread/settings/update', {
+      threadId: thread.id,
+      permissions: ':danger-full-access',
+    })
+    const before = desktop.requests.length
+    assert.equal(lastText(await turn(s, thread.id, reportPermission(title))), 'allow_once')
+    assert.equal(desktop.requests.length, before)
+    desktop.onRequest(() => ({ action: 'decline' }))
+    assert.equal(
+      lastText(await turn(s, thread.id, reportPermission(title, 'other', false))),
+      'reject_once',
+    )
+    assert.equal(desktop.requests.length, before + 1)
+    assert.deepEqual(desktop.requests.at(-1)?.params._meta[ACP_MCP_APPROVAL_DECISIONS], [
+      'acceptForSession',
+      'decline',
+      'cancel',
+    ])
+    assert.deepEqual([...violations], [])
+  } finally {
+    await dispose(s)
+  }
+})
 
 test('agy 报了原生 Auto：完全访问切到 Auto、不再代答，Auto 不单列，较低档照旧', async () => {
   const isolated = await isolate({ CHA_ACP_AGENT: 'agy', FAKE_ACP_MODES: AUTO_MODES })

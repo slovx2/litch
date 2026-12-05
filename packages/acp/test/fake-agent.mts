@@ -264,16 +264,18 @@ const PERMISSION_OPTIONS = [
 ]
 
 /** 问一次权限，回选中的种类（cancelled 是取消） */
-async function permit(sessionId: string, toolCall: object): Promise<string> {
+async function permit(
+  sessionId: string,
+  toolCall: object,
+  options = PERMISSION_OPTIONS,
+): Promise<string> {
   const reply = await request('session/request_permission', {
     sessionId,
     toolCall,
-    options: PERMISSION_OPTIONS,
+    options,
   })
   if (reply?.outcome?.outcome !== 'selected') return 'cancelled'
-  return (
-    PERMISSION_OPTIONS.find((option) => option.optionId === reply.outcome.optionId)?.kind ?? '?'
-  )
+  return options.find((option) => option.optionId === reply.outcome.optionId)?.kind ?? '?'
 }
 
 async function prompt(params: any): Promise<object> {
@@ -536,11 +538,31 @@ async function prompt(params: any): Promise<object> {
       await sleep(20)
       process.exit(3)
       break
+    case 'permission-title': {
+      // 只发权限请求，不执行第三方 MCP 或命令。
+      const { title, kind, once } = JSON.parse(rest.join(' '))
+      const toolCallId = 'probe-permission'
+      const choice = await permit(
+        sessionId,
+        { toolCallId, title, kind },
+        once === false
+          ? PERMISSION_OPTIONS.filter((option) => option.kind !== 'allow_once')
+          : PERMISSION_OPTIONS,
+      )
+      notify(sessionId, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId,
+        status: choice.startsWith('allow') ? 'completed' : 'failed',
+      })
+      say(choice)
+      break
+    }
     case 'tool': {
       // tool <报法> <MCP 工具名> <JSON 参数>：调会话挂的 MCP 服务的工具。报法照几家 agent 的样子：
       //   gemini  调之前报 tool_call，标题“<工具> (litch MCP Server)”，不带参数
       //   ask     先问权限（标题同上），允许了才调
       //   ask-id  Gemini 0.66：ID 带真实工具名，标题只有描述
+      //   ask-agy agy 的审批标题是 Run mcp_<服务>_<工具>，ID 不含工具名
       //   ask-foreign  普通工具的 ID/参数提到 Litch 工具，仍需客户端审批
       //   command 标题是参数里的 command（Gemini CLI 的做法），不带参数
       //   raw     标题认不出，带原始参数
@@ -562,15 +584,17 @@ async function prompt(params: any): Promise<object> {
             ? `run_shell_command__mcp_litch_${name}__model-call-1`
             : `call-${name}`
       const title =
-        style === 'ask-id'
-          ? '回声'
-          : style === 'ask-foreign'
-            ? `mcp_litch_${name}`
-            : style === 'command'
-              ? String(args.command)
-              : style === 'raw'
-                ? '做一件事'
-                : `${name} (${client.name} MCP Server)`
+        style === 'ask-agy'
+          ? `Run mcp_${client.name}_${name}`
+          : style === 'ask-id'
+            ? '回声'
+            : style === 'ask-foreign'
+              ? `mcp_litch_${name}`
+              : style === 'command'
+                ? String(args.command)
+                : style === 'raw'
+                  ? '做一件事'
+                  : `${name} (${client.name} MCP Server)`
       const reported = {
         sessionUpdate: 'tool_call',
         toolCallId,
@@ -579,7 +603,7 @@ async function prompt(params: any): Promise<object> {
         status: 'in_progress',
         ...(style === 'raw' ? { rawInput: args } : {}),
       }
-      if (['ask', 'ask-id', 'ask-foreign'].includes(style ?? '')) {
+      if (['ask', 'ask-id', 'ask-agy', 'ask-foreign'].includes(style ?? '')) {
         const kind = await permit(sessionId, {
           toolCallId,
           title,

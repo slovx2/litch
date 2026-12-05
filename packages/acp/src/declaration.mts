@@ -130,7 +130,7 @@ export function featuresOf(caps: AgentCapabilities | null): HarnessFeatures {
     // 只在完成时一次给全的 agent，客户端到完成才看到输出。
     commandOutputDelta: true,
     approvals: {
-      // session/request_permission：改文件的工具（edit、delete、move）走文件改动审批，别的走命令审批。
+      // session/request_permission：已识别的 MCP 工具走征询；其余走文件改动或命令审批。
       kinds: ['command', 'fileChange'],
       // 仅接受已由父会话正式宣告的子会话；未知会话仍取消。
       uncovered: [],

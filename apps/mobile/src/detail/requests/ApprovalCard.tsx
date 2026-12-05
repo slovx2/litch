@@ -103,7 +103,7 @@ export function ApprovalCard(props: CardProps<ApprovalRequest>) {
     >
       {tool ? (
         <View style={styles.metas}>
-          <Meta label={t('request.tool.server')} value={tool.server} />
+          {tool.server ? <Meta label={t('request.tool.server')} value={tool.server} /> : null}
           {tool.title ? <Meta label={t('request.tool.name')} value={tool.title} /> : null}
         </View>
       ) : null}
