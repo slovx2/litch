@@ -181,15 +181,10 @@ function serve(socket: string): void {
 const argv = process.argv.slice(2)
 if (argv.length === 1 && argv[0] === '--version') process.stdout.write(`codex-cli ${VERSION}\n`)
 else if (
+  argv.length === 3 &&
   argv[0] === 'app-server' &&
   argv[1] === '--listen' &&
-  argv[2]?.startsWith('unix://') &&
-  argv
-    .slice(3)
-    .every((arg, index) =>
-      index % 2 === 0 ? arg === '--config' : arg.startsWith('shell_environment_policy.set.'),
-    ) &&
-  argv.length % 2 === 1
+  argv[2]?.startsWith('unix://')
 )
   serve(argv[2].slice('unix://'.length))
 else {

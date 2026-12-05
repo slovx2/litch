@@ -8,8 +8,10 @@ import { fileURLToPath } from 'node:url'
 import {
   deviceFeishuEnvironment,
   deviceGithubEnvironment,
+  deviceGithubInjected,
   GITHUB_GUARD_ENVIRONMENT,
   GITHUB_HOST_SETTINGS,
+  GITHUB_TOKEN_KEYS,
   githubThreadVariable,
   THREAD_ID_FILE_VARIABLE,
   threadIdFromFile,
@@ -99,15 +101,26 @@ async function runLark(args: string[]): Promise<void> {
 async function run(): Promise<void> {
   const [, , mode, ...args] = process.argv
   if (mode === 'lark-cli') return runLark(args)
-  if (mode !== 'gh' && mode !== 'git') return
   const env = { ...process.env }
   const harness = env.LITCH_DEVICE_GITHUB_HARNESS
   const thread = githubCommandThread(env)
+  const guarded = env[GITHUB_GUARD_ENVIRONMENT] === '1'
+  if (mode === 'github-probe') {
+    process.exitCode =
+      harness &&
+      thread &&
+      env.LITCH_DEVICE_SOCKET &&
+      (await deviceGithubInjected(harness, thread, env.LITCH_DEVICE_SOCKET))
+        ? 0
+        : 1
+    return
+  }
+  if (mode !== 'gh' && mode !== 'git') return
   const scope =
     harness && thread
       ? await deviceGithubEnvironment(harness, thread, env)
       : { state: 'error' as const, code: 'github_agent_context_missing' }
-  if (scope.state === 'error') {
+  if (scope.state === 'error' && (guarded || ('protected' in scope && scope.protected))) {
     process.stderr.write(
       `${mode}: ${scope.code}: Litch could not verify the session GitHub identity. Retry from the managed session. System credentials are blocked.\n`,
     )
@@ -128,7 +141,13 @@ async function run(): Promise<void> {
   if (lease) {
     try {
       isolateGithubCommandHome(childEnv, lease.ghPath)
-      const allowed = childEnv[GITHUB_HOST_SETTINGS.GIT_ALLOW_PROTOCOL]
+      for (const name of Object.keys(childEnv))
+        if (GITHUB_TOKEN_KEYS.includes(name.toUpperCase())) delete childEnv[name]
+      childEnv.GH_PROMPT_DISABLED = '1'
+      childEnv.GH_CONFIG_DIR = join(dirname(lease.ghPath), 'no-host-gh')
+      const allowed = guarded
+        ? childEnv[GITHUB_HOST_SETTINGS.GIT_ALLOW_PROTOCOL]
+        : env.GIT_ALLOW_PROTOCOL
       if (allowed !== undefined)
         childEnv.GIT_ALLOW_PROTOCOL = ['https', 'file']
           .filter((protocol) => allowed.split(':').includes(protocol))
@@ -141,8 +160,8 @@ async function run(): Promise<void> {
       process.exitCode = 1
       return
     }
-  } else if (env[GITHUB_GUARD_ENVIRONMENT] === '1') {
-    // 宿主配置仅在设备明确许可后还原；启动时剔除的宿主令牌不保存在任何地方。
+  } else if (guarded) {
+    // 只有设备明确改为宿主会话时，才还原这条 shell 尚能保留的原配置。
     for (const [name, saved] of Object.entries(GITHUB_HOST_SETTINGS)) {
       if (childEnv[saved] === undefined) delete childEnv[name]
       else childEnv[name] = childEnv[saved]

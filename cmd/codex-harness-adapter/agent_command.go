@@ -20,34 +20,6 @@ const agentCommandTimeout = 5 * time.Minute
 const githubHarnessEnvironment = "LITCH_DEVICE_GITHUB_HARNESS"
 const githubGuardEnvironment = "LITCH_DEVICE_GITHUB_GUARD"
 
-// 登录 shell 会重设 PATH，进程环境里的禁用项仍在。只有设备明确放行的包装命令可以恢复宿主配置或开通 Git 传输。
-func guardAgentGithubEnvironment(environment []string, commands string) []string {
-	saved := map[string]string{
-		"GH_CONFIG_DIR":      "LITCH_DEVICE_GITHUB_HOST_CONFIG",
-		"GH_PROMPT_DISABLED": "LITCH_DEVICE_GITHUB_HOST_PROMPT",
-		"GIT_ALLOW_PROTOCOL": "LITCH_DEVICE_GITHUB_HOST_PROTOCOLS",
-	}
-	result := make([]string, 0, len(environment)+4)
-	for _, entry := range environment {
-		name, value, _ := strings.Cut(entry, "=")
-		key := strings.ToUpper(name)
-		if alias := saved[key]; alias != "" {
-			result = append(result, alias+"="+value)
-			continue
-		}
-		switch key {
-		case githubGuardEnvironment, "LITCH_DEVICE_GITHUB_HOST_CONFIG", "LITCH_DEVICE_GITHUB_HOST_PROMPT",
-			"LITCH_DEVICE_GITHUB_HOST_PROTOCOLS", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN":
-			continue
-		}
-		result = append(result, entry)
-	}
-	// 这个名字在设备启动时建成普通文件，路径下无法读写 hosts.yml。
-	denyConfig := filepath.Join(commands, "github-identity-required", "config")
-	return append(result, githubGuardEnvironment+"=1", "GH_CONFIG_DIR="+denyConfig,
-		"GH_PROMPT_DISABLED=1", "GIT_ALLOW_PROTOCOL=file")
-}
-
 func acquireAgentCommandSlot(directory string) (*os.File, error) {
 	for n := range agentCommandSlots {
 		file, err := os.OpenFile(filepath.Join(directory, fmt.Sprintf("slot-%d", n)), os.O_CREATE|os.O_RDWR, 0o600)

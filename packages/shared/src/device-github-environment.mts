@@ -24,7 +24,7 @@ export function githubThreadVariable(harness: string | undefined): string {
  */
 export const THREAD_ID_FILE_VARIABLE = 'LITCH_THREAD_ID_FILE'
 
-// 与 Go 的启动环境一致；只继承白名单的 harness 也要保留这些无秘密的值。
+// 只在确认需要注入的命令环境中设置；共享运行时保留宿主凭据。
 export const GITHUB_GUARD_ENVIRONMENT = 'LITCH_DEVICE_GITHUB_GUARD'
 export const GITHUB_HOST_SETTINGS = {
   GH_CONFIG_DIR: 'LITCH_DEVICE_GITHUB_HOST_CONFIG',
@@ -121,7 +121,7 @@ export async function deviceGithubConfigured(deviceSocket: string): Promise<bool
 
 type GithubCommandScope =
   | { state: 'host' }
-  | { state: 'error'; code: string }
+  | { state: 'error'; code: string; protected?: boolean }
   | {
       state: 'lease'
       env: NodeJS.ProcessEnv
@@ -144,6 +144,7 @@ export async function deviceGithubEnvironment(
   const value = (await request(path, { action: 'start', harness, threadId, base })) as {
     host?: boolean
     error?: string
+    protected?: boolean
     lease?: string
     env?: Record<string, string>
     ghPath?: string
@@ -153,6 +154,7 @@ export async function deviceGithubEnvironment(
   if (!value || typeof value.lease !== 'string' || !value.env || !value.ghPath)
     return {
       state: 'error',
+      ...(value?.protected === true ? { protected: true } : {}),
       code:
         typeof value?.error === 'string' && /^github_[a-z_]+$/.test(value.error)
           ? value.error

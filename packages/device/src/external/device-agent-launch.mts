@@ -12,7 +12,7 @@ import type { FeishuCliActor, FeishuCliProxy } from '../feishu/cli-proxy.mjs'
 import type { DeviceManagers } from '../manager.mjs'
 import { isObject } from '../wire.mjs'
 import { executableOnPath } from './device-agent-command.mjs'
-import { agentCommandShim } from './device-agent-shim.mjs'
+import { agentBashEnvironment, agentCommandShim } from './device-agent-shim.mjs'
 import type { ExternalDeviceConfiguration } from './device-configuration.mjs'
 import { probeAgentGithubIdentity } from './execution-boundary.mjs'
 import type { ManagedGithubCli } from './github/gh-install.mjs'
@@ -63,11 +63,12 @@ export class DeviceAgentLaunch {
     const files = new ExternalPrivateFiles(join(stateDirectory, 'external-agent-gh', 'command'))
     await files.prepare()
     if (this.closed) return
-    // 对应启动器的 GH_CONFIG_DIR：登录 shell 重设 PATH 后，系统 gh 只能看到无效配置路径。
+    // 仅注入线程由 Bash 启动脚本使用；共享运行时不设置这个 GH_CONFIG_DIR。
     files.write(
       'github-identity-required',
       'GitHub commands need the managed Litch session entry.\n',
     )
+    files.write('github-bash-env', agentBashEnvironment(files.directory))
     for (const tool of ['gh', 'git', 'lark-cli'] as const) {
       const name = windows ? `${tool}.cmd` : tool
       files.write(name, agentCommandShim(files.directory, tool, adapter))
@@ -215,7 +216,11 @@ export class DeviceAgentLaunch {
         !managers.resets.held(raw.threadId)
       )
         return { host: true }
-      return { error: 'github_agent_context_missing' }
+      const mark = managers.lines.mark(raw.threadId)
+      return {
+        error: 'github_agent_context_missing',
+        protected: !!mark && this.injects(mark.managerId),
+      }
     }
     if (!this.injects(actor.managerId)) return { host: true }
     const base: NodeJS.ProcessEnv = {}
@@ -228,17 +233,17 @@ export class DeviceAgentLaunch {
         base[key] = value
     const login = await this.service()
     if (!login || this.closed || !this.actor(raw.threadId, raw.harness))
-      return { error: 'github_agent_unavailable' }
+      return { error: 'github_agent_unavailable', protected: true }
     const lease = login.environment(actor, base)
     // broken 也给租约：由助手报出凭据为何不可用，不让命令落回宿主 gh。
     if (lease.resolution.state === 'host' || !lease.ghPath)
-      return { error: 'github_agent_unavailable' }
+      return { error: 'github_agent_unavailable', protected: true }
     const id = randomUUID()
     // 进程被硬杀时，定期释放不再由命令归还的句柄。
     this.sweep()
     if (this.leases.size >= 128) {
       lease.dispose()
-      return { error: 'github_agent_unavailable' }
+      return { error: 'github_agent_unavailable', protected: true }
     }
     this.leases.set(id, { dispose: lease.dispose, at: Date.now() })
     return { lease: id, ghPath: lease.ghPath, ghArgs: lease.ghArgs, env: lease.env }

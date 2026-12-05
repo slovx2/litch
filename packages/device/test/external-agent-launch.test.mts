@@ -53,6 +53,11 @@ test('租约缺失时命令入口不跑宿主 Git；明确放行时才解除保�
   }
   const git = () => promisify(execFile)(process.execPath, [entry, 'git', 'push'], { env })
   await assert.rejects(git, /github_agent_unavailable/)
+  const hostEnv = { ...env, LITCH_DEVICE_GITHUB_GUARD: '', GIT_ALLOW_PROTOCOL: 'http:https' }
+  const hostGit = await promisify(execFile)(process.execPath, [entry, 'git', 'push'], {
+    env: hostEnv,
+  })
+  assert.equal(hostGit.stdout, `http:https\n${dir}\n${join(dir, '.personal-netrc')}\n`)
   let reply: object = {}
   const server = createServer((socket) =>
     socket.once('data', () => socket.end(JSON.stringify(reply))),
@@ -171,18 +176,21 @@ test('经理、工作线、子线在各 harness 上都拿到注入；未路由�
       assert.equal(typeof granted.lease, 'string')
       assert.deepEqual(granted.env, { PATH: '/usr/bin', ACTOR: actor })
     }
-    const missing = { error: 'github_agent_context_missing' }
+    const missing = { error: 'github_agent_context_missing', protected: true }
     assert.deepEqual(
       await f.request('line', childHarness === lineHarness ? 'x' : childHarness),
       missing,
     )
-    assert.deepEqual(await f.request('unknown', 'codex'), missing)
+    assert.deepEqual(await f.request('unknown', 'codex'), { ...missing, protected: false })
     assert.deepEqual(await f.request('ordinary', 'codex'), { host: true }, '已确认的普通会话不注入')
     // 凭据失效仍给租约，由助手报错；注入关闭（host）或没有身份则不注入，用宿主 gh。
     f.set({ state: 'broken' })
     assert.equal((await f.request('line-of-line', childHarness)).ghPath, '/device/gh')
     f.set({ state: 'host' })
-    assert.deepEqual(await f.request('line', lineHarness), { error: 'github_agent_unavailable' })
+    assert.deepEqual(await f.request('line', lineHarness), {
+      error: 'github_agent_unavailable',
+      protected: true,
+    })
     f.set({ inject: false })
     assert.deepEqual(await f.request('line', lineHarness), { host: true })
     f.set({ state: 'active', assigned: false })

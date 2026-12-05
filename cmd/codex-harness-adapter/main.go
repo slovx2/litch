@@ -456,7 +456,19 @@ func (c configuration) agentEnvironment() []string {
 		commandsPath := commands + string(os.PathListSeparator) + path
 		result = append(result, "PATH="+commandsPath)
 	}
-	return guardAgentGithubEnvironment(append(result, githubHarnessEnvironment+"="+c.harness), commands)
+	return agentBashStartup(append(result, githubHarnessEnvironment+"="+c.harness), commands)
+}
+
+// 共享运行时只装入口。Bash 在 profile 之后确认当前线程需要注入，才限制凭据和网络。
+func agentBashStartup(env []string, commands string) []string {
+	// BASH_ENV 可以是 Bash 展开的表达式，不接管用户自己的启动脚本。
+	for _, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		if strings.EqualFold(name, "BASH_ENV") {
+			return env
+		}
+	}
+	return append(env, "BASH_ENV="+filepath.ToSlash(filepath.Join(commands, "github-bash-env")))
 }
 
 // 不含自动选择后注入的 CLI 变量，用于准确判断用户配置与选择来源。
