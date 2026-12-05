@@ -19,7 +19,6 @@ import type { SessionProposal } from '../../protocol/src/session-tree.mjs'
 import { feishuIssueThreads } from './feishu/issue-threads.mjs'
 import type { DeviceManagers } from './manager.mjs'
 import type { IssueBodyV2, IssueFactContext } from './manager-issue-facts.mjs'
-import { staleEvents } from './manager-issue-index.mjs'
 import type { IssueOwnerRow } from './manager-issue-members.mjs'
 import { headPending } from './manager-page-query.mjs'
 import type { StoredTodo } from './manager-store.mjs'
@@ -228,7 +227,11 @@ export class ManagerIssueReads {
         .map(({ id }) => String(id)),
     )
   }
-  contents(ctx: IssueFactContext, issueId: ManagerIssueNumber): ManagerIssueContents {
+  contents(
+    ctx: IssueFactContext,
+    issueId: ManagerIssueNumber,
+    chat: boolean,
+  ): ManagerIssueContents {
     const managerId = ctx.managerId
     const { owned, related } = this.objectsOf(ctx, issueId)
     const posts = [...owned, ...related].filter((id) => {
@@ -260,14 +263,15 @@ export class ManagerIssueReads {
     const body = this.store.issue(managerId, issueId) as IssueBodyV2
     const scope = this.owner.issueIndex.scope(ctx, issueId)
     const staleBy = body.summary
-      ? staleEvents(
-          this.owner.issueEvents.since(
-            managerId,
-            scope,
-            body.summary.seq,
-            MANAGER_ISSUE_STALE_EVENT_KINDS,
-            20,
-          ),
+      ? this.owner.issueEvents.staleSince(
+          managerId,
+          scope,
+          body.summary,
+          chat
+            ? MANAGER_ISSUE_STALE_EVENT_KINDS
+            : MANAGER_ISSUE_STALE_EVENT_KINDS.filter(
+                (kind) => kind !== 'item_discussed' && kind !== 'user_words',
+              ),
         )
       : []
     return {
@@ -286,6 +290,8 @@ export class ManagerIssueReads {
         scope,
         undefined,
         MANAGER_ISSUE_DETAIL_EVENTS,
+        'all',
+        chat,
       ),
       staleBy,
       feishuThreads: feishuIssueThreads(this.store, managerId, issueId),

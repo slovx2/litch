@@ -9,6 +9,7 @@ import {
   MANAGER_ISSUE_V2_ERROR,
   type ManagerIssueCloseOutcome,
   type ManagerIssueEventActor,
+  type ManagerIssueEventBodies,
   type ManagerIssueMemberId,
   type ManagerIssueNumber,
   type ManagerIssuePlace,
@@ -19,6 +20,7 @@ import {
   managerIssueNoteText,
   managerThreadMemberId,
 } from '../../protocol/src/manager-issue-v2.mjs'
+import type { ManagerPost } from '../../protocol/src/manager-posts.mjs'
 import { githubIssueRef } from './external/issue-events.mjs'
 import { ExternalStore } from './external-store.mjs'
 import type { DeviceManagers } from './manager.mjs'
@@ -518,6 +520,7 @@ export class ManagerIssueWrites {
       ...this.members.relatedIssues(managerId, source.id),
       ...this.members.relatedIssues(managerId, dest.id),
     ])
+    this.owner.issueIndex.mergeParticipation(managerId, source.id, dest.id)
     this.members.merge(managerId, source.id, dest.id, actor)
     const db = this.store.db
     new ExternalStore(this.store).mergeIssueBindings(managerId, source.id, dest.id)
@@ -558,6 +561,33 @@ export class ManagerIssueWrites {
     this.triaged(managerId, dest.id, actor)
     this.owner.issueIndex.touch(managerId, [source.id, dest.id, ...related])
     return dest.id
+  }
+  /** 讨论正文留在原条目；此处只写引用，并强制失效较早事件涉及的时间线。 */
+  itemDiscussed(
+    managerId: string,
+    post: Pick<ManagerPost, 'id' | 'kind' | 'title'>,
+    entryId: string,
+    role: ManagerIssueEventBodies['item_discussed']['role'],
+    actor: 'user' | 'manager' | 'question',
+    at: number,
+  ): void {
+    const place = this.place(managerId, post.id)
+    if (!isManagerIssueNumber(place)) return
+    this.events.append(
+      managerId,
+      place,
+      post.id,
+      'item_discussed',
+      { kind: actor },
+      { id: post.id, kind: post.kind, title: post.title, entryId, role },
+      at,
+    )
+    this.owner.issueIndex.touch(
+      managerId,
+      [place, ...this.members.related(managerId, post.id)],
+      undefined,
+      true,
+    )
   }
   /** 对象现在的位置（线、卡按继承算）。 */
   place(managerId: string, object: string): ManagerIssuePlace {

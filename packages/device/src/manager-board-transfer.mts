@@ -12,7 +12,7 @@ import {
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { migrateManagerIssueV2 } from './manager-issue-migrate.mjs'
+import { backfillManagerItemDiscussions, migrateManagerIssueV2 } from './manager-issue-migrate.mjs'
 import type { ManagerStore } from './manager-store.mjs'
 import { ManagerError } from './manager-validate.mjs'
 import type { SessionStore } from './session-store.mjs'
@@ -186,6 +186,12 @@ function archiveValue(value: unknown, device: string): unknown {
   const out = Object.fromEntries(
     Object.entries(value)
       .filter(([key]) => !privateFields.has(key))
+      .map(([key, entry]) => [
+        key,
+        key === 'messages' && (value.mode === 'distilled' || value.distilledBy === 'manager')
+          ? []
+          : entry,
+      ])
       .map(([key, entry]) => [key, archiveValue(entry, device)]),
   )
   if (isObject(value.owner) && value.owner.kind === 'line') {
@@ -516,7 +522,10 @@ function remap(value: unknown, ids: Mapping, uids: Mapping, field = ''): unknown
       ]),
     )
   if (typeof value !== 'string') return value
-  if (['id', 'replyTo', 'commentId', 'changeId'].includes(field) && Object.hasOwn(uids, value))
+  if (
+    ['id', 'replyTo', 'commentId', 'changeId', 'entryId'].includes(field) &&
+    Object.hasOwn(uids, value)
+  )
     return uids[value]
   if (field === 'id') {
     const part = /^(comment|change):(.+)$/.exec(value)
@@ -838,6 +847,21 @@ export function importManagerBoard(
   const result = store.transaction(() => {
     const p = plan()
     if (Object.keys(p.destinationIds).length) {
+      const indexed = store.db.prepare(
+        'UPDATE issue_state SET issue_id=? WHERE manager_id=? AND issue_id=?',
+      )
+      for (const [from, into] of Object.entries(p.destinationIds))
+        if (from.startsWith('X-')) indexed.run(into, managerId, from)
+      const rewriteTargets = store.db.prepare(
+        'UPDATE manager_chat_messages SET targets=? WHERE manager_id=? AND id=?',
+      )
+      for (const row of store.db
+        .prepare(`SELECT id,targets FROM manager_chat_messages
+        WHERE manager_id=? AND status='distilled'`)
+        .all(managerId)) {
+        const updated = JSON.stringify(remap(JSON.parse(String(row.targets)), p.destinationIds, {}))
+        if (updated !== row.targets) rewriteTargets.run(updated, managerId, String(row.id))
+      }
       for (const table of tables) {
         for (const row of readRows(store, managerId, table)) {
           const nextKeys = row.keys.map((key, i) =>
@@ -901,6 +925,14 @@ export function importManagerBoard(
         if (table === 'questions') row.value.managerId = managerId
         insert(store, managerId, table, row)
       }
+    if (legacy)
+      backfillManagerItemDiscussions(
+        store.db,
+        managerId,
+        top.flatMap((table) =>
+          archive.tables[table].map((entry) => p.importedIds[objectId(entry)] ?? objectId(entry)),
+        ),
+      )
     const reportId = p.next('P')
     const now = Math.floor(Date.now() / 1000)
     const mappingLines = (map: Mapping) =>
