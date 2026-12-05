@@ -7,14 +7,24 @@ import {
   createCore,
   createPortPair,
   createReplica,
+  createSidebarActivity,
   type DeviceView,
+  emptyOrganizer,
   keys,
+  localLayout,
   type ManagerView,
+  memberState,
+  memoryOrganizerStore,
+  type OrganizerView,
+  openSessionWhenKnown,
+  type SessionSummary,
+  type SidebarProjections,
   serveChannel,
 } from '../src/index.mjs'
 import { sampleManagers } from '../src/mock/sample-manager.mjs'
 import { fakeDevice, harness } from './fake-device.mjs'
 import { fakeOpener, type Handler, RpcFailure } from './fake-server.mjs'
+import { thread } from './fixtures.mjs'
 import { fakeClock, settle } from './helpers.mjs'
 
 const DEVICE = 'remote'
@@ -23,15 +33,28 @@ const CATALOG = MANAGER_PAGING_METHOD.catalog
 
 function world() {
   const time = fakeClock()
-  const fake = fakeDevice([harness('codex'), harness('pi')])
+  const rows: Manager[] = sampleManagers('local', time.clock.now(), 'zh-CN')
+    .managers.filter((row) => row.status === 'active')
+    .slice(0, 2)
+    .map((row) => ({
+      ...row,
+      threadId: `thread-${row.id}`,
+      harness: 'codex',
+      contact: { ...row.contact, desktopNotification: false },
+    }))
+  const fake = fakeDevice([
+    harness('codex', {
+      threads: rows.map((row) => ({
+        ...thread({ id: row.threadId, name: row.name }),
+        litchManager: { role: 'manager', managerId: row.id },
+      })),
+    }),
+    harness('pi'),
+  ])
   fake.device.extensions = ['harness', 'sessionTree', 'litchManager', 'litchManagerPaging']
   const answer = fake.handlers[INFO]
   assert.ok(answer)
   let info: Handler = answer
-  const rows: Manager[] = sampleManagers('local', time.clock.now(), 'zh-CN')
-    .managers.filter((row) => row.status === 'active')
-    .slice(0, 2)
-    .map((row) => ({ ...row, contact: { ...row.contact, desktopNotification: false } }))
   const peer = fakeOpener({
     ...fake.handlers,
     [INFO]: (params) => info(params),
@@ -40,6 +63,23 @@ function world() {
   const core = createCore({
     version: '0.55.0',
     clock: time.clock,
+    organizer: memoryOrganizerStore({
+      kind: 'ok',
+      file: {
+        ...emptyOrganizer(),
+        groups: [
+          {
+            id: 'favorites',
+            name: '常用',
+            members: rows.map((row) => ({
+              kind: 'session',
+              deviceId: DEVICE,
+              sessionId: row.threadId,
+            })),
+          },
+        ],
+      },
+    }),
     devices: [
       {
         id: DEVICE,
@@ -55,7 +95,12 @@ function world() {
   const [uiPort, corePort] = createPortPair()
   const channel = connectChannel(uiPort)
   const close = serveChannel(corePort, core, { clock: time.clock, frameMs: 0 })
-  const replica = createReplica(channel)
+  const activity = createSidebarActivity(channel, time.clock, {
+    load: () =>
+      rows.map((row) => ({ deviceId: DEVICE, sessionId: row.threadId, at: time.clock.now() })),
+    save() {},
+  })
+  const replica = createReplica(activity.channel, activity)
   const stop = replica.start()
   const step = async (ms = 0) => {
     time.advance(ms)
@@ -71,12 +116,13 @@ function world() {
     },
     finish: () => {
       stop()
-      channel.close()
+      activity.channel.close()
       close()
       core.stop()
     },
     step,
     rows,
+    store: replica.store,
     respond(handler = answer) {
       info = handler
     },
@@ -167,6 +213,70 @@ test('重连后连续识别超时仍显示响应慢，保留经理和扩展，�
     w.names(),
     w.rows.map(({ name }) => name),
   )
+})
+
+test('识别超时时从常用和最近打开远程 Codex 经理，仍能找到工作台', async (t) => {
+  const w = world()
+  t.after(w.finish)
+  const manager = w.rows[0]
+  assert.ok(manager)
+
+  const expectDestinations = () => {
+    const { store } = w
+    const organizer = store.get<OrganizerView>(keys.organizer)
+    assert.ok(organizer)
+    const covered = store.get<string[]>(keys.pinCover(DEVICE))
+    const group = localLayout(organizer.groups, [
+      {
+        deviceId: DEVICE,
+        groups: store.get(keys.groups(DEVICE)),
+        children: store.get(keys.children(DEVICE)),
+        workspaces: store.get(keys.workspaces(DEVICE)),
+        covered,
+      },
+    ]).groups.get('favorites')
+    const favorite = group?.visible.find(
+      (ref) => ref.kind === 'session' && ref.sessionId === manager.threadId,
+    )
+    assert.ok(favorite?.kind === 'session')
+    assert.equal(
+      memberState(favorite, {
+        device: w.device(),
+        listed: !!store.get<SessionSummary>(keys.summary(favorite.deviceId, favorite.sessionId)),
+        covered: covered?.includes(favorite.sessionId) ?? false,
+        archived: null,
+      }),
+      'ok',
+    )
+    const recent = store
+      .get<SidebarProjections>(keys.sidebarProjections(DEVICE))
+      ?.recent.find((row) => row.sessionId === manager.threadId)
+    assert.ok(recent)
+
+    for (const { deviceId, sessionId } of [favorite, recent]) {
+      const opened: (string | null)[] = []
+      openSessionWhenKnown(store, deviceId, sessionId, (destination) => opened.push(destination))()
+      assert.deepEqual(opened, [manager.id], '会话行不明传经理 ID，也不能打开成普通对话')
+      assert.equal(
+        store.get<ManagerView>(keys.manager(deviceId, manager.id))?.threadId,
+        sessionId,
+        'App 能从经理目录找到当前工作台，不能只认出摘要标记后停在加载中',
+      )
+    }
+  }
+
+  await w.start()
+  expectDestinations()
+  w.respond(() => undefined)
+  w.drop()
+  await w.step()
+  await w.step(500)
+  await w.step(30_000)
+  expectDestinations()
+
+  w.respond()
+  await w.step(1000)
+  expectDestinations()
 })
 
 test('无效请求不等于不支持，手动重连时取消上一条连接的重试', async (t) => {
