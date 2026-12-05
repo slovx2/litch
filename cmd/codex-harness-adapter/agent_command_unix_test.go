@@ -14,6 +14,30 @@ import (
 	"time"
 )
 
+func TestAgentEnvironmentKeepsHostGithubSettings(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "host-fixture")
+	t.Setenv("GH_CONFIG_DIR", "/host/fixture")
+	t.Setenv("GIT_ALLOW_PROTOCOL", "https:ssh")
+	cfg := settingsTestConfiguration(t).forHarness(nativeCodex)
+	read := func() map[string]string {
+		values := make(map[string]string)
+		for _, entry := range cfg.agentEnvironment() {
+			key, value, _ := strings.Cut(entry, "=")
+			values[key] = value
+		}
+		return values
+	}
+	values := read()
+	if values["GITHUB_TOKEN"] != "host-fixture" || values["GH_CONFIG_DIR"] != "/host/fixture" ||
+		values["GIT_ALLOW_PROTOCOL"] != "https:ssh" || values[githubGuardEnvironment] != "" {
+		t.Fatal("共享运行时不应改写宿主 GitHub 凭据或网络设置")
+	}
+	t.Setenv("BASH_ENV", "$HOME/host-bash-env")
+	if read()["BASH_ENV"] != "$HOME/host-bash-env" {
+		t.Fatal("用户自己的 Bash 启动脚本应原样保留")
+	}
+}
+
 func TestAgentCommandUsesHostGitBeforeStartingNode(t *testing.T) {
 	dir := t.TempDir()
 	host := filepath.Join(dir, "host")

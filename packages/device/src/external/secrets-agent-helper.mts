@@ -13,6 +13,11 @@ const reasons = {
   github_agent_injection_off: 'this session no longer uses the manager GitHub identity. Run the command again.',
   github_agent_not_authorized: 'this session no longer uses the manager GitHub identity. Run the command again.',
   github_agent_unavailable: 'the Litch device service did not answer. Retry the command.',
+  github_bot_identity_changed: 'GitHub returned a different account for the manager credential. Re-authorize the correct identity in Litch.',
+  github_credential_invalid: 'GitHub rejected the manager credential. Re-authorize it in Litch.',
+  github_credential_generation_changed: 'the manager credential changed during verification. Run the command again.',
+  github_transport_unknown: 'Litch could not verify the account with GitHub. Check the connection and retry.',
+  github_rate_limited: 'GitHub rate limited the account verification. Retry later.',
   github_gh_download_unavailable: 'Litch could not download its GitHub CLI. Check the network and retry.',
   github_gh_scope_changed: 'the manager identity changed while the command was starting. Run it again.',
 }
@@ -28,7 +33,7 @@ function callback(request) {
     let body = ''
     const unavailable = {error: 'github_agent_unavailable'}
     conn.setEncoding('utf8')
-    conn.setTimeout(request.mode === 'gh' ? 120000 : 2000, () => {
+    conn.setTimeout(request.mode === 'gh' ? 120000 : 6000, () => {
       conn.destroy()
       resolve(unavailable)
     })
@@ -64,6 +69,7 @@ async function main() {
     }
     env.GH_CONFIG_DIR = result.config
     env.GH_HOST = 'github.com'
+    delete env.GH_DEBUG
     const child = spawn(gh, args, {env, stdio: 'inherit', windowsHide: true})
     child.on('error', () => { process.exitCode = 1 })
     child.on('exit', (code) => { process.exitCode = code ?? 1 })

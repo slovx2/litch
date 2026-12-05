@@ -1,12 +1,17 @@
 // Go 入口已恢复宿主 PATH 并取得席位；这里只处理可能需要设备凭据的命令。
 
 import { spawn } from 'node:child_process'
-import { accessSync, constants, realpathSync, statSync } from 'node:fs'
-import { delimiter, extname, isAbsolute, join, resolve } from 'node:path'
+import { accessSync, constants, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { delimiter, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   deviceFeishuEnvironment,
   deviceGithubEnvironment,
+  deviceGithubInjected,
+  GITHUB_GUARD_ENVIRONMENT,
+  GITHUB_HOST_SETTINGS,
+  GITHUB_TOKEN_KEYS,
   githubThreadVariable,
   THREAD_ID_FILE_VARIABLE,
   threadIdFromFile,
@@ -38,6 +43,29 @@ export function githubCommandThread(env: NodeJS.ProcessEnv): string | undefined 
     env[variable] ||
     (variable === 'LITCH_THREAD_ID' ? threadIdFromFile(env[THREAD_ID_FILE_VARIABLE]) : undefined)
   )
+}
+
+/** Git 的 HTTPS 传输会直接读取 ~/.netrc，可能不调用设备的凭据助手。 */
+function isolateGithubCommandHome(env: NodeJS.ProcessEnv, ghPath: string): void {
+  const hostHome = env.HOME || env.USERPROFILE || homedir()
+  const privateHome = dirname(ghPath)
+  // 留下普通 Git 设置（如提交作者），但不让 curl 读取宿主的 .netrc。
+  if (env.GIT_CONFIG_GLOBAL === undefined) {
+    const global = join(privateHome, 'git-global-includes')
+    const files = [
+      join(env.XDG_CONFIG_HOME || join(hostHome, '.config'), 'git', 'config'),
+      join(hostHome, '.gitconfig'),
+    ].filter((name) => isAbsolute(name) && !/[\r\n]/.test(name))
+    writeFileSync(
+      global,
+      `[include]\n${files.map((name) => `\tpath = ${JSON.stringify(name)}\n`).join('')}`,
+      { mode: 0o600 },
+    )
+    env.GIT_CONFIG_GLOBAL = global
+  }
+  env.HOME = privateHome
+  env.USERPROFILE = privateHome
+  env.NETRC = join(privateHome, '.netrc')
 }
 
 /** lark-cli：绑了飞书应用的会话用设备给的 sidecar 版和代理；没绑的用宿主自己装的 */
@@ -73,34 +101,86 @@ async function runLark(args: string[]): Promise<void> {
 async function run(): Promise<void> {
   const [, , mode, ...args] = process.argv
   if (mode === 'lark-cli') return runLark(args)
-  if (mode !== 'gh' && mode !== 'git') return
   const env = { ...process.env }
   const harness = env.LITCH_DEVICE_GITHUB_HARNESS
   const thread = githubCommandThread(env)
-  const scope = harness && thread ? await deviceGithubEnvironment(harness, thread, env) : null
-  const injected = scope?.ghPath
-  const bin = mode === 'gh' && injected ? injected : executableOnPath(mode, env)
+  const guarded = env[GITHUB_GUARD_ENVIRONMENT] === '1'
+  if (mode === 'github-probe') {
+    process.exitCode =
+      harness &&
+      thread &&
+      env.LITCH_DEVICE_SOCKET &&
+      (await deviceGithubInjected(harness, thread, env.LITCH_DEVICE_SOCKET))
+        ? 0
+        : 1
+    return
+  }
+  if (mode !== 'gh' && mode !== 'git') return
+  const scope =
+    harness && thread
+      ? await deviceGithubEnvironment(harness, thread, env)
+      : { state: 'error' as const, code: 'github_agent_context_missing' }
+  if (scope.state === 'error' && (guarded || ('protected' in scope && scope.protected))) {
+    process.stderr.write(
+      `${mode}: ${scope.code}: Litch could not verify the session GitHub identity. Retry from the managed session. System credentials are blocked.\n`,
+    )
+    process.exitCode = 1
+    return
+  }
+  const lease = scope.state === 'lease' ? scope : null
+  const bin = mode === 'gh' && lease ? lease.ghPath : executableOnPath(mode, env)
   if (!bin) {
-    scope?.release()
+    lease?.release()
     process.stderr.write(`${mode}: executable not found\n`)
     process.exitCode = 127
     return
   }
   // Windows 的二次批处理会改写参数。用 Node 入口直接驱动设备生成的 gh 助手。
   const script = process.platform === 'win32' && mode === 'gh' && extname(bin) === '.cmd'
+  const childEnv = lease?.env ?? env
+  if (lease) {
+    try {
+      isolateGithubCommandHome(childEnv, lease.ghPath)
+      for (const name of Object.keys(childEnv))
+        if (GITHUB_TOKEN_KEYS.includes(name.toUpperCase())) delete childEnv[name]
+      childEnv.GH_PROMPT_DISABLED = '1'
+      childEnv.GH_CONFIG_DIR = join(dirname(lease.ghPath), 'no-host-gh')
+      const allowed = guarded
+        ? childEnv[GITHUB_HOST_SETTINGS.GIT_ALLOW_PROTOCOL]
+        : env.GIT_ALLOW_PROTOCOL
+      if (allowed !== undefined)
+        childEnv.GIT_ALLOW_PROTOCOL = ['https', 'file']
+          .filter((protocol) => allowed.split(':').includes(protocol))
+          .join(':')
+    } catch {
+      lease.release()
+      process.stderr.write(
+        `${mode}: github_agent_unavailable: Litch could not isolate the GitHub command environment.\n`,
+      )
+      process.exitCode = 1
+      return
+    }
+  } else if (guarded) {
+    // 只有设备明确改为宿主会话时，才还原这条 shell 尚能保留的原配置。
+    for (const [name, saved] of Object.entries(GITHUB_HOST_SETTINGS)) {
+      if (childEnv[saved] === undefined) delete childEnv[name]
+      else childEnv[name] = childEnv[saved]
+      delete childEnv[saved]
+    }
+  }
   const command = script ? process.execPath : bin
-  const commandArgs = script && scope?.ghArgs ? [...scope.ghArgs, ...args] : args
+  const commandArgs = script && lease?.ghArgs ? [...lease.ghArgs, ...args] : args
   const child = spawn(command, commandArgs, {
     stdio: 'inherit',
-    env: scope?.env ?? env,
+    env: childEnv,
     windowsHide: true,
   })
   child.once('error', () => {
-    scope?.release()
+    lease?.release()
     process.exitCode = 1
   })
   child.once('exit', (code, signal) => {
-    scope?.release(signal !== null)
+    lease?.release(signal !== null)
     process.exitCode = code ?? 1
   })
 }

@@ -17,6 +17,8 @@ import (
 // 经理与工作线共享这几个席位。先抢席位再启动 Node，饱和时立即退出，不挂起等待进程。
 const agentCommandSlots = 8
 const agentCommandTimeout = 5 * time.Minute
+const githubHarnessEnvironment = "LITCH_DEVICE_GITHUB_HARNESS"
+const githubGuardEnvironment = "LITCH_DEVICE_GITHUB_GUARD"
 
 func acquireAgentCommandSlot(directory string) (*os.File, error) {
 	for n := range agentCommandSlots {
@@ -101,7 +103,7 @@ func agentHostEnvironment(directory string, env []string) (result []string, path
 
 func agentHasGithubContext() bool {
 	var thread string
-	switch os.Getenv("LITCH_DEVICE_GITHUB_HARNESS") {
+	switch os.Getenv(githubHarnessEnvironment) {
 	case "":
 		return false
 	case "codex":
@@ -157,7 +159,13 @@ func runAgentCommand(ctx context.Context, args []string) error {
 	binary := executableOnPath(path, names)
 	// 注入的会话里 gh 一律用设备给的版本和身份，gh --version 也不例外，以免报出宿主 gh 的版本。
 	// lark-cli 同样一律问设备：经理绑了飞书应用的会话用设备给的版本和代理，没绑的再交回宿主。
-	needsScope := agentHasGithubContext() && !(mode == "git" && localGitCommand(argv))
+	local := mode == "git" && localGitCommand(argv)
+	hasContext := agentHasGithubContext()
+	if !hasContext && !local && mode != "lark-cli" && os.Getenv(githubGuardEnvironment) == "1" {
+		return errors.New(tr("GitHub 命令已拦截：找不到 Litch 会话身份，请从受管会话重试",
+			"GitHub command blocked: Litch session identity is missing; retry from the managed session"))
+	}
+	needsScope := hasContext && !local
 	if !needsScope {
 		if binary == "" {
 			return &exitError{127, fmt.Errorf("%s: executable not found", mode)}

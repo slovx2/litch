@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFile, execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { Terminals } from '../../acp/src/client-side.mjs'
 import { threadHook } from '../../acp/src/thread-hook.mjs'
 import { encodeThread } from '../../antigravity/src/id-space.mjs'
 import { commandContext } from '../../antigravity/src/server.mjs'
 import threadPlugin from '../../opencode/src/thread-plugin.mjs'
 import { BackgroundShells } from '../../shared/src/background-shell.mjs'
+import { deviceGithubEnvironmentSocket } from '../../shared/src/device-github-environment.mjs'
 import { githubCommandThread } from '../src/external/device-agent-command.mjs'
 import { DeviceAgentLaunch } from '../src/external/device-agent-launch.mjs'
 import type {
@@ -24,6 +28,54 @@ const threadVariable: Record<string, string> = {
   pi: 'PI_SESSION_ID',
   dsh: 'DSH_SESSION_ID',
 }
+
+test('租约缺失时命令入口不跑宿主 Git；明确放行时才解除保护', async (t) => {
+  if (process.platform === 'win32') return t.skip('Unix 子进程夹具')
+  const dir = mkdtempSync(join(tmpdir(), 'gh-scope-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const leaseHome = join(dir, 'lease')
+  mkdirSync(leaseHome)
+  writeFileSync(
+    join(dir, 'git'),
+    '#!/bin/sh\nprintf "%s\\n" "${GIT_ALLOW_PROTOCOL-unused}" "$HOME" "${NETRC-unset}"\n',
+    { mode: 0o700 },
+  )
+  const entry = fileURLToPath(new URL('../src/external/device-agent-command.mjs', import.meta.url))
+  const env = {
+    PATH: dir,
+    HOME: dir,
+    NETRC: join(dir, '.personal-netrc'),
+    LITCH_DEVICE_GITHUB_GUARD: '1',
+    LITCH_DEVICE_SOCKET: join(dir, 'device.sock'),
+    LITCH_DEVICE_GITHUB_HARNESS: 'codex',
+    CODEX_THREAD_ID: 'line',
+    GIT_ALLOW_PROTOCOL: 'file',
+  }
+  const git = () => promisify(execFile)(process.execPath, [entry, 'git', 'push'], { env })
+  await assert.rejects(git, /github_agent_unavailable/)
+  const hostEnv = { ...env, LITCH_DEVICE_GITHUB_GUARD: '', GIT_ALLOW_PROTOCOL: 'http:https' }
+  const hostGit = await promisify(execFile)(process.execPath, [entry, 'git', 'push'], {
+    env: hostEnv,
+  })
+  assert.equal(hostGit.stdout, `http:https\n${dir}\n${join(dir, '.personal-netrc')}\n`)
+  let reply: object = {}
+  const server = createServer((socket) =>
+    socket.once('data', () => socket.end(JSON.stringify(reply))),
+  )
+  await new Promise<void>((resolve) =>
+    server.listen(deviceGithubEnvironmentSocket(env.LITCH_DEVICE_SOCKET), resolve),
+  )
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())))
+  await assert.rejects(git, /github_agent_unavailable/)
+  reply = { host: true }
+  assert.equal((await git()).stdout, `unused\n${dir}\n${join(dir, '.personal-netrc')}\n`)
+  reply = {
+    lease: 'fixture',
+    env: { GIT_ALLOW_PROTOCOL: 'https:file' },
+    ghPath: join(leaseHome, 'gh'),
+  }
+  assert.equal((await git()).stdout, `https:file\n${leaseHome}\n${join(leaseHome, '.netrc')}\n`)
+})
 
 function launcher(managerHarness: string, lines: Record<string, string>) {
   let state: GithubAgentResolution['state'] = 'active'
@@ -124,15 +176,25 @@ test('经理、工作线、子线在各 harness 上都拿到注入；未路由�
       assert.equal(typeof granted.lease, 'string')
       assert.deepEqual(granted.env, { PATH: '/usr/bin', ACTOR: actor })
     }
-    assert.deepEqual(await f.request('line', childHarness === lineHarness ? 'x' : childHarness), {})
-    assert.deepEqual(await f.request('ordinary', 'codex'), {}, '未被路由的普通会话不注入')
+    const missing = { error: 'github_agent_context_missing', protected: true }
+    assert.deepEqual(
+      await f.request('line', childHarness === lineHarness ? 'x' : childHarness),
+      missing,
+    )
+    assert.deepEqual(await f.request('unknown', 'codex'), { ...missing, protected: false })
+    assert.deepEqual(await f.request('ordinary', 'codex'), { host: true }, '已确认的普通会话不注入')
     // 凭据失效仍给租约，由助手报错；注入关闭（host）或没有身份则不注入，用宿主 gh。
     f.set({ state: 'broken' })
     assert.equal((await f.request('line-of-line', childHarness)).ghPath, '/device/gh')
     f.set({ state: 'host' })
-    assert.deepEqual(await f.request('line', lineHarness), {})
+    assert.deepEqual(await f.request('line', lineHarness), {
+      error: 'github_agent_unavailable',
+      protected: true,
+    })
+    f.set({ inject: false })
+    assert.deepEqual(await f.request('line', lineHarness), { host: true })
     f.set({ state: 'active', assigned: false })
-    assert.deepEqual(await f.request('m-thread', managerHarness), {})
+    assert.deepEqual(await f.request('m-thread', managerHarness), { host: true })
   }
 })
 

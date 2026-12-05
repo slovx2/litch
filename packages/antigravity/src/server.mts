@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
+import { GITHUB_COMMAND_GUARD_KEYS } from '../../shared/src/device-github-environment.mjs'
 import { declaredExtensions } from '../../shared/src/harness-declaration.mjs'
 import { applyNotificationOptOut } from '../../shared/src/notification-opt-out.mjs'
 import {
@@ -33,8 +34,7 @@ interface Live {
  */
 export function commandContext(env: NodeJS.ProcessEnv, threadId: string): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = { LITCH_THREAD_ID: threadId }
-  for (const key of ['LITCH_DEVICE_SOCKET', 'LITCH_DEVICE_GITHUB_HARNESS'])
-    if (env[key]) result[key] = env[key]
+  for (const key of GITHUB_COMMAND_GUARD_KEYS) if (env[key]) result[key] = env[key]
   return result
 }
 

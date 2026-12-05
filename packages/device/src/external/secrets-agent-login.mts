@@ -207,9 +207,11 @@ export class GithubAgentLoginService {
         env: {
           ...env,
           [pathKey]: `${files.directory}${env[pathKey] ? delimiter + env[pathKey] : ''}`,
-          // 先清空宿主为 github.com 配的助手，只留设备助手；其他主机仍用宿主配置。
-          // SSH 地址不走凭据助手，会用宿主 SSH 钥匙，所以改写成 HTTPS。
-          GIT_CONFIG_COUNT: String(cfg + 4),
+          // 只在租约内允许 HTTPS；常见 GitHub SSH 地址改写成 HTTPS，其余 SSH 不交给宿主钥匙。
+          GIT_ALLOW_PROTOCOL: 'https:file',
+          GIT_TERMINAL_PROMPT: '0',
+          GIT_TRACE_REDACT: '1',
+          GIT_CONFIG_COUNT: String(cfg + 6),
           [`GIT_CONFIG_KEY_${cfg}`]: 'credential.https://github.com.helper',
           [`GIT_CONFIG_VALUE_${cfg}`]: '',
           [`GIT_CONFIG_KEY_${cfg + 1}`]: 'credential.https://github.com.helper',
@@ -218,6 +220,11 @@ export class GithubAgentLoginService {
           [`GIT_CONFIG_VALUE_${cfg + 2}`]: 'git@github.com:',
           [`GIT_CONFIG_KEY_${cfg + 3}`]: 'url.https://github.com/.insteadOf',
           [`GIT_CONFIG_VALUE_${cfg + 3}`]: 'ssh://git@github.com/',
+          // 同时清掉宿主为 github.com 加的 Authorization 请求头。
+          [`GIT_CONFIG_KEY_${cfg + 4}`]: 'http.extraHeader',
+          [`GIT_CONFIG_VALUE_${cfg + 4}`]: '',
+          [`GIT_CONFIG_KEY_${cfg + 5}`]: 'http.https://github.com/.extraHeader',
+          [`GIT_CONFIG_VALUE_${cfg + 5}`]: '',
         },
         dispose: () => {
           this.launches.delete(key)
@@ -235,16 +242,16 @@ export class GithubAgentLoginService {
     for (const launch of this.launches.values()) {
       const live = this.current(launch)
       for (const [owner, config] of launch.configs) {
-        const fresh =
-          'credential' in live && live.credential.metadata.credentialRef === owner
-            ? live.credential
-            : undefined
+        // 已核验的那一代不能被新凭据原地覆盖，下一次调用会重新核验并建文件。
+        if (
+          'credential' in live &&
+          live.credential.metadata.credentialRef === owner &&
+          String(live.credential.metadata.generation) === config.version
+        )
+          continue
         try {
-          if (fresh) this.syncGh(launch, fresh)
-          else {
-            config.files.remove('hosts.yml')
-            launch.configs.delete(owner)
-          }
+          config.files.remove('hosts.yml')
+          launch.configs.delete(owner)
         } catch {
           try {
             config.files.remove('hosts.yml')
@@ -292,10 +299,11 @@ export class GithubAgentLoginService {
     if (!ownerId) throw new Error('external_agent_github_scope_invalid')
     const ref = credential.metadata.credentialRef
     const cached = launch.configs.get(ref)
-    const directory =
+    const scope =
       credential.metadata.credentialKind === 'oauth' ? `oauth-${ref}` : `owner-${ownerId}`
-    const files = cached?.files ?? launch.files.child(directory)
-    const version = `${credential.metadata.credentialRef}/${credential.metadata.generation}`
+    const version = String(credential.metadata.generation)
+    const files =
+      cached?.version === version ? cached.files : launch.files.child(`${scope}-g${version}`)
     if (cached?.version !== version) {
       const { botLogin, token } = credential
       files.write(
@@ -333,7 +341,8 @@ export class GithubAgentLoginService {
       socket.off('data', data)
       try {
         const request = object(JSON.parse(raw))
-        const launch = typeof request.key === 'string' ? this.launches.get(request.key) : undefined
+        const key = typeof request.key === 'string' ? request.key : ''
+        const launch = this.launches.get(key)
         const isGit =
           request.mode === 'git' && request.host === 'github.com' && request.protocol === 'https'
         const isGh = request.mode === 'gh'
@@ -341,12 +350,11 @@ export class GithubAgentLoginService {
           socket.end('{}')
           return
         }
-        const current = launch ? this.current(launch) : { error: 'github_agent_not_authorized' }
-        if ('error' in current) socket.end(JSON.stringify({ error: current.error }))
-        else if (isGit) socket.end(JSON.stringify({ token: current.credential.token }))
-        else if (launch) {
-          socket.setTimeout(115_000)
-          void this.ghConfig(socket, launch, request.key, current.credential)
+        if (launch) {
+          socket.setTimeout(isGh ? 115_000 : 5500)
+          void this.verifiedReply(socket, launch, key, isGh)
+        } else {
+          socket.end(JSON.stringify({ error: 'github_agent_not_authorized' }))
         }
       } catch {
         socket.destroy()
@@ -355,20 +363,17 @@ export class GithubAgentLoginService {
     socket.on('data', data)
   }
 
-  private async ghConfig(
-    socket: Socket,
-    launch: Launch,
-    key: unknown,
-    initial: GithubCredentialSnapshot,
-  ) {
+  private async verifiedReply(socket: Socket, launch: Launch, key: string, isGh: boolean) {
     try {
+      const selected = this.current(launch)
+      if ('error' in selected) throw new GithubWriteFault(selected.error)
+      const initial = selected.credential
       // 注入的会话第一次用 gh 时才下载受管 gh；Git 凭据回调不需要它。
-      if (this.options.prepareGh) await this.options.prepareGh()
+      if (isGh && this.options.prepareGh) await this.options.prepareGh()
       if (socket.destroyed) return
-      const current =
-        typeof key === 'string' && this.launches.get(key) === launch
-          ? this.current(launch)
-          : undefined
+      await this.options.secrets.verifyAccount(initial)
+      if (socket.destroyed) return
+      const current = this.launches.get(key) === launch ? this.current(launch) : undefined
       const credential = current && 'credential' in current ? current.credential : undefined
       if (
         !credential ||
@@ -378,12 +383,14 @@ export class GithubAgentLoginService {
         socket.end(JSON.stringify({ error: 'github_gh_scope_changed' }))
         return
       }
-      socket.end(JSON.stringify({ config: this.syncGh(launch, credential) }))
+      socket.end(
+        JSON.stringify(isGh ? { config: this.syncGh(launch, initial) } : { token: initial.token }),
+      )
     } catch (error) {
       if (!socket.destroyed)
         socket.end(
           JSON.stringify({
-            error: error instanceof GithubWriteFault ? error.code : 'github_gh_unavailable',
+            error: error instanceof GithubWriteFault ? error.code : 'github_agent_unavailable',
           }),
         )
     }

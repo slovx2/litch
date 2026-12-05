@@ -11,6 +11,7 @@ import {
   actor,
   bot,
   externalFixture,
+  owner,
   repoPath,
   respond,
   subject,
@@ -77,6 +78,27 @@ test('只对绑定 X-n 的主题发送评论，同键同意图重放原回执，
     JSON.stringify({ row, audit: f.store.audit(`github/${subject.repoId}/${subject.number}`) }),
     /机器人回复|github_pat_/,
   )
+})
+
+test('同一份凭据的账号不符合经理分配时，设备在发评论前拦截', async (t) => {
+  let changed = false
+  const f = await externalFixture(t, (req, res, url) => {
+    if (!changed || req.method !== 'GET' || url.pathname !== '/user') return false
+    assert.equal(req.headers.authorization, `Bearer ${token()}`)
+    respond(res, { id: owner, login: 'not-the-robot' })
+    return true
+  })
+  const row = f.outbox.enqueue(actor, {
+    ...f.request,
+    idempotencyKey: 'identity-drift',
+    intent: comment,
+  })
+  changed = true
+  await f.outbox.tick()
+  const outcome = f.store.queue.outboxRecord(row.operationId)
+  assert.equal(outcome?.state, 'blocked')
+  assert.equal(outcome?.errorClass, 'github_bot_identity_changed')
+  assert.ok(f.requests.every(({ method }) => method !== 'POST'))
 })
 
 for (const replied of [false, true])
