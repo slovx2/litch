@@ -223,6 +223,15 @@ test('工具 schema 校验字段形状，拒绝写系统字段、工作线和跨
     endorse: { valid: { proposalId: 'p1' }, invalid: [{ proposalId: 'p1', managerId: 'other' }] },
     dismiss: { valid: { proposalId: 'p1', reason: '重复' }, invalid: [{ proposalId: 'p1' }] },
     summary: { valid: {}, invalid: [{ managerId: 'other' }] },
+    board_list: {
+      valid: { kind: 'todo', issue: 'X-1', status: 'open', limit: 20 },
+      invalid: [
+        {},
+        { kind: 'line' },
+        { kind: 'todo', issue: 1 },
+        { kind: 'todo', managerId: 'other' },
+      ],
+    },
     get: { valid: { id: 'D-1' }, invalid: [{}] },
     add: {
       valid: {
