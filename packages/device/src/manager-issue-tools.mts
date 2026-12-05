@@ -141,22 +141,13 @@ export function issueSummary(owner: DeviceManagers, managerId: string) {
     rows.map((row) => row.issueId),
   )
   const rank = { waiting: 0, stuck: 1, active: 2, ended: 3 }
-  const scopeEvents = (id: ManagerIssueNumber, seq: number) =>
-    owner.issueEvents
-      .since(managerId, owner.issueIndex.scope(ctx, id), seq, [
-        'item_created',
-        'item_resolved',
-        'report_posted',
-        'line_started',
-        'line_reported',
-        'line_failed',
-        'line_merged',
-        'external',
-        'comment',
-        'ended',
-        'reopened',
-      ])
-      .filter((event) => event.kind !== 'comment' || event.actor.kind === 'user')
+  const scopeEvents = (id: ManagerIssueNumber, summary: { seq: number; at: number }) =>
+    owner.issueEvents.staleSince(
+      managerId,
+      owner.issueIndex.scope(ctx, id),
+      summary,
+      MANAGER_ISSUE_STALE_EVENT_KINDS,
+    )
   const issues: ManagerIssueSummaryRow[] = heads
     .sort(
       (a, b) =>
@@ -174,8 +165,8 @@ export function issueSummary(owner: DeviceManagers, managerId: string) {
         stateWhy: head.stateWhy,
         summary: head.summary?.text ?? null,
         summaryStale: stale,
-        ...(stale
-          ? { staleBy: scopeEvents(head.id, body.summary?.seq ?? 0).map(managerIssueEventBrief) }
+        ...(stale && body.summary
+          ? { staleBy: scopeEvents(head.id, body.summary).map(managerIssueEventBrief) }
           : {}),
         needs: head.needs.count,
         lines: { running: head.lines.running, total: head.lines.total },
@@ -190,6 +181,7 @@ export function issueSummary(owner: DeviceManagers, managerId: string) {
     .map((head) => ({ id: head.id, title: head.title }))
   return {
     issues,
+    chatPending: owner.issues.chat.pending(managerId),
     unassigned: owner.issueReads.unassignedCounts(ctx),
     untriaged: untriaged.slice(0, SUMMARY_LIST_LIMIT),
     untriagedRemaining: Math.max(0, untriaged.length - SUMMARY_LIST_LIMIT),
@@ -225,15 +217,13 @@ export function issueDeliveryHints(
       const id = String(row.issue_id) as ManagerIssueNumber
       const body = owner.store.issue(managerId, id) as IssueBodyV2 | null
       if (!body?.summary) return []
-      const [first] = owner.issueEvents
-        .since(
-          managerId,
-          owner.issueIndex.scope(ctx, id),
-          body.summary.seq,
-          MANAGER_ISSUE_STALE_EVENT_KINDS,
-          20,
-        )
-        .filter((event) => event.kind !== 'comment' || event.actor.kind === 'user')
+      const [first] = owner.issueEvents.staleSince(
+        managerId,
+        owner.issueIndex.scope(ctx, id),
+        body.summary,
+        MANAGER_ISSUE_STALE_EVENT_KINDS,
+        1,
+      )
       return first ? [{ id, because: managerIssueEventBrief(first), at: first.at }] : []
     })
     .sort(

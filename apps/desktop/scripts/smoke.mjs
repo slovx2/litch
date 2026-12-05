@@ -10,7 +10,8 @@ import { withChromiumTestArgs } from '../../../third_party/litch-automation/scri
 //   npm run check:tasks    定时任务（对着模拟核心）：列表、新建、立即运行、去会话、会话顶上那一条
 //   npm run check:tree     会话树（对着模拟核心）：子会话的嵌套、派出与提案、注入的提示条、子代理的侧面板
 //   根目录 client:check:manager-issues：默认 issue 控制台、分页、新建、评论、状态、讨论导航和概览过滤
-//   根目录 client:check:manager-issue-v2：issue 第二版看板（列表分组与筛选、详情与菜单、⌘I 快速记录、条目页分组、发成 issue）
+//   根目录 client:check:manager-issue-v2：issue 第二版看板（列表分组与筛选、详情与菜单、⌘I 快速记录、条目页分组、发成 issue），
+//   以及对话归纳（外部组、讨论行、归纳发言与原文互跳、对话标记）
 //   npm run check:onboard  上手功能（对着模拟核心的 fresh 开局）：首启引导两步、装 harness 成与不成、配置助手预填、litch config
 //   npm run check:harness-settings  harness 详情设置（对着模拟核心）：配置、冲突、各种登录、MCP、指令文件与统一模式
 //   加 --packed            不用开发时的外壳，改成起装好的应用（先 npm run pack），验的是打包出来的那一份
@@ -328,6 +329,10 @@ const child = spawn(
       // issue 第二版：给了目录就在三种皮肤亮暗与最窄窗口下截图
       ...(probe === 'manager-issue-v2' && process.env.LITCH_ISSUE_V2_SHOTS
         ? { LITCH_ISSUE_V2_SHOTS: process.env.LITCH_ISSUE_V2_SHOTS }
+        : {}),
+      // issue 对话归纳：讨论行、外部组、对话标记与互跳在三种皮肤与最窄窗口下截图
+      ...(probe === 'manager-issue-v2' && process.env.LITCH_ISSUE_CHAT_SHOTS
+        ? { LITCH_ISSUE_CHAT_SHOTS: process.env.LITCH_ISSUE_CHAT_SHOTS }
         : {}),
       ...(probe === 'files-space' && process.env.LITCH_SPACE_SHOTS
         ? { LITCH_SPACE_SHOTS: process.env.LITCH_SPACE_SHOTS }

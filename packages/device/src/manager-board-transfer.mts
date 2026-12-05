@@ -12,7 +12,7 @@ import {
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { migrateManagerIssueV2 } from './manager-issue-migrate.mjs'
+import { backfillManagerItemDiscussions, migrateManagerIssueV2 } from './manager-issue-migrate.mjs'
 import type { ManagerStore } from './manager-store.mjs'
 import { ManagerError } from './manager-validate.mjs'
 import type { SessionStore } from './session-store.mjs'
@@ -186,6 +186,12 @@ function archiveValue(value: unknown, device: string): unknown {
   const out = Object.fromEntries(
     Object.entries(value)
       .filter(([key]) => !privateFields.has(key))
+      .map(([key, entry]) => [
+        key,
+        key === 'messages' && (value.mode === 'distilled' || value.distilledBy === 'manager')
+          ? []
+          : entry,
+      ])
       .map(([key, entry]) => [key, archiveValue(entry, device)]),
   )
   if (isObject(value.owner) && value.owner.kind === 'line') {
@@ -212,6 +218,32 @@ export function exportManagerBoard(
     complete[table] = (hasTable(store.db, table) ? readRows(store, managerId, table) : [])
       .filter(({ value }) => table !== 'changes' || idPattern.test(String(value.objectId)))
       .map(({ keys, value }) => ({ keys, value: archiveValue(value, device) as Entry['value'] }))
+  }
+  // 参与是累计事实：条目曾归属本 issue 后又移走时，单凭导出的当前归属无法推回。
+  // 用既有的 issue_meta 附上时间，不导出索引行，也不带用户原文。
+  if (hasTable(store.db, 'issue_state')) {
+    const meta = new Map(complete.issue_meta.map((row) => [objectId(row), row]))
+    const issues = new Map(complete.issues.map((row) => [objectId(row), row]))
+    const participation = store.db
+      .prepare(`SELECT issue_id,user_involved_at FROM issue_state
+      WHERE manager_id=? AND user_involved=1`)
+      .all(managerId)
+    for (const { issue_id, user_involved_at } of participation) {
+      const id = String(issue_id)
+      const issue = issues.get(id)
+      if (!issue || user_involved_at === null) continue
+      const existing = meta.get(id)
+      if (existing) existing.value.userInvolvedAt = user_involved_at
+      else
+        complete.issue_meta.push({
+          keys: [id],
+          value: {
+            revision: 0,
+            updatedAt: issue.value.updatedAt,
+            userInvolvedAt: user_involved_at,
+          },
+        })
+    }
   }
   const ids = new Set(complete.manager_board_archived_suggestions.map((entry) => entry.keys[0]))
   for (const suggestion of suggestions)
@@ -323,7 +355,9 @@ function validRow(
         /^X-\d+$/.test(id) &&
         d.kind === 'ordinary' &&
         typeof d.body === 'string' &&
-        typeof d.status === 'string' &&
+        (legacy
+          ? typeof d.status === 'string'
+          : d.status === undefined || typeof d.status === 'string') &&
         isObject(d.author) &&
         isObject(d.followUp) &&
         isObject(d.discussion) &&
@@ -340,7 +374,12 @@ function validRow(
         time(d.revision)
       )
     case 'issue_meta':
-      return idPattern.test(id) && time(d.revision) && time(d.updatedAt)
+      return (
+        idPattern.test(id) &&
+        time(d.revision) &&
+        time(d.updatedAt) &&
+        (d.userInvolvedAt === undefined || (id.startsWith('X-') && time(d.userInvolvedAt)))
+      )
     case 'issue_comments':
       return (
         idPattern.test(id) &&
@@ -516,7 +555,10 @@ function remap(value: unknown, ids: Mapping, uids: Mapping, field = ''): unknown
       ]),
     )
   if (typeof value !== 'string') return value
-  if (['id', 'replyTo', 'commentId', 'changeId'].includes(field) && Object.hasOwn(uids, value))
+  if (
+    ['id', 'replyTo', 'commentId', 'changeId', 'entryId'].includes(field) &&
+    Object.hasOwn(uids, value)
+  )
     return uids[value]
   if (field === 'id') {
     const part = /^(comment|change):(.+)$/.exec(value)
@@ -838,6 +880,21 @@ export function importManagerBoard(
   const result = store.transaction(() => {
     const p = plan()
     if (Object.keys(p.destinationIds).length) {
+      const indexed = store.db.prepare(
+        'UPDATE issue_state SET issue_id=? WHERE manager_id=? AND issue_id=?',
+      )
+      for (const [from, into] of Object.entries(p.destinationIds))
+        if (from.startsWith('X-')) indexed.run(into, managerId, from)
+      const rewriteTargets = store.db.prepare(
+        'UPDATE manager_chat_messages SET targets=? WHERE manager_id=? AND id=?',
+      )
+      for (const row of store.db
+        .prepare(`SELECT id,targets FROM manager_chat_messages
+        WHERE manager_id=? AND status='distilled'`)
+        .all(managerId)) {
+        const updated = JSON.stringify(remap(JSON.parse(String(row.targets)), p.destinationIds, {}))
+        if (updated !== row.targets) rewriteTargets.run(updated, managerId, String(row.id))
+      }
       for (const table of tables) {
         for (const row of readRows(store, managerId, table)) {
           const nextKeys = row.keys.map((key, i) =>
@@ -901,6 +958,14 @@ export function importManagerBoard(
         if (table === 'questions') row.value.managerId = managerId
         insert(store, managerId, table, row)
       }
+    if (legacy)
+      backfillManagerItemDiscussions(
+        store.db,
+        managerId,
+        top.flatMap((table) =>
+          archive.tables[table].map((entry) => p.importedIds[objectId(entry)] ?? objectId(entry)),
+        ),
+      )
     const reportId = p.next('P')
     const now = Math.floor(Date.now() / 1000)
     const mappingLines = (map: Mapping) =>

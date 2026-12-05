@@ -19,6 +19,7 @@ import { useKey, useServices } from '../app/services.tsx'
 import { SessionEventBar } from '../tree/EventBar.tsx'
 import { AskReplyBody } from './AskCard.tsx'
 import { CardMarkdown } from './CardMarkdown.tsx'
+import { UserMessageMarks } from './ChatMarks.tsx'
 import { CompactRow } from './CompactRow.tsx'
 import { SentComments } from './comments/Cards.tsx'
 import { commentsOf } from './comments/Cite.tsx'
@@ -265,6 +266,7 @@ export const UserMessage = memo(function UserMessage({
           ) : null}
         </div>
       </div>
+      <UserMessageMarks itemId={ref.itemId} turn={turn} />
     </>
   )
   if (!event) return message

@@ -98,6 +98,8 @@ import { homeMoreProbe, judgeHomeMore } from './probe-home-more.mjs'
 import { manageProbe } from './probe-manage.mjs'
 import { judgeManage, judgeMockManage } from './probe-manage-judge.mjs'
 import { mockManageProbe } from './probe-manage-mock.mjs'
+import { managerIssueChatProbe } from './probe-manager-issue-chat.mjs'
+import { issueChatShots } from './probe-manager-issue-chat-shots.mjs'
 import { managerIssueV2Probe } from './probe-manager-issue-v2.mjs'
 import { issueV2Shots } from './probe-manager-issue-v2-shots.mjs'
 import { managerIssuesProbe } from './probe-manager-issues.mjs'
@@ -349,9 +351,14 @@ async function measure(
   if (mode === 'manager-issues') return [await runInPage(window, managerIssuesProbe), []]
   if (mode === 'manager-issue-v2') {
     const result = await runInPage(window, managerIssueV2Probe)
-    // 设了 LITCH_ISSUE_V2_SHOTS 才截图（看样子用）
-    const missed = await issueV2Shots(window)
-    return [result, missed.map((name) => `截图没摆好：${name}`)]
+    // 模拟核心默认带对话归纳扩展：外部组、讨论行、对话标记与互跳接着验
+    const chat = await runInPage(window, managerIssueChatProbe)
+    // 设了 LITCH_ISSUE_V2_SHOTS / LITCH_ISSUE_CHAT_SHOTS 才截图（看样子用）
+    const missed = [...(await issueV2Shots(window)), ...(await issueChatShots(window))]
+    return [
+      { passed: [...result.passed, ...chat.passed] },
+      missed.map((name) => `截图没摆好：${name}`),
+    ]
   }
   if (mode === 'navigation') return runNavigationChecks(window)
   if (mode === 'tasks') {

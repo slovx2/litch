@@ -265,10 +265,43 @@ export class ManagerQuestions {
     this.owner.changed(managerId)
     return { discussion: state.discussion }
   }
-  private save(state: QuestionState): void {
+  // 临时回合在等待引擎时，经理仍可能把用户的话归纳到同一条目。
+  private saveCurrentQuestion(state: QuestionState): void {
+    const saved = this.owner.store.question(state.managerId, state.decisionId)
+    const entry = currentQuestion(state)
+    const messages = saved?.discussion.messages ?? state.discussion.messages
+    this.owner.store.saveQuestion({
+      ...state,
+      discussion: {
+        ...state.discussion,
+        messages: messages.map((msg) => (msg.id === entry.id ? entry : msg)),
+      },
+    })
+  }
+  private save(state: QuestionState, decision?: ManagerPost): void {
     if (this.closed) return
     this.owner.store.transaction(() => {
-      this.owner.store.saveQuestion(state)
+      this.saveCurrentQuestion(state)
+      const entry = currentQuestion(state)
+      if (decision) {
+        this.owner.issueWrites.itemDiscussed(
+          state.managerId,
+          decision,
+          entry.id,
+          'question',
+          'user',
+          entry.at,
+        )
+        if (entry.answer?.trim())
+          this.owner.issueWrites.itemDiscussed(
+            state.managerId,
+            decision,
+            entry.id,
+            'answer',
+            'question',
+            entry.answeredAt ?? entry.at,
+          )
+      }
       this.owner.store.record(
         state.managerId,
         state.decisionId,
@@ -331,7 +364,7 @@ export class ManagerQuestions {
       state.source = snapshot.source
       state.revision = decision.revision
       state.discussion.light = !fork
-      this.owner.store.saveQuestion(state)
+      this.saveCurrentQuestion(state)
       prompt = [
         managerQuestionRules(decision.id, manager.threadId),
         fork
@@ -358,7 +391,7 @@ export class ManagerQuestions {
       entry.refreshed = true
       state.revision = decision.revision
       prompt = `Updated decision (reference only):\n${JSON.stringify(backgroundDecision)}\n\n${entry.question}`
-      this.owner.store.saveQuestion(state)
+      this.saveCurrentQuestion(state)
     }
     this.decision(state.managerId, state.decisionId)
     const threadId = state.threadId
@@ -374,7 +407,7 @@ export class ManagerQuestions {
     }
     entry.status = 'completed'
     entry.answeredAt = managerNow()
-    this.save(state)
+    this.save(state, decision)
   }
   private async nativeConfig(link: EngineLink, cwd: string): Promise<Record<string, unknown>> {
     const read = await link.request('config/read', { cwd })

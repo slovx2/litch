@@ -37,11 +37,12 @@ export interface IssueQueryHooks {
   needsYou(managerId: string): number
 }
 
-function validate(given: unknown): ManagerIssueListParams {
+function validate(given: unknown, chat: boolean): ManagerIssueListParams {
   const p = fields(given)
   keys(p, [
     'managerId',
     'scope',
+    'audience',
     'states',
     'needs',
     'sources',
@@ -53,6 +54,8 @@ function validate(given: unknown): ManagerIssueListParams {
     'cursor',
     'limit',
   ])
+  if (chat && p.audience !== undefined && !['mine', 'external'].includes(String(p.audience)))
+    invalid('Invalid audience.', 'audience')
   if (!['open', 'ended', 'none'].includes(String(p.scope)))
     invalid('scope must be open, ended or none.')
   if (!['attention', 'updated', 'newest'].includes(String(p.order ?? 'attention')))
@@ -87,8 +90,17 @@ function validate(given: unknown): ManagerIssueListParams {
   const limit = p.limit ?? MANAGER_PAGE_SIZE
   if (!Number.isInteger(limit) || Number(limit) < 1 || Number(limit) > 100)
     invalid('Page limit must be between 1 and 100.')
+  const { audience, ...rest } = p
   return {
-    ...(p as unknown as ManagerIssueListParams),
+    ...(rest as unknown as ManagerIssueListParams),
+    ...(chat &&
+    p.scope === 'open' &&
+    !p.text &&
+    !p.relatedTo &&
+    !(p.sources as unknown[] | undefined)?.length &&
+    audience
+      ? { audience: audience as 'mine' | 'external' }
+      : {}),
     order: (p.order ?? 'attention') as ManagerIssueListParams['order'],
     limit: Number(limit),
   }
@@ -149,12 +161,14 @@ const stateCondition = (state: ManagerIssueOpenState) =>
       ? "(base='stuck' OR (base='soft' AND last_activity<:cutoff))"
       : "(base='active' OR (base='soft' AND last_activity>=:cutoff))"
 
+const EXTERNAL = "user_involved=0 AND sources<>'' AND base NOT IN ('waiting','ended')"
 export function issueQuery(
   index: ManagerIssueIndex,
   given: unknown,
   hooks: IssueQueryHooks,
+  chat = false,
 ): ManagerIssueListResult {
-  const params = validate(given)
+  const params = validate(given, chat)
   const { managerId } = params
   const db = index.owner.store.db
   const { cursor: _cursor, limit: _limit, ...fingerprint } = params
@@ -170,11 +184,20 @@ export function issueQuery(
     count(
       `SELECT count(*) AS n FROM issue_state WHERE manager_id=:manager AND ${[extra, ...common].join(' AND ')}`,
     )
+  const audience =
+    params.audience === 'external'
+      ? EXTERNAL
+      : params.audience === 'mine'
+        ? `NOT (${EXTERNAL})`
+        : null
+  const countState = (state: ManagerIssueOpenState) =>
+    counted(audience ? `${stateCondition(state)} AND (${audience})` : stateCondition(state))
   const none = hooks.none(managerId)
   const counts = {
-    waiting: counted(stateCondition('waiting')),
-    stuck: counted(stateCondition('stuck')),
-    active: counted(stateCondition('active')),
+    waiting: countState('waiting'),
+    stuck: countState('stuck'),
+    active: countState('active'),
+    ...(chat ? { external: counted(EXTERNAL) } : {}),
     ended: counted("base='ended'"),
     none: none.total,
     noneNeeds: none.needs,
@@ -190,7 +213,7 @@ export function issueQuery(
   }
   if (params.scope === 'none')
     return { entries: [], total: counts.none, nextCursor: null, counts, now }
-  const where = [...common]
+  const where = [...common, ...(audience ? [audience] : [])]
   let order: string
   let keyColumns: string[]
   // 每个键列的方向：true 升序

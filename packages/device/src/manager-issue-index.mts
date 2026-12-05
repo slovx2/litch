@@ -17,6 +17,7 @@ import {
 import type { DeviceManagers } from './manager.mjs'
 import type { IssueEventScope } from './manager-issue-events.mjs'
 import { captureMark, type IssueBodyV2, IssueFactContext } from './manager-issue-facts.mjs'
+import { backfillManagerItemDiscussions } from './manager-issue-migrate.mjs'
 import {
   type IssueMemberFact,
   type IssueStateBase,
@@ -36,6 +37,7 @@ interface StoredHead {
   createdAt: number
   summary: { text: string; at: number; stale: boolean } | null
   latest: ManagerIssueEvent | null
+  legacyLatest: ManagerIssueEvent | null
   needs: { count: number; related: number }
   lines: { running: number; failed: number; total: number }
   todos: { open: number; total: number }
@@ -64,6 +66,7 @@ export interface IssueIndexRow {
   untriaged: number
   summaryStale: number
   latestSeq: number | null
+  userInvolvedAt: number | null
   searchText: string
   head: StoredHead
 }
@@ -86,13 +89,10 @@ const rowFromDb = (row: Record<string, unknown>): IssueIndexRow => ({
   untriaged: Number(row.untriaged),
   summaryStale: Number(row.summary_stale),
   latestSeq: row.latest_seq === null ? null : Number(row.latest_seq),
+  userInvolvedAt: row.user_involved_at == null ? null : Number(row.user_involved_at),
   searchText: String(row.search_text),
   head: JSON.parse(String(row.head)) as StoredHead,
 })
-/** 现状过时：经理自己的评论不算。 */
-export const staleEvents = (events: readonly ManagerIssueEvent[]) =>
-  events.filter((event) => event.kind !== 'comment' || event.actor.kind === 'user')
-
 export class ManagerIssueIndex {
   readonly owner: DeviceManagers
   /** 等事务提交后再发的 state 通知：managerId → X-n */
@@ -118,11 +118,25 @@ export class ManagerIssueIndex {
     const owned = members.filter((row) => row.role === 'owner').map((row) => row.objectId as string)
     for (const line of ctx.lines().values())
       if (line.issue === issueId && !line.ownRow) owned.push(managerThreadMemberId(line.threadId))
+    const proposals = ctx.proposals()
+    const ownersByProposal = this.owner.issueMembers.owners(
+      ctx.managerId,
+      proposals.map((p) => `S-${p.id}`),
+    )
+    const inherited = new Map<string, ManagerIssueNumber>()
+    for (const proposal of proposals) {
+      const id = `S-${proposal.id}`
+      if (ownersByProposal.has(id)) continue
+      const issue = ctx.proposalIssue(proposal, undefined)
+      if (!issue || issue === 'none') continue
+      inherited.set(id, issue)
+      if (issue === issueId) owned.push(id)
+    }
     const relatedIds = members.filter((row) => row.role === 'related').map((row) => row.objectId)
     const owners = this.owner.issueMembers.owners(ctx.managerId, relatedIds)
     const related = new Map<string, ManagerIssueNumber | null>()
     for (const id of relatedIds) {
-      const owner = owners.get(id)
+      const owner = owners.get(id) ?? inherited.get(id)
       related.set(id, owner && owner !== 'none' ? owner : null)
     }
     return { issueId, owned, related, mergedFrom: ctx.mergedFrom(issueId) }
@@ -136,11 +150,18 @@ export class ManagerIssueIndex {
       .map((row) => String(row.id) as ManagerIssueNumber)
   }
   /** 重算一个 X-n 的索引行（不写库）。 */
-  compute(ctx: IssueFactContext, issueId: ManagerIssueNumber): IssueIndexRow | null {
+  compute(
+    ctx: IssueFactContext,
+    issueId: ManagerIssueNumber,
+    participation = this.row(ctx.managerId, issueId)?.userInvolvedAt ?? null,
+  ): IssueIndexRow | null {
     const managerId = ctx.managerId
     const body = this.store.issue(managerId, issueId) as IssueBodyV2 | null
     if (!body) return null
-    const meta = this.store.issueMeta(managerId, issueId) as { revision?: number } | null
+    const meta = this.store.issueMeta(managerId, issueId) as {
+      revision?: number
+      userInvolvedAt?: number
+    } | null
     const members = this.owner.issueMembers.membersOf(managerId, issueId)
     const facts: IssueMemberFact[] = []
     let todosOpen = 0
@@ -266,15 +287,23 @@ export class ManagerIssueIndex {
     const lineCount = issueLinesCount(stateFacts)
     const stale =
       !!body.summary &&
-      staleEvents(
-        this.owner.issueEvents.since(
-          managerId,
-          scope,
-          body.summary.seq,
-          MANAGER_ISSUE_STALE_EVENT_KINDS,
-          5,
-        ),
+      this.owner.issueEvents.staleSince(
+        managerId,
+        scope,
+        body.summary,
+        MANAGER_ISSUE_STALE_EVENT_KINDS,
+        1,
       ).length > 0
+    const userInvolvedAt =
+      participation ??
+      [
+        body.author?.kind === 'user' ? body.createdAt : null,
+        meta?.userInvolvedAt ?? null,
+        this.owner.issueEvents.firstUserParticipation(managerId, scope),
+      ].reduce<number | null>(
+        (earliest, at) => (at === null ? earliest : Math.min(earliest ?? at, at)),
+        null,
+      )
     const sources: ManagerIssueSource[] = refs.length ? ['github'] : []
     if (
       this.db
@@ -300,6 +329,7 @@ export class ManagerIssueIndex {
       createdAt: body.createdAt,
       summary: body.summary ? { text: body.summary.text, at: body.summary.at, stale } : null,
       latest,
+      legacyLatest: this.owner.issueEvents.latest(managerId, scope, false),
       needs,
       lines: lineCount,
       todos: { open: todosOpen, total: todosTotal },
@@ -337,6 +367,7 @@ export class ManagerIssueIndex {
       untriaged: body.capture && body.capture.triagedAt === null && !body.outcome ? 1 : 0,
       summaryStale: stale ? 1 : 0,
       latestSeq: latest?.seq ?? null,
+      userInvolvedAt,
       searchText: [
         issueId,
         body.title,
@@ -358,14 +389,14 @@ export class ManagerIssueIndex {
   private save(managerId: string, row: IssueIndexRow): void {
     this.db
       .prepare(`INSERT INTO issue_state(manager_id,issue_id,num,base,why,since,rank,last_activity,created_at,
-        ended_at,outcome,needs_owned,needs_related,sources,untriaged,summary_stale,latest_seq,search_text,head)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ended_at,outcome,needs_owned,needs_related,sources,untriaged,summary_stale,latest_seq,search_text,head,user_involved,user_involved_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(manager_id,issue_id) DO UPDATE SET num=excluded.num,base=excluded.base,why=excluded.why,
         since=excluded.since,rank=excluded.rank,last_activity=excluded.last_activity,created_at=excluded.created_at,
         ended_at=excluded.ended_at,outcome=excluded.outcome,needs_owned=excluded.needs_owned,
         needs_related=excluded.needs_related,sources=excluded.sources,untriaged=excluded.untriaged,
         summary_stale=excluded.summary_stale,latest_seq=excluded.latest_seq,search_text=excluded.search_text,
-        head=excluded.head`)
+        head=excluded.head,user_involved=excluded.user_involved,user_involved_at=excluded.user_involved_at`)
       .run(
         managerId,
         row.issueId,
@@ -386,6 +417,8 @@ export class ManagerIssueIndex {
         row.latestSeq,
         row.searchText,
         JSON.stringify(row.head),
+        Number(row.userInvolvedAt !== null),
+        row.userInvolvedAt,
       )
   }
   /** 只重算给定的几个 X-n；行有变化的记下，事务提交后发 state 通知。 */
@@ -393,16 +426,18 @@ export class ManagerIssueIndex {
     managerId: string,
     issueIds: Iterable<string | null | undefined>,
     ctx = this.context(managerId),
+    timelineChanged = false,
   ): void {
     const ids = [...new Set(issueIds)].filter(
       (id): id is ManagerIssueNumber => typeof id === 'string' && /^X-[1-9][0-9]*$/.test(id),
     )
     for (const id of ids) {
       const before = this.row(managerId, id)
-      const after = this.compute(ctx, id)
+      const after = this.compute(ctx, id, before?.userInvolvedAt ?? null)
       if (!after) continue
-      if (before && JSON.stringify(before) === JSON.stringify(after)) continue
-      this.save(managerId, after)
+      const changed = !before || JSON.stringify(before) !== JSON.stringify(after)
+      if (!changed && !timelineChanged) continue
+      if (changed) this.save(managerId, after)
       const pending = this.changed.get(managerId) ?? new Set<ManagerIssueNumber>()
       pending.add(id)
       this.changed.set(managerId, pending)
@@ -434,7 +469,17 @@ export class ManagerIssueIndex {
       .map((row) => String(row.issue_id))
     this.touch(managerId, ids)
   }
-  /** 全量重建（启动、迁移、导入后）：删掉旧行逐个重算，不发通知。 */
+  /** 合并保留来源 issue 已学到的参与事实（对象可能已经挪走）。 */
+  mergeParticipation(managerId: string, from: string, into: string): void {
+    const at = this.row(managerId, from)?.userInvolvedAt
+    if (at == null) return
+    this.db
+      .prepare(`UPDATE issue_state SET user_involved=1,
+      user_involved_at=min(coalesce(user_involved_at,:at),:at)
+      WHERE manager_id=:m AND issue_id=:id`)
+      .run({ m: managerId, id: into, at })
+  }
+  /** 重建推导字段时保留已记下的参与事实；已不存在的 issue 行才删除。 */
   rebuild(managerId: string): void {
     const ctx = this.context(managerId)
     const ids = this.db
@@ -442,9 +487,35 @@ export class ManagerIssueIndex {
       .all(managerId)
       .map((row) => String(row.id) as ManagerIssueNumber)
     this.store.transaction(() => {
-      this.db.prepare('DELETE FROM issue_state WHERE manager_id=?').run(managerId)
+      const pending = this.db
+        .prepare('SELECT object_id FROM manager_chat_pending_items WHERE manager_id=?')
+        .all(managerId)
+      if (pending.length) {
+        const wanted = new Set(pending.map(({ object_id }) => String(object_id)))
+        const inherited: Record<string, { issueId: string; title: string }> = {}
+        for (const proposal of ctx.proposals()) {
+          const id = `S-${proposal.id}`
+          if (!wanted.has(id)) continue
+          const issueId = ctx.proposalIssue(proposal, this.owner.issueMembers.owner(managerId, id))
+          if (issueId && issueId !== 'none') inherited[id] = { issueId, title: proposal.title }
+        }
+        if (Object.keys(inherited).length)
+          backfillManagerItemDiscussions(this.db, managerId, undefined, inherited)
+        this.db.prepare('DELETE FROM manager_chat_pending_items WHERE manager_id=?').run(managerId)
+      }
+      this.db
+        .prepare(`DELETE FROM issue_state WHERE manager_id=:m AND NOT EXISTS
+        (SELECT 1 FROM issues WHERE manager_id=:m AND id=issue_state.issue_id)`)
+        .run({ m: managerId })
+      const participation = new Map(
+        this.db
+          .prepare(`SELECT issue_id,user_involved_at FROM issue_state
+        WHERE manager_id=? AND user_involved=1`)
+          .all(managerId)
+          .map((row) => [String(row.issue_id), Number(row.user_involved_at)]),
+      )
       for (const id of ids) {
-        const row = this.compute(ctx, id)
+        const row = this.compute(ctx, id, participation.get(id) ?? null)
         if (row) this.save(managerId, row)
       }
     })
@@ -494,6 +565,7 @@ export class ManagerIssueIndex {
       stateSince: resolved.since,
       summary: head.summary,
       latest: head.latest,
+      userInvolved: row.userInvolvedAt !== null,
       needs: head.needs,
       lines: head.lines,
       ...(head.wait ? { wait: head.wait } : {}),

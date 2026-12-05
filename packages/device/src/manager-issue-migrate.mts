@@ -12,7 +12,7 @@ import type {
   ManagerIssueNumber,
   ManagerTodo,
 } from '../../protocol/src/manager-issue-v2.mjs'
-import { MANAGER_ISSUE_V2_TABLES } from './manager-issue-schema.mjs'
+import { MANAGER_ISSUE_CHAT_TABLES, MANAGER_ISSUE_V2_TABLES } from './manager-issue-schema.mjs'
 
 type Row = Record<string, unknown>
 type Json = Record<string, unknown>
@@ -416,4 +416,92 @@ function migrateManager(db: DatabaseSync, managerId: string, manager: Json, now:
   // 8 一次性事件：设备启动时补上会话树里的未归类线与卡再投递；已结束的经理只迁数据
   if (manager.status !== 'ended')
     db.prepare('INSERT INTO issue_v2_pending VALUES(?,?)').run(managerId, JSON.stringify(input))
+}
+
+/** 条目没有归属或归属已经结束时，不把旧讨论补进时间线。 */
+export function migrateManagerIssueChat(db: DatabaseSync): void {
+  db.exec(MANAGER_ISSUE_CHAT_TABLES)
+  backfillManagerItemDiscussions(db)
+  // 线派出的卡可能没有自己的成员行；启动后从会话库补齐这批旧卡的归属。
+  db.exec(`INSERT INTO manager_chat_pending_items
+    SELECT manager_id,object_id FROM (
+      SELECT manager_id,decision_id AS object_id FROM questions WHERE decision_id GLOB 'S-*'
+      UNION SELECT manager_id,issue_id FROM issue_comments WHERE issue_id GLOB 'S-*'
+    ) q WHERE NOT EXISTS (
+      SELECT 1 FROM issue_members m WHERE m.manager_id=q.manager_id AND m.object_id=q.object_id
+        AND m.role IN ('owner','none')
+    )`)
+}
+
+/** 旧版归档导入也复用；可限于本次新增的条目，避免重复补目标看板的历史。 */
+export function backfillManagerItemDiscussions(
+  db: DatabaseSync,
+  managerId?: string,
+  imported?: readonly string[],
+  inherited?: Readonly<Record<string, { issueId: string; title: string }>>,
+): void {
+  const members = inherited
+    ? `(SELECT ? AS manager_id,key AS object_id,
+    json_extract(value,'$.issueId') AS issue_id,json_extract(value,'$.title') AS title
+    FROM json_each(?))`
+    : `(SELECT manager_id,object_id,issue_id,NULL AS title
+    FROM issue_members WHERE role='owner')`
+  const entries = (table: 'questions' | 'issue_comments', key: string) =>
+    db
+      .prepare(`SELECT q.manager_id, q.${key} AS id, q.body, m.issue_id,
+      coalesce(m.title, json_extract(o.body,'$.title'), json_extract(p.body,'$.title'),
+        json_extract(s.body,'$.title'), json_extract(i.body,'$.title'), q.${key}) AS title
+      FROM ${table} q
+      JOIN ${members} m ON m.manager_id=q.manager_id AND m.object_id=q.${key}
+      JOIN issues x ON x.manager_id=m.manager_id AND x.id=m.issue_id AND json_extract(x.body,'$.outcome') IS NULL
+      LEFT JOIN objects o ON o.manager_id=q.manager_id AND o.id=q.${key}
+      LEFT JOIN manager_reports p ON p.manager_id=q.manager_id AND p.id=q.${key}
+      LEFT JOIN manager_board_archived_suggestions s ON s.manager_id=q.manager_id AND s.id=q.${key}
+      LEFT JOIN issues i ON i.manager_id=q.manager_id AND i.id=q.${key}
+      ${managerId !== undefined && !inherited ? `WHERE q.manager_id=? AND q.${key} IN (SELECT value FROM json_each(?))` : ''}`)
+      .all(
+        ...(managerId === undefined
+          ? []
+          : [managerId, JSON.stringify(inherited ?? imported ?? [])]),
+      )
+  const insert =
+    db.prepare(`INSERT INTO issue_events (manager_id,issue_id,object_id,at,kind,actor,body,migrated)
+    VALUES(?,?,?,?,'item_discussed',?,?,1)`)
+  const add = (
+    row: Row,
+    entryId: unknown,
+    at: unknown,
+    role: ManagerIssueEventBodies['item_discussed']['role'],
+    actor: ManagerIssueEventActor['kind'],
+  ) => {
+    const id = String(row.id)
+    if (!isPost(id) || typeof entryId !== 'string' || !Number.isSafeInteger(at)) return
+    const kind = { D: 'decision', R: 'request', P: 'report', S: 'suggestion' }[id[0] ?? '']
+    insert.run(
+      String(row.manager_id),
+      String(row.issue_id),
+      id,
+      Number(at),
+      JSON.stringify({ kind: actor }),
+      JSON.stringify({ id, kind, title: row.title, entryId, role }),
+    )
+  }
+  for (const row of entries('questions', 'decision_id')) {
+    const messages = (parse(row).discussion as { messages?: Json[] } | undefined)?.messages ?? []
+    for (const q of messages) {
+      if (q.mode === 'distilled') {
+        add(row, q.id, q.at, 'distilled', 'user')
+        continue
+      }
+      if (typeof q.question === 'string' && q.question.trim())
+        add(row, q.id, q.at, 'question', 'user')
+      if (q.status === 'completed' && typeof q.answer === 'string' && q.answer.trim())
+        add(row, q.id, q.answeredAt, 'answer', q.mode === 'temporary' ? 'question' : 'manager')
+    }
+  }
+  for (const row of entries('issue_comments', 'issue_id')) {
+    const comment = parse(row)
+    const kind = (comment.author as Json | undefined)?.kind
+    add(row, comment.id, comment.createdAt, 'comment', kind === 'user' ? 'user' : 'manager')
+  }
 }

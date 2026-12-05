@@ -177,6 +177,8 @@ export async function openChannel(lang: 'zh-CN' | 'en'): Promise<Boot> {
   const scene = wanted === 'states' || wanted === 'archive' ? wanted : null
   // issue 第二版的模拟示例（与手机预览同一份）：默认打开；?mockIssueV2=0 看第一版看板（旧设备的样子）
   const issueV2 = new URLSearchParams(location.search).get('mockIssueV2') !== '0'
+  // ?mockIssueChat=0：只声明第二版、没有对话归纳扩展的旧设备（没有讨论行、外部组、对话标记）
+  const issueChat = new URLSearchParams(location.search).get('mockIssueChat') !== '0'
   serveChannel(
     corePort,
     createMockCore({
@@ -185,6 +187,7 @@ export async function openChannel(lang: 'zh-CN' | 'en'): Promise<Boot> {
       ...(modelRankingScenario ? { modelRankingScenario } : {}),
       ...(scene ? { scene } : {}),
       ...(issueV2 ? { managerIssueV2: true } : {}),
+      ...(issueChat ? {} : { managerIssueChat: false }),
     }),
     { clock: browserClock },
   )

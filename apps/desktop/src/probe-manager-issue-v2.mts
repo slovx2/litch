@@ -73,9 +73,9 @@ export async function managerIssueV2Probe() {
   assert(!one('[data-inbox-tab="decisions"]'), '第二版不该出第一版的控制台页签')
   passed.push('页签与默认 issue 页')
 
-  // ---------- 列表：等你 → 卡住 → 进行中 → 不属于任何 issue → 已结束 ----------
+  // ---------- 列表：等你 → 卡住 → 进行中 → 不属于任何 issue →（外部）→ 已结束 ----------
   const groups = all('[data-iv2-state-group]').map((group) => group.dataset.iv2StateGroup)
-  const order = ['waiting', 'stuck', 'active', 'none', 'ended'].filter((name) =>
+  const order = ['waiting', 'stuck', 'active', 'none', 'external', 'ended'].filter((name) =>
     groups.includes(name),
   )
   assert(JSON.stringify(groups) === JSON.stringify(order), `分组次序不对：${groups.join(',')}`)

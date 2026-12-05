@@ -37,6 +37,7 @@ import { formatSessionEvent } from '../../protocol/src/session-tree.mjs'
 import { managerSuggestionIssueStatus } from '../../protocol/src/suggestion-inbox.mjs'
 import { ExternalStore } from './external-store.mjs'
 import type { DeviceManagers } from './manager.mjs'
+import { ManagerChat } from './manager-chat.mjs'
 import type { IssueBodyV2 } from './manager-issue-facts.mjs'
 import type { ManagerIssueV2PendingInput } from './manager-issue-migrate.mjs'
 import { issueQuery } from './manager-issue-query.mjs'
@@ -64,6 +65,9 @@ const ordinaryOpen = (issue: ManagerIssue) => issue.kind === 'ordinary' && !issu
 const reachesManager = (issue: ManagerIssue) =>
   issue.kind === 'ordinary' ? !issue.outcome : issue.followUp.state === 'on'
 
+// 仅聚合连接可用的出站能力；不接受来自 JSON 请求的标记。
+export const MANAGER_CHAT_VIEW = Symbol('managerChatView')
+
 export class ManagerIssues {
   private readonly specialVersions = new Map<string, Map<string, string>>()
   private readonly seenPending = new Map<
@@ -76,8 +80,10 @@ export class ManagerIssues {
   >()
   private closed = false
   readonly owner: DeviceManagers
+  readonly chat: ManagerChat
   constructor(owner: DeviceManagers) {
     this.owner = owner
+    this.chat = new ManagerChat(owner)
   }
   private get store() {
     return this.owner.store
@@ -143,6 +149,7 @@ export class ManagerIssues {
   }
   close(): void {
     this.closed = true
+    this.chat.close()
     for (const entry of this.seenPending.values()) {
       clearTimeout(entry.timer)
       entry.reject(new ManagerError('closed', 'Manager service is closed.'))
@@ -715,6 +722,8 @@ export class ManagerIssues {
   }
   call(method: string, given: unknown, actor: ManagerIssueAuthorKind = 'user'): unknown {
     const p = fields(given)
+    const chat =
+      actor !== 'user' || (p as { [MANAGER_CHAT_VIEW]?: true })[MANAGER_CHAT_VIEW] === true
     const managerId = text(p.managerId, 'managerId')
     if (!this.store.manager(managerId)) fail('unknownManager', 'This manager does not exist.')
     if (method === METHOD.list) return { page: this.listCall(managerId, p) }
@@ -730,15 +739,21 @@ export class ManagerIssues {
             contents: this.owner.issueReads.contents(
               this.owner.issueIndex.context(managerId),
               issue.id,
+              chat,
             ),
           }
         : { issue }
     }
     if (method === V2.query)
-      return issueQuery(this.owner.issueIndex, p, {
-        none: (id) => this.owner.issueReads.unassignedCounts(this.owner.issueIndex.context(id)),
-        needsYou: (id) => this.owner.issueReads.needsYou(this.owner.issueIndex.context(id)),
-      })
+      return issueQuery(
+        this.owner.issueIndex,
+        p,
+        {
+          none: (id) => this.owner.issueReads.unassignedCounts(this.owner.issueIndex.context(id)),
+          needsYou: (id) => this.owner.issueReads.needsYou(this.owner.issueIndex.context(id)),
+        },
+        chat,
+      )
     if (method === V2.timeline) {
       keys(p, ['managerId', 'id', 'cursor', 'limit', 'filter'])
       const id = text(p.id, 'id')
@@ -754,6 +769,7 @@ export class ManagerIssues {
         p.cursor as string | undefined,
         (p.limit as number | undefined) ?? 30,
         (p.filter as 'all' | 'talk' | undefined) ?? 'all',
+        chat,
       )
     }
     if (method === V2.unassigned) {
@@ -1179,6 +1195,15 @@ export class ManagerIssues {
               commentId: comment.id,
               preview: Array.from(body).slice(0, 160).join(''),
             },
+          )
+        if (!previous && before.kind !== 'ordinary')
+          this.writes.itemDiscussed(
+            managerId,
+            this.owner.posts.current(managerId, before.id),
+            comment.id,
+            'comment',
+            actor,
+            comment.createdAt,
           )
         event = this.event(managerId, before, actor, 'issue-comment', comment)
         change = 'commented'
