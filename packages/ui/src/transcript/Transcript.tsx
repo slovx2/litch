@@ -62,6 +62,8 @@ import { TreeCard } from '../tree/TreeCards.tsx'
 import { TurnTail } from '../tree/TurnTail.tsx'
 import { ActionsProvider } from './actions.tsx'
 import { Compaction, Notes, RestartNote } from './activity.tsx'
+import { ChatMarksScope } from './ChatMarks.tsx'
+import { locateChatMessage, onChatReveal } from './chat-reveal.ts'
 import { CiteScope } from './comments/Cite.tsx'
 import { CommentLayer } from './comments/Layer.tsx'
 import { FileLinksProvider, useSessionFileLinks } from './FileLinks.tsx'
@@ -71,7 +73,15 @@ import { ProcessHead, ProcessParts, RunHead } from './process.tsx'
 import { Recovery } from './Recovery.tsx'
 import { Stamp } from './Stamp.tsx'
 import { PinProvider, savedFindRoom, savedTurns, useTranscriptScroll } from './scroll.ts'
-import { runFoldId, TurnTouch, touchTurn, useFold, useToggle, useTurnTouched } from './state.ts'
+import {
+  runFoldId,
+  setToggle,
+  TurnTouch,
+  touchTurn,
+  useFold,
+  useToggle,
+  useTurnTouched,
+} from './state.ts'
 import { useSystemRuns } from './system-runs.ts'
 import { TodoCard } from './Todo.tsx'
 import { FIRST_TURNS, growWindow, restoreWindow, WINDOWED_TURNS } from './turn-window.ts'
@@ -717,6 +727,44 @@ export function Transcript({ deviceId, sessionId, footer, onOpen, aside }: Trans
       }),
     [findsHere, finding, closeFind],
   )
+  // 看板上点了“原文 ↗”：先让那个回合进入显示窗口（同退出查找后的阅读位置），再定位、闪一下
+  const { channel, replica: shared } = useServices()
+  useEffect(
+    () =>
+      onChatReveal((request) => {
+        if (request.deviceId !== deviceId || request.sessionId !== sessionId || aside) return false
+        void (async () => {
+          const hit = await locateChatMessage(
+            shared.store,
+            channel,
+            deviceId,
+            sessionId,
+            request.ref,
+          )
+          if (!hit) return request.done(false)
+          setFinding(false)
+          setTarget(null)
+          setReading(hit.turnId)
+          setToggle(`${deviceId}:${sessionId}`, runFoldId(hit.turnId), true)
+          for (let tries = 0; tries < 30; tries++) {
+            await new Promise<void>((done) => requestAnimationFrame(() => done()))
+            const element = scroll.contentRef.current?.querySelector<HTMLElement>(
+              `[data-search-item="${CSS.escape(hit.itemId)}"]`,
+            )
+            if (!element) continue
+            element.scrollIntoView({ block: 'center', behavior: 'auto' })
+            element.removeAttribute('data-flash')
+            void element.offsetWidth
+            element.setAttribute('data-flash', '')
+            window.setTimeout(() => element.removeAttribute('data-flash'), 1600)
+            return request.done(true)
+          }
+          request.done(false)
+        })()
+        return true
+      }),
+    [deviceId, sessionId, aside, shared, channel, scroll.contentRef],
+  )
   const searchTarget = useCallback((hit: SearchHit | null) => {
     if (hit) setTarget(hit)
   }, [])
@@ -848,71 +896,75 @@ export function Transcript({ deviceId, sessionId, footer, onOpen, aside }: Trans
             <FileLinksProvider value={fileLinks}>
               <ActionsProvider value={actions}>
                 <ManagerReferencesScope deviceId={deviceId} sessionId={sessionId} onOpen={onOpen}>
-                  {/* 选字加评论、原文上的标记。只读地看（已归档）时不加。排在最前面：它不占地方，
+                  <ChatMarksScope deviceId={deviceId} sessionId={sessionId} onOpen={onOpen}>
+                    {/* 选字加评论、原文上的标记。只读地看（已归档）时不加。排在最前面：它不占地方，
                   放在回合后面的话 .turn:last-child 就认不出最后一个回合了 */}
-                  {turnIds && !failure && !footer ? (
-                    <CommentLayer
-                      deviceId={deviceId}
-                      sessionId={sessionId}
-                      parentId={aside?.parentId ?? null}
-                    />
-                  ) : null}
-                  {turnIds && !failure && aside ? aside.lead : null}
-                  {turnIds && !failure && !aside ? (
-                    <>
-                      <ForkedFrom deviceId={deviceId} sessionId={sessionId} onOpen={onOpen} />
-                      <LineageBar deviceId={deviceId} sessionId={sessionId} onOpen={onOpen} />
-                    </>
-                  ) : null}
-                  {turnIds && !failure ? (
-                    <TaskNote deviceId={deviceId} sessionId={sessionId} />
-                  ) : null}
-                  <DelegatedHistory deviceId={deviceId} sessionId={sessionId} />
-                  {failure ? (
-                    <div className="errbox">
-                      <span>{t('transcript.loadFailed', { reason: failureText(failure, t) })}</span>
-                      <button
-                        type="button"
-                        className="mini"
-                        onClick={() => setAttempt((n) => n + 1)}
-                      >
-                        {t('transcript.retry')}
-                      </button>
-                    </div>
-                  ) : !turnIds && down ? (
-                    <div className="dim harness-wait">{downText(down, 'transcript', t)}</div>
-                  ) : !turnIds ? (
-                    <Delayed ms={300}>
-                      <div className="dim">{t('transcript.loading')}</div>
-                    </Delayed>
-                  ) : turnIds.length === 0 ? (
-                    aside ? null : (
-                      <div className="dim">{t('transcript.empty')}</div>
-                    )
-                  ) : (
-                    (drawn ?? turnIds).map((turnId) => (
-                      <Fragment key={turnId}>
-                        {searchGaps.has(turnId) ? (
-                          <div className="search-gap">
-                            {t('search.gap', { count: searchGaps.get(turnId) ?? 0 })}
-                          </div>
-                        ) : null}
-                        <TurnBoundary label={t('turn.broken')}>
-                          <Turn
-                            deviceId={deviceId}
-                            sessionId={sessionId}
-                            turnId={turnId}
-                            kept={turnId === target?.turnId || turnId === reading}
-                            run={runs.get(turnId)}
-                          />
-                        </TurnBoundary>
-                      </Fragment>
-                    ))
-                  )}
-                  {/* 这边重启设备服务时回合被打断了：最后说一句发消息继续 */}
-                  {turnIds && !failure ? (
-                    <RestartNote deviceId={deviceId} sessionId={sessionId} />
-                  ) : null}
+                    {turnIds && !failure && !footer ? (
+                      <CommentLayer
+                        deviceId={deviceId}
+                        sessionId={sessionId}
+                        parentId={aside?.parentId ?? null}
+                      />
+                    ) : null}
+                    {turnIds && !failure && aside ? aside.lead : null}
+                    {turnIds && !failure && !aside ? (
+                      <>
+                        <ForkedFrom deviceId={deviceId} sessionId={sessionId} onOpen={onOpen} />
+                        <LineageBar deviceId={deviceId} sessionId={sessionId} onOpen={onOpen} />
+                      </>
+                    ) : null}
+                    {turnIds && !failure ? (
+                      <TaskNote deviceId={deviceId} sessionId={sessionId} />
+                    ) : null}
+                    <DelegatedHistory deviceId={deviceId} sessionId={sessionId} />
+                    {failure ? (
+                      <div className="errbox">
+                        <span>
+                          {t('transcript.loadFailed', { reason: failureText(failure, t) })}
+                        </span>
+                        <button
+                          type="button"
+                          className="mini"
+                          onClick={() => setAttempt((n) => n + 1)}
+                        >
+                          {t('transcript.retry')}
+                        </button>
+                      </div>
+                    ) : !turnIds && down ? (
+                      <div className="dim harness-wait">{downText(down, 'transcript', t)}</div>
+                    ) : !turnIds ? (
+                      <Delayed ms={300}>
+                        <div className="dim">{t('transcript.loading')}</div>
+                      </Delayed>
+                    ) : turnIds.length === 0 ? (
+                      aside ? null : (
+                        <div className="dim">{t('transcript.empty')}</div>
+                      )
+                    ) : (
+                      (drawn ?? turnIds).map((turnId) => (
+                        <Fragment key={turnId}>
+                          {searchGaps.has(turnId) ? (
+                            <div className="search-gap">
+                              {t('search.gap', { count: searchGaps.get(turnId) ?? 0 })}
+                            </div>
+                          ) : null}
+                          <TurnBoundary label={t('turn.broken')}>
+                            <Turn
+                              deviceId={deviceId}
+                              sessionId={sessionId}
+                              turnId={turnId}
+                              kept={turnId === target?.turnId || turnId === reading}
+                              run={runs.get(turnId)}
+                            />
+                          </TurnBoundary>
+                        </Fragment>
+                      ))
+                    )}
+                    {/* 这边重启设备服务时回合被打断了：最后说一句发消息继续 */}
+                    {turnIds && !failure ? (
+                      <RestartNote deviceId={deviceId} sessionId={sessionId} />
+                    ) : null}
+                  </ChatMarksScope>
                 </ManagerReferencesScope>
               </ActionsProvider>
             </FileLinksProvider>

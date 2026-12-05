@@ -17,6 +17,7 @@ import { DiscussionHistory } from './DiscussionHistory.tsx'
 import { DraftEnded } from './DraftEnded.tsx'
 import { useManagerFeatures } from './data.ts'
 import { useDiscussionPane, useDiscussionSlot } from './discussion-pane.ts'
+import { DistilledTag } from './issue-v2/TimelineTalk.tsx'
 import { usePostDrafts } from './post-drafts.ts'
 import {
   hasTemporaryQuestions,
@@ -207,24 +208,33 @@ export function PostDiscussion({
               who: t('manager.questionYou'),
               text: q.question,
               waiting: false,
+              distilled: q.mode === 'distilled',
             },
           ]
         : []),
-      {
-        id: `${q.id}-a`,
-        at: q.answeredAt ?? q.at,
-        who: t(
-          q.mode === 'manager'
-            ? 'manager.questionManagerSpeaker'
-            : 'manager.questionTemporarySpeaker',
-        ),
-        text:
-          q.answer ??
-          (q.updatedPost
-            ? t('manager.postUpdatedReply')
-            : t(q.status === 'failed' ? 'manager.questionFailed' : 'manager.questionPending')),
-        waiting: q.status === 'running',
-      },
+      // 经理从对话里归纳进来的用户发言只有“你”那一半
+      ...(q.mode === 'distilled'
+        ? []
+        : [
+            {
+              id: `${q.id}-a`,
+              at: q.answeredAt ?? q.at,
+              who: t(
+                q.mode === 'manager'
+                  ? 'manager.questionManagerSpeaker'
+                  : 'manager.questionTemporarySpeaker',
+              ),
+              text:
+                q.answer ??
+                (q.updatedPost
+                  ? t('manager.postUpdatedReply')
+                  : t(
+                      q.status === 'failed' ? 'manager.questionFailed' : 'manager.questionPending',
+                    )),
+              waiting: q.status === 'running',
+              distilled: false,
+            },
+          ]),
     ])
     .sort((a, b) => a.at - b.at)
   const endedNote =
@@ -255,7 +265,14 @@ export function PostDiscussion({
           {events.map((e) => (
             <li key={e.id} className="mg-post-entry">
               <header>
-                <b>{e.who}</b> <Stamp at={e.at} />
+                <b>{e.who}</b>
+                {e.distilled ? (
+                  <>
+                    {' '}
+                    <DistilledTag />
+                  </>
+                ) : null}{' '}
+                <Stamp at={e.at} />
               </header>
               <BoardMarkdown text={e.text} />
             </li>

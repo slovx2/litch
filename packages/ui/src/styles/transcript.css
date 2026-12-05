@@ -155,6 +155,34 @@
 .umsg-acts:focus-within {
   opacity: 1;
 }
+/* 被经理归纳过的用户消息：气泡下方右侧“→ X-12 · D-40”，次要色小字，点了打开 issue 或条目 */
+.umsg-marks {
+  align-self: flex-end;
+  display: flex;
+  gap: 4px;
+  align-items: baseline;
+  margin-top: -4px;
+  padding-right: 4px;
+  font-size: calc(12px * var(--fs));
+  line-height: 1.4;
+  color: var(--ink-3);
+}
+.umsg-mark-item {
+  display: inline-flex;
+  gap: 4px;
+  align-items: baseline;
+}
+.umsg-mark {
+  padding: 0 2px;
+  border-radius: var(--r1);
+  font-family: var(--mono);
+  font-size: calc(11px * var(--fs));
+  color: var(--ink-2);
+}
+.umsg-mark:hover {
+  color: var(--accent);
+  background: var(--hover);
+}
 .umsg-time {
   align-self: center;
   padding-right: 4px;
