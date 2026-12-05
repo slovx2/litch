@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { sessionMenu } from '../src/screens/sessions/menus.ts'
+import { sessionMenu, sessionReportMenu } from '../src/screens/sessions/menus.ts'
 
 const t = (key) => key
 const device = {
@@ -47,4 +47,20 @@ test('离线保留禁用菜单及原因；未声明能力或普通会话不出�
     sessionMenu({ ...child, lineage: null }, device, [], t).some((e) => e.act === 'report'),
     false,
   )
+})
+
+test('工作线详情与会话树使用同一回报状态，发送相反的 reportParent', () => {
+  const line = { ...child, litchManager: { managerId: 'm', role: 'line' } }
+  const downHarness = { ...device, harnesses: [{ id: 'codex', state: 'unavailable' }] }
+  for (const reportParent of [true, false]) {
+    const summary = { ...line, lineage: { ...line.lineage, reportParent } }
+    const action = sessionReportMenu(summary, downHarness, t)
+    assert.deepEqual(action, {
+      act: 'report',
+      label: reportParent ? 'tree.report.stop' : 'tree.report.resume',
+      reportParent: !reportParent,
+    })
+    assert.deepEqual(sessionMenu(summary, downHarness, [], t)[0], action)
+  }
+  assert.equal(sessionReportMenu(undefined, device, t), null)
 })
