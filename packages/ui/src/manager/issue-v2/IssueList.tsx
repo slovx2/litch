@@ -19,6 +19,7 @@ import { managerThreadMemberId } from '../../../../protocol/src/manager-issue-v2
 import { useT } from '../../app/appearance.ts'
 import { reasonOf } from '../../app/errors.ts'
 import { ago } from '../../app/format.ts'
+import { BoardError } from '../BoardError.tsx'
 import { useIssueV2 } from './data.ts'
 import { IssuePicker } from './IssuePicker.tsx'
 import { ListToolbar } from './ListToolbar.tsx'
@@ -207,11 +208,12 @@ export function IssueList({
   const { view, commands } = useIssueV2()
   const [noneOpen, setNoneOpen] = useState(false)
   const [endedOpen, setEndedOpen] = useState(false)
-  const [error, setError] = useState('')
+  /** 最近一次读列表没成的原因（通道错误），出错条按它说 */
+  const [error, setError] = useState<unknown>(null)
   const run = (request: Promise<unknown>) =>
     void request.then(
-      () => setError(''),
-      (cause) => setError(reasonOf(cause, t)),
+      () => setError(null),
+      (cause) => setError(cause),
     )
   // 打开列表：用按设备 + 经理记住的筛选读（缓存先显示，后台重读）
   // biome-ignore lint/correctness/useExhaustiveDependencies: 只在进入列表时读一次
@@ -232,16 +234,10 @@ export function IssueList({
     <div className="iv2-list" data-iv2-list>
       <ListToolbar filter={filter} onFilter={setFilter} counts={list?.counts ?? null} />
       {error || view?.error ? (
-        <p className="err" role="alert">
-          {error || view?.error}{' '}
-          <button
-            type="button"
-            className="btn ghost"
-            onClick={() => run(commands.query(undefined, true))}
-          >
-            {t('manager.paging.retry')}
-          </button>
-        </p>
+        <BoardError
+          error={error || view?.error}
+          onRetry={() => run(commands.query(undefined, true))}
+        />
       ) : null}
       {triage?.count ? (
         <button type="button" className="iv2-fold-head" data-act="iv2-triage" onClick={triage.open}>

@@ -11,6 +11,7 @@ import { ago } from '../../app/format.ts'
 import { Icon } from '../../app/icons.tsx'
 import { IssueExternal } from '../../external/IssueExternal.tsx'
 import { ExternalLink } from '../../transcript/ExternalLink.tsx'
+import { BoardError } from '../BoardError.tsx'
 import { BoardMarkdown } from '../BoardMarkdown.tsx'
 import type { IssueCommands } from '../issues/data.ts'
 import { useIssueV2, useIssueV2Watch } from './data.ts'
@@ -56,9 +57,7 @@ export function IssueDetail({
           <span className="mono dim">{id}</span>
         </h2>
         {view?.error && !loading ? (
-          <p className="err" role="alert">
-            {view.error}
-          </p>
+          <BoardError error={view.error} />
         ) : (
           <p className="dim">{t('manager.loading')}</p>
         )}

@@ -47,6 +47,7 @@ import { Caret, Fold, IconButton } from '../../ui/kit/Icon'
 import type { Palette } from '../../ui/palettes'
 import { plainLine, plainPreview } from '../../ui/plain-text'
 import { useTheme } from '../../ui/theme'
+import { BoardError } from './BoardError'
 import { animateNextLayout } from './card-motion'
 import { draftMarks } from './draft-marks'
 import { Issue } from './Issue'
@@ -156,7 +157,8 @@ export function PagedBoard({
     if (link && !linked) setLink(null)
   }, [link, linked])
   const [talking, setTalking] = useState(false)
-  const [error, setError] = useState('')
+  /** 最近一次读取没成的原因（通道错误），出错条按它说 */
+  const [error, setError] = useState<unknown>(null)
   const positions = useRef(new Map<string, number>())
   const focused = useRef<string | null>(null)
   const address = useMemo(
@@ -165,8 +167,8 @@ export function PagedBoard({
   )
   const invoke = useCallback((request: Promise<unknown>) => {
     void request.then(
-      () => setError(''),
-      (error) => setError(String(error)),
+      () => setError(null),
+      (error) => setError(error),
     )
   }, [])
   const open = useCallback(
@@ -231,7 +233,7 @@ export function PagedBoard({
       () => {},
       (error) => {
         if (live) {
-          setError(String(error))
+          setError(error)
           setDetailAttempt(active)
         }
       },
@@ -323,12 +325,7 @@ export function PagedBoard({
       }}
     >
       {!post && !item && !paging.loading.includes(active) ? (
-        <>
-          <Text accessibilityRole="alert" style={{ color: c.err }}>
-            {error || paging.error}
-          </Text>
-          <Button kind="plain" label={t('manager.paging.retry')} onPress={() => open(active)} />
-        </>
+        <BoardError error={error || paging.error} onRetry={() => open(active)} />
       ) : null}
       {post ? (
         <Issue
@@ -379,11 +376,7 @@ export function PagedBoard({
   ) : null
   return (
     <View testID="manager-paging" style={{ gap: 12, padding: 12 }}>
-      {error || paging.error ? (
-        <Text accessibilityRole="alert" style={{ color: c.err }}>
-          {error || paging.error}
-        </Text>
-      ) : null}
+      {error || paging.error ? <BoardError error={error || paging.error} /> : null}
       {tab === 'overview' ? (
         // 概览贴着页面两边排，抵掉外层的留白；刷新是现状卡头上的小图标
         <View style={{ marginHorizontal: -12, marginTop: -12 }}>

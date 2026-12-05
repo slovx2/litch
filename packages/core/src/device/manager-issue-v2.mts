@@ -26,6 +26,7 @@ import {
   type ManagerIssueChangedNotification,
 } from '../../../protocol/src/manager-issues.mjs'
 import { MANAGER_PAGE_SIZE } from '../../../protocol/src/manager-paging.mjs'
+import type { ChannelErrorShape } from '../channel/protocol.mjs'
 import {
   emptyIssueList,
   type ManagerIssueDetailView,
@@ -97,7 +98,7 @@ export class ManagerIssueV2Cache {
   private writing = new Map<string, number>()
   private overlays = new Map<number, Overlay>()
   private token = 0
-  private error: string | null = null
+  private error: ChannelErrorShape | null = null
   /** 等着合并进下一次后台重读的：整张当前列表、计数、哪些详情、不属于任何 issue */
   private dirty = { list: false, counts: false, none: false, ids: new Set<string>() }
   /** 见过的每条最近的列表头：不在已加载行里的 issue 变了，靠它从旧分组扣计数 */
@@ -825,7 +826,7 @@ export class ManagerIssueV2Cache {
       (error) => {
         if (this.loading.get(token) === run) this.loading.delete(token)
         if (mine === this.epoch) {
-          this.error = String(error)
+          this.error = this.host.fail(error).toShape()
           this.emit()
         }
         throw error

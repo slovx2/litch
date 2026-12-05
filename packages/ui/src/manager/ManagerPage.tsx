@@ -47,6 +47,7 @@ import { SessionTodo } from '../rail/InfoRail.tsx'
 import { onFindPreparing } from '../search/actions.ts'
 import { Transcript } from '../transcript/Transcript.tsx'
 import { ManagerSuggestions } from '../tree/SuggestionsPage.tsx'
+import { BoardError } from './BoardError.tsx'
 import { BoardGrip } from './BoardGrip.tsx'
 import { BoardPanels } from './BoardPanels.tsx'
 import { BoardReferencesContext } from './BoardReferences.tsx'
@@ -157,6 +158,12 @@ export function ManagerPage({
   const t = useT()
   const { channel } = useServices()
   const { view, pages, error } = useManagerBoard(manager)
+  /** 看板没读到时出错条上的“重试”：让核心重读一次 */
+  const retryBoard = () => {
+    void channel
+      .command('managers.board.refresh', { deviceId: manager.deviceId, managerId: manager.id })
+      .catch(() => {})
+  }
   const features = view?.features ?? {
     feedback: true,
     posts: true,
@@ -936,51 +943,19 @@ export function ManagerPage({
             ) : null}
             {/* 有上次的内容时，读取出错只在顶上提示一行，内容照常显示 */}
             {outsideShownNow ? null : error && !shown ? (
-              <p className="err" role="alert">
-                {reasonOf(error, t)}
-              </p>
+              <BoardError error={error} />
             ) : view?.available === false ? (
               <p>{t('manager.unavailable')}</p>
             ) : view?.loadError && !shown ? (
-              <p role="alert">
-                {view.loadError}{' '}
-                <button
-                  type="button"
-                  onClick={() => {
-                    void channel
-                      .command('managers.board.refresh', {
-                        deviceId: manager.deviceId,
-                        managerId: manager.id,
-                      })
-                      .catch(() => {})
-                  }}
-                >
-                  {t('manager.paging.retry')}
-                </button>
-              </p>
+              <BoardError error={view.loadError} onRetry={retryBoard} />
             ) : !board || !pages ? (
               <p>{t('manager.loading')}</p>
             ) : (
               <DiscussionPaneContext.Provider value={talkContext}>
-                {error || view.loadError ? (
-                  <p className="err" role="alert">
-                    {error ? reasonOf(error, t) : view.loadError}{' '}
-                    {error ? null : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void channel
-                            .command('managers.board.refresh', {
-                              deviceId: manager.deviceId,
-                              managerId: manager.id,
-                            })
-                            .catch(() => {})
-                        }}
-                      >
-                        {t('manager.paging.retry')}
-                      </button>
-                    )}
-                  </p>
+                {error ? (
+                  <BoardError error={error} />
+                ) : view.loadError ? (
+                  <BoardError error={view.loadError} onRetry={retryBoard} />
                 ) : null}
                 <ManagerFeaturesContext.Provider value={features}>
                   <RelationsContext.Provider value={{ board, manager }}>

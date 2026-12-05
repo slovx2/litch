@@ -521,3 +521,12 @@
   background: none;
   border-bottom: 1px dashed var(--line-2);
 }
+/* 看板出错条：虚线框，不铺淡红底；圆标改成方块 */
+[data-skin="retro"] .mg-load-error {
+  background: none;
+  border: 1px dashed var(--err);
+  border-radius: 0;
+}
+[data-skin="retro"] .mg-load-error-mark {
+  border-radius: 0;
+}

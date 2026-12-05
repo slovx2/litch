@@ -41,6 +41,7 @@ import { pagedDraftBoard } from '../../../../../packages/core/src/projection/man
 import { MANAGER_ISSUE_SUMMARY_FILTERS } from '../../../../../packages/core/src/projection/manager-issue-list.mts'
 import type { ManagerIssueNumber } from '../../../../../packages/protocol/src/manager-issue-v2.mjs'
 import type { ManagerPost } from '../../../../../packages/protocol/src/manager-posts.mjs'
+import { boardErrorText } from '../../../../../packages/ui/src/manager/board-error.ts'
 import { idleCompactLabel } from '../../../../../packages/ui/src/manager/idle-compact-label.ts'
 import { sessionMark } from '../../../../../packages/ui/src/sidebar/session-mark.ts'
 import {
@@ -59,6 +60,7 @@ import { Sheet } from '../../ui/kit/overlays'
 import { Screen } from '../../ui/kit/Screen'
 import { useTheme } from '../../ui/theme'
 import { useManagerFeishuApp } from '../devices/feishu/use-feishu'
+import { BoardError } from './BoardError'
 import { rememberBoardScroll } from './board-return'
 import { BoardActionScrollView } from './CardActions'
 import { DraftSubmitBar } from './DraftSubmitBar'
@@ -1034,20 +1036,17 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
           >
             {/* 有上次的内容时，读取出错只在顶上提示一行，内容照常显示 */}
             {view?.loadError ? (
-              <>
-                <Text accessibilityRole="alert" style={{ color: c.err }}>
-                  {view.loadError}
-                </Text>
-                <Pressable
-                  onPress={() => {
+              <View style={{ marginHorizontal: 12, marginTop: 12 }}>
+                <BoardError
+                  error={view.loadError}
+                  testID="manager-board-error"
+                  onRetry={() => {
                     void channel
                       .command('managers.board.refresh', { deviceId, managerId })
                       .catch(() => {})
                   }}
-                >
-                  <Text>{t('manager.paging.retry')}</Text>
-                </Pressable>
-              </>
+                />
+              </View>
             ) : null}
             {board ? (
               <IssueContext.Provider value={{ manager, board, features, open: openIssue }}>
@@ -1217,7 +1216,9 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
         <Sheet
           visible
           title={sheet}
-          note={view.paging.error ?? t('manager.loading')}
+          note={
+            view.paging.error ? boardErrorText(view.paging.error, t).text : t('manager.loading')
+          }
           onClose={() => setSheet(null)}
           actions={
             view.paging.error

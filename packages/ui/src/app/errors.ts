@@ -5,7 +5,7 @@ import type { Translator } from '../i18n/index.ts'
  * 这个错误有现成的、能按当前语言说的话就说出来：核心说了是“哪一句”的，
  * 或者设备服务两种语言各给了一份的。都没有就是 null
  */
-const said = (error: unknown, t: Translator): string | null => {
+export const said = (error: unknown, t: Translator): string | null => {
   const {
     text,
     said: both,

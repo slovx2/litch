@@ -5,6 +5,7 @@ import {
   type ManagerIssue,
   managerIssueFixture,
 } from '../../protocol/src/manager-issues.mjs'
+import { channelFailure } from '../src/device/faults.mjs'
 import type { ManagersHost } from '../src/device/manager.mjs'
 import { ManagerIssueCache } from '../src/device/manager-issues.mjs'
 import { fakeClock, settle, systemClock } from './helpers.mjs'
@@ -20,6 +21,7 @@ function fixture(clock = systemClock) {
     online: () => true,
     features: () => ({ issues: true, issueDiscussions: true }),
     log() {},
+    fail: channelFailure,
     request: async (method: string, params: unknown) => {
       calls.push(method)
       await block?.(method)
