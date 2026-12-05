@@ -314,7 +314,7 @@ export function useIssueList({
             const next = !externalOpen
             setExternalOpen(next)
             if (next && !external.loaded)
-              void commands.more('external').catch((cause) => setError(errorText(cause)))
+              void commands.more('external').catch((cause) => setError(cause))
           }}
           extra={
             <FoldTip
@@ -343,9 +343,7 @@ export function useIssueList({
             total={external.total}
             loading={loading('group:external')}
             testID="iv2-more:external"
-            onPress={() =>
-              void commands.more('external').catch((cause) => setError(errorText(cause)))
-            }
+            onPress={() => void commands.more('external').catch((cause) => setError(cause))}
           />
         ) : null}
       </View>
