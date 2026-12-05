@@ -28,14 +28,14 @@ const SUBJECT_TEXT: Record<ApprovalRequest['subject'], MessageKey> = {
 function Approval(props: CardProps<ApprovalRequest>) {
   const { request, waiting } = props
   const t = useT()
-  const { busy, error, respond } = useRespond(props)
+  const { busy, error, respond, begin, end } = useRespond(props)
   const card = useRef<HTMLElement>(null)
   const primary = request.options.find((option) => option.role === 'accept')
   const refuse = request.options.find((option) => option.role === 'decline')
   /** 正在写拒绝的说明时输入框里的字。null：没在写 */
   const [note, setNote] = useState<string | null>(null)
   const noting = note !== null && refuse?.note === true
-  const timed = useTimedAllow({ ...props, disabled: busy })
+  const timed = useTimedAllow({ ...props, disabled: busy, begin, end })
 
   useCardFocus(card)
 

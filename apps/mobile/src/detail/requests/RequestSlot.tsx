@@ -71,18 +71,19 @@ export function RequestSlot({
   if (!meta || (requestsOnly && !request)) return null
   const waiting = (requests?.length ?? 1) - 1
   const common = { deviceId, sessionId, waiting }
+  const cardKey = request && JSON.stringify([deviceId, sessionId, request.id])
   return (
     <CardHeight.Provider value={maxHeight}>
       {!request ? (
         <PlanAsk store={store} meta={meta} onRevise={onRevise} />
       ) : request.kind === 'approval' ? (
-        <ApprovalCard key={request.id} {...common} request={request} />
+        <ApprovalCard key={cardKey} {...common} request={request} />
       ) : request.kind === 'question' ? (
-        <QuestionCard key={request.id} {...common} request={request} />
+        <QuestionCard key={cardKey} {...common} request={request} />
       ) : request.kind === 'form' ? (
-        <FormCard key={request.id} {...common} request={request} />
+        <FormCard key={cardKey} {...common} request={request} />
       ) : (
-        <ClientAskCard key={request.id} {...common} request={request} />
+        <ClientAskCard key={cardKey} {...common} request={request} />
       )}
     </CardHeight.Provider>
   )

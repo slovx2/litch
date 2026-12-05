@@ -6,6 +6,7 @@
 import { isClientToolNamespace } from '../../protocol/src/client-tools.mjs'
 import { EXTENSION } from '../../protocol/src/device.mjs'
 import { RESUME_TOOLS_CHANGED } from '../../protocol/src/resume-tools.mjs'
+import type { TimedApproval } from '../../protocol/src/timed-approvals.mjs'
 import type { DeviceTools } from './device-tools.mjs'
 import { isHarnessConfigNotification } from './harness-config.mjs'
 import type { ThreadIndex } from './thread-index.mjs'
@@ -30,7 +31,7 @@ export interface RelayHost {
   declares(extension: string): boolean
   shelf(harness: string, threadId: string, archived: boolean): void
   /** 限时授权：原生审批在授权内时给出代答的结果（timed-approvals.mts），null 照常转给客户端 */
-  timedApprovals?: { answer(method: string, params: unknown): unknown | null }
+  timedApprovals?: { answer(method: string, params: unknown, only?: TimedApproval): unknown | null }
   index: ThreadIndex
   workspaces: Workspaces
   /** 会话开始的通知最多扣多久（毫秒），见 SessionTiming.startedHoldMs */
@@ -400,7 +401,11 @@ export class Relay {
       // 上游说这个请求已经有结果了（客户端答了、回合结束作废了）：不用再等客户端
       const renamed = this.renamed.get(link)
       const facing = renamed?.get(idKey(fields.requestId))
-      this.pending.delete(idKey(facing ?? fields.requestId))
+      const key = idKey(facing ?? fields.requestId)
+      const pending = this.pending.get(key)
+      // 引擎也会广播未转给这条连接的审批。原始请求号撞上别的上游时，不能收掉那一张卡。
+      if (pending && (pending.link !== link || (threadId && pending.threadId !== threadId))) return
+      this.pending.delete(key)
       if (facing !== undefined) {
         renamed?.delete(idKey(fields.requestId))
         fields.requestId = facing
@@ -519,14 +524,16 @@ export class Relay {
     this.host.send(changed ? JSON.stringify(frame) : raw)
   }
 
-  /** 刚授予了限时授权：这个会话里同类还在等客户端答的原生审批一并代答（卡片随 resolved 收掉） */
-  timedApprovalGranted(threadId: string): void {
-    for (const entry of [...this.pending.values()]) {
-      if (!entry.link || entry.threadId !== threadId || !entry.method) continue
-      const result = this.host.timedApprovals?.answer(entry.method, entry.params)
-      if (result == null || !entry.link.available) continue
-      this.host.log(`限时授权代答 ${entry.method} ${threadId}`)
-      entry.link.reply(JSON.stringify({ id: entry.upstreamId, result }))
+  /** 设备送出代答即收卡；迟到的引擎确认仍按原来的请求号换算。 */
+  timedApprovalGranted(grant: TimedApproval): void {
+    for (const entry of this.pending.values()) {
+      const { link, threadId, method } = entry
+      if (!link?.available || !threadId || !method) continue
+      const result = this.host.timedApprovals?.answer(method, entry.params, grant)
+      if (result == null) continue
+      this.host.log(`限时授权代答 ${method} ${threadId}`)
+      this.answer({ id: entry.facingId, result }, JSON.stringify({ id: entry.facingId, result }))
+      this.resolveCard(entry.facingId, threadId)
     }
   }
 
@@ -548,7 +555,10 @@ export class Relay {
 
   /** deliver 转过来的调用了结了（不是这条连接答的）：说一声这个请求有结果了，客户端的卡片收得掉 */
   withdraw(facingId: RpcId, threadId: string | null): void {
-    if (!this.pending.delete(idKey(facingId))) return
+    if (this.pending.delete(idKey(facingId))) this.resolveCard(facingId, threadId)
+  }
+
+  private resolveCard(facingId: RpcId, threadId: string | null): void {
     if (this.host.optedOut('serverRequest/resolved')) return
     this.host.send(
       JSON.stringify({

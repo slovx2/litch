@@ -14,6 +14,7 @@ import {
   TIMED_APPROVALS_EXTENSION,
 } from '../../protocol/src/timed-approvals.mjs'
 import { TimedApprovals, type TimedApprovalsClock } from '../src/timed-approvals.mjs'
+import { isObject } from '../src/wire.mjs'
 import { FakeEngine } from './fake-engine.mjs'
 import { rig, settle, type TestClient } from './helpers.mjs'
 import { text, until } from './tree-kit.mjs'
@@ -348,6 +349,15 @@ test('经理限时允许覆盖当前与新工作线，改时限和撤销共用�
     )
     const grant = await litch.call(MANAGER_TIMED_APPROVAL.grant, input)
     assert.equal(grant.managerId, manager.manager.id)
+    assert.ok(
+      litch.notifications.some(
+        (frame) =>
+          frame.method === 'serverRequest/resolved' &&
+          isObject(frame.params) &&
+          frame.params.requestId === waiting,
+      ),
+      '设备提交代答后，收卡不等假引擎的确认',
+    )
     await until(() => approvalAnswers(pi, waiting).length > 0, '已挂着的工作线原生审批被代答')
     const late = await addLine(line)
     const inherited = pi.approval(late)
@@ -447,6 +457,45 @@ test('经聚合面：授予时同一会话里还在等的同类审批一并代�
     await litch.call(TIMED_APPROVAL.grant, { threadId, category: 'command', hours: 1 })
     await until(() => approvalAnswers(pi, waiting).length > 0, '在等的一并代答')
     assert.deepEqual(approvalAnswers(pi, waiting)[0]?.result, { decision: 'accept' })
+  } finally {
+    await env.close()
+  }
+})
+
+test('另一个引擎未出卡的代答确认不撤回同号审批', async () => {
+  const pi = new FakeEngine('pi')
+  const claude = new FakeEngine('claude-code')
+  const env = rig({ pi, 'claude-code': claude })
+  try {
+    const litch = await client(env, ['harness', TIMED_APPROVALS_EXTENSION])
+    const first = await startThread(litch)
+    const { thread } = await litch.call('thread/start', {
+      harness: 'claude-code',
+      cwd: '/work/app',
+    })
+    const second = thread.id as string
+    await litch.call('turn/start', { threadId: second, input: text('跑一下') })
+    await litch.call(TIMED_APPROVAL.grant, { threadId: first, category: 'command', hours: 1 })
+    const waiting = claude.approval(second)
+    await litch.waitFor((frame) => frame.id === waiting)
+    assert.equal(pi.approval(first), waiting, '两个引擎可以各自发出同一个请求号')
+    await until(() => approvalAnswers(pi, waiting).length > 0, 'Pi 的审批直接代答')
+    for (const link of pi.live)
+      link.send({
+        method: 'serverRequest/resolved',
+        params: { threadId: first, requestId: waiting },
+      })
+    await settle()
+    assert.ok(
+      !litch.notifications.some(
+        (frame) =>
+          frame.method === 'serverRequest/resolved' &&
+          isObject(frame.params) &&
+          frame.params.requestId === waiting,
+      ),
+    )
+    litch.sendRaw(JSON.stringify({ id: waiting, result: { decision: 'accept' } }))
+    await until(() => approvalAnswers(claude, waiting).length === 1, 'Claude 的同号卡仍能单独答复')
   } finally {
     await env.close()
   }

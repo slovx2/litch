@@ -1886,6 +1886,8 @@ export const en: Record<MessageKey, Entry> = {
   'request.read': 'Read',
   'request.write': 'Write',
   'request.more': '{count} more pending',
+  'request.gone': 'This request is no longer pending.',
+  'timed.granting': 'Granting access…',
   'request.failed': 'Couldn’t send the response: {reason}',
   'clientAsk.site': 'Approval needed: open a website',
   'clientAsk.from': 'From',

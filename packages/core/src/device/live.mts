@@ -1,6 +1,7 @@
 import { inputDelivery } from '../../../protocol/src/input-delivery.mjs'
 import type { Manager } from '../../../protocol/src/manager.mjs'
 import { questionSource } from '../../../protocol/src/pending-asks.mjs'
+import { type TimedApprovalTarget, timedTargetOf } from '../timed-approval-view.mjs'
 import { restorePendingView, withdrawnInputOps } from './pending-projection.mjs'
 // 一台设备上“打开着”的会话：订阅它的事件，把通知变成会话增量，受理发送、打断和答复。
 // 这里维护每个会话已读取的历史和实时状态：后来的订阅者拿到的快照已经包含之前的增量。
@@ -249,6 +250,7 @@ export interface LiveSessions {
   /** 停掉一个后台命令：列出会话的后台终端，按进程标识或发起它的条目认出来，再 terminate */
   stopBackground(sessionId: string, taskId: string, itemId: string | null): Promise<void>
   unqueue(sessionId: string, messageId: string): void
+  timedRequestThread(sessionId: string, requestId: string, target: TimedApprovalTarget): string
   respond(sessionId: string, requestId: string, choice: RequestChoice): void
   /**
    * 从 turnId 这个回合（含）分叉出一个新会话，返回新会话的标识。
@@ -1263,8 +1265,6 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
         `会话 ${live.id} 的回合 ${turnId} 报错（${willRetry ? '会重试' : '不再重试'}）：${error.message}`,
       )
     },
-    'serverRequest/resolved': (live, { requestId }) =>
-      settleRequests(live, (request) => request.view.id === String(requestId)),
     // 会话的历史被改写了（别的客户端回退了它）：不知道撤掉了哪些，整个重新载入
     'thread/reverted': (live) => {
       if (live.reverting) {
@@ -1684,6 +1684,15 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
     } catch (error) {
       host.log(`存会话 ${live.id} 的视图失败：${String(error)}`)
     }
+  }
+
+  const needRequest = (sessionId: string, requestId: string) => {
+    const live = sessions.get(sessionId)
+    const request = live?.requests.get(requestId)
+    if (live && request) return { live, request }
+    // 即使答复和撤回同时在通道里排队，也发一次只针对这张卡的移除。
+    if (live) emit(live, [{ op: 'request.remove', requestId }])
+    throw new ChannelError('rejected', '该请求已不存在', phrase('request.gone'))
   }
 
   // ---------- 发送 ----------
@@ -2500,12 +2509,20 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
     },
 
     notification(method, params) {
-      if (!(method in notes)) return false
-      // 子代理的请求可能显示在父会话里。请求号在连接内唯一，按号撤回，不取决于当前打开了哪页。
+      // 请求在 resume 快照之前就可能撤回，不能把撤回和转录增量一起扣到快照之后。
+      // 子代理的卡片可能在父会话里，按实际来源和请求号查找，不取决于打开了哪一页。
       if (method === 'serverRequest/resolved') {
-        for (const live of sessions.values()) deliver(live, method, params)
+        const frame = params as { requestId?: JsonRpcId; threadId?: string } | null
+        if (frame?.requestId == null) return true
+        const id = String(frame.requestId)
+        for (const live of sessions.values()) {
+          const request = live.requests.get(id)
+          if (request && (!frame.threadId || frame.threadId === request.threadId))
+            settleRequests(live, (entry) => entry === request)
+        }
         return true
       }
+      if (!(method in notes)) return false
       const threadId = (params as { threadId?: unknown } | null)?.threadId
       const live = typeof threadId === 'string' ? sessions.get(threadId) : undefined
       if (live) deliver(live, method, params)
@@ -3128,10 +3145,16 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
       release(live)
     },
 
+    timedRequestThread(sessionId, requestId, target) {
+      const { request } = needRequest(sessionId, requestId)
+      const actual = timedTargetOf(request.view)
+      if (actual?.category !== target.category || actual.scope !== target.scope)
+        throw new ChannelError('rejected', '该请求不支持这一类限时授权')
+      return request.threadId
+    },
+
     respond(sessionId, requestId, choice) {
-      const live = need(sessionId)
-      const request = live.requests.get(requestId)
-      if (!request) throw new ChannelError('rejected', '该请求已不存在')
+      const { live, request } = needRequest(sessionId, requestId)
       if (choice.note?.trim()) {
         // 说明只能跟着声明了能带说明的选项走，别的不替用户悄悄丢掉
         const { view } = request

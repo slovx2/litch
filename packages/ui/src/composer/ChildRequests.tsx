@@ -94,7 +94,7 @@ function ChildRequest({ deviceId, child }: { deviceId: string; child: SessionSum
     <div className="child-req-body">
       {request ? (
         <RequestCard
-          key={request.id}
+          key={JSON.stringify([deviceId, child.id, request.id])}
           deviceId={deviceId}
           sessionId={child.id}
           request={request}

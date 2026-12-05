@@ -42,7 +42,7 @@ function SiteCard(props: CardProps<ClientAskRequest>) {
   const { request, waiting } = props
   const t = useT()
   const { channel, shell } = useServices()
-  const { busy, error, respond } = useRespond(props)
+  const { busy, error, respond, begin, end } = useRespond(props)
   const card = useRef<HTMLElement>(null)
   /** 回车选的那一项：头一个不是拒绝的 */
   const primary = request.options.find((option) => option.role !== 'decline')
@@ -78,7 +78,7 @@ function SiteCard(props: CardProps<ClientAskRequest>) {
         : browserBridge()
       : undefined
   const once = request.options.find((option) => option.role === 'accept')
-  const timed = useTimedAllow({ ...props, disabled: busy })
+  const timed = useTimedAllow({ ...props, disabled: busy, begin, end })
 
   const trustAll = () => {
     if (!bridge || !once) return

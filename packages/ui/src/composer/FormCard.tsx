@@ -119,9 +119,9 @@ export function FormCard(props: CardProps<FormRequest>) {
   const { request, waiting } = props
   const { fields, link } = request
   const t = useT()
-  const { busy, error, respond } = useRespond(props)
+  const { busy, error, respond, begin, end } = useRespond(props)
   // 一栏都没有的表只是一句确认：可以按这个 MCP 服务限时允许
-  const timed = useTimedAllow({ ...props, disabled: busy })
+  const timed = useTimedAllow({ ...props, disabled: busy, begin, end })
   const card = useRef<HTMLElement>(null)
   const [values, setValues] = useState<Record<string, Filled>>(() =>
     Object.fromEntries(fields.map((field) => [field.id, initialOf(field)])),
