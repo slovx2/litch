@@ -42,7 +42,7 @@ import { SPEECH_POLICIES_MIGRATION } from './feishu/speech-policy.mjs'
 import { FEISHU_APPS_MIGRATION } from './feishu/store.mjs'
 import { FEISHU_GRANTS_MIGRATION } from './feishu/user-grants.mjs'
 import { MANAGER_BOARD_TRANSFER_MIGRATION } from './manager-board-transfer.mjs'
-import { migrateManagerIssueV2 } from './manager-issue-migrate.mjs'
+import { migrateManagerIssueChat, migrateManagerIssueV2 } from './manager-issue-migrate.mjs'
 import { REVIEWS_MIGRATION } from './reviews.mjs'
 
 const MIGRATIONS = [
@@ -89,6 +89,7 @@ const MIGRATIONS = [
   // issue 第二版：建表并在同一事务里迁移旧数据（manager-issue-migrate.mts）
   (db: DatabaseSync) => migrateManagerIssueV2(db, managerNow()),
   FEISHU_ISSUE_THREADS_MIGRATION + EXTERNAL_THREAD_REPLIES_MIGRATION,
+  migrateManagerIssueChat,
 ] as const satisfies readonly (string | ((db: DatabaseSync) => void))[]
 const runMigration = (db: DatabaseSync, step: (typeof MIGRATIONS)[number]) =>
   typeof step === 'string' ? db.exec(step) : step(db)

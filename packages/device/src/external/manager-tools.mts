@@ -55,7 +55,7 @@ export const MANAGER_EXTERNAL_TOOLS = [
   ),
   spec(
     'external_accept',
-    'Verify and accept an assigned intake. Give issue to attach it to an open X-n, or newIssue to create one. An already bound thread can only be accepted into its bound issue.',
+    'Verify and accept an assigned intake that needs follow-up, or a one-off GitHub question you will answer and close in this turn (see the external intake rules). Give issue to attach it to an open X-n, or newIssue to create one. An already bound thread can only be accepted into its bound issue.',
     {
       ...disposition,
       issue: ISSUE_OWNER_INPUTS.issue,

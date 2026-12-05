@@ -1,6 +1,6 @@
 // issue 第二版的表：归属与相关（issue_members）、时间线（issue_events）、列表索引（issue_state）、
 // 关于某个 X-n 的投递（issue_deliveries），以及迁移后待发的一次性事件（issue_v2_pending）。
-// issue_state 只是推导结果的缓存，随时可从权威事实全量重建；其余是权威。
+// issue_state 可从权威事实重建；其中累计的用户参与状态需要保留。
 export const MANAGER_ISSUE_V2_TABLES = `
 CREATE TABLE issue_members(
   manager_id TEXT NOT NULL, object_id TEXT NOT NULL, issue_id TEXT NOT NULL, role TEXT NOT NULL,
@@ -33,4 +33,28 @@ CREATE TABLE issue_deliveries(
 );
 CREATE INDEX issue_deliveries_issue ON issue_deliveries(manager_id, issue_id);
 CREATE TABLE issue_v2_pending(manager_id TEXT PRIMARY KEY, body TEXT NOT NULL);
+`
+
+// 原文不进导出文件；归纳去处随保留期内的消息一起存放。聊天表的时间为毫秒。
+export const MANAGER_ISSUE_CHAT_TABLES = `
+ALTER TABLE issue_state ADD COLUMN user_involved INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE issue_state ADD COLUMN user_involved_at INTEGER;
+CREATE INDEX issue_state_external ON issue_state(manager_id, base)
+  WHERE user_involved=0 AND sources<>'' AND base NOT IN ('waiting','ended');
+CREATE INDEX issue_events_issue_time ON issue_events(manager_id, issue_id, at, seq);
+CREATE INDEX issue_events_object_time ON issue_events(manager_id, object_id, at, seq);
+CREATE TABLE manager_chat_messages(
+  manager_id TEXT NOT NULL, id TEXT NOT NULL, num INTEGER NOT NULL,
+  thread_id TEXT NOT NULL, turn_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
+  client_message_id TEXT, at INTEGER NOT NULL, text TEXT NOT NULL, original_length INTEGER,
+  attachments INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', skip_reason TEXT,
+  reminded_at INTEGER, targets TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(manager_id,id),
+  UNIQUE(manager_id,thread_id,turn_id,ordinal)
+);
+CREATE INDEX manager_chat_thread ON manager_chat_messages(manager_id,thread_id,num);
+CREATE INDEX manager_chat_pending ON manager_chat_messages(manager_id,status,at,num);
+CREATE INDEX manager_chat_expiration ON manager_chat_messages(at);
+CREATE TABLE manager_chat_pending_items(
+  manager_id TEXT NOT NULL, object_id TEXT NOT NULL, PRIMARY KEY(manager_id,object_id)
+);
 `

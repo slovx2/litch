@@ -19,6 +19,8 @@ import { openManagerDatabase } from '../../src/manager-store.mjs'
 
 const { before } = managerIssueV2Samples
 const V2_TABLES = [
+  'manager_chat_messages',
+  'manager_chat_pending_items',
   'issue_members',
   'issue_events',
   'issue_state',

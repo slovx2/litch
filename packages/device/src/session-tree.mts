@@ -12,11 +12,8 @@
 // 唤醒：有客户端连着、开关开着、父会话闲着、它没脱离的直接子会话都停下了（在等用户答的挂满 needsUserMs 也算停下）、
 // 队列里有该唤醒的回报、上一条用户消息之后唤醒不到 50 次，设备进程替父会话发一个 kind=wake 的回合。
 // 出错、被打断的回合，用户自己、定时任务发起的回合，用户停下的子会话，回报都不算该唤醒的。
-// 提醒收尾：会话带着 wrap_up、用户亲手发起的回合正常结束（completed）时这一回合没调过 wrap_up，
-// 设置里“每回合收尾”和提醒都开着，设备进程替它再开一个 kind=remind 的回合。提醒回合、唤醒回合、定时任务的回合都不是用户发起的，
-// 不会再引出提醒，所以一条用户消息之后最多一次。提醒和唤醒排在同一条检查队列里（check），先提醒、后唤醒：
-// 会话有回合在跑时谁都不发，那个回合结束时再查一遍；提醒发出之前用户又说了话、或者别的回合里调了 wrap_up，提醒作废。
-// Antigravity 订阅会话不另开提醒回合；官方 ACP 会把提醒按普通提示处理，模型可能为找收尾工具而触发本地工具审批。
+// 收尾检查：回合成功结束时收集，空闲时开 remind 回合或并进下一条经理投递。提醒和唤醒共用串行队列，
+// 用户再次发话、打断或归档时清掉待发提示；调 wrap_up 只清掉对应的收尾提醒。
 // offer 卡（litch_sessions.start 的 initiation offer）：模型那次调用一直等着（offers），用户在卡上选了（answerOffer）、
 // 又发了话（turn/start、turn/steer）、打断了回合、回合结束了，都让它了结；选了新会话的（chosen）等模型 accept 补简报，
 // 回合结束还没补的当作在这里做。设备进程重启时上一次还在等的一律当作在这里做。
@@ -36,6 +33,7 @@ import type {
   SessionPendingRequest,
 } from '../../protocol/src/session-pending.mjs'
 import {
+  formatSessionChatRoutingCheck,
   formatSessionEvent,
   parseSessionEvent,
   SESSION_TREE_LIMITS,
@@ -58,6 +56,7 @@ import { SessionQuestions } from './session-questions.mjs'
 import type { QueuedNote, SessionStore } from './session-store.mjs'
 import { SuggestionInbox } from './suggestion-inbox.mjs'
 import type { ThreadIndex } from './thread-index.mjs'
+import { remindChecks, TurnEndChecks } from './turn-end-checks.mjs'
 import type { UnattendedRole } from './unattended.mjs'
 import { DeviceError, isObject, UpstreamRpcError } from './wire.mjs'
 import type { Workspaces } from './workspaces.mjs'
@@ -138,6 +137,9 @@ const now = () => Math.floor(Date.now() / 1000)
 
 /** 记着的“已经结束的回合”最多这么多个，满了清掉重来（只用来认出迟到的“开始”） */
 const ENDED_LIMIT = 10_000
+const TURN_END_CHECKS_CHANGED = Symbol('turnEndChecksChanged')
+const TURN_END_CHECK_SECTION =
+  /\n\n<litch-chat-routing-check>\n[\s\S]*?\n<\/litch-chat-routing-check>(?=\n<!-- \{)/
 
 /** 设备进程到某个 harness 的连接断了之后，隔多久重开（毫秒），一次比一次久 */
 const REWATCH_MS = [1000, 2000, 5000, 10_000, 30_000]
@@ -231,8 +233,7 @@ export class SessionTree {
   private readonly ended = new Set<string>()
   /** 调过 litch_sessions.wrap_up 的回合（会话 + 回合）：回合结束时看一眼就删 */
   private readonly wrapped = new Set<string>()
-  /** 该提醒收尾、还没发出去的会话 → 没调收尾的那个用户回合 */
-  private readonly reminders = new Map<string, string>()
+  readonly turnEndChecks = new TurnEndChecks()
   /** 提醒回合（会话 + 回合）→ 它替哪个用户回合提醒：一回合几张提案的门槛把两个回合合起来算 */
   private readonly remindedFor = new Map<string, string>()
   /**
@@ -244,6 +245,8 @@ export class SessionTree {
   private readonly listeners = new Set<(threadId: string) => void>()
   /** 每个父会话的唤醒检查排成一条，免得一次结束触发两个唤醒 */
   private readonly checks = new Map<string, Promise<void>>()
+  /** 已排进会话串行队列的经理投递（包括由外部来源直接排进来的）。 */
+  private readonly managerCheckDeliveries = new Map<string, number>()
   private readonly wakeSkips = new Map<string, string>()
   private readonly idleCompacts = new Map<
     string,
@@ -270,6 +273,13 @@ export class SessionTree {
 
   constructor(host: SessionTreeHost) {
     this.host = host
+    this.turnEndChecks.register({
+      name: 'wrapUp',
+      collect: ({ threadId, harness, turnId, userDriven, wrapped }) =>
+        userDriven && !wrapped && this.canRemindWrapUp(threadId, harness)
+          ? [{ key: `wrapUp:${turnId}`, check: { name: 'wrapUp' } }]
+          : [],
+    })
     // 上一次设备进程里还在等的 offer 卡：等它的那次调用跟着进程没了，模型那边已经拿到失败，当作在这里做
     const settled = host.store.settleOffers()
     if (settled > 0) host.log(`上一次还在等的 ${settled} 张 offer 卡当作在这里做了结`)
@@ -793,6 +803,14 @@ export class SessionTree {
     const threadId = typeof params.threadId === 'string' ? params.threadId : null
     const turn = isObject(params.turn) ? params.turn : null
     if (!threadId || typeof turn?.id !== 'string') return
+    // 内部引擎连接也会先收到结束；等客户端应答登记完输入和用户回合再计算收尾。
+    const chat = this.managers?.issues.chat
+    if (method === 'turn/started') chat?.observeInput(method, params)
+    if (
+      method === 'turn/completed' &&
+      chat?.deferCompletion(threadId, turn.id, () => this.turnEvent(harness, method, params))
+    )
+      return
     this.store.dropChildStart(threadId)
     const key = `${threadId}\u0000${turn.id}`
     if (this.ended.has(key)) return
@@ -812,6 +830,7 @@ export class SessionTree {
     }
     // 空闲压缩是维护，不算用户活动、截断或唤醒预算，也不产生收尾提醒。
     if (this.idleCompacts.get(threadId)?.turnId === turn.id) {
+      if (turn.status !== 'completed' || turn.error) this.turnEndChecks.discard(threadId)
       if (this.ended.size >= ENDED_LIMIT) this.ended.clear()
       this.ended.add(key)
       if (this.active.get(threadId) === turn.id) this.active.delete(threadId)
@@ -821,6 +840,7 @@ export class SessionTree {
     // 计划中断不是工作的终点，不产生失败回报、经理收尾或用户停止屏障。
     // 新进程也按持久票识别，避免旧回合的迟到快照盖住已经恢复的状态。
     if (turn.status === 'interrupted' && this.host.restartInterrupted?.(threadId, turn.id)) {
+      this.turnEndChecks.discard(threadId)
       if (this.ended.size >= ENDED_LIMIT) this.ended.clear()
       this.ended.add(key)
       if (this.active.get(threadId) === turn.id) this.active.delete(threadId)
@@ -851,7 +871,21 @@ export class SessionTree {
         : undefined
     const wrapped = this.wrapped.delete(key)
     this.offersEnded(threadId, turn.id)
-    this.noteRemind(harness, threadId, turn, userDriven, wrapped)
+    if (this.remindedFor.size >= ENDED_LIMIT) this.remindedFor.clear()
+    try {
+      this.turnEndChecks.note({
+        harness,
+        threadId,
+        turnId: turn.id,
+        userDriven,
+        wrapped,
+        status: turn.status,
+        error: turn.error,
+        stopped: stop !== undefined,
+      })
+    } catch (error) {
+      this.host.log(`检查 ${threadId} 的回合 ${turn.id} 收尾失败：${String(error)}`)
+    }
     for (const listener of [...this.listeners]) listener(threadId)
     const lineage = this.store.parentOf(threadId)
     if (lineage && this.enabledFor(threadId) && this.store.markReported(threadId, turn.id))
@@ -869,7 +903,7 @@ export class SessionTree {
     // 父会话自己的回合结束了：它的子会话也许早就停了，看看要不要唤醒；有提醒、“在这里做”在等的，现在可以发了
     if (
       this.store.childrenOf(threadId).length ||
-      this.reminders.has(threadId) ||
+      this.turnEndChecks.peek(threadId) ||
       this.heres.has(threadId)
     )
       this.check(threadId)
@@ -883,7 +917,7 @@ export class SessionTree {
     if (!turnId) return
     if (this.wrapped.size >= ENDED_LIMIT) this.wrapped.clear()
     this.wrapped.add(`${threadId}\u0000${turnId}`)
-    this.reminders.delete(threadId)
+    this.turnEndChecks.discard(threadId, 'wrapUp')
   }
 
   /** 这个回合里已经调过收尾了没有 */
@@ -932,72 +966,77 @@ export class SessionTree {
     )
   }
 
-  /**
-   * 这个会话会不会被提醒收尾：会话编排、每回合收尾、提醒都开着，会话建的时候带了 wrap_up。
-   * 给了刚结束的回合时，它还得是正常结束的：出错、被截断、自动压缩失败的回合（引擎报成失败或带着错误）
-   * 不提醒，提醒回合多半撞上同一个问题，白花一次请求的钱
-   */
-  private remindable(threadId: string, turn?: Record<string, unknown>): boolean {
+  private canRemindWrapUp(threadId: string, harness: string): boolean {
     if (!this.host.enabled() || !this.host.wrapUp() || !this.host.wrapUpReminder()) return false
-    if (turn && (turn.status !== 'completed' || turn.error)) return false
-    return this.hasWrapUp(threadId)
-  }
-
-  /** 一个回合结束了：用户发起的、正常结束、没调 wrap_up 的，记下要提醒 */
-  private noteRemind(
-    harness: string,
-    threadId: string,
-    turn: Record<string, unknown>,
-    userDriven: boolean,
-    wrapped: boolean,
-  ): void {
-    if (this.remindedFor.size >= ENDED_LIMIT) this.remindedFor.clear()
-    if (!userDriven) return
-    // 新的用户回合结束了：之前没发出去的提醒由这一回合的结果取代
-    this.reminders.delete(threadId)
-    // 收尾工具仍可在原回合里调用，避免只为提醒再跑一次可能需要人工审批的 ACP prompt。
-    if (harness === 'agy' && threadId.startsWith('agy:acp:')) return
-    if (!wrapped && this.remindable(threadId, turn)) this.reminders.set(threadId, String(turn.id))
+    // 避免只为提醒再跑一次可能需要人工审批的 ACP prompt。
+    if (harness === 'agy' && threadId.startsWith('agy:acp:')) return false
+    return this.host.taskCards(harness) && this.hasWrapUp(threadId)
   }
 
   /** 有提醒在等、会话闲着：替它开一个 kind=remind 的回合 */
   private async remind(threadId: string): Promise<void> {
-    const origin = this.reminders.get(threadId)
-    if (origin === undefined || this.closed) return
-    if (!this.remindable(threadId)) {
-      this.reminders.delete(threadId)
-      return
-    }
+    const pending = this.turnEndChecks.peek(threadId)
+    if (!pending || this.closed) return
+    const hasChatRouting = pending.findings.some(({ check }) => check.name === 'chatRouting')
+    const canSend = () =>
+      !this.closed &&
+      this.turnEndChecks.peek(threadId) === pending &&
+      !this.active.has(threadId) &&
+      !this.managerTurnBlock(threadId) &&
+      (!hasChatRouting ||
+        (!this.managerCheckDeliveries.has(threadId) &&
+          !this.managers?.hasTurnEndDelivery(threadId)))
+    if (!canSend() || !this.turnEndChecks.current(pending).length) return
     // 还有回合在跑（唤醒回合、刚好又来的回合）：等它结束，turnEvent 会再查一遍
     if (!(await this.idle(threadId))) return
     const harness = await this.owner(threadId)
-    // 这个 harness 的任务卡关了：建会话时带着 wrap_up 的也当场不再提醒
-    if (!this.host.taskCards(harness)) {
-      this.reminders.delete(threadId)
-      return
-    }
     await this.watch(harness, threadId)
-    if (this.reminders.get(threadId) !== origin || this.active.has(threadId)) return
+    if (!canSend()) return
     const pendingQuestions = await this.unanswered(threadId)
-    // 上面要等应答，这期间用户可能又说了话，或者别的回合里调了 wrap_up
-    if (this.reminders.get(threadId) !== origin || this.active.has(threadId)) return
-    this.reminders.delete(threadId)
     const link = await this.link(harness)
-    const text = formatSessionEvent({
-      kind: 'remind',
-      notes: [],
-      ...(pendingQuestions.length ? { pendingQuestions } : {}),
-    })
-    const result = await link.request('turn/start', {
-      threadId,
-      input: [{ type: 'text', text, text_elements: [] }],
-    })
+    if (!canSend()) return
+    const findings = this.turnEndChecks.current(pending)
+    if (!findings.length) return
+    const checks = remindChecks(findings)
+    const hints = checks.some(({ name }) => name === 'chatRouting')
+      ? this.managers?.turnEndHints(threadId)
+      : undefined
+    const text = formatSessionEvent(
+      {
+        kind: 'remind',
+        notes: [],
+        checks,
+        ...(pendingQuestions.length ? { pendingQuestions } : {}),
+      },
+      hints,
+    )
+    const result = await link
+      .request(
+        'turn/start',
+        { threadId, input: [{ type: 'text', text, text_elements: [] }] },
+        {
+          beforeSend: () => {
+            if (!canSend() || !this.turnEndChecks.matches(pending, findings))
+              throw TURN_END_CHECKS_CHANGED
+          },
+        },
+      )
+      .catch((error: unknown) => {
+        if (error === TURN_END_CHECKS_CHANGED) {
+          if (canSend()) this.check(threadId)
+          return null
+        }
+        if (this.turnEndChecks.peek(threadId) === pending) this.turnEndChecks.discard(threadId)
+        throw error
+      })
     const turn = isObject(result) && isObject(result.turn) ? result.turn : null
     if (typeof turn?.id === 'string') {
-      if (!this.active.has(threadId)) this.active.set(threadId, turn.id)
-      this.remindedFor.set(`${threadId}\u0000${turn.id}`, origin)
+      if (!this.active.has(threadId) && !this.ended.has(`${threadId}\u0000${turn.id}`))
+        this.active.set(threadId, turn.id)
+      this.remindedFor.set(`${threadId}\u0000${turn.id}`, pending.origin.turnId)
+      this.turnEndChecks.sent(pending, findings)
+      this.host.log(`会话 ${threadId}（${harness}）开了提醒回合，来源 ${pending.origin.turnId}`)
     }
-    this.host.log(`会话 ${threadId}（${harness}）的回合 ${origin} 没调收尾，开了一个提醒回合`)
   }
 
   /**
@@ -1244,6 +1283,7 @@ export class SessionTree {
       startOnly?: boolean
       automatic?: boolean
       backgroundResult?: boolean
+      withTurnEndChecks?: boolean
       /** 确认事件所在回合：新建回合或成功插话后调用。 */
       onStarted?: (turnId: string) => void
       onDispatch?: () => void
@@ -1257,6 +1297,7 @@ export class SessionTree {
     } = {},
   ): Promise<boolean> {
     let sent = false
+    const carriesTurnEndChecks = options.withTurnEndChecks || options.external !== undefined
     const externalBlocked = (reason?: string | null): boolean => {
       const external = options.external
       if (!external) return false
@@ -1278,6 +1319,41 @@ export class SessionTree {
       }
       options.onDispatch?.()
     }
+    const attachTurnEndChecks = (prepared: { text: string; eventId: string }) => {
+      const validate = beforeSend(prepared)
+      const unmodified = { text: prepared.text, beforeSend: validate, accepted: () => {} }
+      if (!carriesTurnEndChecks) return unmodified
+      const pending = this.turnEndChecks.peek(threadId)
+      const payload = prepared.text.lastIndexOf('\n<!-- {')
+      if (!pending || payload === -1) return unmodified
+      const findings = this.turnEndChecks
+        .current(pending)
+        .filter((f) => f.check.name === 'chatRouting')
+      const check = remindChecks(findings).find((item) => item.name === 'chatRouting')
+      if (!check) return unmodified
+      const hint = formatSessionChatRoutingCheck(check)
+      // 仍是一条设备事件；原事件的隐藏 JSON 和投递标识照旧。
+      return {
+        text: `${prepared.text.slice(0, payload)}\n\n<litch-chat-routing-check>\n${hint}\n</litch-chat-routing-check>${prepared.text.slice(payload)}`,
+        beforeSend: () => {
+          if (!this.turnEndChecks.matches(pending, findings, 'chatRouting'))
+            throw new Error('经理收尾提示已变化，保留原事件重新投递')
+          validate()
+        },
+        accepted: () => {
+          try {
+            this.turnEndChecks.sent(pending, findings)
+          } catch (error) {
+            this.host.log(`记录 ${threadId} 已送出的收尾提示失败：${String(error)}`)
+          }
+        },
+      }
+    }
+    if (carriesTurnEndChecks)
+      this.managerCheckDeliveries.set(
+        threadId,
+        (this.managerCheckDeliveries.get(threadId) ?? 0) + 1,
+      )
     const previous = this.checks.get(threadId) ?? Promise.resolve()
     const next = previous
       .catch(() => {})
@@ -1310,6 +1386,7 @@ export class SessionTree {
           if (this.noSteer.has(harness)) return
           const prepared = options.prepare ? options.prepare() : { text, eventId }
           if (!prepared) return
+          const delivery = attachTurnEndChecks(prepared)
           try {
             await link.request(
               'turn/steer',
@@ -1317,10 +1394,11 @@ export class SessionTree {
                 threadId,
                 expectedTurnId: running,
                 clientUserMessageId: prepared.eventId,
-                input: [{ type: 'text', text: prepared.text, text_elements: [] }],
+                input: [{ type: 'text', text: delivery.text, text_elements: [] }],
               },
-              { beforeSend: beforeSend(prepared) },
+              { beforeSend: delivery.beforeSend },
             )
+            delivery.accepted()
             options.onStarted?.(running)
             sent = true
           } catch (error) {
@@ -1348,6 +1426,7 @@ export class SessionTree {
             return
           const prepared = options.prepare ? options.prepare() : { text, eventId }
           if (!prepared) return
+          const delivery = attachTurnEndChecks(prepared)
           const result = await link.request(
             'turn/start',
             {
@@ -1355,14 +1434,15 @@ export class SessionTree {
               ...((options.external || options.onDispatch) && !link.native
                 ? { clientUserMessageId: prepared.eventId }
                 : {}),
-              input: [{ type: 'text', text: prepared.text, text_elements: [] }],
+              input: [{ type: 'text', text: delivery.text, text_elements: [] }],
             },
             {
               restartable: !options.startOnly && !options.external,
-              beforeSend: beforeSend(prepared),
+              beforeSend: delivery.beforeSend,
             },
           )
           if (isObject(result?.turn) && typeof result.turn.id === 'string') {
+            delivery.accepted()
             if (options.automatic) this.store.setWakes(threadId, this.store.wakes(threadId) + 1)
             options.onStarted?.(result.turn.id)
             this.turnEvent(harness, 'turn/started', { threadId, turn: result.turn })
@@ -1376,6 +1456,14 @@ export class SessionTree {
       return sent
     } finally {
       if (this.checks.get(threadId) === next) this.checks.delete(threadId)
+      if (carriesTurnEndChecks) {
+        const remaining = (this.managerCheckDeliveries.get(threadId) ?? 1) - 1
+        if (remaining) this.managerCheckDeliveries.set(threadId, remaining)
+        else {
+          this.managerCheckDeliveries.delete(threadId)
+          if (!this.closed && this.turnEndChecks.peek(threadId)) this.check(threadId)
+        }
+      }
     }
   }
 
@@ -1560,7 +1648,7 @@ export class SessionTree {
     if (this.pendingRequests(threadId).length) return 'pendingRequest'
     if (this.host.backgroundRunning(threadId) > 0) return 'backgroundRunning'
     if (this.host.continuationPending?.(threadId)) return 'continuationPending'
-    if (this.reminders.has(threadId)) return 'reminderPending'
+    if (this.turnEndChecks.peek(threadId)) return 'reminderPending'
     if (this.heres.has(threadId)) return 'herePending'
     return null
   }
@@ -1628,7 +1716,9 @@ export class SessionTree {
                 item.content.length === 1 &&
                 isObject(item.content[0]) &&
                 item.content[0].type === 'text' &&
-                item.content[0].text === text)),
+                typeof item.content[0].text === 'string' &&
+                (item.content[0].text === text ||
+                  item.content[0].text.replace(TURN_END_CHECK_SECTION, '') === text))),
         )
       )
         return turn.id
@@ -1861,15 +1951,13 @@ export class SessionTree {
     this.userSpoke(threadId)
     if (this.store.wakes(threadId) > 0) this.store.setWakes(threadId, 0)
     this.cutShort.delete(threadId)
-    // 用户又说话了：上一回合没发出去的提醒不用了，这一回合结束时再看
-    this.reminders.delete(threadId)
     return this.withNotes(threadId, input)
   }
 
   /** 计划重启的新回合延续原工作；清除中断屏障，不重置用户唤醒预算或重发收尾。 */
   restartContinuing(threadId: string): void {
     this.cutShort.delete(threadId)
-    this.reminders.delete(threadId)
+    this.turnEndChecks.discard(threadId)
   }
 
   /** 设备回合带上排队回报，但不清零用户的唤醒预算。 */
@@ -2229,6 +2317,7 @@ export class SessionTree {
 
   /** 用户在这个会话里又发了话（turn/start、turn/steer）：在等的 offer 卡当作在这里做 */
   userSpoke(threadId: string): void {
+    this.turnEndChecks.discard(threadId)
     for (const [id, wait] of [...this.offers])
       if (wait.threadId === threadId) this.offerHere(id, 'spoke')
   }
@@ -2238,9 +2327,13 @@ export class SessionTree {
    * 是子会话、正在跑的话记下是用户停的
    */
   interrupted(threadId: string): void {
+    this.turnEndChecks.discard(threadId)
     for (const [id, wait] of [...this.offers])
       if (wait.threadId === threadId) this.offerHere(id, 'interrupted')
-    if (this.store.parentOf(threadId) && this.active.has(threadId))
+    if (
+      (this.store.parentOf(threadId) || this.managers?.store.forThread(threadId)) &&
+      this.active.has(threadId)
+    )
       this.userStops.set(threadId, 'interrupted')
   }
 
@@ -2249,6 +2342,7 @@ export class SessionTree {
    * 在跑的回合结束时的回报、已经排着的回报都不再唤醒父会话，注明已归档
    */
   archived(threadId: string): void {
+    this.turnEndChecks.discard(threadId)
     const lineage = this.store.parentOf(threadId)
     if (!lineage || this.modelArchived.has(threadId)) return
     if (this.active.has(threadId)) this.userStops.set(threadId, 'archived')
@@ -2258,6 +2352,7 @@ export class SessionTree {
 
   /** 会话删掉了：它带的动态工具、记下的速度跟着删 */
   deleted(threadId: string): void {
+    this.turnEndChecks.discard(threadId)
     for (const proposal of this.store.pending(threadId))
       if (proposal.status === 'pending' && !proposal.offer)
         this.settleProposal(proposal.id, 'withdrawn', null)
@@ -2435,6 +2530,7 @@ export class SessionTree {
   close(): void {
     this.suggestions.close()
     this.closed = true
+    this.turnEndChecks.clear()
     this.wakeSkips.clear()
     if (this.expiry) clearTimeout(this.expiry)
     for (const timer of this.timers) clearTimeout(timer)
