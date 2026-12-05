@@ -38,7 +38,7 @@ import { type AcpAgentId, agentId, BACKGROUND_SHELL_AGENTS } from './agent.mjs'
 import { AGY_MAX_REPLAY_BYTES, AgyBackgroundWatch, agyNeedsReadback } from './agy-background.mjs'
 import { AgyCatalog } from './agy-catalog.mjs'
 import { AGY_COMPACT_COMMAND, hasCompactCommand } from './agy-compact.mjs'
-import { AGY_AUTO_MODE, requestPermission } from './approvals.mjs'
+import { AGY_AUTO_MODE, allowOnce, reportedMcpTool, requestPermission } from './approvals.mjs'
 import {
   type Catalog,
   currentEffort,
@@ -855,8 +855,16 @@ export class AcpServer {
         return elicit(this, attached, params, agent.resolved.spec.displayName, signal)
       case 'session/request_permission': {
         // 回放、或者会话不在这里打开着：没有人能答，当取消
-        if (!attached || this.stoppedUnsolicited.has(sessionId))
+        if (!attached || signal.aborted || this.stoppedUnsolicited.has(sessionId))
           return { outcome: { outcome: 'cancelled' } }
+        // 设备或客户端工具的审批由执行方负责；这里只同意启动 MCP 调用本身。
+        if (this.clientTools.detectPermission(sessionId, params?.toolCall)) {
+          const once = allowOnce(params?.options)
+          if (once === null) return { outcome: { outcome: 'cancelled' } }
+          if (attached.projection.active) attached.projection.ensureTool(params.toolCall, notify)
+          return { outcome: { outcome: 'selected', optionId: once } }
+        }
+        const mcp = reportedMcpTool(params?.toolCall, this.agentId === 'agy')
         if (this.children.has(sessionId) && params.toolCall)
           params = {
             ...params,
@@ -865,16 +873,7 @@ export class AcpServer {
               title: `[${attached.projection.thread.name ?? sessionId}] ${params.toolCall.title ?? ''}`,
             },
           }
-        // 调的是会话的动态工具：不经 agent 的审批（同 client-tools.json 的规矩，要不要问用户由执行方定），
-        // 允许这一次（“总是允许”有的 agent 会写进用户自己的配置）
-        const once = (Array.isArray(params?.options) ? params.options : []).find(
-          (option: any) => option?.kind === 'allow_once',
-        )
-        if (once && this.clientTools.detect(sessionId, params?.toolCall)) {
-          if (attached.projection.active) attached.projection.ensureTool(params.toolCall, notify)
-          return { outcome: { outcome: 'selected', optionId: once.optionId } }
-        }
-        return requestPermission(this, attached, params, signal)
+        return requestPermission(this, attached, params, signal, mcp)
       }
       case 'fs/read_text_file':
         return readTextFile(params)

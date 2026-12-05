@@ -163,6 +163,9 @@ const record = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null
 
+/** ACP 复用 MCP 工具审批的征询形状，附带 agent 允许的决定；普通 Codex 征询不带此字段。 */
+export const ACP_MCP_APPROVAL_DECISIONS = 'litch_acp_approval_decisions'
+
 /**
  * 审批性质的 MCP 征询是哪个服务的；不是的返回 null。审批性质指只有允许、拒绝两种答法：
  * - 原生 codex 与 Claude 入口用征询问“要不要让这个 MCP 工具跑”（_meta.codex_approval_kind 是 mcp_tool_call）；
@@ -174,7 +177,11 @@ export function mcpApprovalServer(params: unknown): string | null {
   if (fields?.mode !== 'form' || typeof fields.serverName !== 'string') return null
   const server = fields.serverName
   if (!server || server.length > TIMED_APPROVAL_SCOPE_MAX) return null
-  const kind = record(fields._meta)?.codex_approval_kind
+  const meta = record(fields._meta)
+  const kind = meta?.codex_approval_kind
+  const decisions = meta?.[ACP_MCP_APPROVAL_DECISIONS]
+  if (decisions !== undefined && (!Array.isArray(decisions) || !decisions.includes('accept')))
+    return null
   if (kind === 'mcp_tool_call') return server
   if (kind !== undefined) return null
   const properties = record(record(fields.requestedSchema)?.properties)
