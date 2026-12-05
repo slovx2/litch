@@ -7,7 +7,11 @@ import type {
   ManagerIdleCompactRecord,
   ManagerIdleCompactSettings,
 } from './manager-idle-compact.mjs'
-import type { ManagerIssueMembership, ManagerTodo } from './manager-issue-v2.mjs'
+import type {
+  ManagerChatMessageRef,
+  ManagerIssueMembership,
+  ManagerTodo,
+} from './manager-issue-v2.mjs'
 export const MANAGER_METHOD = {
   list: 'litch/manager/list',
   create: 'litch/manager/create',
@@ -170,7 +174,10 @@ export interface ManagerDecision extends ManagerDecisionFields, Partial<ManagerI
   updatedAt: number
 }
 export interface ManagerQuestion {
-  mode?: 'manager' | 'temporary'
+  /** distilled 只发给声明 litchManagerIssueChat 的连接。 */
+  mode?: 'manager' | 'temporary' | 'distilled'
+  /** 经理归纳时的原消息引用。 */
+  messages?: ManagerChatMessageRef[]
   answeredAt?: number
   updatedPost?: boolean
   id: string
@@ -180,6 +187,14 @@ export interface ManagerQuestion {
   refreshed: boolean
   at: number
 }
+
+/** 旧客户端把 null 或空答案画成待答或失败；保留发言，给旧答案栏留空。 */
+export function legacyManagerChatQuestion(entry: ManagerQuestion): ManagerQuestion {
+  if (entry.mode !== 'distilled') return entry
+  const { messages: _messages, ...question } = entry
+  return { ...question, mode: 'manager', status: 'completed', answer: ' ' }
+}
+
 export interface ManagerDiscussion {
   messages: ManagerQuestion[]
   /** 无经理历史的轻会话。 */

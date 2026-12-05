@@ -1,0 +1,124 @@
+{
+  "extension": "litchManagerIssueChat",
+  "description": "经理 issue 的条目讨论、用户对话归纳、外部列表分块与对话标记。依赖 litchManagerIssueV2，只增不改。",
+  "appliesTo": "设备聚合面；设备在 runtime/info.device.extensions 声明支持，连接在 initialize.capabilities.litchExtensions 声明接收。",
+  "declaration": {
+    "where": "initialize.params.capabilities.litchExtensions",
+    "schema": {
+      "type": "array",
+      "items": { "type": "string" },
+      "allOf": [
+        { "contains": { "const": "litchManagerIssueV2" } },
+        { "contains": { "const": "litchManagerIssueChat" } }
+      ]
+    }
+  },
+  "undeclared": "未声明本扩展或其依赖的连接收不到 chat/changed，chat/marks 和 chat/original 返回 extensionRequired。V2 连接保持 seq 排序和旧游标，时间线、latest、staleBy 不含 item_discussed 或 user_words；不发 discussions、userInvolved、counts.external，不使用 audience。旧版讨论不发归纳模式和原消息引用。",
+  "rules": [
+    "条目讨论 item_discussed 只存引用 {id, kind, title, entryId, role}，role 是 question、answer、comment 或 distilled；相关 issue 上也显示，带 via.related。用户写的讨论使现状过时。",
+    "user_words 的 actor.kind 是 user，body 是 {text, messages, distilledBy: 'manager'}，messages 为 ManagerChatMessageRef 数组，含 id（U-n）、at、threadId、turnId、ordinal（从 0 开始）和可选的 clientMessageId。时间用 Unix 秒；事件时间是引用中最晚的一条。user_words 不进入相关 issue。",
+    "对声明过的连接，issue/timeline 和 latest 按 (at, seq) 倒序，时间线的 cursor/nextCursor 保持字符串，游标内容是 JSON 两元组 [at, seq]，拒绝纯 seq 旧游标。filter=talk 增加两种新事件。分页结果的 discussions 以本页出现的 D/R/P/S 为键，计数含该条目的问、答、评论与归纳。",
+    "归纳原消息（user_words 或 role=distilled 的 item_discussed）仅在 seq、at 都晚于现状时使现状过时。其他过时类事件仍按 seq 判；两种事件都算动静，不叫醒经理。",
+    "ManagerIssueHeadV2 的 userInvolved 只增不减，依据作者、用户的评论与归属条目操作或讨论、对话归纳；不计相关条目。合并取两者之或。",
+    "issues/query 的 audience 只用于未结束列表：mine 包括你参与过、等你或无外部来源的 issue；external 为其余未结束 issue。缺省不分块。counts.external 不受 states 和 audience 影响；waiting、stuck、active 不受 states 影响，传了 audience 时只数对应块。",
+    "ManagerQuestion 增加 mode=distilled 和可选 messages；归纳的讨论记录为已完成，answer 为 null，不等待答复。给未声明连接投影时改为 mode=manager、去掉 messages，answer 留一个空格，避免已发布客户端补出待答或失败文字。",
+    "remind 的 checks 是给模型的收尾提示，不受扩展门禁。只有 wrapUp 时文字与隐藏 JSON 均保持原样。"
+  ],
+  "definitions": {
+    "ChatMessageId": {
+      "type": "string",
+      "description": "本经理对话中的用户消息编号 U-n，n 为正整数。"
+    },
+    "ChatTarget": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "X-n、D-n、R-n、P-n 或 S-提案编号。" },
+        "title": { "type": "string" }
+      },
+      "required": ["id", "title"],
+      "additionalProperties": false
+    },
+    "ChatMark": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/definitions/ChatMessageId" },
+        "turnId": { "type": "string" },
+        "ordinal": { "type": "integer", "minimum": 0 },
+        "clientMessageId": { "type": "string" },
+        "targets": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/ChatTarget" },
+          "minItems": 1
+        }
+      },
+      "required": ["id", "turnId", "ordinal", "targets"],
+      "additionalProperties": false
+    }
+  },
+  "parts": [
+    {
+      "kind": "ClientRequest",
+      "method": "litch/manager/chat/marks",
+      "description": "分页读取该经理会话中已归纳的消息标记，不带原文；nextCursor 原样回传。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "managerId": { "type": "string" },
+          "threadId": { "type": "string" },
+          "cursor": { "type": "string" }
+        },
+        "required": ["managerId", "threadId"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "entries": { "type": "array", "items": { "$ref": "#/definitions/ChatMark" } },
+          "nextCursor": { "type": ["string", "null"] }
+        },
+        "required": ["entries", "nextCursor"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "kind": "ClientRequest",
+      "method": "litch/manager/chat/original",
+      "description": "原会话或消息无法定位时，从指定经理和会话的记录中读取单条用户原文。过期、不存在或不匹配时返回 null；不从 marks 批量返回原文。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "managerId": { "type": "string" },
+          "threadId": { "type": "string" },
+          "id": { "$ref": "#/definitions/ChatMessageId" }
+        },
+        "required": ["managerId", "threadId", "id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": ["object", "null"],
+        "properties": {
+          "text": { "type": "string", "maxLength": 8000 },
+          "attachments": { "type": "integer", "minimum": 0 },
+          "originalLength": { "type": "integer", "minimum": 8001 }
+        },
+        "required": ["text", "attachments"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "kind": "ServerNotification",
+      "method": "litch/manager/chat/changed",
+      "description": "该会话中归纳或处理状态变化的用户消息编号；收到后重读标记。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "managerId": { "type": "string" },
+          "threadId": { "type": "string" },
+          "ids": { "type": "array", "items": { "$ref": "#/definitions/ChatMessageId" } }
+        },
+        "required": ["managerId", "threadId", "ids"],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

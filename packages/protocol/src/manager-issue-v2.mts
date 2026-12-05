@@ -54,6 +54,17 @@ export const MANAGER_ISSUE_SEARCH_BODY_CHARS = 1000
 
 export type ManagerIssueNumber = `X-${number}`
 export type ManagerTodoId = `I-${number}`
+export type ManagerChatMessageId = `U-${number}`
+
+/** 跳回经理会话中的原消息；at 为 Unix 秒，ordinal 从 0 开始。 */
+export interface ManagerChatMessageRef {
+  id: ManagerChatMessageId
+  at: number
+  threadId: string
+  turnId: string
+  ordinal: number
+  clientMessageId?: string
+}
 /** 线在成员表里的编号。 */
 export type ManagerThreadMemberId = `thread:${string}`
 /**
@@ -220,6 +231,8 @@ export type ManagerIssueEventKind =
   | 'answer'
   | 'item_created'
   | 'item_resolved'
+  | 'item_discussed'
+  | 'user_words'
   | 'todo_added'
   | 'todo_closed'
   | 'report_posted'
@@ -243,6 +256,7 @@ export type ManagerIssueEventKind =
 export const MANAGER_ISSUE_RELATED_EVENT_KINDS: readonly ManagerIssueEventKind[] = [
   'item_created',
   'item_resolved',
+  'item_discussed',
   'report_posted',
   'report_edited',
 ]
@@ -251,9 +265,12 @@ export const MANAGER_ISSUE_TALK_EVENT_KINDS: readonly ManagerIssueEventKind[] = 
   'comment',
   'question',
   'answer',
+  'item_discussed',
+  'user_words',
 ]
 /**
  * 现状写入后出现这些事件即过时。经理自己的评论和现状更新不算：comment 只在 actor 为 user 时算，
+ * item_discussed 也只算用户写的。补记的 user_words 和 distilled 讨论还须晚于现状的原始时间。
  * summary 本身不算；edited 不算（标题正文修改不改变进展）。
  */
 export const MANAGER_ISSUE_STALE_EVENT_KINDS: readonly ManagerIssueEventKind[] = [
@@ -266,6 +283,8 @@ export const MANAGER_ISSUE_STALE_EVENT_KINDS: readonly ManagerIssueEventKind[] =
   'line_merged',
   'external',
   'comment',
+  'item_discussed',
+  'user_words',
   'ended',
   'reopened',
 ]
@@ -309,6 +328,20 @@ export interface ManagerIssueEventBodies {
     kind: ManagerPostKind
     title: string
     result: ManagerIssueItemResult
+  }
+  /** 只指向原讨论，不携带正文；同一问答对用 entryId 加 role 区分。 */
+  item_discussed: {
+    id: ManagerPostId
+    kind: ManagerPostKind
+    title: string
+    entryId: string
+    role: 'question' | 'answer' | 'comment' | 'distilled'
+  }
+  /** 经理归纳的文字与原消息引用；事件时间取这些消息中最晚的一条。 */
+  user_words: {
+    text: string
+    messages: ManagerChatMessageRef[]
+    distilledBy: 'manager'
   }
   todo_added: { id: ManagerTodoId; title: string }
   todo_closed: {
@@ -373,7 +406,7 @@ export interface ManagerIssueEventBodies {
 }
 
 interface ManagerIssueEventBase {
-  /** 设备内单调递增，时间线游标与 latest 都用它 */
+  /** 设备内单调递增；新扩展用 (at, seq) 排序，未声明的连接仍用 seq。 */
   seq: number
   /** 写入时的归属 issue */
   issueId: ManagerIssueNumber
@@ -389,7 +422,7 @@ export type ManagerIssueEvent = {
   [K in ManagerIssueEventKind]: ManagerIssueEventBase & {
     kind: K
     body: ManagerIssueEventBodies[K]
-  }
+  } & (K extends 'user_words' ? { actor: { kind: 'user' } } : unknown)
 }[ManagerIssueEventKind]
 /** 列表头里的 latest：同一形状，正文本来就只有摘要。 */
 export type ManagerIssueEventHead = ManagerIssueEvent
@@ -408,6 +441,8 @@ export interface ManagerIssueHeadV2 extends ManagerIssueV2Fields {
   updatedAt: number
   unread: boolean
   sources: ManagerIssueSource[]
+  /** 只发给声明 litchManagerIssueChat 的连接；一旦为真，不随条目移走等动作撤销。 */
+  userInvolved?: boolean
   /** 有接单义务的外部线程还没有已确认或已排队的结果回复（“待在原帖回复”） */
   replyOwed: boolean
   todos: { open: number; total: number }
@@ -415,12 +450,15 @@ export interface ManagerIssueHeadV2 extends ManagerIssueV2Fields {
 
 export type ManagerIssueListScope = 'open' | 'ended' | 'none'
 export type ManagerIssueListOrder = 'attention' | 'updated' | 'newest'
+export type ManagerIssueListAudience = 'mine' | 'external'
 export interface ManagerIssueListParams {
   managerId: string
   /** 未结束 / 已结束（按需加载）/ 不属于任何 issue（条目见 unassigned） */
   scope: ManagerIssueListScope
   /** scope=open 时有效，缺省三种 */
   states?: ManagerIssueOpenState[]
+  /** 仅 litchManagerIssueChat 的 scope=open 使用；缺省不分块。 */
+  audience?: ManagerIssueListAudience
   /** 有需要你的条目；owned 有归属的；relatedOnly 只有相关的 */
   needs?: 'any' | 'owned' | 'relatedOnly'
   /** none 表示没有外部来源 */
@@ -443,7 +481,7 @@ export interface ManagerIssueListParams {
   limit?: number
 }
 export interface ManagerIssueListCounts {
-  /** 不受 states 影响、受其余筛选影响 */
+  /** waiting、stuck、active 不受 states 影响；传了 audience 时只数该块。 */
   waiting: number
   stuck: number
   active: number
@@ -455,6 +493,8 @@ export interface ManagerIssueListCounts {
   untriaged: number
   /** 全经理需要你的对象数，按对象去重，不受筛选影响；与侧栏“N 待处理”同源 */
   needsYou: number
+  /** 只发给声明 litchManagerIssueChat 的连接；外部块总数，不受 states、audience 影响。 */
+  external?: number
 }
 export interface ManagerIssueListResult {
   entries: ManagerIssueHeadV2[]
@@ -605,16 +645,43 @@ export interface ManagerIssueWriteResult {
 export interface ManagerIssueTimelineParams {
   managerId: string
   id: ManagerIssueNumber
+  /** 原样回传 nextCursor，不在客户端解析；新旧扩展的游标不能混用。 */
   cursor?: string
   /** 缺省 30，最大 100 */
   limit?: number
-  /** talk 只要评论和问答 */
+  /** talk 包含评论、问答；新扩展还包含条目讨论和经理归纳的用户发言。 */
   filter?: 'all' | 'talk'
 }
 export interface ManagerIssueTimelinePage {
-  /** 按 seq 倒序（新在前）；nextCursor 取更早的 */
+  /** 声明 litchManagerIssueChat 时按 (at, seq) 倒序，否则按 seq 倒序。 */
   entries: ManagerIssueEvent[]
   nextCursor: string | null
+  /** 只发给声明 litchManagerIssueChat 的连接；本页出现的 D/R/P/S 各自的讨论条数。 */
+  discussions?: Partial<Record<ManagerPostId, number>>
+}
+
+/** 新扩展的游标负载；线路上仍用字符串，旧版只有 seq 的游标不合法。 */
+export type ManagerIssueChatTimelineCursor = [at: number, seq: number]
+
+/** 拒绝旧 seq 游标和不完整的两元组；交给设备决定返回哪种请求错误。 */
+export function parseManagerIssueChatTimelineCursor(
+  cursor: string,
+): ManagerIssueChatTimelineCursor | null {
+  try {
+    const key: unknown = JSON.parse(cursor)
+    if (
+      Array.isArray(key) &&
+      key.length === 2 &&
+      Number.isSafeInteger(key[0]) &&
+      key[0] >= 0 &&
+      Number.isSafeInteger(key[1]) &&
+      key[1] > 0
+    )
+      return [key[0], key[1]]
+  } catch {
+    // JSON 解析失败与游标形状错误同样处理。
+  }
+  return null
 }
 
 export interface ManagerIssueUnassignedParams {
@@ -814,6 +881,10 @@ export function managerIssueEventBrief(event: ManagerIssueEvent): string {
       return `${event.body.id} created`
     case 'item_resolved':
       return `${event.body.id} ${event.body.result}`
+    case 'item_discussed':
+      return `${event.body.id} discussed (${event.body.role})`
+    case 'user_words':
+      return 'user’s words recorded from chat'
     case 'todo_added':
       return `${event.body.id} added`
     case 'todo_closed':

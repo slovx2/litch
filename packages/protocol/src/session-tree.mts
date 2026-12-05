@@ -1,5 +1,6 @@
 import { EXTERNAL_ISSUE_WORKFLOW_RULES } from './external-sources.mjs'
 import type { ManagerEventData } from './manager.mjs'
+import type { ManagerChatMessageRef } from './manager-issue-v2.mjs'
 import type { SessionPendingFields, SessionPendingRequest } from './session-pending.mjs'
 // 会话树（扩展名 sessionTree）：一个会话派出的子会话、提案、回报与唤醒。父子关系存在设备进程自己的库里，
 // 不存在任何引擎里；子会话本身是普通的顶层会话，照常出现在 thread/list 里，树由客户端按 litchLineage 搭。
@@ -413,6 +414,12 @@ export interface SessionQueuedNote extends SessionEventNote {
   at: number
 }
 
+export interface SessionChatRoutingCheck {
+  name: 'chatRouting'
+  messages: (Pick<ManagerChatMessageRef, 'id' | 'at'> & { excerpt: string })[]
+}
+export type SessionRemindCheck = { name: 'wrapUp' } | SessionChatRoutingCheck
+
 export interface SessionEvent {
   /** 设备根据原始接单和写入回执给经理的提示，不授予额外权限。 */
   externalResultReplies?: (import('./external-sources.mjs').ExternalMissingResultReply & {
@@ -429,10 +436,37 @@ export interface SessionEvent {
     options: { label: string; answer: string }[]
     ignored: boolean
   }[]
+  /** 只用于 remind；未给时沿用原来的 wrap_up 提醒。 */
+  checks?: SessionRemindCheck[]
   kind: SessionEventKind
   notes: SessionEventNote[]
   /** 唤醒时还有几个子会话在干活（用户点了“立即处理”，不等它们）。都停了的不带 */
   working?: number
+}
+
+const CHAT_ROUTING_LIMIT = 10
+const CHAT_ROUTING_EXCERPT_MAX = 120
+const chatRoutingExcerpt = (text: string) => {
+  const chars = [...text.replace(/\s+/g, ' ').trim()]
+  const prefix = chars.slice(0, CHAT_ROUTING_EXCERPT_MAX).join('')
+  return chars.length > CHAT_ROUTING_EXCERPT_MAX ? `${prefix}…` : prefix
+}
+
+/** 同一段提示可单独开回合，也可放到经理下一条投递里。 */
+export function formatSessionChatRoutingCheck(check: SessionChatRoutingCheck): string {
+  if (!check.messages.length) return ''
+  const remaining = check.messages.length - CHAT_ROUTING_LIMIT
+  return [
+    'End-of-turn check: these messages the user typed in this conversation have no destination yet.',
+    "For each, record it into an issue or item with litch_manager.chat_distill (keep the user's own words where possible),",
+    'or mark it with chat_skip and a short reason (for example small talk, or already answered in place).',
+    'You will not be reminded about these messages again.',
+    ...check.messages.slice(0, CHAT_ROUTING_LIMIT).map(({ id, at, excerpt }) => {
+      const time = new Date(at * 1_000).toISOString().slice(11, 16)
+      return `- ${id} (${time}) ${JSON.stringify(chatRoutingExcerpt(excerpt))}`
+    }),
+    ...(remaining > 0 ? [`and ${remaining} more (chat_messages lists them)`] : []),
+  ].join('\n')
 }
 
 /** 注入文字沿用双语说明；标记也计入单条上限，避免把 Unicode 代理对截开。 */
@@ -563,14 +597,39 @@ export function formatSessionEvent(event: SessionEvent, modelOnly?: string): str
       `</${SESSION_EVENT_TAG}>`,
     ].join('\n')
   }
+  const wrapUp =
+    event.kind === 'remind' &&
+    (event.checks === undefined || event.checks.some((check) => check.name === 'wrapUp'))
+  const chatRouting =
+    event.kind === 'remind'
+      ? (event.checks ?? []).filter((check) => check.name === 'chatRouting')
+      : []
+  const chatRoutingText = chatRouting.map(formatSessionChatRoutingCheck).filter(Boolean)
   event = { ...event, notes: budgetSessionNotes(event.notes) }
+  if (wrapUp && !chatRoutingText.length) {
+    // 旧提醒整条消息逐字不变，含隐藏 JSON。
+    delete event.checks
+  } else if (chatRoutingText.length) {
+    event.checks = [
+      ...(wrapUp ? [{ name: 'wrapUp' } as const] : []),
+      ...chatRouting.map((check) => ({
+        ...check,
+        messages: check.messages.slice(0, CHAT_ROUTING_LIMIT).map((message) => ({
+          ...message,
+          excerpt: chatRoutingExcerpt(message.excerpt),
+        })),
+      })),
+    ]
+  }
   const head =
     event.kind === 'wake'
       ? event.working
         ? `Some sub-sessions you started have finished a turn; ${event.working} still working. The user asked to handle these results now. This message is from Litch, not typed by the user.`
         : 'Sub-sessions you started have finished their turns. This message is from Litch, not typed by the user.'
       : event.kind === 'remind'
-        ? 'You ended your last turn without calling litch_sessions.wrap_up. This message is from Litch, not typed by the user.'
+        ? wrapUp
+          ? 'You ended your last turn without calling litch_sessions.wrap_up. This message is from Litch, not typed by the user.'
+          : 'This end-of-turn reminder is from Litch, not typed by the user.'
         : 'Updates from sub-sessions you started (from Litch, not typed by the user).'
   // 回答里的换行会把一条拆成几行、跟下一条混在一起，人读的这几行压成一行；原文在后面的 JSON 里
   const lines = event.notes.map((note) => {
@@ -590,9 +649,11 @@ export function formatSessionEvent(event: SessionEvent, modelOnly?: string): str
   const tail =
     event.kind === 'wake'
       ? `If the user’s request has steps these results unblock, continue${event.working ? ' with those only; the rest arrive when the other sub-sessions finish' : ''}; otherwise tell the user the outcome in one or two lines. Use litch_sessions.read for details and current pending request IDs. Delegate answers only through litch_sessions.respond; send messages never answer requests. Secret inputs require the user.`
-      : event.kind === 'remind'
+      : wrapUp
         ? 'Call litch_sessions.wrap_up now, with the suggested tasks your last reply implies or an empty list, then end your turn with at most one short line. Do not repeat or summarize your last reply: the user already has it.'
-        : 'Use litch_sessions.read for details.'
+        : event.kind === 'remind'
+          ? null
+          : 'Use litch_sessions.read for details.'
   return [
     `<${SESSION_EVENT_TAG} kind="${event.kind}">`,
     head,
@@ -606,7 +667,7 @@ export function formatSessionEvent(event: SessionEvent, modelOnly?: string): str
           ),
         ]
       : []),
-    tail,
+    ...(tail ? [tail] : []),
     ...(event.pendingQuestions?.length
       ? [
           '当前未答问题 / Current unanswered questions:',
@@ -618,6 +679,8 @@ export function formatSessionEvent(event: SessionEvent, modelOnly?: string): str
           ),
         ]
       : []),
+    ...chatRoutingText,
+    ...(chatRoutingText.length && modelOnly ? [modelOnly] : []),
     // 回答里可能有 -->，把 > 写成 \u003e，JSON 照样能解析，注释也不会被提前截断
     `<!-- ${JSON.stringify(event).replace(/>/g, '\\u003e')} -->`,
     `</${SESSION_EVENT_TAG}>`,

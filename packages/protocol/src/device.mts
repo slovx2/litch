@@ -9,6 +9,7 @@
 import type { DeviceServiceInfo } from './device-service.mjs'
 import type { HarnessFeatures, PermissionPreset } from './harness-capabilities.mjs'
 import { MANAGER_BOARD_TRANSFER_EXTENSION } from './manager.mjs'
+import { MANAGER_ISSUE_CHAT_EXTENSION } from './manager-issue-chat.mjs'
 
 /**
  * 握手时 `capabilities` 里的键：客户端在这里列出自己认识的扩展名，一个扩展一个名字。
@@ -49,6 +50,8 @@ export const EXTENSION = {
    * 合并与移动（manager-issue-v2.mts）。依赖 litchManagerIssues；新字段、方法、通知只发给声明过的连接。
    */
   managerIssueV2: 'litchManagerIssueV2',
+  /** 条目讨论、外部 issue 分块、对话归纳标记；依赖 litchManagerIssueV2。 */
+  managerIssueChat: MANAGER_ISSUE_CHAT_EXTENSION,
   suggestionInbox: 'suggestionInbox',
   /** 受根目录与字节预算约束的 fs/readFile，见 file-preview.mts。 */
   filePreview: 'filePreview',

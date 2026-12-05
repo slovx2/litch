@@ -1,5 +1,12 @@
 // 经理工具与规则。只声明契约和拼接文字，不执行看板、会话或文件操作。
 import { CLIENT_TOOL_NAMESPACE, type ClientToolNamespaceSpec } from './client-tools.mjs'
+import {
+  MANAGER_CHAT_TOOL,
+  MANAGER_CHAT_TOOLS,
+  type ManagerChatPendingSummary,
+  type ManagerChatToolArguments,
+  type ManagerChatToolResults,
+} from './client-tools-manager-chat.mjs'
 import { MANAGER_ISSUE_TOOLS, MANAGER_TODO_NOTE } from './client-tools-manager-issues.mjs'
 import {
   ISSUE_OWNER_INPUTS,
@@ -50,6 +57,7 @@ import { CODEX_WAIT_RULE } from './native-background-wake.mjs'
 export { MANAGER_TODO_NOTE }
 
 export const MANAGER_TOOL = {
+  ...MANAGER_CHAT_TOOL,
   issueCreate: 'issue_create',
   issueGet: 'issue_get',
   issueComment: 'issue_comment',
@@ -80,6 +88,10 @@ export const MANAGER_TOOL = {
   dismiss: 'dismiss',
 } as const
 
+/** 经理有 GitHub 或飞书工具时共用一份分拣规则。 */
+export const EXTERNAL_INTAKE_RULES =
+  "External threads (GitHub requests, Feishu chats) never become issues by themselves. Bind a thread to an issue only when it needs follow-up: a line to start, a user decision, or waiting for someone's reply. Answer one-off questions in place and leave no issue; on GitHub, where replies need an accepted issue, accept it, reply and close it in the same turn. Judge by content, not by thread, whether it is the same matter as an existing issue, and bind it there (external_accept issue=X-n, feishu_thread_bind issue=X-n); one issue may have several threads. Issues the user never took part in stay folded under External in the user's list unless they wait for the user."
+
 /** 渲染成 Markdown 的字段（说明是 Markdown.）怎么写：命名空间说明里写一次 */
 export const MANAGER_MARKDOWN_NOTE =
   'Fields described as Markdown are rendered as Markdown; use it for lists and emphasis. Titles and button labels are plain text.'
@@ -108,6 +120,7 @@ export function managerRoleRules(scope: string): string {
     'Litch derives each open issue’s state from facts: waiting for the user (pending decisions, requests, suggestions, line approvals), stuck (failed line, external wait, idle over a day) or in progress. Never mark state yourself; end an issue with issue_close (done or dropped) and reopen with issue_reopen. Set wait only for an external wait Litch cannot observe, with what and when you will check; never use it to shelve an issue. User comments on open issues always reach you; comments on ended issues do not, so the user reopens an issue to involve you.',
     'Keep each issue’s one-line summary (at most 140 characters, plain text) current with issue_update whenever something under it changes. Litch writes the timeline itself; do not repeat events as comments. Issue events arrive automatically; never poll for comments. Read issue_get before issue_comment/update. Comments are not quick-action answers. Use X/D/R/P/S references. The repository is authoritative; verify recorded basis.',
     'When the user captures an issue, tidy it in the next turn: rewrite the title, keep the user’s words in the body, write a summary, and merge it into an existing issue if it duplicates one. Then act on it within your authority or leave it; do not ask the user to confirm the tidy-up.',
+    "Litch numbers the messages the user types to you (U-n; chat_messages lists them). When one carries a request, decision, fact or preference that belongs to an issue or item, record it there with chat_distill in the user's words; mark the rest with chat_skip. Litch checks at the end of each turn and reminds you once.",
     CODEX_WAIT_RULE,
   ].join('\n\n')
 }
@@ -337,7 +350,7 @@ export interface ManagerAnswerArguments {
 }
 
 /** 工具的请求与 JSON 结果；执行器以调用会话识别看板，所有方法均不接收 managerId。 */
-export interface ManagerToolArguments {
+export interface ManagerToolArguments extends ManagerChatToolArguments {
   issue_create: ManagerRelationInputs & {
     title: string
     body?: string
@@ -473,7 +486,7 @@ interface ManagerOwnedReceipt {
   note?: string
 }
 type IssueDetail = import('./manager-issues.mjs').ManagerIssueDetail
-export interface ManagerToolResults {
+export interface ManagerToolResults extends ManagerChatToolResults {
   issue_create: IssueDetail
   issue_get: IssueDetail
   issue_update: IssueDetail & { note?: string }
@@ -511,6 +524,8 @@ export interface ManagerToolResults {
     /** 未整理的快速记录 */
     untriaged: ManagerIssueCandidate[]
     untriagedRemaining: number
+    /** 还没有归纳或跳过的用户对话。 */
+    chatPending: ManagerChatPendingSummary
   }
   board_list: ManagerBoardListPage
   get: {
@@ -600,11 +615,12 @@ export const MANAGER_TOOLS: ClientToolNamespaceSpec = {
   tools: [
     ...MANAGER_ISSUE_TOOLS,
     ...MANAGER_POST_TOOLS,
+    ...MANAGER_CHAT_TOOLS,
     {
       type: 'function',
       name: MANAGER_TOOL.summary,
       description:
-        'Read the board home page: situation, every open issue, counts by kind and status, and up to 20 heads per list for pending decisions and requests, unread reports, suggestions awaiting start, running lines, orphaned todos and untidied captures. Use board_list for more entries or history, litch_sessions.list for worklines, and issue_get, get or post_get for details.',
+        'Read the board home page: situation, every open issue, counts by kind and status, and up to 20 heads per list for pending decisions and requests, unread reports, suggestions awaiting start, running lines, orphaned todos and untidied captures. Includes the number of pending user messages and the time of the oldest. Use board_list for more entries or history, litch_sessions.list for worklines, and issue_get, get or post_get for details.',
       inputSchema: object({}),
     },
     {

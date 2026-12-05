@@ -30,7 +30,7 @@ test('所有角色和任务卡/收尾开关组合，都要求先确认登记；�
   assert.match(CODEX_WAIT_RULE, /only after litch_background.watch confirms registration/)
   assert.match(CODEX_WAIT_RULE, /Without litch_background, never promise a wake/)
   assert.match(CODEX_WAIT_RULE, /finish within the turn.*manager\/user.*check the result/)
-  assert.ok(managerRoleRules('scope-token').length < 5500)
+  assert.ok(managerRoleRules('scope-token').length <= 6000)
   // 等待规则只在规则里写一次，收尾工具的说明不再重复
   const sessions = sessionTools(true)
   assert.ok(
