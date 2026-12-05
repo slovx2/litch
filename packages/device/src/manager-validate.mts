@@ -113,7 +113,7 @@ export function validateTool(tool: string, args: unknown): Record<string, unknow
     if (!statuses.includes(input.status as string))
       invalid(`For kind=${input.kind}, status must be ${statuses.join(' or ')}.`, 'status')
   }
-  if (input.kind === 'request') {
+  if (input.kind === 'request' && (tool === 'add' || tool === 'update' || tool === 'close')) {
     if (
       !Number.isSafeInteger(input.revision) ||
       (tool === 'add' ? input.revision !== 0 : Number(input.revision) < 1)

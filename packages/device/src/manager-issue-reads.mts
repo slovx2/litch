@@ -211,6 +211,23 @@ export class ManagerIssueReads {
     const own = this.owner.issueMembers.owner(managerId, id)
     return { ...todo, issue: own && own !== 'none' ? own : null }
   }
+  /** 负责线已不存在、归档或失败的未完成待办。只读编号与负责线，分页后再取标题等字段。 */
+  orphanTodoIds(ctx: IssueFactContext): Set<string> {
+    const lines = ctx.lines()
+    const rows = this.store.db
+      .prepare(`SELECT id, json_extract(body,'$.owner.threadId') AS threadId FROM objects
+        WHERE manager_id=? AND id LIKE 'I-%' AND json_extract(body,'$.state')='open'
+        AND json_extract(body,'$.owner.kind')='line'`)
+      .all(ctx.managerId)
+    return new Set(
+      rows
+        .filter(({ threadId }) => {
+          const line = lines.get(String(threadId))
+          return !line || line.archived || line.failed
+        })
+        .map(({ id }) => String(id)),
+    )
+  }
   contents(ctx: IssueFactContext, issueId: ManagerIssueNumber): ManagerIssueContents {
     const managerId = ctx.managerId
     const { owned, related } = this.objectsOf(ctx, issueId)

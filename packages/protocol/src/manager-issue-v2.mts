@@ -913,6 +913,7 @@ export function managerIssueMigratedText(input: ManagerIssueMigratedInput): stri
     groups.length
       ? `Unassigned after migration, shown to the user under "Not in any issue": ${groups.map(([name, ids]) => `${name}: ${list(ids)}`).join('; ')}. Move each into an issue with issue_move, or create one with issue_create; the group disappears once empty.`
       : '',
+    'summary is the board home page. To list more entries or see unassigned todo titles, use board_list with the kind you need and issue: "none" for unassigned entries. Read full entries with issue_get, get or post_get.',
     input.waitingOnUser.length
       ? `These issues were marked as waiting for the user; raise a decision or For you request where the user really must act: ${list(input.waitingOnUser)}.`
       : '',

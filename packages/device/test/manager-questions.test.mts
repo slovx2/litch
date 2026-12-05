@@ -108,6 +108,7 @@ test('两轮旁问共用分叉；不同决策隔离；设备拒绝开线、越�
     for (const [namespace, tool, args] of [
       ['litch_sessions', 'start', { title: '不能开线' }],
       ['litch_manager', 'status', { text: '不能改板' }],
+      ['litch_manager', 'board_list', { kind: 'decision' }],
       ['litch_manager', 'issue_comment', { id, revision: 1, body: '不能评论', why: '旁问' }],
       ['litch_echo', 'echo', { text: '不能发消息' }],
     ] as const) {
