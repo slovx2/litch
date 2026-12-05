@@ -106,13 +106,19 @@ test('用户忽略决策：不计待处理、不唤醒，随下一回合告诉�
     assert.match(told, /D-1 "甲？": "不需要"/)
     assert.match(told, /litch_manager\.reopen/)
 
-    // 经理：总览不列为待定、只列 id 和标题；不能直接答复、不能关闭；重开必须写理由、只限被忽略的
+    // 经理：总览只统计已忽略的历史，按状态翻页可找到它；不能直接答复、不能关闭。
     const summary = value(await tool('summary', {}))
     assert.deepEqual(
       summary.decisions.map((one: { id: string }) => one.id),
       ['D-3'],
     )
-    assert.deepEqual(summary.ignoredDecisions, [{ id: 'D-1', title: '甲？' }])
+    assert.equal(summary.counts.decision.ignored, 1)
+    assert.equal(summary.ignoredDecisions, undefined)
+    const ignored = value(await tool('board_list', { kind: 'decision', status: 'ignored' }))
+    assert.deepEqual(
+      ignored.entries.map(({ id }: { id: string }) => id),
+      ['D-1'],
+    )
     assert.equal((await tool('answer', { id: 'D-1', optionId: null, text: '好' })).success, false)
     assert.equal(
       (await tool('close', { kind: 'decision', id: 'D-1', status: 'withdrawn', reason: '过时' }))

@@ -9,7 +9,6 @@ import {
   type ManagerIssueNumber,
   managerIssueErrorText,
   managerIssueEventBrief,
-  managerIssueMemberKind,
   managerIssueNoteText,
   managerIssueStaleHint,
   managerIssueUntriagedHint,
@@ -22,6 +21,7 @@ import { invalid, ManagerError } from './manager-validate.mjs'
 import { isObject } from './wire.mjs'
 
 const refuse = (message: string): never => invalid(message)
+export const SUMMARY_LIST_LIMIT = 20
 const isItemId = (value: unknown) => typeof value === 'string' && /^I-[1-9][0-9]*$/.test(value)
 
 /**
@@ -132,7 +132,7 @@ export function issueTool(
   }
 }
 
-/** summary 工具：每个未结束 X-n 一行，加无 issue 分组计数、负责线已归档或失败的未完成待办、未整理的快速记录。 */
+/** summary 的 issue 部分：每个未结束 X-n 一行，加未归类计数与未整理的快速记录。 */
 export function issueSummary(owner: DeviceManagers, managerId: string) {
   const ctx = owner.issueIndex.context(managerId)
   const rows = owner.issueIndex.rows(managerId).filter((row) => row.base !== 'ended')
@@ -184,26 +184,15 @@ export function issueSummary(owner: DeviceManagers, managerId: string) {
         ...(head.capture && !head.capture.triaged ? { untriaged: true as const } : {}),
       }
     })
-  const unassigned = owner.issueReads.unassigned(ctx, undefined, 100)
-  const lines = ctx.lines()
-  const orphanTodos = owner.store
-    .objects(managerId)
-    .filter((object) => managerIssueMemberKind(object.id) === 'todo')
-    .flatMap((object) => {
-      const todo = owner.issueReads.todo(managerId, object.id)
-      if (!todo || todo.state !== 'open' || todo.owner.kind !== 'line') return []
-      const line = lines.get(todo.owner.threadId)
-      return !line || line.archived || line.failed ? [todo] : []
-    })
   const untriaged: ManagerIssueCandidate[] = heads
     .filter((head) => head.capture && !head.capture.triaged)
     .sort((a, b) => (a.capture?.at ?? 0) - (b.capture?.at ?? 0))
     .map((head) => ({ id: head.id, title: head.title }))
   return {
     issues,
-    unassigned: { total: unassigned.total, needs: unassigned.needs },
-    orphanTodos,
-    untriaged,
+    unassigned: owner.issueReads.unassignedCounts(ctx),
+    untriaged: untriaged.slice(0, SUMMARY_LIST_LIMIT),
+    untriagedRemaining: Math.max(0, untriaged.length - SUMMARY_LIST_LIMIT),
   }
 }
 

@@ -10,6 +10,7 @@ import {
   clientToolFailure,
 } from '../../protocol/src/client-tools.mjs'
 import { FEISHU_TOOLS_NAMESPACE } from '../../protocol/src/client-tools-feishu.mjs'
+import type { ManagerBoardListArguments } from '../../protocol/src/client-tools-manager.mjs'
 import {
   managerEndText,
   managerOpenText,
@@ -58,12 +59,7 @@ import { IssueEvents } from './manager-issue-events.mjs'
 import { ManagerIssueIndex } from './manager-issue-index.mjs'
 import { IssueMembers } from './manager-issue-members.mjs'
 import { ManagerIssueReads } from './manager-issue-reads.mjs'
-import {
-  issueDeliveryHints,
-  issueSummary,
-  issueTool,
-  legacyToolCall,
-} from './manager-issue-tools.mjs'
+import { issueDeliveryHints, issueTool, legacyToolCall } from './manager-issue-tools.mjs'
 import { ManagerIssueWrites } from './manager-issue-writes.mjs'
 import { ManagerIssues } from './manager-issues.mjs'
 import { ManagerLines } from './manager-lines.mjs'
@@ -81,6 +77,7 @@ import {
   managerTools,
 } from './manager-rules.mjs'
 import { ManagerStore, managerNow, openManagerDatabase } from './manager-store.mjs'
+import { managerToolBoardList, managerToolSummary } from './manager-summary.mjs'
 import {
   fields,
   invalidSetting,
@@ -1142,30 +1139,10 @@ export class DeviceManagers {
       } else if (call.tool === 'summary') {
         validateTool(call.tool, call.arguments)
         await this.lines.refresh(manager.id)
-        const board = this.board(manager.id)
-        result = {
-          ...(!questionManager ? issueSummary(this, manager.id) : {}),
-          posts: board.posts?.map(({ id, kind, title, revision, unread }) => ({
-            id,
-            kind,
-            title,
-            revision,
-            unread,
-          })),
-          situation: board.situation,
-          decisions: board.decisions
-            .filter((decision) => decision.status === 'open')
-            .map((decision) => {
-              if (!questionManager) return decision
-              const { discussion: _discussion, ...fields } = decision
-              return fields
-            }),
-          ignoredDecisions: board.decisions
-            .filter((decision) => decision.status === 'ignored')
-            .map(({ id, title }) => ({ id, title })),
-          requests: board.requests?.filter((request) => request.status === 'open'),
-          lines: board.lines.filter((line) => line.running),
-        }
+        result = managerToolSummary(this, manager.id, Boolean(questionManager))
+      } else if (call.tool === 'board_list') {
+        const args = validateTool(call.tool, call.arguments) as unknown as ManagerBoardListArguments
+        result = managerToolBoardList(this, manager.id, args)
       } else {
         if (
           manager.status === 'ending' &&

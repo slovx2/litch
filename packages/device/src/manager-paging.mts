@@ -236,7 +236,12 @@ export class ManagerPaging {
     }
   }
   /** 条目页；第二版连接上补归属与组头标题，并支持按 issue 筛选、分组。 */
-  page(managerId: string, params: ManagerPageParams, issueV2: boolean): ManagerObjectPage {
+  page(
+    managerId: string,
+    params: ManagerPageParams,
+    issueV2: boolean,
+    options?: { todo?: true; suggestions?: ManagerPagingSuggestion[] },
+  ): ManagerObjectPage {
     if (
       params.issue !== undefined &&
       params.issue !== 'none' &&
@@ -247,10 +252,15 @@ export class ManagerPaging {
       invalid('groupBy must be issue.', 'groupBy')
     const reads = this.owner.issueReads
     const ctx = issueV2 ? this.owner.issueIndex.context(managerId) : null
-    const narrow: PageNarrow = {}
+    const narrow: PageNarrow = options?.todo ? { todo: true } : {}
     if (ctx && params.issue !== undefined) {
       if (params.issue !== 'none') this.owner.issueWrites.target(managerId, params.issue)
       narrow.ids = reads.pageFilter(ctx, params.kind, params.issue)
+    }
+    if (ctx && narrow.todo && params.status === 'orphaned') {
+      const orphaned = reads.orphanTodoIds(ctx)
+      const ids = narrow.ids
+      narrow.ids = ids ? new Set([...orphaned].filter((id) => ids.has(id))) : orphaned
     }
     if (ctx && params.groupBy === 'issue')
       narrow.group = (ids) => {
@@ -264,7 +274,7 @@ export class ManagerPaging {
       }
     const page = this.queries.page(
       params,
-      params.kind === 'suggestion' ? this.suggestions(managerId) : [],
+      params.kind === 'suggestion' ? (options?.suggestions ?? this.suggestions(managerId)) : [],
       narrow,
     )
     return ctx ? { ...page, entries: reads.decorate(ctx, page.entries) } : page

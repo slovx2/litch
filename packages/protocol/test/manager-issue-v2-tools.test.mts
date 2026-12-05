@@ -37,6 +37,7 @@ test('经理工具：新增 issue_close/reopen/merge/move/relate 与 todo_add/up
     'report',
     'relate',
     'summary',
+    'board_list',
     'add',
     'update',
     'close',

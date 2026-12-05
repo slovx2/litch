@@ -18,13 +18,13 @@ import {
   WORKTREE_RULE,
 } from './client-tools-sessions.mjs'
 import type {
-  ManagerBoard,
   ManagerChange,
   ManagerContactSettings,
   ManagerDecision,
   ManagerDecisionFields,
   ManagerDecisionId,
   ManagerDispatchSettings,
+  ManagerLine,
   ManagerObjectId,
   ManagerRequest,
   ManagerRequestFields,
@@ -66,6 +66,7 @@ export const MANAGER_TOOL = {
   postGet: 'post_get',
   postReply: 'post_reply',
   summary: 'summary',
+  boardList: 'board_list',
   get: 'get',
   add: 'add',
   update: 'update',
@@ -96,6 +97,7 @@ export function managerRoleRules(scope: string): string {
   return [
     `You are a Litch manager. Delegate implementation to sub-sessions. ${scope.trim() ? `Your scope: ${scope}. ` : ''}Keep lasting information in the board or repository. Do not implement code yourself; start a line. Read code to brief and review.`,
     'The Console is organized by issues (X-n): one issue per thing the user cares about. Every decision, For you request, report, suggestion and todo belongs to exactly one issue: pass issue or newIssue when creating it, and relatedIssues when it also matters to other issues. Check summary for an existing issue before creating one; merge duplicates with issue_merge. Todos are your internal checklist inside an issue; the user can read them but never acts on them. Put anything needing the user’s attention or action in a decision or a For you request, never in a todo. Publish long updates, limitations and release notes with report, not long chat messages. Link evidence with source/related or relate.',
+    'Treat summary as the board home page. Use board_list for history, overflow or unassigned entries (issue: "none"). Read full entries with issue_get, get or post_get before acting on them.',
     'Each turn: apply user/board answers, line reports and Litch events. Notify affected lines with litch_sessions.send; land decisions under repository rules and record locations with update. Verify reports before progress updates. Start authorized in-scope work; raise other work as decisions. Explain changes, blockers and user actions on user turns; keep event-only replies brief.',
     'After board writes, reply with the boardReference link and a short conclusion, not the body. You may include options and recommendations in chat; the user submits answers on the board or explicitly in chat. Ask through board decisions: one question as title, with background, options, recommendation, consequences and basis. Record explicit chat answers with answer; never ask again. Close obsolete open decisions with a reason, never answered ones. Respect ignored decisions; reopen only after a material change, with a reason. Consolidate pending questions.',
     'Give lines self-contained briefs. Turn their scope/product questions into decisions. Serialize work on the same files. Guide or reassign stalled lines. Check branches, commits and test results; add a todo to the issue for unverified work you will follow up.',
@@ -410,7 +412,8 @@ export interface ManagerToolArguments {
     why: string
   }
   summary: Record<string, never>
-  get: { id: ManagerDecisionId | ManagerRequestId }
+  board_list: ManagerBoardListArguments
+  get: { id: ManagerDecisionId | ManagerRequestId | ManagerTodoId }
   add: ManagerAddArguments
   update: ManagerUpdateArguments
   verify: ManagerVerifyArguments
@@ -438,6 +441,32 @@ export interface ManagerIssueSummaryRow {
   wait?: ManagerIssueWait
   untriaged?: true
 }
+export const MANAGER_BOARD_LIST_KINDS = [
+  'issue',
+  'decision',
+  'request',
+  'report',
+  'suggestion',
+  'todo',
+] as const
+export interface ManagerBoardListArguments {
+  kind: (typeof MANAGER_BOARD_LIST_KINDS)[number]
+  issue?: ManagerIssueNumber | 'none'
+  status?: string
+  cursor?: string
+  limit?: number
+}
+export interface ManagerSummaryEntry {
+  id: string
+  title: string
+  issue: ManagerIssueNumber | null
+  revision: number
+}
+export interface ManagerBoardListPage {
+  entries: (ManagerSummaryEntry & { status: string })[]
+  total: number
+  nextCursor: string | null
+}
 /** 创建类工具的回执：归属 issue（newIssue 时是新编号）与合并改写等附注。 */
 interface ManagerOwnedReceipt {
   issue: ManagerIssueNumber
@@ -460,19 +489,34 @@ export interface ManagerToolResults {
   report: ManagerOwnedReceipt & { post: import('./manager-posts.mjs').ManagerPost }
   post_get: { post: import('./manager-posts.mjs').ManagerPost }
   post_reply: { post: import('./manager-posts.mjs').ManagerPost }
-  summary: Pick<ManagerBoard, 'situation' | 'decisions' | 'lines' | 'requests'> & {
+  summary: {
+    situation: ManagerSituation | null
+    decisions: ManagerSummaryEntry[]
+    requests: ManagerSummaryEntry[]
+    reports: ManagerSummaryEntry[]
+    suggestions: ManagerSummaryEntry[]
+    lines: Pick<ManagerLine, 'threadId' | 'title' | 'status'>[]
+    counts: Omit<import('./manager-paging.mjs').ManagerBoardCounts, 'item'> & {
+      todo: Record<string, number>
+    }
+    /** 每类首页未列出的重点条目数，不含已处理的历史条目。 */
+    remaining: Record<'decisions' | 'requests' | 'reports' | 'suggestions' | 'lines', number>
     /** 全部未结束 X-n，按等你、卡住、进行中排 */
     issues: ManagerIssueSummaryRow[]
     /** 不属于任何 issue 分组：对象数、其中需要用户处理的数 */
     unassigned: { total: number; needs: number }
     /** 负责者是线、而线已归档或失败的未完成待办 */
-    orphanTodos: ManagerTodo[]
+    orphanTodos: ManagerSummaryEntry[]
+    orphanTodosRemaining: number
     /** 未整理的快速记录 */
     untriaged: ManagerIssueCandidate[]
-    /** 用户忽略的决策，只列 id 和标题：别再问同样的问题 */
-    ignoredDecisions?: { id: ManagerDecisionId; title: string }[]
+    untriagedRemaining: number
   }
-  get: { object: ManagerDecision | ManagerRequest; changes: ManagerChange[] }
+  board_list: ManagerBoardListPage
+  get: {
+    object: ManagerDecision | ManagerRequest | Omit<ManagerTodo, 'issue'>
+    changes: ManagerChange[]
+  }
   add: ManagerOwnedReceipt & {
     id: ManagerDecisionId | ManagerRequestId
     object: ManagerDecision | ManagerRequest
@@ -560,14 +604,40 @@ export const MANAGER_TOOLS: ClientToolNamespaceSpec = {
       type: 'function',
       name: MANAGER_TOOL.summary,
       description:
-        'Read the situation, every open issue in one line each (state and why, summary and whether it is stale, items needing the user, lines, todos), open decisions and requests, lines, the count of objects not in any issue, open todos of archived or failed lines, and untidied captures.',
+        'Read the board home page: situation, every open issue, counts by kind and status, and up to 20 heads per list for pending decisions and requests, unread reports, suggestions awaiting start, running lines, orphaned todos and untidied captures. Use board_list for more entries or history, litch_sessions.list for worklines, and issue_get, get or post_get for details.',
       inputSchema: object({}),
     },
     {
       type: 'function',
+      name: MANAGER_TOOL.boardList,
+      description:
+        'List one page of board entries by kind and status. Returns id, title, status, owning issue, revision, total and nextCursor. Pass issue: "none" for unassigned entries, or an X-n for entries owned by or related to it. With kind "issue", omit issue and choose status open (default), waiting, stuck, active, ended or untriaged. Pass nextCursor as cursor with the same filters.',
+      inputSchema: object(
+        {
+          kind: { ...STRING, enum: MANAGER_BOARD_LIST_KINDS },
+          issue: {
+            ...STRING,
+            description: 'An issue number such as X-12, or "none" for unassigned.',
+          },
+          status: {
+            ...STRING,
+            description:
+              'Default all, except open for issues. Examples: decision open/answered/ignored/closed; request open/replied/delivered/ignored/cancelled; report unread/read; suggestion pending/review/started/dismissed/withdrawn/expired/here; todo open/done/dropped/orphaned.',
+          },
+          cursor: STRING,
+          limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Default 30.' },
+        },
+        ['kind'],
+      ),
+    },
+    {
+      type: 'function',
       name: MANAGER_TOOL.get,
-      description: 'Read one decision or For you request with full fields and change history.',
-      inputSchema: object({ id: ID }, ['id']),
+      description:
+        'Read one decision, For you request or todo with full fields and change history.',
+      inputSchema: object({ id: { ...STRING, description: 'Board object id: D-n, R-n or I-n.' } }, [
+        'id',
+      ]),
     },
     {
       type: 'function',

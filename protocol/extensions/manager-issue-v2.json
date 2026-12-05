@@ -34,7 +34,8 @@
     "objects/list 新参数 issue（归属或相关到它；none 为无归属）与 groupBy=issue；ManagerObjectHead 带 issue、issueTitle、relatedIssues。不传这两个参数得到的是原来的列表。第一版 issues/list 同样接受 issue 与 groupBy（只对声明本扩展的连接生效），D/R/P/S 行带 issue、relatedIssues、issueTitle；分组时组序取组内第一条在当前排序下的位置，跨页一致；按 issue 筛选取全集。",
     "快速记录 capture：标题取首行（超过 120 字符截断、整行进正文），其余行进正文，capture.raw 存原文；作者用户；同一 idempotencyKey 返回同一个 X-n。经理之后对它做了 issue_update、issue_merge、issue_close 或挂了条目，设备置 capture.triaged=true。",
     "未结束 X-n 上的用户评论、改标题或正文总是排进投递并叫醒经理；已结束 X-n 上的不叫醒，重开会叫醒。",
-    "升级迁移后每个未结束的经理收到一次 issue-v2-migrated 事件（正文见 managerIssueMigratedText）。"
+    "升级迁移后每个未结束的经理收到一次 issue-v2-migrated 事件（正文见 managerIssueMigratedText）。",
+    "模型工具 litch_manager.summary 是看板首页：保留全部未结束 X-n；待答决策、待处理请求、未读报告、待开始建议、活跃线、孤立待办和未整理记录每类最多 20 条并给出余量，历史条目只计数。新增只读工具 board_list {kind, issue?, status?, cursor?, limit?} 复用 issues/query 和 objects/list 的分页查询，返回 entries（id、title、status、issue、revision）、total 和 nextCursor；issue=none 查未归类条目或待办。此行为不改客户端 RPC。"
   ],
   "parts": [
     {

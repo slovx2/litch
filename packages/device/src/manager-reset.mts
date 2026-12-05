@@ -160,7 +160,8 @@ export class ManagerResets {
     const phase = manager && this.owner.store.reset(manager.id)?.phase
     if (phase !== 'summarizing' && phase !== 'applying') return true
     return (
-      (namespace === 'litch_manager' && ['summary', 'get', 'post_get'].includes(String(tool))) ||
+      (namespace === 'litch_manager' &&
+        ['summary', 'board_list', 'get', 'post_get'].includes(String(tool))) ||
       (namespace === 'litch_sessions' && ['read', 'list', 'options'].includes(String(tool)))
     )
   }

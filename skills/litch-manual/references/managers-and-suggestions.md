@@ -24,6 +24,8 @@ On desktop, Enlarge opens the same viewer as in conversations: fit the whole dia
 
 旧版看板导出包仍可导入。导入时原事项转成经理待办，原议题状态和条目关系一同迁移。
 
+经理工具 `litch_manager.summary` 是看板首页：保留全部未结束的 issue，待答决策、待处理的请你做、未读报告、待开始的建议等每类最多列 20 条，并给出未列条数。已处理的历史条目只计数。用 `board_list` 按类型、状态和所属 issue 翻页；传 `issue: "none"` 可列出未归类的条目和待办。用 `issue_get`、`get` 或 `post_get` 读详情。
+
 手机上的不同之处：
 
 - 进入经理页默认落在 issue 列表；对话在页签最后。
@@ -36,6 +38,8 @@ On desktop, Enlarge opens the same viewer as in conversations: fit the whole dia
 - “发成 issue”在对话输入框的更多菜单（＋）里，没有快捷键；输入框为空或带图片、附件时不能点，菜单项写明原因。
 
 When the device service supports issue v2, the manager board centers on issues. Tabs are Issues, Decisions, Suggestions, For you, Reports and Lines, followed by GitHub, Feishu and Reviews as before; the status card is gone. The Issues count is the number of items waiting for you. Older device services keep the v1 board described below. You can import older board exports; their items become manager to-dos, and their issue states and item links carry over.
+
+The manager tool `litch_manager.summary` is the board home page. It lists every open issue and up to 20 entries per attention list (such as unanswered decisions, open requests, unread reports and suggestions awaiting a start), with counts for any remaining entries. History contributes counts only. Use `board_list` to page by type, status or issue; pass `issue: "none"` to list unassigned entries and to-dos. Read details with `issue_get`, `get` or `post_get`.
 
 - **List**: grouped by state — Needs you, Stuck, In progress — then **Not in any issue** (legacy or unassigned items, to-dos and worklines; each can be moved to an issue) and **Closed** (done, dropped, merged) at the bottom, loaded when expanded. Rows show state, number, title, source tags such as **Reply owed**, the reason and time, with the manager's summary underneath (or the latest activity when the summary is stale). Untriaged issues from external sources sit under **External to triage** at the top.
 - **Filter bar**: one sticky row with search (number, title, summary), Status (single choice), Needs you, Source, Related and To triage (quick captures the manager hasn’t triaged yet). Active filters become removable chips with **Clear filters**. On a narrow board they collapse into one **Filters** button.

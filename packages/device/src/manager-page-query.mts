@@ -23,10 +23,11 @@ const states: Record<ManagerPageKind, readonly string[]> = {
   report: ['all', 'pending', 'unread', 'read'],
   suggestion: ['all', 'pending', 'review', 'started', 'dismissed', 'withdrawn', 'expired', 'here'],
 }
-export function pageQuery(params: ManagerPageParams): ManagerPageQuery {
+export function pageQuery(params: ManagerPageParams, todo = false): ManagerPageQuery {
+  const allowed = todo ? ['all', 'open', 'done', 'dropped', 'orphaned'] : states[params.kind]
   if (
     !Object.hasOwn(states, params.kind) ||
-    !states[params.kind]?.includes(params.status) ||
+    !allowed?.includes(params.status) ||
     !['newest', 'oldest', 'pending'].includes(params.order)
   )
     invalid('Invalid page filter or order.')
@@ -74,22 +75,24 @@ const pendingStates = (kind: ManagerPageKind): readonly string[] =>
         : ['open']
 export const headPending = (kind: ManagerPageKind, status: string): boolean =>
   pendingStates(kind).includes(status)
-const source = (kind: Exclude<ManagerPageKind, 'suggestion'>) => {
+const source = (kind: Exclude<ManagerPageKind, 'suggestion'>, todo = false) => {
   const report = kind === 'report'
   const status = report
     ? "CASE WHEN json_extract(body,'$.readRevision')=json_extract(body,'$.revision') THEN 'read' ELSE 'unread' END"
     : kind === 'request'
       ? "CASE WHEN json_extract(body,'$.status')='replied' AND json_extract(body,'$.response.ignored')=1 THEN 'ignored' ELSE json_extract(body,'$.status') END"
       : kind === 'item'
-        ? // 待办按旧事项状态投影（legacyItemStatus 的 SQL 版）
-          "CASE json_extract(body,'$.state') WHEN 'done' THEN 'done' WHEN 'dropped' THEN 'deferred' ELSE CASE json_extract(body,'$.owner.kind') WHEN 'line' THEN 'running' ELSE 'backlog' END END"
+        ? todo
+          ? "json_extract(body,'$.state')"
+          : // 客户端原分页仍用旧事项状态。
+            "CASE json_extract(body,'$.state') WHEN 'done' THEN 'done' WHEN 'dropped' THEN 'deferred' ELSE CASE json_extract(body,'$.owner.kind') WHEN 'line' THEN 'running' ELSE 'backlog' END END"
         : "json_extract(body,'$.status')"
   return {
     table: report ? 'manager_reports' : 'objects',
     prefix: report ? 'P-%' : kind === 'decision' ? 'D-%' : kind === 'request' ? 'R-%' : 'I-%',
     status,
     body: `json_extract(body,'$.${report ? 'body' : kind === 'decision' ? 'background' : kind === 'request' ? 'description' : 'closedReason'}')`,
-    pending: `(${status}) IN (${pendingStates(kind)
+    pending: `(${status}) IN (${(todo ? ['open'] : pendingStates(kind))
       .map((s) => `'${s}'`)
       .join(',')})`,
   }
@@ -99,6 +102,8 @@ const source = (kind: Exclude<ManagerPageKind, 'suggestion'>) => {
 export interface PageNarrow {
   ids?: ReadonlySet<string>
   group?: (ids: string[]) => Map<string, string>
+  /** 仅经理工具用待办原生状态；客户端 objects/list 的状态和游标不变。 */
+  todo?: true
 }
 const head = (kind: ManagerPageKind, row: Record<string, unknown>): ManagerObjectHead => ({
   id: String(row.id) as ManagerObjectHead['id'],
@@ -133,23 +138,28 @@ export class ManagerPageQueryStore {
   constructor(store: ManagerStore) {
     this.store = store
   }
-  counts(managerId: string, suggestions: ManagerObjectHead[]): ManagerBoardCounts {
+  counts(
+    managerId: string,
+    suggestions: ManagerObjectHead[],
+    nativeTodos = false,
+  ): ManagerBoardCounts {
     const result = {} as ManagerBoardCounts
     for (const kind of Object.keys(states) as ManagerPageKind[]) {
       const counts: Record<string, number> = { all: 0, pending: 0 }
-      const rows =
-        kind === 'suggestion'
-          ? suggestions.map((head) => ({ status: head.status, count: 1 }))
-          : this.store.db
-              .prepare(`SELECT ${source(kind).status} AS status, count(*) AS count
-            FROM ${source(kind).table} WHERE manager_id=? AND id LIKE ? GROUP BY status`)
-              .all(managerId, source(kind).prefix)
+      const todo = kind === 'item' && nativeTodos
+      const spec = kind === 'suggestion' ? null : source(kind, todo)
+      const rows = spec
+        ? this.store.db
+            .prepare(`SELECT ${spec.status} AS status, count(*) AS count
+            FROM ${spec.table} WHERE manager_id=? AND id LIKE ? GROUP BY status`)
+            .all(managerId, spec.prefix)
+        : suggestions.map((head) => ({ status: head.status, count: 1 }))
       for (const row of rows) {
         const status = String(row.status)
         const count = Number(row.count)
         counts.all = (counts.all ?? 0) + count
         counts[status] = (counts[status] ?? 0) + count
-        if (status !== 'pending' && headPending(kind, status))
+        if (status !== 'pending' && (todo ? status === 'open' : headPending(kind, status)))
           counts.pending = (counts.pending ?? 0) + count
       }
       if (kind === 'decision') counts.closed = (counts.expired ?? 0) + (counts.withdrawn ?? 0)
@@ -162,7 +172,7 @@ export class ManagerPageQueryStore {
     suggestions: ManagerPagingSuggestion[] = [],
     narrow: PageNarrow = {},
   ): ManagerObjectPage {
-    const query = pageQuery(params)
+    const query = pageQuery(params, narrow.todo)
     const limit = pageLimit(params.limit)
     const scope = JSON.stringify([
       params.managerId,
@@ -170,6 +180,7 @@ export class ManagerPageQueryStore {
       ...(params.issue !== undefined || params.groupBy
         ? [params.issue ?? null, params.groupBy ?? null]
         : []),
+      ...(narrow.todo ? ['todo'] : []),
     ])
     const cursor = decodeCursor(params.cursor, scope)
     if (query.kind === 'suggestion')
@@ -181,7 +192,7 @@ export class ManagerPageQueryStore {
         cursor,
         narrow.group,
       )
-    const spec = source(query.kind)
+    const spec = source(query.kind, narrow.todo)
     const upper =
       cursor?.upper ??
       Number(
@@ -195,7 +206,8 @@ export class ManagerPageQueryStore {
       where += ' AND id IN (SELECT value FROM json_each(?))'
       args.push(JSON.stringify([...narrow.ids]))
     }
-    if (query.status === 'pending') where += ` AND (${spec.pending})`
+    if (query.status === 'pending' || (narrow.todo && query.status === 'orphaned'))
+      where += ` AND (${spec.pending})`
     else if (query.status === 'closed') where += ` AND (${spec.status}) IN ('expired','withdrawn')`
     else if (query.status !== 'all') {
       where += ` AND (${spec.status})=?`

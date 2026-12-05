@@ -11,6 +11,7 @@ import {
   MANAGER_ISSUE_V2_METHOD as V2,
 } from '../../protocol/src/manager-issue-v2.mjs'
 import { MANAGER_ISSUE_METHOD as M } from '../../protocol/src/manager-issues.mjs'
+import { MANAGER_POST_METHOD } from '../../protocol/src/manager-posts.mjs'
 import { recordExternalIssueEvent } from '../src/external/issue-events.mjs'
 import { ExternalStore } from '../src/external-store.mjs'
 import { issueDeliveryHints } from '../src/manager-issue-tools.mjs'
@@ -159,6 +160,160 @@ test('待办：todo_add 必须归属，todo_update 完成、放弃要理由；is
   const second = await ok('todo_add', { title: '补文档', issue: 'X-1' })
   const ended = await ok('issue_close', { id: 'X-1', outcome: 'done', reason: '已修复' })
   assert.deepEqual(ended.droppedTodos, [second.todo.id])
+})
+
+test('经理总览：500 条历史决策和 100 条未归类记录只在首页显示重点，正文可另读', async (t) => {
+  const { env, client, managerId, ok, fails } = await setup()
+  t.after(() => env.close())
+  await ok('issue_create', { title: '活跃议题' })
+  const { object: example } = await ok('add', {
+    ...decision('活跃决策'),
+    issue: 'X-1',
+  })
+  const managers = env.device.managers
+  managers.store.transaction(() => {
+    for (let i = 2; i <= 526; i++) {
+      const id = `D-${i}`
+      managers.store.saveObject(managerId, {
+        ...example,
+        id,
+        title: `Board decision ${i}: review acceptance criteria and verify the proposed implementation`,
+        background: '完整正文不应出现在总览。'.repeat(75),
+        status: i <= 501 ? 'withdrawn' : 'open',
+      })
+    }
+    for (let i = 1; i <= 75; i++) {
+      managers.store.saveObject(managerId, {
+        id: `I-${i}`,
+        title: `迁移待办 ${i}`,
+        state: 'open',
+        owner: { kind: 'line', threadId: 'archived-fixture' },
+        revision: 1,
+        createdAt: example.createdAt,
+        updatedAt: example.updatedAt,
+        links: [],
+      })
+    }
+  })
+  for (let i = 0; i < 22; i++)
+    await client.call(V2.capture, {
+      managerId,
+      text: `快速记录 ${i}`,
+      from: 'quick',
+      idempotencyKey: `capture-${i}`,
+    })
+  const summary = await ok('summary', {})
+  const serialized = JSON.stringify(summary)
+  t.diagnostic(`summary: ${serialized.length} 字符，${Buffer.byteLength(serialized)} 字节`)
+  assert.ok(serialized.length <= 15_000, '总览应在约 1.5 万字符内')
+  assert.doesNotMatch(serialized, /完整正文不应出现在总览/)
+  assert.equal(summary.issues.length, 23)
+  assert.equal(summary.unassigned.total, 100)
+  assert.equal(summary.counts.decision.withdrawn, 500)
+  assert.equal(summary.decisions.length, 20)
+  assert.deepEqual(Object.keys(summary.decisions[0]).sort(), ['id', 'issue', 'revision', 'title'])
+  assert.equal(summary.remaining.decisions, 6)
+  assert.equal(summary.orphanTodos.length, 20)
+  assert.equal(summary.orphanTodosRemaining, 55)
+  assert.equal(summary.untriaged.length, 20)
+  assert.equal(summary.untriagedRemaining, 2)
+  assert.equal(summary.posts, undefined)
+
+  const filter = { kind: 'todo', issue: 'none', status: 'orphaned', limit: 20 }
+  const found = new Set<string>()
+  let cursor: string | null = null
+  do {
+    const page = await ok('board_list', { ...filter, ...(cursor ? { cursor } : {}) })
+    assert.equal(page.total, 75)
+    for (const row of page.entries) {
+      assert.match(row.title, /^迁移待办 \d+$/)
+      assert.deepEqual(Object.keys(row).sort(), ['id', 'issue', 'revision', 'status', 'title'])
+      assert.equal(row.issue, null)
+      assert.equal(row.status, 'open')
+      assert.ok(!found.has(row.id))
+      found.add(row.id)
+    }
+    cursor = page.nextCursor
+  } while (cursor)
+  assert.equal(found.size, 75)
+  const captures = await ok('board_list', { kind: 'issue', status: 'untriaged', limit: 20 })
+  assert.equal(captures.total, 22)
+  assert.ok(captures.nextCursor)
+  const history = await ok('board_list', { kind: 'decision', status: 'closed', limit: 20 })
+  assert.equal(history.total, 500)
+  assert.match((await ok('get', { id: history.entries[0].id })).object.background, /完整正文/)
+  assert.equal((await ok('get', { id: 'I-1' })).object.title, '迁移待办 1')
+  const first = await ok('board_list', filter)
+  await fails('board_list', { ...filter, status: 'open', cursor: first.nextCursor }, /cursor/i)
+})
+
+test('经理总览只列待处理条目，分页按归属、类型和状态过滤', async (t) => {
+  const { env, client, managerId, threadId, ok, fails } = await setup()
+  t.after(() => env.close())
+  await ok('issue_create', { title: '所属议题' })
+  await ok('issue_create', { title: '相关议题' })
+  const { id: requestId } = await ok('add', {
+    kind: 'request',
+    issue: 'X-1',
+    relatedIssues: ['X-2'],
+    revision: 0,
+    why: '需要用户',
+    request: { title: '待处理请求', description: '不要带出的请求正文' },
+  })
+  const { post: unread } = await ok('report', {
+    title: '未读报告',
+    body: '详细报告正文',
+    why: '汇报',
+    issue: 'X-1',
+  })
+  const { post: read } = await ok('report', {
+    title: '已读报告',
+    body: '历史报告正文',
+    why: '汇报',
+    issue: 'X-2',
+  })
+  await client.call(MANAGER_POST_METHOD.read, { managerId, id: read.id, revision: read.revision })
+  const tree = env.device.sessionTree
+  const propose = (title: string) =>
+    tree.propose({
+      threadId,
+      title,
+      prompt: '完整建议正文',
+      background: '建议依据',
+      harness: null,
+      model: null,
+      cwd: null,
+      kind: 'fresh',
+      wakeParent: true,
+      offer: false,
+    })
+  const pending = propose('待开始建议')
+  const dismissed = propose('历史建议')
+  await ok('issue_move', { object: `S-${pending.id}`, to: 'X-1', why: '归类' })
+  tree.settleProposal(dismissed.id, 'dismissed', null)
+  const { todo } = await ok('todo_add', { title: '已做待办', issue: 'X-1' })
+  await ok('todo_update', { id: todo.id, revision: 1, patch: { state: 'done' } })
+
+  const summary = await ok('summary', {})
+  const head = (id: string, title: string) => ({ id, title, issue: 'X-1', revision: 1 })
+  assert.deepEqual(summary.requests, [head(requestId, '待处理请求')])
+  assert.deepEqual(summary.reports, [head(unread.id, '未读报告')])
+  assert.deepEqual(summary.suggestions, [head(`S-${pending.id}`, '待开始建议')])
+  assert.equal(summary.counts.report.read, 1)
+  assert.equal(summary.counts.suggestion.dismissed, 1)
+  assert.equal(summary.counts.todo.done, 1)
+  assert.equal((await ok('post_get', { id: unread.id })).post.body, '详细报告正文')
+  assert.deepEqual(
+    (await ok('board_list', { kind: 'request', issue: 'X-2', status: 'open' })).entries,
+    [{ ...head(requestId, '待处理请求'), status: 'open' }],
+  )
+  assert.deepEqual(
+    (await ok('board_list', { kind: 'todo', issue: 'X-1', status: 'done' })).entries,
+    [{ ...head(todo.id, '已做待办'), revision: 2, status: 'done' }],
+  )
+  assert.equal((await ok('board_list', { kind: 'todo', issue: 'none' })).total, 0)
+  await fails('board_list', { kind: 'report', issue: 'X-999' }, /does not belong|not an issue/i)
+  await fails('board_list', { kind: 'todo', status: 'blocked' }, /filter/i)
 })
 
 /** 固定种子的伪随机数（可复现）。 */

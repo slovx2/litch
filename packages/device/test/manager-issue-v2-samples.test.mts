@@ -127,6 +127,7 @@ test('迁移前后对应：受阻转 wait、已解决与已关闭转结束、事
     'I-59': 'dropped',
   })
   const text = managerIssueMigratedText(after.migratedEvent)
+  assert.match(text, /summary is the board home page.*board_list.*issue: "none"/)
   for (const id of ['D-38', 'S-p1', 'I-56', 't-cleanup', 'X-8', 'I-58'])
     assert.match(text, new RegExp(id))
 })
