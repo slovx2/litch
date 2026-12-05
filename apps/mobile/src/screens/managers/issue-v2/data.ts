@@ -9,11 +9,14 @@ import type {
   ManagerIssueNumber,
   ManagerIssueV2View,
 } from '../../../../../../packages/core/src/model-manager-issue-v2.mts'
+import type { ManagerChatOriginal } from '../../../../../../packages/protocol/src/manager-issue-chat.mts'
 import type {
+  ManagerChatMessageRef,
   ManagerIssueCloseOutcome,
   ManagerIssueMemberId,
   ManagerIssueWriteResult,
 } from '../../../../../../packages/protocol/src/manager-issue-v2.mts'
+import type { ManagerPostId } from '../../../../../../packages/protocol/src/manager-posts.mts'
 import { useChannel } from '../../../shell/services'
 
 /** 设备声明了 issue 第二版：经理页换成 issue 列表与条目页分组；没有时照旧显示第一版 */
@@ -53,6 +56,10 @@ export interface IssueV2Commands {
     to: ManagerIssueNumber | 'none',
   ): Promise<ManagerIssueWriteResult>
   comment(id: ManagerIssueNumber, revision: number, body: string): Promise<unknown>
+  /** 读一个条目的完整讨论，结果在 issuesV2.discussions[id] */
+  discussion(id: ManagerPostId): Promise<void>
+  /** 对话里定位不到时读设备保存的原文；保留期外是 null */
+  original(threadId: string, id: ManagerChatMessageRef['id']): Promise<ManagerChatOriginal | null>
 }
 
 export function useIssueV2Commands(manager: Pick<ManagerView, 'deviceId' | 'id'>): IssueV2Commands {
@@ -117,6 +124,11 @@ export function useIssueV2Commands(manager: Pick<ManagerView, 'deviceId' | 'id'>
           body,
           idempotencyKey: once(),
         }),
+      discussion: async (id) => {
+        await channel.command('managers.issue.discussion', { ...base, id })
+      },
+      original: (threadId, id) =>
+        channel.command('managers.chat.original', { ...base, threadId, id }),
     }
   }, [channel, deviceId, managerId])
 }

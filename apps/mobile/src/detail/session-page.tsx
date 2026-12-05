@@ -36,6 +36,7 @@ import { Confirm, Prompt, Sheet, type SheetAction } from '../ui/kit/overlays'
 import type { HeaderAction, HeaderLink } from '../ui/kit/Screen'
 import { useTheme } from '../ui/theme'
 import { Composer } from './Composer'
+import { ChatMarksContext, type ChatMarksSource, useChatMarks } from './chat-marks'
 import { CommentOverlays } from './comments/CommentOverlays'
 import { CommentsContext } from './comments/context'
 import { CommentsHub } from './comments/hub'
@@ -92,6 +93,8 @@ export interface SessionPageOptions {
   issues?: IssueLinks | null
   /** 经理页（设备有 issue 第二版）：输入框更多菜单里的“发成 issue” */
   asIssue?: ((text: string) => Promise<void>) | undefined
+  /** 经理页（设备有对话归纳）：被归纳过的用户消息下方“→ X-n” */
+  chatMarks?: ChatMarksSource | null
 }
 
 export function useSessionPage({
@@ -104,6 +107,7 @@ export function useSessionPage({
   menu: own = [],
   issues = null,
   asIssue,
+  chatMarks = null,
 }: SessionPageOptions): SessionPage {
   const pane = usePane()
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>()
@@ -129,6 +133,7 @@ export function useSessionPage({
   )
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const meta = useSyncExternalStore(store.subscribeMeta, store.getMeta)
+  const marks = useChatMarks(store, chatMarks, snapshot)
   const device = useKey<DeviceView>(keys.device(deviceId))
   const summary = useKey<SessionSummary>(keys.summary(deviceId, sessionId))
   const workspaces = useKey<WorkspaceView[]>(keys.workspaces(deviceId))
@@ -383,72 +388,74 @@ export function useSessionPage({
     // 键盘升起时整块往上平移，移出去的那一截裁在标题栏下沿，不压到状态栏上
     body: (
       <IssueLinksContext.Provider value={links}>
-        <View style={styles.clip}>
-          <DelegatedHistory deviceId={deviceId} sessionId={sessionId} />
-          {device?.sessionTree ? (
-            <ProposalsStrip deviceId={deviceId} sessionId={sessionId} title={shownTitle} />
-          ) : null}
-          {error ? (
-            <Text
-              testID="detail:error"
-              style={[styles.error, { color: c.err, backgroundColor: c.raised }]}
-              numberOfLines={2}
-            >
-              {error}
-            </Text>
-          ) : null}
-          {experiment.keyboard === 'sticky' ? (
-            // 顶上移出去的那一截藏到标题栏后面（标题栏压在上面）
-            <KeyboardStickyView
-              offset={{ closed: 0, opened: insets.bottom - accessory }}
-              style={styles.list}
-            >
-              <CommentsContext.Provider value={comments}>{transcript}</CommentsContext.Provider>
+        <ChatMarksContext.Provider value={marks}>
+          <View style={styles.clip}>
+            <DelegatedHistory deviceId={deviceId} sessionId={sessionId} />
+            {device?.sessionTree ? (
+              <ProposalsStrip deviceId={deviceId} sessionId={sessionId} title={shownTitle} />
+            ) : null}
+            {error ? (
+              <Text
+                testID="detail:error"
+                style={[styles.error, { color: c.err, backgroundColor: c.raised }]}
+                numberOfLines={2}
+              >
+                {error}
+              </Text>
+            ) : null}
+            {experiment.keyboard === 'sticky' ? (
+              // 顶上移出去的那一截藏到标题栏后面（标题栏压在上面）
+              <KeyboardStickyView
+                offset={{ closed: 0, opened: insets.bottom - accessory }}
+                style={styles.list}
+              >
+                <CommentsContext.Provider value={comments}>{transcript}</CommentsContext.Provider>
+              </KeyboardStickyView>
+            ) : (
+              <View style={styles.list}>
+                <CommentsContext.Provider value={comments}>{transcript}</CommentsContext.Provider>
+              </View>
+            )}
+            <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom - accessory }}>
+              <SelectBar hub={comments} />
+              <DeferredMachineCards key={deviceId} deviceId={deviceId} sessionId={sessionId} />
+              <RequestSlot
+                store={store}
+                maxHeight={(meta?.pendingQuestions.length ?? 0) > 0 ? cardMax / 2 : cardMax}
+                onRevise={revise}
+              />
+              <ChildRequests
+                deviceId={deviceId}
+                sessionId={sessionId}
+                onOpen={(id) => navigation.push('Detail', { deviceId, sessionId: id })}
+              />
+              <PendingQuestions
+                store={store}
+                maxHeight={
+                  (meta?.requests.length ?? 0) > 0 ||
+                  (meta?.settings.mode === 'plan' && meta.planTurn)
+                    ? cardMax / 2
+                    : cardMax
+                }
+              />
+              <View
+                style={{ paddingBottom: insets.bottom, backgroundColor: c.panel }}
+                onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}
+              >
+                <CommentsContext.Provider value={comments}>
+                  <Composer
+                    store={store}
+                    keepTodo={manager}
+                    asIssue={asIssue}
+                    markers={markers}
+                    inputRef={input}
+                    onUsage={() => setUsageOpen(true)}
+                  />
+                </CommentsContext.Provider>
+              </View>
             </KeyboardStickyView>
-          ) : (
-            <View style={styles.list}>
-              <CommentsContext.Provider value={comments}>{transcript}</CommentsContext.Provider>
-            </View>
-          )}
-          <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom - accessory }}>
-            <SelectBar hub={comments} />
-            <DeferredMachineCards key={deviceId} deviceId={deviceId} sessionId={sessionId} />
-            <RequestSlot
-              store={store}
-              maxHeight={(meta?.pendingQuestions.length ?? 0) > 0 ? cardMax / 2 : cardMax}
-              onRevise={revise}
-            />
-            <ChildRequests
-              deviceId={deviceId}
-              sessionId={sessionId}
-              onOpen={(id) => navigation.push('Detail', { deviceId, sessionId: id })}
-            />
-            <PendingQuestions
-              store={store}
-              maxHeight={
-                (meta?.requests.length ?? 0) > 0 ||
-                (meta?.settings.mode === 'plan' && meta.planTurn)
-                  ? cardMax / 2
-                  : cardMax
-              }
-            />
-            <View
-              style={{ paddingBottom: insets.bottom, backgroundColor: c.panel }}
-              onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}
-            >
-              <CommentsContext.Provider value={comments}>
-                <Composer
-                  store={store}
-                  keepTodo={manager}
-                  asIssue={asIssue}
-                  markers={markers}
-                  inputRef={input}
-                  onUsage={() => setUsageOpen(true)}
-                />
-              </CommentsContext.Provider>
-            </View>
-          </KeyboardStickyView>
-        </View>
+          </View>
+        </ChatMarksContext.Provider>
       </IssueLinksContext.Provider>
     ),
     overlays: (

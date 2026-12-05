@@ -6,6 +6,7 @@ import { reasonOf } from '../app/errors.ts'
 import { InfoTip } from '../app/InfoTip.tsx'
 import { useKey, useServices } from '../app/services.tsx'
 import { BoardMarkdown } from './BoardMarkdown.tsx'
+import { DistilledTag } from './issue-v2/TimelineTalk.tsx'
 import { submitQuestionOnEnter } from './post-presentation.ts'
 
 export function DecisionQuestions({
@@ -96,26 +97,36 @@ export function DecisionQuestions({
             <div className="mg-question-round" key={entry.id}>
               {entry.refreshed ? <p className="dim">{t('manager.questionRefreshed')}</p> : null}
               <p>
-                <b>{t('manager.questionYou')}</b> {entry.question}
+                <b>{t('manager.questionYou')}</b>
+                {/* 经理从对话里归纳进来的用户发言：没有答复那一半 */}
+                {entry.mode === 'distilled' ? (
+                  <>
+                    {' '}
+                    <DistilledTag />
+                  </>
+                ) : null}{' '}
+                {entry.question}
               </p>
-              <div className={entry.status === 'failed' ? 'err' : undefined}>
-                <b>
-                  {t(
-                    entry.mode === 'manager'
-                      ? 'manager.questionManagerSpeaker'
-                      : 'manager.questionTemporarySpeaker',
+              {entry.mode === 'distilled' ? null : (
+                <div className={entry.status === 'failed' ? 'err' : undefined}>
+                  <b>
+                    {t(
+                      entry.mode === 'manager'
+                        ? 'manager.questionManagerSpeaker'
+                        : 'manager.questionTemporarySpeaker',
+                    )}
+                  </b>
+                  {entry.status === 'running' ? (
+                    t(
+                      entry.mode === 'manager'
+                        ? 'manager.questionPending'
+                        : 'manager.questionRunning',
+                    )
+                  ) : (
+                    <BoardMarkdown text={entry.answer || t('manager.questionFailed')} />
                   )}
-                </b>
-                {entry.status === 'running' ? (
-                  t(
-                    entry.mode === 'manager'
-                      ? 'manager.questionPending'
-                      : 'manager.questionRunning',
-                  )
-                ) : (
-                  <BoardMarkdown text={entry.answer || t('manager.questionFailed')} />
-                )}
-              </div>
+                </div>
+              )}
             </div>
           ))}
         </div>

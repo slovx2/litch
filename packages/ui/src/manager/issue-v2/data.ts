@@ -10,11 +10,14 @@ import type {
   ManagerIssueNumber,
   ManagerIssueV2View,
 } from '../../../../core/src/model-manager-issue-v2.mts'
+import type { ManagerChatOriginal } from '../../../../protocol/src/manager-issue-chat.mts'
 import type {
+  ManagerChatMessageRef,
   ManagerIssueCloseOutcome,
   ManagerIssueMemberId,
   ManagerIssueWriteResult,
 } from '../../../../protocol/src/manager-issue-v2.mts'
+import type { ManagerPostId } from '../../../../protocol/src/manager-posts.mts'
 import { useServices } from '../../app/services.tsx'
 
 /** 设备支持第二版（并且有第一版的 issue 控制台，条目页靠它） */
@@ -33,6 +36,10 @@ export interface IssueV2Commands {
   ): Promise<{ entries: ManagerIssueHeadV2[]; total: number; nextCursor: string | null }>
   watch(watcher: string, ids: ManagerIssueNumber[]): Promise<unknown>
   timeline(id: ManagerIssueNumber, filter: 'all' | 'talk', more?: boolean): Promise<unknown>
+  /** 读一个条目的完整讨论，落进 issuesV2.discussions[id] */
+  discussion(id: ManagerPostId): Promise<unknown>
+  /** 跳转找不到原消息时，按引用读设备留的原文；保留期外为 null */
+  original(threadId: string, id: ManagerChatMessageRef['id']): Promise<ManagerChatOriginal | null>
   capture(
     text: string,
     from: 'quick' | 'composer',
@@ -78,6 +85,9 @@ export function useIssueV2Commands(manager: Pick<ManagerView, 'deviceId' | 'id'>
           filter,
           ...(more ? { more: true } : {}),
         }),
+      discussion: (id) => channel.command('managers.issue.discussion', { ...base, id }),
+      original: (threadId, id) =>
+        channel.command('managers.chat.original', { ...base, threadId, id }),
       capture: (text, from, idempotencyKey) =>
         channel.command('managers.issue.capture', { ...base, text, from, idempotencyKey }),
       close: (id, outcome, reason) =>
@@ -145,6 +155,13 @@ export interface IssueV2Context {
   reason: string
   /** 打开 issue 详情 */
   open(id: ManagerIssueNumber): void
+  /** 设备有对话归纳扩展（讨论进时间线、外部组、对话标记） */
+  chat: boolean
+  /**
+   * 切到经理对话、定位那条用户消息并闪一下。找不到（会话已不在、消息没加载到）返回 false，
+   * 由调用方按引用读原文兜底
+   */
+  revealChat(ref: ManagerChatMessageRef): Promise<boolean>
 }
 export const IssueV2Ctx = createContext<IssueV2Context | null>(null)
 export function useIssueV2(): IssueV2Context {

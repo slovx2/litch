@@ -263,7 +263,15 @@ export function IssueThread({
   const targets = threadRelationTargets(issue.id, issue.relations, Boolean(quick))
   type Row =
     | { kind: 'comment'; id: string; at: number; who: 'user' | 'manager'; body: string }
-    | { kind: 'question'; id: string; at: number; body: string; answer: string | null }
+    | {
+        kind: 'question'
+        id: string
+        at: number
+        body: string
+        answer: string | null
+        /** 经理从对话里归纳进来的用户发言 */
+        distilled: boolean
+      }
     | { kind: 'event'; id: string; at: number; text: string }
   const rows: Row[] = [
     ...issue.discussion.comments.map(
@@ -282,6 +290,7 @@ export function IssueThread({
         at: one.at,
         body: one.question,
         answer: one.answer,
+        distilled: one.mode === 'distilled',
       }),
     ),
     ...managerIssueActivity(issue.timeline, changes).flatMap((entry): Row[] => {
@@ -486,7 +495,9 @@ export function IssueThread({
                 <Byline
                   who={
                     row.kind === 'question'
-                      ? t('issue.timeline.question')
+                      ? row.distilled
+                        ? `${t('issue.author.user')} · ${t('mgr.x.distilled')}`
+                        : t('issue.timeline.question')
                       : t(row.who === 'manager' ? 'issue.author.manager' : 'issue.author.user')
                   }
                   at={row.at}

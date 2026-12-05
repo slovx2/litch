@@ -11,7 +11,7 @@ import {
   parseAskReply,
   type SessionSummary,
 } from '@litch/core'
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useContext, useEffect, useMemo, useState } from 'react'
 import {
   Image,
   type LayoutChangeEvent,
@@ -45,6 +45,8 @@ import { type Palette, useTheme } from '../ui/theme'
 import { AskCell, AskReplyText, useAsks } from './asks/AskCell'
 import { CardMarkdown } from './CardMarkdown'
 import { CompactRow } from './CompactRow'
+import { ChatMarkLine, ChatMarksContext } from './chat-marks'
+import { useFlashedMessage } from './chat-reveal'
 import { CommentCards, commentsOfRow } from './comments/CommentCards'
 import { useComments, useFlashedRow, useHubValue } from './comments/context'
 import { notePressed } from './comments/hub'
@@ -78,6 +80,8 @@ export const UserCell = memo(function UserCell({ row }: Props<'user'>) {
   const t = useT()
   const { turnMenu, notify } = useTranscript()
   const toggle = useToggleInPlace()
+  const flashed = useFlashedMessage(row.key)
+  const marked = useContext(ChatMarksContext)?.byItem.has(row.key) === true
   const peer = row.peer
   if (peer)
     return (
@@ -108,8 +112,8 @@ export const UserCell = memo(function UserCell({ row }: Props<'user'>) {
     turnMenu(row.turnId)
   }
   // 气泡左边一窄列：交付状态的小记号、发送的时刻，底边和气泡对齐，不在气泡下面另起一行。
-  // 复制在长按菜单（和回合状态行的 ⋯）里
-  return (
+  // 复制在长按菜单（和回合状态行的 ⋯）里；经理归纳过的消息在气泡下方另有一行“→ X-n”
+  const bubble = (
     <View style={styles.userWrap}>
       <View style={styles.userSide}>
         <DeliveryMark delivery={row.delivery} onPress={notify} />
@@ -134,6 +138,7 @@ export const UserCell = memo(function UserCell({ row }: Props<'user'>) {
             ? { backgroundColor: c.sel, borderColor: 'transparent' }
             : { backgroundColor: c.sunken, borderColor: c.line2 },
           down ? pressed(c) : null,
+          flashed ? { backgroundColor: c.sel, borderColor: c.accent } : null,
         ]}
         testID="user-message"
       >
@@ -155,6 +160,14 @@ export const UserCell = memo(function UserCell({ row }: Props<'user'>) {
         ) : null}
       </Pressable>
     </View>
+  )
+  return marked ? (
+    <View>
+      {bubble}
+      <ChatMarkLine itemId={row.key} />
+    </View>
+  ) : (
+    bubble
   )
 })
 

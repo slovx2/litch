@@ -23,6 +23,11 @@ import type {
 const OPEN: readonly ManagerIssueOpenState[] = ['waiting', 'stuck', 'active']
 const SOURCES = ['github', 'feishu', 'none'] as const
 const NEEDS = ['any', 'owned', 'relatedOnly'] as const
+type GroupKey = ManagerIssueOpenState | 'ended' | 'external'
+const GROUP_KEYS: readonly GroupKey[] = ['waiting', 'stuck', 'active', 'ended', 'external']
+
+const issueSources = (filter: ManagerIssueFilter): ManagerIssueListParams['sources'] =>
+  filter.externalSources ? ['github', 'feishu'] : filter.sources
 
 /** 规范化：数组按固定次序去重、空的去掉、搜索去首尾空白；缓存与记忆都按它的结果算键。 */
 export function normalizeIssueFilter(filter: ManagerIssueFilter = {}): ManagerIssueFilter {
@@ -32,7 +37,11 @@ export function normalizeIssueFilter(filter: ManagerIssueFilter = {}): ManagerIs
   return {
     ...(states.length && states.length < OPEN.length ? { states } : {}),
     ...(filter.needs && NEEDS.includes(filter.needs) ? { needs: filter.needs } : {}),
-    ...(sources.length ? { sources } : {}),
+    ...(filter.externalSources
+      ? { externalSources: true as const }
+      : sources.length
+        ? { sources }
+        : {}),
     ...(filter.relatedTo ? { relatedTo: filter.relatedTo } : {}),
     ...(filter.untriaged ? { untriaged: true as const } : {}),
     ...(text ? { text } : {}),
@@ -44,12 +53,24 @@ export function normalizeIssueFilter(filter: ManagerIssueFilter = {}): ManagerIs
 export const issueSearchText = (filter: ManagerIssueFilter): string | null =>
   filter.text && [...filter.text].length >= MANAGER_ISSUE_SEARCH_MIN ? filter.text : null
 
+/** 用户在主动找东西时不把匹配的行折进外部组。 */
+export const splitExternalIssues = (filter: ManagerIssueFilter): boolean =>
+  !issueSources(filter)?.length && !filter.relatedTo && !issueSearchText(filter)
+
+export const isExternalIssue = (
+  head: Pick<ManagerIssueHeadV2, 'sources' | 'state' | 'userInvolved'>,
+): boolean =>
+  head.state !== 'ended' &&
+  head.state !== 'waiting' &&
+  head.sources.length > 0 &&
+  head.userInvolved === false
+
 /** 已生效的筛选个数（窄宽度“筛选 2”、清除全部）；排序不算 */
 export function activeIssueFilterCount(filter: ManagerIssueFilter): number {
   return (
     Number(!!filter.states?.length) +
     Number(!!filter.needs) +
-    Number(!!filter.sources?.length) +
+    Number(!!issueSources(filter)?.length) +
     Number(!!filter.relatedTo) +
     Number(!!filter.untriaged) +
     Number(!!issueSearchText(filter))
@@ -66,22 +87,28 @@ export function issueFilterKey(filter: ManagerIssueFilter): string {
 export function issueListParams(
   managerId: string,
   filter: ManagerIssueFilter,
-  group: ManagerIssueOpenState | 'ended',
+  group: GroupKey,
   cursor?: string | null,
   limit = MANAGER_PAGE_SIZE,
+  split = false,
 ): ManagerIssueListParams {
   const scope: ManagerIssueListScope = group === 'ended' ? 'ended' : 'open'
   const text = issueSearchText(filter)
+  const sources = issueSources(filter)
   return {
     managerId,
     scope,
-    ...(group === 'ended' ? {} : { states: [group] }),
+    ...(group === 'external'
+      ? { audience: 'external', ...(filter.states?.length ? { states: filter.states } : {}) }
+      : group === 'ended'
+        ? {}
+        : { states: [group], ...(split ? { audience: 'mine' } : {}) }),
     ...(filter.needs ? { needs: filter.needs } : {}),
-    ...(filter.sources?.length ? { sources: filter.sources } : {}),
+    ...(sources?.length ? { sources } : {}),
     ...(filter.relatedTo ? { relatedTo: filter.relatedTo } : {}),
     ...(filter.untriaged ? { untriaged: true as const } : {}),
     ...(text ? { text } : {}),
-    order: filter.order ?? 'attention',
+    order: group === 'external' ? 'attention' : (filter.order ?? 'attention'),
     ...(cursor ? { cursor } : {}),
     limit,
   }
@@ -91,8 +118,7 @@ export function issueListParams(
 export const visibleOpenGroups = (filter: ManagerIssueFilter): ManagerIssueOpenState[] =>
   filter.states?.length ? OPEN.filter((state) => filter.states!.includes(state)) : [...OPEN]
 
-export const managerIssueGroupOf = (head: Pick<ManagerIssueHeadV2, 'state'>) =>
-  head.state === 'ended' ? ('ended' as const) : head.state
+export const managerIssueGroupOf = (head: Pick<ManagerIssueHeadV2, 'state'>) => head.state
 
 const untriaged = (head: ManagerIssueHeadV2) => !!head.capture && !head.capture.triaged
 
@@ -105,10 +131,11 @@ export function issueFilterMatch(
   filter: ManagerIssueFilter,
 ): boolean | null {
   if (filter.untriaged && !untriaged(head)) return false
-  if (filter.sources?.length) {
+  const sources = issueSources(filter)
+  if (sources?.length) {
     const hit = head.sources.length
-      ? head.sources.some((source) => filter.sources!.includes(source))
-      : filter.sources.includes('none')
+      ? head.sources.some((source) => sources.includes(source))
+      : sources.includes('none')
     if (!hit) return false
   }
   if (filter.needs === 'any' && head.needs.count === 0) return false
@@ -129,24 +156,35 @@ export function issueFilterMatch(
 }
 
 /** 组内次序（与设备的键集合排序同义），平局按编号大的在前 */
-export function compareIssueHeads(
-  order: ManagerIssueFilter['order'],
-  group: ManagerIssueOpenState | 'ended',
-) {
+export function compareIssueHeads(order: ManagerIssueFilter['order'], group: GroupKey) {
   const key = (head: ManagerIssueHeadV2) =>
     group === 'ended'
       ? (head.ended?.at ?? head.updatedAt)
-      : order === 'updated'
-        ? head.updatedAt
-        : order === 'newest'
-          ? head.createdAt
-          : head.stateSince
+      : group === 'external'
+        ? head.stateSince
+        : order === 'updated'
+          ? head.updatedAt
+          : order === 'newest'
+            ? head.createdAt
+            : head.stateSince
   const number = (head: ManagerIssueHeadV2) => Number(head.id.slice(2))
-  return (a: ManagerIssueHeadV2, b: ManagerIssueHeadV2) => key(b) - key(a) || number(b) - number(a)
+  const rank = { waiting: 0, stuck: 1, active: 2, ended: 3 }
+  return (a: ManagerIssueHeadV2, b: ManagerIssueHeadV2) =>
+    (group === 'external' ? rank[a.state] - rank[b.state] : 0) ||
+    key(b) - key(a) ||
+    number(b) - number(a)
 }
 
-type GroupKey = ManagerIssueOpenState | 'ended'
-const GROUP_KEYS: readonly GroupKey[] = ['waiting', 'stuck', 'active', 'ended']
+export const issueGroupView = (list: ManagerIssueListView, key: GroupKey) =>
+  key === 'external' ? list.external : list.groups[key]
+export const withIssueGroup = (
+  list: ManagerIssueListView,
+  key: GroupKey,
+  value: ManagerIssueGroupView,
+): ManagerIssueListView =>
+  key === 'external'
+    ? { ...list, external: value }
+    : { ...list, groups: { ...list.groups, [key]: value } }
 
 /**
  * 通知或写入回包带来一条新列表头：已加载的行就地换掉；分组变了从旧组拿掉、按组内次序插进新组，计数跟着挪。
@@ -160,31 +198,37 @@ export function placeIssueHead(
   created = false,
   known?: ManagerIssueHeadV2,
 ): ManagerIssueListView | null {
-  const loaded = GROUP_KEYS.find((key) =>
-    list.groups[key].entries.some((one) => one.id === head.id),
-  )
-  let previous = loaded ? list.groups[loaded].entries.find((one) => one.id === head.id)! : null
+  const groupOf = (row: ManagerIssueHeadV2) =>
+    list.external && isExternalIssue(row) ? 'external' : managerIssueGroupOf(row)
+  const shown = (key: GroupKey, row: ManagerIssueHeadV2) =>
+    key !== 'external' ||
+    !list.external?.loaded ||
+    visibleOpenGroups(list.filter).includes(row.state as ManagerIssueOpenState)
+  const find = (key: GroupKey) =>
+    issueGroupView(list, key)?.entries.find((one) => one.id === head.id)
+  const loaded = GROUP_KEYS.find((key) => find(key))
+  let previous = loaded ? find(loaded)! : null
   let from: GroupKey | undefined = loaded
   if (!loaded && known && !created) {
     const was = issueFilterMatch(known, list.filter)
     if (was === null) return null
     if (was) {
       previous = known
-      from = managerIssueGroupOf(known)
+      from = groupOf(known)
     }
   } else if (!loaded && !created) return null
   const match = issueFilterMatch(head, list.filter)
   if (!loaded && match === null) return null
   const keep = match !== false
-  const target = managerIssueGroupOf(head)
-  if (loaded && keep && from === target)
+  const target = groupOf(head)
+  if (loaded && keep && from === target && shown(target, head) && target !== 'external')
     return {
       ...list,
       groups: {
         ...list.groups,
-        [from]: {
-          ...list.groups[from],
-          entries: list.groups[from].entries.map((one) => (one.id === head.id ? head : one)),
+        [target]: {
+          ...list.groups[target],
+          entries: list.groups[target].entries.map((one) => (one.id === head.id ? head : one)),
         },
       },
       counts: list.counts && {
@@ -192,28 +236,33 @@ export function placeIssueHead(
         untriaged: list.counts.untriaged + Number(untriaged(head)) - Number(untriaged(previous!)),
       },
     }
-  const groups = { ...list.groups }
   const counts = list.counts && { ...list.counts }
   if (from && previous) {
-    const group = groups[from]
-    groups[from] = {
-      ...group,
-      entries: group.entries.filter((one) => one.id !== head.id),
-      total: Math.max(0, group.total - 1),
-    }
+    const group = issueGroupView(list, from)!
+    if (shown(from, previous))
+      list = withIssueGroup(list, from, {
+        ...group,
+        entries: group.entries.filter((one) => one.id !== head.id),
+        total: Math.max(0, group.total - 1),
+      })
     if (counts) {
-      counts[from] = Math.max(0, counts[from] - 1)
+      counts[from] = Math.max(0, (counts[from] ?? 0) - 1)
       counts.untriaged = Math.max(0, counts.untriaged - Number(untriaged(previous)))
     }
   }
   if (keep) {
     if (counts) {
-      counts[target]++
+      counts[target] = (counts[target] ?? 0) + 1
       counts.untriaged += Number(untriaged(head))
     }
-    groups[target] = insertHead(groups[target], head, list.filter, target)
+    if (shown(target, head))
+      list = withIssueGroup(
+        list,
+        target,
+        insertHead(issueGroupView(list, target)!, head, list.filter, target, loaded === target),
+      )
   }
-  return { ...list, groups, counts }
+  return { ...list, counts }
 }
 
 function insertHead(
@@ -221,12 +270,13 @@ function insertHead(
   head: ManagerIssueHeadV2,
   filter: ManagerIssueFilter,
   key: GroupKey,
+  wasLoaded = false,
 ): ManagerIssueGroupView {
   const total = group.total + 1
   if (!group.loaded) return { ...group, total }
   const compare = compareIssueHeads(filter.order, key)
   const at = group.entries.findIndex((one) => compare(head, one) < 0)
-  if (at < 0 && group.nextCursor) return { ...group, total }
+  if (at < 0 && group.nextCursor && !wasLoaded) return { ...group, total }
   const entries = [...group.entries]
   entries.splice(at < 0 ? entries.length : at, 0, head)
   return { ...group, entries, total }

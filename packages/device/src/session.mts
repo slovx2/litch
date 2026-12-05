@@ -40,6 +40,10 @@ import type { HarnessConfigChangedNotification } from '../../protocol/src/harnes
 import { PROJECT_PERMISSION } from '../../protocol/src/harness-project-permissions.mjs'
 import { MANAGER_BOARD_TRANSFER_METHOD } from '../../protocol/src/manager.mjs'
 import { managerInputMethod } from '../../protocol/src/manager-idle-compact.mjs'
+import {
+  MANAGER_ISSUE_CHAT_METHOD,
+  MANAGER_ISSUE_CHAT_NOTIFICATION,
+} from '../../protocol/src/manager-issue-chat.mjs'
 import { supportsNativeBackground } from '../../protocol/src/native-background-wake.mjs'
 import {
   REMOTE_CHROME_CONFIGURE,
@@ -103,7 +107,9 @@ import { type LoopWatch, rpcLoopOperation } from './loop-watch.mjs'
 import type { DeviceMachineApprovals } from './machine-approvals.mjs'
 import { type DeviceManagement, MANAGEMENT_PREFIX } from './management.mjs'
 import { type DeviceManagers, managerResetProjection } from './manager.mjs'
+import { projectLegacyManagerChat } from './manager-chat.mjs'
 import { projectManagerIssueV2Payload } from './manager-issue-projection.mjs'
+import { MANAGER_CHAT_VIEW } from './manager-issues.mjs'
 import type { NativeBackgroundWake } from './native-background-wake.mjs'
 import { dialectFor, NATIVE_CODEX_DIALECT } from './native-codex.mjs'
 import { type DevicePairing, PAIR_PREFIX, PairingError } from './pairing.mjs'
@@ -322,6 +328,7 @@ export class ClientSession implements ClientToolPeer {
   private readonly probes = new Map<string, Promise<string | null>>()
   /** 替不认识 litch/harness/* 的上游（原生 codex）答这些方法的翻译器，每个 harness 一个，用到才建 */
   private readonly translators = new Map<string, HarnessConfigTranslator>()
+  private readonly chatSubmissions = new Set<() => void>()
   /** 记摘要用：客户端发来、还没应答的请求（键是请求号），见 traced */
   private readonly started = new Map<string, { method: string; at: number; ids: object }>()
   private readonly powerPending = new Set<() => void>()
@@ -366,6 +373,8 @@ export class ClientSession implements ClientToolPeer {
         return owned || observed
       },
       observe: (link, method, params) => {
+        if (method === 'item/started' || method === 'item/completed')
+          host.managers?.issues.chat.observeInput(method, params)
         this.host.resumeTools.observe(method, params)
         this.host.attachments?.observe(link.harness, params)
         this.host.turnNotices?.observe(method, params)
@@ -487,6 +496,7 @@ export class ClientSession implements ClientToolPeer {
     for (const link of this.links.values()) link.stop()
     for (const translator of this.translators.values()) translator.close()
     this.translators.clear()
+    for (const cancel of this.chatSubmissions) cancel()
     this.relay.close()
     this.calls.close()
     this.host.attachments?.left(this.id)
@@ -634,7 +644,14 @@ export class ClientSession implements ClientToolPeer {
       if (method.startsWith('litch/device/autostart/')) {
         const reply = result as DeviceAutostartReply
         this.wire.send(JSON.stringify({ id, result: reply.result }), reply.afterReply)
-      } else this.deliver(JSON.stringify({ id, result: result ?? {} }))
+      } else
+        this.deliver(
+          JSON.stringify({
+            id,
+            result:
+              method === MANAGER_ISSUE_CHAT_METHOD.original ? (result ?? null) : (result ?? {}),
+          }),
+        )
     }, fail)
   }
 
@@ -913,11 +930,31 @@ export class ClientSession implements ClientToolPeer {
           if (!this.host.managers) throw new DeviceError('unsupported', 'Managers are unavailable.')
           return this.host.managers.boardTransfer(method, frame.params)
         }
+        if (
+          method === MANAGER_ISSUE_CHAT_METHOD.marks ||
+          method === MANAGER_ISSUE_CHAT_METHOD.original
+        ) {
+          if (!this.managerChatDeclared())
+            throw new DeviceError(
+              'extensionRequired',
+              `${method} requires litchManagerIssueChat.`,
+              {
+                required: [
+                  EXTENSION.managerIssues,
+                  EXTENSION.managerIssueV2,
+                  EXTENSION.managerIssueChat,
+                ],
+              },
+            )
+          return this.host.managers?.issues.chat.read(method, frame.params)
+        }
         if (method.startsWith('litch/manager/'))
           return this.host.managers
             ?.call(
               method,
-              frame.params,
+              this.managerChatDeclared() && isObject(frame.params)
+                ? { ...frame.params, [MANAGER_CHAT_VIEW]: true }
+                : frame.params,
               this.declared.has(EXTENSION.manager),
               this.declared.has(EXTENSION.managerPaging),
               this.declared.has(EXTENSION.managerIssues),
@@ -926,15 +963,7 @@ export class ClientSession implements ClientToolPeer {
               this.declared.has(EXTENSION.managerIssueWaiting),
               this.declared.has(EXTENSION.managerIssueV2),
             )
-            .then((result) =>
-              projectManagerIssueV2Payload(
-                projectExternalManagerPayload(
-                  managerResetProjection(result, this.declared.has(EXTENSION.managerResetTarget)),
-                  this.declared,
-                ),
-                this.declared,
-              ),
-            )
+            .then((result) => this.managerPayload(result, frame.params))
         if (method.startsWith(DEVICE_TASK_PREFIX)) return this.tasks(method, frame.params)
         return this.calls.call(method, frame.params)
       case 'workspace':
@@ -1349,18 +1378,6 @@ export class ClientSession implements ClientToolPeer {
         afterwards.push(done)
         failures.push(done)
       }
-      if (afterwards.length || failures.length)
-        this.relay.after(
-          id,
-          (result) => {
-            for (const work of afterwards) work(result)
-          },
-          failures.length
-            ? () => {
-                for (const work of failures) work()
-              }
-            : undefined,
-        )
       // owner、额度等异步等待期间也可能完成换绑；实际发给引擎前再核一次，不能迟到启动旧经理。
       if (
         typeof fields?.threadId === 'string' &&
@@ -1378,6 +1395,35 @@ export class ClientSession implements ClientToolPeer {
           throw error
         }
       }
+      // 用转发前的原始输入，避免把设备追加给模型的工作线回报误当用户的话。
+      const chat =
+        threadId && fields && (method === 'turn/start' || method === 'turn/steer')
+          ? this.host.managers?.issues.chat.submit(threadId, method, fields)
+          : null
+      const cancelChat = () => {
+        this.chatSubmissions.delete(cancelChat)
+        chat?.fail()
+      }
+      if (chat) {
+        this.chatSubmissions.add(cancelChat)
+        afterwards.unshift((result) => {
+          this.chatSubmissions.delete(cancelChat)
+          chat.finish(result)
+        })
+        failures.push(cancelChat)
+      }
+      if (afterwards.length || failures.length)
+        this.relay.after(
+          id,
+          (result) => {
+            for (const work of afterwards) work(result)
+          },
+          failures.length
+            ? () => {
+                for (const work of failures) work()
+              }
+            : undefined,
+        )
       const refreshTools =
         method === 'thread/resume' &&
         outgoing &&
@@ -1417,6 +1463,7 @@ export class ClientSession implements ClientToolPeer {
         )
       ) {
         done()
+        cancelChat()
         throw this.unavailable(link, method)
       }
       // 退订不等应答：之后到的客户端工具调用不再按订阅者挑给它
@@ -1848,6 +1895,25 @@ export class ClientSession implements ClientToolPeer {
     }
   }
 
+  private managerChatDeclared(): boolean {
+    return [EXTENSION.managerIssues, EXTENSION.managerIssueV2, EXTENSION.managerIssueChat].every(
+      (extension) => this.declared.has(extension),
+    )
+  }
+  private managerPayload(value: unknown, request?: unknown): unknown {
+    const managerId =
+      isObject(request) && typeof request.managerId === 'string' ? request.managerId : undefined
+    const legacy = this.managerChatDeclared()
+      ? value
+      : projectLegacyManagerChat(value, this.host.managers, managerId)
+    return projectManagerIssueV2Payload(
+      projectExternalManagerPayload(
+        managerResetProjection(legacy, this.declared.has(EXTENSION.managerResetTarget)),
+        this.declared,
+      ),
+      this.declared,
+    )
+  }
   /** 握手时声明了这项扩展没有 */
   declares(extension: string): boolean {
     return this.declared.has(extension)
@@ -1866,6 +1932,7 @@ export class ClientSession implements ClientToolPeer {
     if (this.state !== 'ready') return
     if (extension !== undefined && !this.declared.has(extension)) return
     if (this.optOut.has(method)) return
+    if (method === MANAGER_ISSUE_CHAT_NOTIFICATION.changed && !this.managerChatDeclared()) return
     if (method === EXTERNAL_NOTIFICATION.identityLoginChanged && !this.deviceAdmin) return
     if (
       !this.remoteChrome &&
@@ -1882,14 +1949,7 @@ export class ClientSession implements ClientToolPeer {
             !request.id.startsWith(REMOTE_CHROME_PENDING_PREFIX),
         ),
       }
-    if (method.startsWith('litch/manager/'))
-      params = projectManagerIssueV2Payload(
-        projectExternalManagerPayload(
-          managerResetProjection(params, this.declared.has(EXTENSION.managerResetTarget)),
-          this.declared,
-        ),
-        this.declared,
-      )
+    if (method.startsWith('litch/manager/')) params = this.managerPayload(params)
     if (
       method === BACKGROUND_TASKS_NOTIFICATION.changed &&
       this.declared.has(EXTENSION.nativeBackgroundWake) &&

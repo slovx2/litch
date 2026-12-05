@@ -366,6 +366,7 @@ export {
 export { type ImageTarget, transcriptImageTarget } from './media.mjs'
 export { createMockCore, type MockCore, type MockCoreOptions } from './mock/mock-core.mjs'
 export { type SampleModelRankingScenario, sampleModelRanking } from './mock/sample-data.mjs'
+export { ISSUE_CHAT_SAMPLE } from './mock/sample-issue-v2.mjs'
 export type { SampleLang } from './mock/sample-text.mjs'
 export type * from './model.mjs'
 export type * from './model-approvals.mjs'
@@ -384,6 +385,13 @@ export type * from './model-limits.mjs'
 export type * from './model-machine.mjs'
 export type * from './model-manage.mjs'
 export type * from './model-manager.mjs'
+export type {
+  ManagerChatMark,
+  ManagerChatMarksView,
+  ManagerChatMessageRef,
+  ManagerChatTarget,
+  ManagerIssueDiscussionRow,
+} from './model-manager-issue-v2.mjs'
 export * from './model-manager-issues.mjs'
 export type * from './model-pairing.mjs'
 export type * from './model-preview.mjs'
@@ -622,6 +630,11 @@ export {
   requestDraftState,
   resetDecisionSelection,
 } from './projection/manager-drafts.mjs'
+export {
+  managerChatMarksByItem,
+  resolveManagerChatMessage,
+} from './projection/manager-issue-chat.mjs'
+export { expandManagerIssueDiscussion } from './projection/manager-issue-v2-rows.mjs'
 export {
   DEFAULT_MANAGER_ISSUE_ORDER,
   type DecisionAnswerParts,

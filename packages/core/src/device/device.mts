@@ -2233,6 +2233,10 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
           issueV2:
             info.device.extensions?.includes(EXTENSION.managerIssues) === true &&
             info.device.extensions?.includes(EXTENSION.managerIssueV2) === true,
+          issueChat:
+            info.device.extensions?.includes(EXTENSION.managerIssues) === true &&
+            info.device.extensions?.includes(EXTENSION.managerIssueV2) === true &&
+            info.device.extensions?.includes(EXTENSION.managerIssueChat) === true,
           feedback: info.device.extensions?.includes(EXTENSION.managerFeedback) === true,
           posts: info.device.extensions?.includes(EXTENSION.managerPosts) === true,
           ignore: info.device.extensions?.includes(EXTENSION.managerIgnore) === true,

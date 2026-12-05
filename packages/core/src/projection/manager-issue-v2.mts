@@ -1,5 +1,6 @@
 // issue 第二版协议对象的时间投影：秒 → 毫秒。只改时间字段，形状不变，界面与模拟核心共用。
 import type {
+  ManagerChatMessageRef,
   ManagerIssueContents,
   ManagerIssueEvent,
   ManagerIssueHeadV2,
@@ -11,8 +12,20 @@ import type {
 import type { ManagerObjectHead } from '../../../protocol/src/manager-paging.mjs'
 
 const ms = (seconds: number) => seconds * 1000
+export const projectManagerChatMessageRef = (
+  ref: ManagerChatMessageRef,
+): ManagerChatMessageRef => ({
+  ...ref,
+  at: ms(ref.at),
+})
 
 export function projectIssueEvent(event: ManagerIssueEvent): ManagerIssueEvent {
+  if (event.kind === 'user_words')
+    return {
+      ...event,
+      at: ms(event.at),
+      body: { ...event.body, messages: event.body.messages.map(projectManagerChatMessageRef) },
+    }
   if (event.kind === 'wait' && event.body.wait)
     return {
       ...event,

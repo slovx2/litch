@@ -112,6 +112,10 @@ export function eventText(t: Translator, event: ManagerIssueEvent): string {
         id: event.body.id,
         title: event.body.title,
       })
+    case 'item_discussed':
+      return t(`iv2.ev.discussed.${event.body.role}`, { id: event.body.id })
+    case 'user_words':
+      return t('iv2.ev.user_words', { text: event.body.text })
     case 'item_resolved':
       return t('iv2.ev.item_resolved', {
         id: event.body.id,

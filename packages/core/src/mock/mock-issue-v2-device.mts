@@ -9,6 +9,7 @@ import {
   MANAGER_ISSUE_CAPTURE_TITLE_LIMIT,
   MANAGER_ISSUE_DETAIL_EVENTS,
   MANAGER_ISSUE_IDS_MAX,
+  MANAGER_ISSUE_RELATED_EVENT_KINDS,
   MANAGER_ISSUE_STALE_EVENT_KINDS,
   MANAGER_ISSUE_TALK_EVENT_KINDS,
   type ManagerIssueContents,
@@ -25,11 +26,15 @@ import {
   type ManagerIssueOpenState,
   type ManagerIssueStateWhy,
   type ManagerIssueUnassignedEntry,
+  parseManagerIssueChatTimelineCursor,
 } from '../../../protocol/src/manager-issue-v2.mjs'
 import type { ManagerIssue } from '../../../protocol/src/manager-issues.mjs'
 import type { ManagerObjectHead } from '../../../protocol/src/manager-paging.mjs'
+import type { ManagerPostId } from '../../../protocol/src/manager-posts.mjs'
 import { ChannelError } from '../channel/protocol.mjs'
 import type { ManagerBoardView } from '../model-manager.mjs'
+import { compareManagerIssueEvents } from '../projection/manager-issue-chat.mjs'
+import { isExternalIssue } from '../projection/manager-issue-v2-list.mjs'
 import { type IssueV2Seed, type IssueV2SeedIssue, seedEvents } from './sample-issue-v2.mjs'
 
 export interface FakeIssue extends Omit<IssueV2SeedIssue, 'events'> {
@@ -41,6 +46,7 @@ type Member = IssueV2Seed['members'][string]
 
 const STALE = new Set<ManagerIssueEventKind>(MANAGER_ISSUE_STALE_EVENT_KINDS)
 const TALK = new Set<ManagerIssueEventKind>(MANAGER_ISSUE_TALK_EVENT_KINDS)
+const RELATED = new Set<ManagerIssueEventKind>(MANAGER_ISSUE_RELATED_EVENT_KINDS)
 const seconds = (ms: number) => Math.floor(ms / 1000)
 const number = (id: string) => Number(id.slice(2))
 
@@ -51,11 +57,18 @@ export class FakeIssueDevice {
   readonly seed: IssueV2Seed
   readonly board: () => ManagerBoardView | null
   readonly now: () => number
+  readonly issueChat: boolean
   private seq = 0
-  constructor(seed: IssueV2Seed, board: () => ManagerBoardView | null, now: () => number) {
+  constructor(
+    seed: IssueV2Seed,
+    board: () => ManagerBoardView | null,
+    now: () => number,
+    issueChat = false,
+  ) {
     this.seed = seed
     this.board = board
     this.now = now
+    this.issueChat = issueChat
     for (const issue of seed.issues)
       this.issues.set(issue.id, {
         ...issue,
@@ -193,12 +206,22 @@ export class FakeIssueDevice {
     const { state, why, since } = this.derive(issue, now)
     const needs = this.needsOf(issue)
     const summaryAt = issue.summary?.at ?? 0
-    const stale = issue.events.some(
-      (event) =>
-        event.at > summaryAt &&
-        STALE.has(event.kind) &&
-        (event.kind !== 'comment' || event.actor.kind === 'user'),
-    )
+    const makesStale = (event: ManagerIssueEvent) =>
+      event.at > summaryAt &&
+      STALE.has(event.kind) &&
+      ((event.kind !== 'comment' && event.kind !== 'item_discussed') || event.actor.kind === 'user')
+    const stale = issue.events.some(makesStale)
+    issue.userInvolved ||=
+      issue.author === 'user' ||
+      issue.events.some(
+        (event) =>
+          event.actor.kind === 'user' &&
+          (event.kind === 'comment' ||
+            event.kind === 'user_words' ||
+            event.kind === 'item_discussed' ||
+            (event.kind === 'item_resolved' &&
+              ['answered', 'delivered', 'replied', 'started'].includes(event.body.result))),
+      )
     return {
       id: issue.id,
       title: issue.title,
@@ -208,6 +231,7 @@ export class FakeIssueDevice {
       updatedAt: this.lastActivity(issue),
       unread: false,
       sources: issue.sources,
+      ...(this.issueChat ? { userInvolved: issue.userInvolved } : {}),
       replyOwed: issue.replyOwed && state !== 'ended',
       todos: {
         open: issue.todos.filter((todo) => todo.state === 'open').length,
@@ -217,7 +241,9 @@ export class FakeIssueDevice {
       stateWhy: why,
       stateSince: since,
       summary: issue.summary ? { ...issue.summary, stale } : null,
-      latest: issue.events.at(-1) ?? null,
+      latest: this.issueChat
+        ? ([...issue.events].sort(compareManagerIssueEvents)[0] ?? null)
+        : (issue.events.at(-1) ?? null),
       needs: { count: needs.owned.length + needs.related.length, related: needs.related.length },
       lines: {
         running: issue.lines.filter((line) => line.running).length,
@@ -276,9 +302,14 @@ export class FakeIssueDevice {
         .length,
       untriaged: 0,
       needsYou: this.needsYou(),
+      ...(this.issueChat ? { external: 0 } : {}),
     }
+    const audience = this.issueChat && p.scope === 'open' ? p.audience : undefined
+    const matchesAudience = (head: ManagerIssueHeadV2) =>
+      !audience || (audience === 'mine' ? !isExternalIssue(head) : isExternalIssue(head))
     for (const { head } of rows) {
-      counts[head.state]++
+      if (head.state === 'ended' || matchesAudience(head)) counts[head.state]++
+      if (counts.external !== undefined && isExternalIssue(head)) counts.external++
       if (head.capture && !head.capture.triaged) counts.untriaged++
     }
     // 按编号批量取：忽略其余筛选与分页，不论结束与否，按给出的顺序返回存在的
@@ -295,6 +326,7 @@ export class FakeIssueDevice {
       p.scope === 'ended'
         ? head.state === 'ended'
         : head.state !== 'ended' &&
+          matchesAudience(head) &&
           (!p.states?.length || p.states.includes(head.state as ManagerIssueOpenState)),
     )
     const rank = { waiting: 0, stuck: 1, active: 2, ended: 3 }
@@ -439,7 +471,51 @@ export class FakeIssueDevice {
 
   timeline(id: string, filter: 'all' | 'talk' = 'all', cursor?: string, limit = 30) {
     const issue = this.issue(id)
-    const own = issue.events.filter((event) => filter === 'all' || TALK.has(event.kind))
+    const visible = this.issueChat
+      ? [
+          ...issue.events,
+          ...[...this.issues.values()]
+            .filter((other) => other.id !== id)
+            .flatMap((other) =>
+              other.events.flatMap((event) =>
+                event.objectId &&
+                RELATED.has(event.kind) &&
+                this.members.get(event.objectId)?.related?.includes(issue.id)
+                  ? [{ ...event, via: { related: other.id } }]
+                  : [],
+              ),
+            ),
+        ]
+      : issue.events
+    const own = visible.filter((event) => filter === 'all' || TALK.has(event.kind))
+    if (this.issueChat) {
+      const key = cursor ? parseManagerIssueChatTimelineCursor(cursor) : null
+      if (cursor && !key) throw new ChannelError('invalid', 'Invalid timeline cursor')
+      const older = own
+        .sort(compareManagerIssueEvents)
+        .filter((event) => !key || event.at < key[0] || (event.at === key[0] && event.seq < key[1]))
+      const entries = older.slice(0, limit)
+      const discussions: Partial<Record<ManagerPostId, number>> = {}
+      for (const event of entries)
+        if (
+          event.kind === 'item_created' ||
+          event.kind === 'item_resolved' ||
+          event.kind === 'item_discussed'
+        )
+          discussions[event.body.id] = [...this.issues.values()].reduce(
+            (count, one) =>
+              count +
+              one.events.filter((e) => e.kind === 'item_discussed' && e.body.id === event.body.id)
+                .length,
+            0,
+          )
+      const last = entries.at(-1)
+      return {
+        entries,
+        nextCursor: last && older.length > limit ? JSON.stringify([last.at, last.seq]) : null,
+        discussions,
+      }
+    }
     const ordered = [...own].sort((a, b) => b.seq - a.seq)
     const offset = Number(cursor ?? 0)
     return {
@@ -533,7 +609,8 @@ export class FakeIssueDevice {
               (event) =>
                 event.at > summaryAt &&
                 STALE.has(event.kind) &&
-                (event.kind !== 'comment' || event.actor.kind === 'user'),
+                ((event.kind !== 'comment' && event.kind !== 'item_discussed') ||
+                  event.actor.kind === 'user'),
             )
           : [],
         feishuThreads: issue.feishuThreads ?? [],

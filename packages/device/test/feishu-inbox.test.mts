@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { statSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
 import { BACKGROUND_TASKS_NOTIFICATION } from '../../protocol/src/background-tasks.mjs'
-import { FEISHU_TOOLS_NAMESPACE } from '../../protocol/src/client-tools-feishu.mjs'
+import { FEISHU_TOOL, FEISHU_TOOLS_NAMESPACE } from '../../protocol/src/client-tools-feishu.mjs'
 import { FEISHU_NOTIFICATION, FEISHU_METHOD as M } from '../../protocol/src/feishu.mjs'
 import {
   MANAGER_DEFAULT_CONTACT,
@@ -670,4 +670,74 @@ test('飞书回复链单一归属；并入后新消息记到目标，结束不�
   ).issue
   assert.equal(closed.outcome, 'done')
   assert.equal(closed.replyOwed, false)
+})
+
+test('飞书问答直接回帖且不建 issue，需跟进的线程绑定到已有 issue', async (t) => {
+  const { h, pi, feishu, manager, threadId, say, mention, advance, turnStarts } = await setup(t)
+  const { managers, sessionTree } = h.env.device
+  const db = managers.store.db
+  const count = db.prepare('SELECT count(*) AS n FROM issues WHERE manager_id=?')
+  const call = async (ns: string, name: string, args: unknown) => {
+    const response = await pi.callTool(threadId, ns, name, args)
+    assert.ok(response)
+    return resultOf(response.answer)
+  }
+  const feishuTool = (name: string, args: unknown) => call(FEISHU_TOOLS_NAMESPACE, name, args)
+  const end = async () => {
+    pi.end(threadId)
+    await until(() => !sessionTree.isActive(threadId), '经理空闲')
+  }
+  const deliver = async (text: string) => {
+    const before = turnStarts().length
+    const message = await say({
+      chatId: TEAM,
+      sender: ALICE,
+      text: `@_user_1 ${text}`,
+      mentions: [mention],
+    })
+    advance(25)
+    await until(() => turnStarts().length === before + 1, '飞书消息送进经理回合')
+    return message
+  }
+  const { issue } = await call('litch_manager', 'issue_create', { title: '周会发布流程' })
+  await end()
+
+  const question = await deliver('周会几点开始？')
+  await feishuTool(FEISHU_TOOL.send, {
+    chat: TEAM,
+    replyTo: question.message_id,
+    text: '下午三点。',
+    operationId: 'issue-chat-question',
+  })
+  await feishuTool(FEISHU_TOOL.inboxDone, {})
+  await h.until(() =>
+    h.fake.calls.some(({ path }) => path.endsWith(`/${question.message_id}/reply`)),
+  )
+  assert.equal(feishu.inbox.list(manager.id, ['processed'])[0]?.messageId, question.message_id)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM feishu_issue_threads').get()?.n, 0)
+  assert.equal(count.get(manager.id)?.n, 1)
+  await end()
+
+  const followup = await deliver('发布窗口还没确定，请继续跟进周会发布流程。')
+  assert.deepEqual(
+    await feishuTool(FEISHU_TOOL.threadBind, { messageId: followup.message_id, issue: issue.id }),
+    { issue: issue.id },
+  )
+  await feishuTool(FEISHU_TOOL.inboxDone, {})
+  assert.equal(count.get(manager.id)?.n, 1)
+  assert.equal(db.prepare('SELECT issue_id FROM feishu_issue_threads').get()?.issue_id, issue.id)
+  advance(1)
+  await say({
+    chatId: TEAM,
+    sender: BOB,
+    text: '时间定在周四。',
+    parentId: followup.message_id,
+    at: feishu.now() * 1000,
+  })
+  await h.until(
+    () =>
+      db.prepare("SELECT issue_id FROM issue_events WHERE kind='external'").get()?.issue_id ===
+      issue.id,
+  )
+  await end()
 })

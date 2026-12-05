@@ -232,6 +232,7 @@ export type Topic =
   | { kind: 'suggestions'; deviceId: string }
   /** 只在看板打开时订阅；设备变更通知后重读整块看板。 */
   | { kind: 'managerBoard'; deviceId: string; managerId: string }
+  | { kind: 'managerChatMarks'; deviceId: string; managerId: string; threadId: string }
   /**
    * 一台设备上扫码绑定手机的情况（devicePairing 扩展）：已绑定的手机，和这台桌面端开出来的配对现在走到哪了。
    * 设备详情、出码对话框开着时才订阅。设备没有这项扩展时快照里 available 是 false，照样成立；
@@ -309,6 +310,7 @@ export interface TopicData {
   timedApprovals: import('../device/timed-approvals.mjs').TimedApprovalsView
   managers: ManagersView
   managerBoard: ManagerBoardTopicView
+  managerChatMarks: import('../model-manager-issue-v2.mjs').ManagerChatMarksView
   pairing: PairingTopicView
   approvals: ApprovalsTopicView
   machineApprovals: import('../../../protocol/src/machine-approvals.mjs').MachineApprovalCard[]
@@ -477,6 +479,7 @@ export interface TopicOp {
   }
   managers: ManagersOp
   managerBoard: ManagerBoardOp
+  managerChatMarks: never
   pairing: PairingOp
   approvals: ApprovalsOp
   machineApprovals: never

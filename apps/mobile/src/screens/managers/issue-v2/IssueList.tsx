@@ -1,6 +1,7 @@
 // issue 列表（71 号 8.6）：顶上固定一块搜索框和三个状态数量按钮（等你 n / 卡住 n / 进行中 n，单选，再点回到全部），
 // 下面是等你、卡住、进行中三组（各自“加载更多 · 已显示/共 n”），然后“不属于任何 issue”（默认收起，可归到 issue），
-// 最后“已结束 n”（点开才读，按结束时间倒序）。状态筛选只作用于三个未结束分组；搜索对已结束组同样生效。
+// 设备有对话归纳时再接“外部 n”（外部来的、你没参与过、也不在等你的，默认收起），最后“已结束 n”（点开才读，按结束时间倒序）。
+// 状态筛选只作用于三个未结束分组和外部组；搜索对已结束组同样生效，搜索时没有外部组。
 // 列表与计数都来自核心缓存（managers.issues.query / more），筛选由核心按设备 + 经理记住。
 import type { ManagerView } from '@litch/core'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
@@ -57,7 +58,8 @@ export function useIssueList({
   const [error, setError] = useState<unknown>(null)
   const [endedOpen, setEndedOpen] = useState(false)
   const [noneOpen, setNoneOpen] = useState(false)
-  const [tip, setTip] = useState(false)
+  const [externalOpen, setExternalOpen] = useState(false)
+  const [tip, setTip] = useState<'none' | 'external' | null>(null)
   const [moving, setMoving] = useState<{ object: string; line: boolean } | null>(null)
   const filterRef = useRef(filter)
   filterRef.current = filter
@@ -254,7 +256,14 @@ export function useIssueList({
             setNoneOpen(next)
             if (next && !none.loaded) void commands.more('none').catch((cause) => setError(cause))
           }}
-          extra={<NoneTip open={tip} onToggle={() => setTip(!tip)} />}
+          extra={
+            <FoldTip
+              label={t('mgr.x.none.tip')}
+              open={tip === 'none'}
+              testID="iv2-none-tip"
+              onToggle={() => setTip(tip === 'none' ? null : 'none')}
+            />
+          }
           trailing={
             none.needs ? (
               <Text style={{ color: c.wait, fontSize: font.size.meta }}>
@@ -263,7 +272,9 @@ export function useIssueList({
             ) : null
           }
         />
-        {tip ? <Text style={{ color: c.ink3, fontSize: 12 }}>{t('mgr.x.none.tip')}</Text> : null}
+        {tip === 'none' ? (
+          <Text style={{ color: c.ink3, fontSize: 12 }}>{t('mgr.x.none.tip')}</Text>
+        ) : null}
         {noneOpen
           ? none.entries.map((entry) => (
               <UnassignedRow
@@ -282,6 +293,57 @@ export function useIssueList({
             loading={loading('group:none')}
             testID="iv2-more:none"
             onPress={() => void commands.more('none').catch((cause) => setError(cause))}
+          />
+        ) : null}
+      </View>
+    ) : null
+
+  // 外部：外部来的、你没参与过、也不在等你的 issue（71 号 12.3）。默认收起、展开才读；搜索时核心不给这一组
+  const external = list.external
+  const externalTotal = counts.external ?? 0
+  const externalBlock =
+    external && externalTotal > 0 ? (
+      <View style={styles.group} testID="iv2-group:external">
+        <FoldTitle
+          open={externalOpen}
+          label={t('mgr.x.external')}
+          count={externalTotal}
+          testID="iv2-external-toggle"
+          rule
+          onPress={() => {
+            const next = !externalOpen
+            setExternalOpen(next)
+            if (next && !external.loaded)
+              void commands.more('external').catch((cause) => setError(cause))
+          }}
+          extra={
+            <FoldTip
+              label={t('mgr.x.external.tip')}
+              open={tip === 'external'}
+              testID="iv2-external-tip"
+              onToggle={() => setTip(tip === 'external' ? null : 'external')}
+            />
+          }
+        />
+        {tip === 'external' ? (
+          <Text style={{ color: c.ink3, fontSize: 12 }}>{t('mgr.x.external.tip')}</Text>
+        ) : null}
+        {externalOpen ? (
+          external.loaded ? (
+            external.entries.map((head) => (
+              <IssueRow key={head.id} head={head} now={now} onOpen={onOpen} />
+            ))
+          ) : (
+            <Text style={{ color: c.ink3, fontSize: font.size.meta }}>{t('manager.loading')}</Text>
+          )
+        ) : null}
+        {externalOpen && external.nextCursor ? (
+          <MoreButton
+            shown={external.entries.length}
+            total={external.total}
+            loading={loading('group:external')}
+            testID="iv2-more:external"
+            onPress={() => void commands.more('external').catch((cause) => setError(cause))}
           />
         ) : null}
       </View>
@@ -329,6 +391,7 @@ export function useIssueList({
       {groups}
       {empty}
       {unassigned}
+      {externalBlock}
       {endedBlock}
       <View style={{ height: hit }} />
     </View>
@@ -358,16 +421,25 @@ const unassignedKey = (entry: ManagerIssueUnassignedEntry) =>
       : `${entry.kind}:${entry.kind === 'line' ? entry.line.threadId : entry.threadId}`
 
 /** 问号：点开在组头下面写一行说明（手机没有悬停） */
-function NoneTip({ open, onToggle }: { open: boolean; onToggle(): void }) {
-  const t = useT()
+function FoldTip({
+  label,
+  open,
+  testID,
+  onToggle,
+}: {
+  label: string
+  open: boolean
+  testID: string
+  onToggle(): void
+}) {
   const { c, font } = useTheme()
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={t('mgr.x.none.tip')}
+      accessibilityLabel={label}
       accessibilityState={{ expanded: open }}
       hitSlop={10}
-      testID="iv2-none-tip"
+      testID={testID}
       onPress={onToggle}
     >
       <View style={[styles.tip, { borderColor: c.line3 }]}>

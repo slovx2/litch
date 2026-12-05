@@ -16,6 +16,7 @@ import {
   managerOpenText,
   managerRulesText,
 } from '../../protocol/src/client-tools-manager.mjs'
+import { MANAGER_CHAT_TOOL } from '../../protocol/src/client-tools-manager-chat.mjs'
 import { ruledNamespaces } from '../../protocol/src/codex-developer-instructions.mjs'
 import { EXTENSION } from '../../protocol/src/device.mjs'
 import {
@@ -178,6 +179,23 @@ export class DeviceManagers {
     this.writer.issues = this.issueWrites
     this.issueReads = new ManagerIssueReads(this)
     this.issues = new ManagerIssues(this)
+    this.tree.turnEndChecks.register({
+      name: 'chatRouting',
+      collect: ({ threadId, turnId, userDriven }) =>
+        userDriven && this.activeChatManager(threadId)
+          ? this.issues.chat.unrouted(threadId, turnId).map((message) => ({
+              key: `chatRouting:${message.id}`,
+              check: { name: 'chatRouting', messages: [message] },
+            }))
+          : [],
+      sent: (threadId, findings) =>
+        this.issues.chat.markReminded(
+          threadId,
+          findings.flatMap(({ check }) =>
+            check.name === 'chatRouting' ? check.messages.map(({ id }) => id) : [],
+          ),
+        ),
+    })
     this.store.onExternalIssueChanged = (managerId, id) => this.issueIndex.touch(managerId, [id])
     this.store.onIssueDelivered = (managerId, ids) => this.issueIndex.touch(managerId, ids)
     this.store.onObjectSaved = (managerId, before, after) =>
@@ -387,8 +405,7 @@ export class DeviceManagers {
       ),
     })
     if (!result.alreadyImported) {
-      // 导入和目标改号都会动 X-n：索引整份重建
-      this.store.db.prepare('DELETE FROM issue_state WHERE manager_id=?').run(id)
+      // 导入和目标改号后由索引重建统一清理和刷新。
       this.issueIndex.rebuild(id)
       this.changed(id)
     }
@@ -800,6 +817,7 @@ export class DeviceManagers {
             const eventId = this.store.enqueue(id, message)
             this.store.beginEnding(id, eventId, message)
           })
+          this.tree.turnEndChecks.discard(before.threadId)
           this.changed(id)
           this.kick(id)
         }
@@ -1058,6 +1076,18 @@ export class DeviceManagers {
           call.arguments,
         )
         if (call.tool === 'answer') this.changed(manager.id)
+      } else if (
+        call.tool === MANAGER_CHAT_TOOL.chatDistill ||
+        call.tool === MANAGER_CHAT_TOOL.chatSkip ||
+        call.tool === MANAGER_CHAT_TOOL.chatMessages
+      ) {
+        if (questionManager || manager.status !== 'active')
+          throw new ManagerError(
+            'invalidManager',
+            'Chat tools require the active owning manager conversation.',
+          )
+        result = this.issues.chat.tool(manager.id, call)
+        if (call.tool !== MANAGER_CHAT_TOOL.chatMessages) this.changed(manager.id)
       } else if (call.tool.startsWith('issue_')) {
         const args = validateTool(call.tool, call.arguments)
         if (questionManager) {
@@ -1222,6 +1252,32 @@ export class DeviceManagers {
     timer.unref()
     this.suggestionTimers.set(manager.id, timer)
   }
+  private activeChatManager(threadId: string): Manager | null {
+    if (this.closed || this.tree.host.index.archived(threadId) || this.resets.refusal(threadId))
+      return null
+    const manager = this.store.forThread(threadId)
+    return manager?.status === 'active' ? manager : null
+  }
+
+  turnEndHints(threadId: string): string | undefined {
+    const manager = this.activeChatManager(threadId)
+    return manager ? issueDeliveryHints(this, manager.id).join('\n') : undefined
+  }
+
+  /** 单独保留的忽略事件不会叫醒经理；外部批次由自己的投递服务调度。 */
+  hasTurnEndDelivery(threadId: string): boolean {
+    const manager = this.activeChatManager(threadId)
+    if (!manager || !this.store.hasDelivery(manager.id)) return false
+    return this.store.deliveries(manager.id).some((event) => {
+      const kind = parseSessionEvent(event.text).event?.kind
+      return (
+        kind !== 'manager-ignored' &&
+        kind !== 'manager-end' &&
+        !this.external?.store.queue.deliveryGroupForDelivery(event.id)
+      )
+    })
+  }
+
   kick(id: string): void {
     if (
       this.closed ||
@@ -1233,6 +1289,9 @@ export class DeviceManagers {
       .catch((error) => this.tree.host.log(`经理事件留待重试：${String(error)}`))
       .finally(() => {
         this.draining.delete(id)
+        if (this.closed) return
+        const threadId = this.store.manager(id)?.threadId
+        if (threadId && this.tree.turnEndChecks.peek(threadId)) this.tree.check(threadId)
       })
     this.draining.set(id, pending)
   }
@@ -1267,6 +1326,7 @@ export class DeviceManagers {
         if (!this.external?.prepareManagerTools(manager)) continue
         const sent = await this.tree.deliverManagerEvent(manager.threadId, '', '', {
           automatic: true,
+          withTurnEndChecks: true,
           prepare: () => {
             const latest = this.store.manager(id)
             return current() &&
@@ -1325,6 +1385,7 @@ export class DeviceManagers {
           manager.status === 'active' &&
           (await this.tree.deliverManagerEvent(manager.threadId, '', '', {
             automatic: true,
+            withTurnEndChecks: true,
             prepare,
           }))
         if (this.closed) return
@@ -1377,7 +1438,10 @@ export class DeviceManagers {
             event.id,
             parsed.event?.kind === 'manager-end'
               ? { startOnly: true, onStarted: (turnId) => this.endings.started(id, turnId) }
-              : { onStarted: (turnId) => this.resets.handoverStarted(id, event.id, turnId) },
+              : {
+                  withTurnEndChecks: this.store.reset(id)?.handoverEventId !== event.id,
+                  onStarted: (turnId) => this.resets.handoverStarted(id, event.id, turnId),
+                },
           ))
       } catch (error) {
         this.resets.handoverFailed(id, event.id, error)

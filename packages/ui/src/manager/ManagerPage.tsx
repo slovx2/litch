@@ -45,6 +45,7 @@ import {
 } from '../machine/DeferredMachineCards.tsx'
 import { SessionTodo } from '../rail/InfoRail.tsx'
 import { onFindPreparing } from '../search/actions.ts'
+import { requestChatReveal } from '../transcript/chat-reveal.ts'
 import { Transcript } from '../transcript/Transcript.tsx'
 import { ManagerSuggestions } from '../tree/SuggestionsPage.tsx'
 import { BoardError } from './BoardError.tsx'
@@ -655,6 +656,15 @@ export function ManagerPage({
     disabled,
     reason: readOnly ? readOnlyText : t('manager.offline'),
     open: openIssueV2,
+    chat: view?.features.issueChat === true,
+    revealChat: async (ref) => {
+      // 别的会话（经理重置前的旧会话）里的消息不在这里，由调用方读原文兜底
+      if (ref.threadId !== manager.threadId) return false
+      // 窄窗口一次只显示一边：切到对话再定位
+      if (location.narrow !== 'chat') onLocation({ ...location, narrow: 'chat' })
+      await new Promise<void>((done) => requestAnimationFrame(() => done()))
+      return requestChatReveal(manager.deviceId, manager.threadId, ref)
+    },
   }
   if (settings && !readOnly) {
     return (

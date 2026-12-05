@@ -4,7 +4,13 @@
 // 待整理的快速记录、外部来源与待在原帖回复、issue 之间的相关、已结束三种结果、不属于任何 issue
 // （迁移遗留的条目、待办、线，不挂 issue 的线带出的建议和请求），以及 60 个以上 issue 的分页与搜索。
 import type { ExternalMandate, ExternalRef } from '../../../protocol/src/external-sources.mjs'
+import type { ManagerQuestion } from '../../../protocol/src/manager.mjs'
 import type {
+  ManagerChatMark,
+  ManagerChatOriginal,
+} from '../../../protocol/src/manager-issue-chat.mjs'
+import type {
+  ManagerChatMessageRef,
   ManagerFeishuThreadBinding,
   ManagerIssueEvent,
   ManagerIssueEventActor,
@@ -17,7 +23,10 @@ import type {
   ManagerIssueWait,
   ManagerTodo,
 } from '../../../protocol/src/manager-issue-v2.mjs'
+import { managerIssueV2Samples } from '../../../protocol/src/manager-issue-v2-samples.mjs'
+import type { ManagerIssueComment } from '../../../protocol/src/manager-issues.mjs'
 import type { ManagerObjectHead } from '../../../protocol/src/manager-paging.mjs'
+import type { SessionView } from '../model.mjs'
 import type { SampleLang } from './sample-text.mjs'
 
 /** 设备观察到、模拟里直接写定的事实（状态推导按 71 号 4.6 的次序取） */
@@ -42,6 +51,7 @@ export interface IssueV2SeedIssue {
   title: string
   body: string
   author: 'user' | 'manager'
+  userInvolved?: boolean
   createdAt: number
   summary?: { text: string; at: number }
   capture?: { raw: string; from: 'quick' | 'composer'; at: number; triaged: boolean }
@@ -75,10 +85,169 @@ export interface IssueV2Seed {
   looseTodos: ManagerTodo[]
   looseLines: { line: ManagerIssueLine; origin: 'migrated' | 'noIssueLine' }[]
   lineRequests: { threadId: string; title: string; request: 'approval' | 'input' | 'question' }[]
+  chat?: ReturnType<typeof sampleIssueChat>
 }
 
 /** 场景名：完整示例给 m1；其余经理是空列表（只有快速记录）。 */
 export const ISSUE_V2_SAMPLE_MANAGER = 'm1'
+export const ISSUE_CHAT_SAMPLE = {
+  name: 'issue-chat',
+  deviceId: 'local',
+  managerId: ISSUE_V2_SAMPLE_MANAGER,
+  threadId: 'm1',
+  issue: 'X-12',
+  foldedDiscussion: 'D-40',
+  resolvedDiscussion: 'D-41',
+  marksIssue: 'X-17',
+  external: ['X-31', 'X-29', 'X-27'],
+} as const
+
+export function sampleIssueChat(now: number, lang: SampleLang) {
+  const t = (zh: string, en: string) => (lang === 'zh-CN' ? zh : en)
+  const contract = managerIssueV2Samples.chat
+  const reference = contract.timeline.entries.find((event) => event.kind === 'user_words')!.body
+    .messages[0]!
+  const ref = <Id extends ManagerChatMessageRef['id']>(
+    id: Id,
+    minutes: number,
+    extra: Partial<Pick<ManagerChatMessageRef, 'threadId' | 'ordinal'>> = {},
+  ): ManagerChatMessageRef & { id: Id } => ({
+    ...reference,
+    at: now - minutes * 60,
+    threadId: ISSUE_CHAT_SAMPLE.threadId,
+    turnId: `issue-chat-${id}`,
+    clientMessageId: `issue-chat-message-${id}`,
+    ...extra,
+    id,
+  })
+  const notification = ref('U-30', 121)
+  const redirect = ref('U-31', 120)
+  const { clientMessageId: _without, ...fallback } = ref('U-32', 44)
+  const redirectDetail: ManagerChatMessageRef & { id: 'U-32' } = fallback
+  const older = ref('U-33', 125, { threadId: 'm1-before-reset' })
+  const texts = {
+    'U-30': t('手机通知声音太吵，夜里会响', 'Phone notifications are too loud at night.'),
+    'U-31': t(
+      '顺便看下登录跳转那个，原页面比较好',
+      'Also check the login redirect. The original page is better.',
+    ),
+    'U-32': t('那就原页面', 'Then return to the original page.'),
+    'U-33': t('首页太远了。', 'The home page is too far away.'),
+  }
+  const redirectTitle = t('登录后跳回首页', 'Login redirects to the home page')
+  const d40Title = t('回跳到原页面吗？', 'Return to the original page?')
+  const d41Title = t('是否保留旧链接？', 'Keep the old link?')
+  const mark = (
+    { id, turnId, ordinal, clientMessageId }: ManagerChatMessageRef,
+    targets: ManagerChatMark['targets'],
+  ): ManagerChatMark => ({
+    id,
+    turnId,
+    ordinal,
+    targets,
+    ...(clientMessageId ? { clientMessageId } : {}),
+  })
+  const marks = [
+    mark(notification, [{ id: 'X-17', title: texts['U-30'] }]),
+    mark(redirect, [
+      { id: 'X-12', title: redirectTitle },
+      { id: 'D-40', title: d40Title },
+    ]),
+    mark(redirectDetail, [{ id: 'D-40', title: d40Title }]),
+  ]
+  const history: Pick<SessionView, 'turns' | 'items'> = { turns: [], items: {} }
+  const originals = new Map<
+    ManagerChatMessageRef['id'],
+    ManagerChatOriginal & { threadId: string }
+  >()
+  for (const { id, at, threadId, turnId, clientMessageId } of [
+    notification,
+    redirect,
+    redirectDetail,
+    older,
+  ]) {
+    originals.set(id, { threadId, text: texts[id], attachments: 0 })
+    if (threadId !== ISSUE_CHAT_SAMPLE.threadId) continue
+    const itemId = `${turnId}-user`
+    history.turns.push({
+      id: turnId,
+      itemIds: [itemId],
+      startedAt: at * 1000,
+      status: 'completed',
+      durationMs: 0,
+      error: null,
+    })
+    history.items[itemId] = {
+      id: itemId,
+      kind: 'userMessage',
+      text: texts[id],
+      attachments: [],
+      ...(clientMessageId ? { clientId: clientMessageId } : {}),
+    }
+  }
+  const question = (id: string, minutes: number, text: string): ManagerQuestion => ({
+    id,
+    question: text,
+    answer: null,
+    mode: 'manager',
+    status: 'completed',
+    refreshed: false,
+    at: now - minutes * 60,
+  })
+  const distilled: ManagerQuestion = {
+    ...contract.discussion,
+    at: redirectDetail.at,
+    question: texts['U-32'],
+    messages: [redirect, redirectDetail],
+  }
+  const comment = (id: string, minutes: number, body: string): ManagerIssueComment => ({
+    id,
+    body,
+    revision: 1,
+    replyTo: null,
+    author: { kind: 'manager' },
+    createdAt: now - minutes * 60,
+    updatedAt: now - minutes * 60,
+  })
+  return {
+    refs: { notification, redirect, older },
+    titles: { d40: d40Title, d41: d41Title },
+    history,
+    marks,
+    originals,
+    questions: {
+      'D-40': [
+        question('q-chat-earlier', 69, t('手机也会这样吗？', 'Does this happen on mobile too?')),
+        {
+          ...question(
+            'q-chat-redirect',
+            50,
+            t('原页面是指登录前那一页吗？', 'Does original page mean the page before login?'),
+          ),
+          answer: t(
+            '是，回跳参数里带着原路径。',
+            'Yes. The redirect parameter carries the original path.',
+          ),
+          answeredAt: now - 45 * 60,
+        },
+        distilled,
+      ],
+      'D-41': [],
+    },
+    comments: {
+      'D-40': [
+        comment(
+          'c-chat-earlier',
+          68,
+          t('先核对登录回跳参数。', 'Check the login redirect parameter first.'),
+        ),
+      ],
+      'D-41': [
+        comment('c-chat-retain', 42, t('旧链接仍有使用记录。', 'The old link is still in use.')),
+      ],
+    },
+  }
+}
 /** 经理对话里提到 issue 的一段（编号可点） */
 export function sampleIssueV2Chat(lang: SampleLang): string {
   return lang === 'zh-CN'
@@ -88,7 +257,7 @@ export function sampleIssueV2Chat(lang: SampleLang): string {
 /** 示例 GitHub 仓库 org/repo 的数字 ID */
 const REPO_ID = '20394867'
 
-export function sampleIssueV2(now: number, lang: SampleLang): IssueV2Seed {
+export function sampleIssueV2(now: number, lang: SampleLang, issueChat = false): IssueV2Seed {
   const t = (zh: string, en: string) => (lang === 'zh-CN' ? zh : en)
   const ago = (minutes: number) => now - minutes * 60
   const user: ManagerIssueEventActor = { kind: 'user' }
@@ -618,6 +787,80 @@ export function sampleIssueV2(now: number, lang: SampleLang): IssueV2Seed {
       ),
     )
   }
+  const chat = issueChat ? sampleIssueChat(now, lang) : undefined
+  if (chat) {
+    const x12 = issues.find(({ id }) => id === 'X-12')!
+    const x15 = issues.find(({ id }) => id === 'X-15')!
+    const x17 = issues.find(({ id }) => id === 'X-17')!
+    const d40 = { id: 'D-40', kind: 'decision', title: chat.titles.d40 } as const
+    const d41 = { id: 'D-41', kind: 'decision', title: chat.titles.d41 } as const
+    const discuss = (
+      n: number,
+      actor: ManagerIssueEventActor,
+      object: typeof d40 | typeof d41,
+      entryId: string,
+      role: ManagerIssueEventBodies['item_discussed']['role'],
+    ) => ev('item_discussed', n, actor, { ...object, entryId, role }, object.id)
+    x12.events.push(
+      ev('user_words', 120, user, {
+        text: t(
+          '回跳到原页面比较好，首页太远了。',
+          'Return to the original page. The home page is too far away.',
+        ),
+        messages: [chat.refs.redirect, chat.refs.older],
+        distilledBy: 'manager',
+      }),
+      ev('edited', 110, manager, { fields: ['title', 'body'] }),
+      ev('item_created', 72, manager, d40, d40.id),
+      discuss(69, user, d40, 'q-chat-earlier', 'question'),
+      discuss(68, manager, d40, 'c-chat-earlier', 'comment'),
+      discuss(50, user, d40, 'q-chat-redirect', 'question'),
+      discuss(45, manager, d40, 'q-chat-redirect', 'answer'),
+      discuss(44, user, d40, chat.questions['D-40'][2]!.id, 'distilled'),
+    )
+    x15.events.push(
+      discuss(42, manager, d41, 'c-chat-retain', 'comment'),
+      ev('item_resolved', 41, user, { ...d41, result: 'answered' }, d41.id),
+    )
+    x17.events.push(
+      ev('user_words', 121, user, {
+        text: t('手机通知夜间声音太大。', 'Phone notifications are too loud at night.'),
+        messages: [chat.refs.notification],
+        distilledBy: 'manager',
+      }),
+    )
+    // 旧场景里的外部 issue 都有用户参与；另外造出完整的折叠组，含两种来源和两种状态。
+    for (const one of issues) if (one.sources.length) one.userInvolved = true
+    issues.splice(
+      issues.findIndex((one) => one.id === 'X-31'),
+      1,
+    )
+    issues.push(
+      base('X-31', t('导出 CSV 乱码', 'CSV export has garbled text'), 12, {
+        sources: ['github'],
+        facts: { externalCi: true },
+      }),
+      base('X-29', t('测试群：打包脚本报错', 'Test group: packaging script fails'), 60, {
+        sources: ['feishu'],
+        facts: { lineRunning: true },
+        lines: [
+          line('manager-k29', t('复现打包脚本', 'Reproduce packaging failure'), {
+            running: true,
+            status: 'running',
+          }),
+        ],
+      }),
+      base('X-27', t('文档链接 404', 'Documentation link returns 404'), 2880, {
+        sources: ['github'],
+      }),
+    )
+    for (let i = 0; i < 39; i++)
+      issues.push(
+        base(`X-${300 + i}`, t(`外部反馈 ${i + 1}`, `External feedback ${i + 1}`), 90 + i * 10, {
+          sources: [i % 2 === 0 ? 'github' : 'feishu'],
+        }),
+      )
+  }
   return {
     issues,
     members: {
@@ -625,6 +868,9 @@ export function sampleIssueV2(now: number, lang: SampleLang): IssueV2Seed {
       'R-1': { issue: 'X-12' },
       'P-1': { issue: 'X-12' },
       'D-16': { issue: 'X-15' },
+      ...(chat
+        ? ({ 'D-40': { issue: 'X-12' }, 'D-41': { issue: 'X-15', related: ['X-12'] } } as const)
+        : {}),
       'D-13': { issue: 'X-14' },
       'D-11': { issue: 'X-8' },
       'D-12': { issue: null },
@@ -673,6 +919,7 @@ export function sampleIssueV2(now: number, lang: SampleLang): IssueV2Seed {
         request: 'approval',
       },
     ],
+    ...(chat ? { chat } : {}),
   }
 }
 

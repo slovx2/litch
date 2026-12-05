@@ -1,6 +1,11 @@
 // 原帖从权威对象投影；报告独立持久化。讨论、编辑和已阅均校验当前版本。
 import { randomUUID } from 'node:crypto'
-import type { ManagerActor, ManagerChange, ManagerDiscussion } from '../../protocol/src/manager.mjs'
+import type {
+  ManagerActor,
+  ManagerChange,
+  ManagerDiscussion,
+  ManagerQuestion,
+} from '../../protocol/src/manager.mjs'
 import type {
   ManagerPost,
   ManagerPostId,
@@ -364,8 +369,8 @@ export class ManagerPosts {
         q.answeredAt = managerNow()
         q.status = 'completed'
       }
-      if (!pending.length && reply)
-        current.discussion.messages.push({
+      if (!pending.length && reply) {
+        const entry: ManagerQuestion = {
           id: randomUUID(),
           mode: 'manager',
           question: '',
@@ -374,8 +379,23 @@ export class ManagerPosts {
           refreshed: false,
           at: managerNow(),
           answeredAt: managerNow(),
-        })
-      this.store.saveQuestion(current)
+        }
+        current.discussion.messages.push(entry)
+        pending.push(entry)
+      }
+      this.store.atomic(() => {
+        this.store.saveQuestion(current)
+        if (reply)
+          for (const entry of pending)
+            this.owner.issueWrites.itemDiscussed(
+              managerId,
+              before,
+              entry.id,
+              'answer',
+              'manager',
+              entry.answeredAt ?? managerNow(),
+            )
+      })
     }
     return { post: this.get(managerId, before.id) }
   }
@@ -395,7 +415,7 @@ export class ManagerPosts {
     }
     if (state.discussion.messages.some((q) => q.mode !== 'manager' && q.status === 'running'))
       invalid('A temporary reply is still running.')
-    state.discussion.messages.push({
+    const entry: ManagerQuestion = {
       id: randomUUID(),
       mode: 'manager',
       question,
@@ -403,9 +423,11 @@ export class ManagerPosts {
       status: 'running',
       refreshed: false,
       at: managerNow(),
-    })
+    }
+    state.discussion.messages.push(entry)
     this.store.transaction(() => {
       this.store.saveQuestion(state)
+      this.owner.issueWrites.itemDiscussed(managerId, post, entry.id, 'question', 'user', entry.at)
       this.store.enqueue(
         managerId,
         formatSessionEvent({

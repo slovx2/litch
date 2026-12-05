@@ -5,8 +5,12 @@
 // scripts/check-client-tools-codex.mjs 和 apps/desktop/scripts/check-first-turn.mjs。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CLIENT_TOOL_NAMESPACE } from '../../protocol/src/client-tools.mjs'
+import {
+  CLIENT_TOOL_NAMESPACE,
+  type ClientToolFunctionSpec,
+} from '../../protocol/src/client-tools.mjs'
 import { signInResult } from '../../protocol/src/client-tools-browser.mjs'
+import { MANAGER_CHAT_TOOL } from '../../protocol/src/client-tools-manager-chat.mjs'
 import { clientToolSpecs } from '../../protocol/src/client-tools-specs.mjs'
 import { dynamicToolProblems } from '../../shared/test/codex-params.mjs'
 
@@ -31,12 +35,43 @@ test('每个工具的参数最外层是对象', () => {
       assert.equal(tool.inputSchema.type, 'object', `${spec.name}.${tool.name} 的参数要是对象`)
 })
 
-test('codex 交给模型时丢掉的键只有范围（minimum、maximum），别的写了就到得了模型', () => {
+test('Codex 丢弃的约束按工具检查：常规工具只丢数值范围，经理对话工具另有长度与去重约束', () => {
+  const chat: ReadonlySet<string> = new Set(Object.values(MANAGER_CHAT_TOOL))
   const dropped = new Set<string>()
-  dynamicToolProblems(specs, dropped)
+  dynamicToolProblems(
+    specs.map((spec) =>
+      spec.name === CLIENT_TOOL_NAMESPACE.manager
+        ? { ...spec, tools: spec.tools.filter(({ name }) => !chat.has(name)) }
+        : spec,
+    ),
+    dropped,
+  )
   // codex 的参数结构（codex-rs/tools/src/json_schema/types.rs 的 JsonSchema）不认范围：模型看不到上下限，
   // 写在说明里的才看得到。新用到别的会被丢掉的键时这里会知道
   assert.deepEqual([...dropped].sort(), ['maximum', 'minimum'])
+  const manager = specs.find(({ name }) => name === CLIENT_TOOL_NAMESPACE.manager)
+  assert.ok(manager)
+  const byTool = [
+    [MANAGER_CHAT_TOOL.chatDistill, ['maxLength', 'minLength', 'uniqueItems']],
+    [MANAGER_CHAT_TOOL.chatSkip, ['minLength', 'uniqueItems']],
+    [MANAGER_CHAT_TOOL.chatMessages, ['maximum', 'minimum']],
+  ] as const
+  for (const [name, expected] of byTool) {
+    const tool: ClientToolFunctionSpec | undefined = manager.tools.find(
+      (entry) => entry.name === name,
+    )
+    assert.ok(tool)
+    const lost = new Set<string>()
+    assert.deepEqual(dynamicToolProblems([tool], lost), [])
+    assert.deepEqual([...lost].sort(), expected, name)
+  }
+  const distill = manager.tools.find(({ name }) => name === MANAGER_CHAT_TOOL.chatDistill)
+  const fields = distill?.inputSchema.properties as { text?: { description?: string } } | undefined
+  assert.match(fields?.text?.description ?? '', /at most 2000 characters/)
+  assert.match(
+    manager.tools.find(({ name }) => name === MANAGER_CHAT_TOOL.chatMessages)?.description ?? '',
+    /returns at most 30/,
+  )
 })
 
 test('litch_computer 的说明按桌面的平台出：Windows 那份也过得了校验，多一个 window 参数', () => {

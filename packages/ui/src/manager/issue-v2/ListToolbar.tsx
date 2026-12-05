@@ -10,6 +10,7 @@ import { activeIssueFilterCount } from '../../../../core/src/projection/manager-
 import type { ManagerIssueOpenState } from '../../../../protocol/src/manager-issue-v2.mts'
 import { useT } from '../../app/appearance.ts'
 import { Caret } from '../../app/icons.tsx'
+import { useIssueV2 } from './data.ts'
 import { IssuePicker, pickText } from './IssuePicker.tsx'
 
 /** 搜索框停多久再查 */
@@ -152,11 +153,13 @@ export function Options<V extends string>({
 
 type StateChoice = ManagerIssueOpenState | 'any'
 type NeedsChoice = NonNullable<ManagerIssueFilter['needs']> | 'all'
-type SourceChoice = 'any' | 'github' | 'feishu' | 'none'
+type SourceChoice = 'any' | 'external' | 'github' | 'feishu' | 'none'
 
 const stateOf = (filter: ManagerIssueFilter): StateChoice =>
   filter.states?.length === 1 ? (filter.states[0] ?? 'any') : 'any'
-const sourceOf = (filter: ManagerIssueFilter): SourceChoice => filter.sources?.[0] ?? 'any'
+/** “外部”是 GitHub 与飞书合起来的选项（核心发给设备时展开） */
+const sourceOf = (filter: ManagerIssueFilter): SourceChoice =>
+  filter.externalSources ? 'external' : (filter.sources?.[0] ?? 'any')
 
 /** 改筛选的补丁：值为 undefined 的键是去掉这一项 */
 type FilterPatch = { [K in keyof ManagerIssueFilter]?: ManagerIssueFilter[K] | undefined }
@@ -180,6 +183,8 @@ function Filters({
   counts: ManagerIssueListCounts | null
 }) {
   const t = useT()
+  // 设备有对话归纳扩展才有“外部”这一项
+  const { chat } = useIssueV2()
   const n = (state: ManagerIssueOpenState) => (counts ? ` ${counts[state]}` : '')
   const related = (
     <IssuePicker
@@ -240,11 +245,18 @@ function Filters({
         act="iv2-filter-source"
         choices={[
           ['any', t('iv2.filter.source.any')],
+          ...(chat ? [['external', t('iv2.source.external')] as [SourceChoice, string]] : []),
           ['github', t('iv2.source.github')],
           ['feishu', t('iv2.source.feishu')],
           ['none', t('iv2.source.none')],
         ]}
-        onChange={(source) => set({ sources: source === 'any' ? undefined : [source] })}
+        onChange={(source) =>
+          set(
+            source === 'external'
+              ? { externalSources: true, sources: undefined }
+              : { externalSources: undefined, sources: source === 'any' ? undefined : [source] },
+          )
+        }
       />
       {inline ? (
         <>
@@ -297,7 +309,7 @@ function Chips({
     chips.push({
       key: 'source',
       text: `${t('iv2.filter.source')}${t('iv2.colon')}${t(source === 'none' ? 'iv2.source.none' : `iv2.source.${source}`)}`,
-      clear: { sources: undefined },
+      clear: { sources: undefined, externalSources: undefined },
     })
   if (filter.untriaged)
     chips.push({ key: 'untriaged', text: t('iv2.untriaged'), clear: { untriaged: undefined } })

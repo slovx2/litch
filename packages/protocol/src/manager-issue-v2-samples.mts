@@ -10,9 +10,12 @@ import type {
   ManagerDecision,
   ManagerItem,
   ManagerLine,
+  ManagerQuestion,
   ManagerRequest,
 } from './manager.mjs'
+import type { ManagerChatMarksPage } from './manager-issue-chat.mjs'
 import type {
+  ManagerChatMessageRef,
   ManagerIssueEvent,
   ManagerIssueHeadV2,
   ManagerIssueLine,
@@ -20,6 +23,7 @@ import type {
   ManagerIssueMembership,
   ManagerIssueMigratedInput,
   ManagerIssueOverview,
+  ManagerIssueTimelinePage,
   ManagerIssueUnassignedPage,
   ManagerTodo,
 } from './manager-issue-v2.mjs'
@@ -761,5 +765,96 @@ const after = {
   } satisfies ManagerIssueMigratedInput,
 }
 
-/** 迁移前、迁移后各一份；时间为 Unix 秒，“现在”是 SAMPLE_NOW。 */
-export const managerIssueV2Samples = { before, after } as const
+// 新扩展的独立快照；原有迁移夹具继续只代表声明 V2 的连接。
+const chatRef = {
+  id: 'U-31',
+  at: e.d40Created.at + 30,
+  threadId: 't-manager',
+  turnId: 'turn-17',
+  ordinal: 0,
+  clientMessageId: 'msg-31',
+} satisfies ManagerChatMessageRef
+const chatDiscussion = {
+  id: 'q-distilled-31',
+  mode: 'distilled',
+  question: '就回到原页面。',
+  answer: null,
+  status: 'completed',
+  refreshed: false,
+  at: chatRef.at,
+  messages: [chatRef],
+} satisfies ManagerQuestion
+const chatEvents = {
+  discussed: {
+    seq: 26,
+    issueId: 'X-1',
+    objectId: 'D-40',
+    at: chatRef.at,
+    actor: { kind: 'user' },
+    kind: 'item_discussed',
+    body: {
+      id: 'D-40',
+      kind: 'decision',
+      title: e.d40Created.body.title,
+      entryId: chatDiscussion.id,
+      role: 'distilled',
+    },
+  },
+  words: {
+    seq: 25,
+    issueId: 'X-1',
+    objectId: null,
+    at: chatRef.at,
+    actor: { kind: 'user' },
+    kind: 'user_words',
+    body: {
+      text: '登录后回到原页面比较好，首页太远。',
+      messages: [chatRef],
+      distilledBy: 'manager',
+    },
+  },
+} satisfies Record<string, ManagerIssueEvent>
+const chatCounts = { ...counts, external: 1 }
+const chat = {
+  mine: {
+    ...after.open,
+    entries: [
+      { ...heads.x1, userInvolved: true },
+      { ...heads.x2, userInvolved: false, sources: ['feishu'] },
+      { ...heads.x8, userInvolved: true },
+      { ...heads.x6, userInvolved: false },
+    ],
+    total: 4,
+    counts: { ...chatCounts, stuck: 1 },
+  } satisfies ManagerIssueListResult,
+  external: {
+    ...after.open,
+    entries: [{ ...heads.x3, userInvolved: false }],
+    total: 1,
+    counts: { ...chatCounts, waiting: 0, stuck: 1, active: 0 },
+  } satisfies ManagerIssueListResult,
+  timeline: {
+    entries: [d41SeenFromX1, chatEvents.discussed, chatEvents.words],
+    nextCursor: JSON.stringify([chatEvents.words.at, chatEvents.words.seq]),
+    discussions: { 'D-40': 1, 'D-41': 0 },
+  } satisfies ManagerIssueTimelinePage,
+  discussion: chatDiscussion,
+  marks: {
+    entries: [
+      {
+        id: chatRef.id,
+        turnId: chatRef.turnId,
+        ordinal: chatRef.ordinal,
+        clientMessageId: chatRef.clientMessageId,
+        targets: [
+          { id: 'X-1', title: heads.x1.title },
+          { id: 'D-40', title: e.d40Created.body.title },
+        ],
+      },
+    ],
+    nextCursor: null,
+  } satisfies ManagerChatMarksPage,
+}
+
+/** 迁移前、迁移后和声明对话扩展的快照；时间为 Unix 秒，“现在”是 SAMPLE_NOW。 */
+export const managerIssueV2Samples = { before, after, chat } as const

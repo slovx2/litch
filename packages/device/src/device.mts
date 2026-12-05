@@ -813,6 +813,7 @@ export class DeviceServer {
       EXTENSION.managerIssueDiscussions,
       EXTENSION.managerIssueWaiting,
       EXTENSION.managerIssueV2,
+      EXTENSION.managerIssueChat,
       EXTENSION.suggestionInbox,
     )
     this.index.onChanged = () => this.sessionTree.suggestions.changed()

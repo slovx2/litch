@@ -19,6 +19,11 @@ On desktop, Enlarge opens the same viewer as in conversations: fit the whole dia
 - **筛选栏**：一行，滚动时吸在顶上：搜索（编号、标题、现状）、状态（单选）、需要你、来源、相关 issue、待整理（只看快速记录后经理还没整理的）。生效的条件显示成可逐个去掉的小标签，末尾“清除筛选”。看板窄时收成一个“筛选”按钮。
 - **详情**：点一行进入。标题行有状态和 ⋯ 菜单（完成、放弃、并入另一个 issue、编辑；已结束的是重开、编辑）；还有归属条目在等你、有线在跑或欠着原帖回复时，完成和放弃不能点，悬停看原因；放弃必须写原因。下面依次是现状（过时会标出）、需要你（与条目页同一套卡片，可直接作答）、正文、时间线与评论（全部 / 讨论）、工作线、报告、经理待办、外部来源和相关 issue。
 - **决策、建议、请你做、报告、工作线**：原有卡片和操作不变，按归属 issue 分组，“不属于任何 issue”在最前；组头可折叠，右侧箭头进 issue 详情。顶上一行工具栏：issue 选择器（选一个 issue 只看它的条目，平铺不分组）、状态、排序。卡片标题行右端标出“属于 X-n”或“相关于 X-k”。
+- **对话归纳**（设备服务支持时）：
+  - 条目上的追问、答复和评论都记进归属 issue 的时间线，相关 issue 的时间线里也有并标“属于 X-n”。同一条目连续几条折成一行，如“D-40 上讨论 3 条”；点它在原处展开完整讨论，这一段的几条高亮，更早的收成“更早 N 条”。“打开卡片 ↗”到条目页定位这张卡并打开讨论。已作答、已交付的条目行若有讨论，行尾有“展开讨论”。
+  - 经理把你在对话里说的话归纳进 issue 或条目时，时间线里显示为“你”的发言，带“经理归纳”小标，按原消息的时间排；点“原文 ↗”切到经理对话，定位那条消息并闪一下。原消息不在当前对话里（例如经理重置前的旧会话）时，显示设备留的原文；设备只保留 90 天。条目的讨论里同样显示这条发言和小标。
+  - 经理对话里被归纳过的消息，气泡下方右侧有“→ X-12 · D-40”这样的小标记，悬停看标题，点了在看板上打开那个 issue 或条目卡。
+  - issue 列表在“不属于任何 issue”之后多一组“外部 N”：外部来源进来、你没参与过、也不在等你的 issue，默认收起，展开才加载。等你处理时会移到“等你”，你评论或作答过的永久留在上面。来源筛选多一项“外部”（GitHub 与飞书）；搜索、按来源或相关筛选时不分这一组。
 - **快速记录**：看板顶栏的“新建 issue”或 Cmd+I（Windows/Linux 为 Ctrl+I）打开弹窗，只新建，不挑已有 issue；Enter 或 Cmd+Enter 提交，Shift+Enter 换行，输入法选词时的回车不提交，Esc 关闭。草稿保存在本机，提交成功才清空；失败时弹窗里显示原因，内容保留。新建的 issue 在列表里短暂高亮。
 - **发成 issue**：经理对话的输入框里，“发成 issue”（Cmd+Enter，Windows/Linux 为 Ctrl+Enter）把输入的文字建成 issue，不发给经理；带图片或附件时不能用。
 
@@ -36,6 +41,10 @@ On desktop, Enlarge opens the same viewer as in conversations: fit the whole dia
 - 工作线页同样按归属 issue 分组，顶上只有“全部 issue”选择器（选一个 issue 时也列出与它相关的线）。各页组头在编号前标出该 issue 的状态。
 - 经理对话里点 X-n 拉起半屏卡，只显示状态和现状、需要你、最近 5 条时间线；标题行的图标打开完整详情。
 - “发成 issue”在对话输入框的更多菜单（＋）里，没有快捷键；输入框为空或带图片、附件时不能点，菜单项写明原因。
+- 时间线里条目上的讨论写成一行，如“你 在 D-40 追问”；同一条目上连续几条折成“D-40 上讨论 3 条”。点开在原处展开完整讨论，这一段的几条高亮，更早的收成“更早 n 条”，底部“打开卡片 ↗”进条目页。已作答的条目有讨论时，行尾有“展开”。
+- 经理从对话里归纳的你的话显示为“你 · 经理归纳”和引号里的文字。点“原文 ↗”切到对话页签，滚到那条消息并闪一下；对话里找不到（更早的历史、经理重置前的会话）时弹出设备保存的原文，设备保留 90 天。
+- 经理对话里被归纳过的消息，气泡下方写“→ X-17”或“→ X-12 · D-40”：点 X-n 进 issue 详情，点条目编号打开条目卡。条目卡讨论里的这类发言写作“你 · 经理归纳”。
+- 设备支持对话归纳时，列表在“不属于任何 issue”之后多一组“外部 n”：外部来的、你没参与过、也不在等你的 issue，默认收起，问号点开有说明。搜索时没有这一组，命中的照常进上面的分组。手机没有来源筛选。
 
 When the device service supports issue v2, the manager board centers on issues. Tabs are Issues, Decisions, Suggestions, For you, Reports and Lines, followed by GitHub, Feishu and Reviews as before; the status card is gone. The Issues count is the number of items waiting for you. Older device services keep the v1 board described below. You can import older board exports; their items become manager to-dos, and their issue states and item links carry over.
 
@@ -45,6 +54,11 @@ The manager tool `litch_manager.summary` is the board home page. It lists every 
 - **Filter bar**: one sticky row with search (number, title, summary), Status (single choice), Needs you, Source, Related and To triage (quick captures the manager hasn’t triaged yet). Active filters become removable chips with **Clear filters**. On a narrow board they collapse into one **Filters** button.
 - **Details**: open a row. The title row has the state and a ⋯ menu (Done, Drop, Merge into another issue, Edit; Reopen and Edit once closed). Done and Drop are disabled, with the reason in the tooltip, while owned items wait for you, worklines are running or a source reply is owed; dropping requires a reason. Below are the summary (marked when stale), Needs you (the same cards as the item tabs, answerable in place), the description, the timeline with comments (All / Discussion), worklines, reports, manager to-dos, external sources and related issues.
 - **Decisions, Suggestions, For you, Reports, Lines**: cards and actions are unchanged, grouped by owning issue with **Not in any issue** first. Group headers collapse; the arrow opens the issue. A one-row toolbar holds the issue picker (one issue lists its items flat), Status and Sort. Cards show **In X-n** or **Related to X-k** at the right end of the title row.
+- **Chat distilling** (when the device service supports it):
+  - Questions, replies and comments on items appear in the owning issue's timeline, and in related issues' timelines marked **In X-n**. Consecutive ones on the same item fold into one row such as **3 messages on D-40**. Click it to expand the whole discussion in place, with this stretch highlighted and earlier messages folded into **N earlier**. **Open card ↗** goes to the item tab, finds the card and opens its discussion. Rows for answered or delivered items that have a discussion end with **Show discussion**.
+  - When the manager records what you said in the chat into an issue or item, the timeline shows it as your words with a **Distilled** tag, placed at the time of the original message. **Original ↗** switches to the manager chat, scrolls to that message and flashes it. If the message isn't in the current chat (for example, a session from before the manager was reset), the copy kept on the device appears instead; copies are kept for 90 days. The item's discussion shows the same words and tag.
+  - In the manager chat, distilled messages carry a small mark such as **→ X-12 · D-40** below the bubble on the right. Hover for the title; click to open that issue or item card on the board.
+  - After **Not in any issue**, the issue list has an **External N** group: issues from outside that you haven't taken part in and that aren't waiting for you. It is collapsed and loads when expanded. An issue moves up to **Needs you** while it waits for you, and stays above for good once you comment or answer. Source gains an **External** option (GitHub and Feishu). Searching or filtering by source or related issue shows matches in the state groups instead.
 - **Quick capture**: **New issue** in the board header or Cmd+I (Ctrl+I on Windows/Linux) opens a dialog that only creates new issues. Enter or Cmd+Enter submits, Shift+Enter adds a line, Enter while an input method is composing does not submit, and Esc closes. The draft is kept locally and cleared only after success; on failure the dialog shows the reason and keeps the text. The new issue is briefly highlighted in the list.
 - **Send as issue**: in the manager composer, **Send as issue** (Cmd+Enter, Ctrl+Enter on Windows/Linux) turns the text into an issue instead of sending it to the manager. It is unavailable with images or attachments.
 
@@ -58,6 +72,10 @@ On the phone:
 - Lines are grouped by owning issue too, with only the **All issues** picker on top (picking an issue also lists lines related to it). Group headers on every tab show the issue's state before its number.
 - Tapping X-n in the manager chat opens a half-height card with the state and summary, Needs you and the last 5 timeline entries; the icon in its title row opens the full issue.
 - **Send as issue** is in the composer's more menu (+) with no shortcut. It is disabled, with the reason shown, when the box is empty or has images or attachments.
+- Discussion on an item appears in the timeline as one line, such as "You asked on D-40"; consecutive entries on the same item fold into "3 messages on D-40". Tap to expand the full discussion in place: entries from that stretch are highlighted, older ones fold into "n earlier", and **Open card ↗** at the bottom opens the item. Answered items with a discussion get **Expand** at the end of the row.
+- Your words that the manager recorded from the chat show as "You · Distilled" with the quoted text. **Original ↗** switches to Chat, scrolls to that message and flashes it; if the chat no longer has it (older history, or a session from before a manager reset), the copy saved on the device opens instead. The device keeps it for 90 days.
+- In the manager chat, messages the manager recorded show "→ X-17" or "→ X-12 · D-40" under the bubble. Tap an X-n to open the issue, or an item number to open its card. In the card's discussion these entries read "You · Distilled".
+- When the device supports chat recording, the list gains an **External n** group after **Not in any issue**: issues from outside that you haven't taken part in and that aren't waiting on you. It starts collapsed; the question mark explains it. Searching hides the group and its matches appear in the groups above. The phone has no source filter.
 
 ### issue 与评论 / Issues and comments
 

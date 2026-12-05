@@ -86,6 +86,33 @@ export const SCENES: Scene[] = [
     steps: [nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'chat' })],
   },
   {
+    id: 'manager-issue-chat-timeline',
+    group: '经理',
+    name: 'issue 时间线：条目讨论与归纳发言',
+    note: 'X-12 时间线：“你 · 经理归纳”发言带“原文 ↗”（点了切到对话定位）；“D-40 上讨论 n 条”点开就地展开（本次几条高亮、更早 n 条、打开卡片）；D-41 已作答行右侧“展开 ▸”',
+    issueV2: true,
+    steps: [
+      nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'issues' }),
+      nav('ManagerIssue', { deviceId: 'local', managerId: 'm1', id: 'X-12' }),
+    ],
+  },
+  {
+    id: 'manager-issues-external',
+    group: '经理',
+    name: 'issue 列表：外部组',
+    note: '列表底部“外部 n (?)”默认收起，点开才读（X-31、X-29、X-27 带来源标签和状态原因）；问号点开一行说明；搜索时没有这一组',
+    issueV2: true,
+    steps: [nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'issues' })],
+  },
+  {
+    id: 'manager-chat-marks',
+    group: '经理',
+    name: '经理对话：归纳标记',
+    note: '被经理归纳过的用户消息下方“→ X-17”“→ X-12 · D-40”，X-n 进 issue 详情，D-n 打开条目卡',
+    issueV2: true,
+    steps: [nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'chat' })],
+  },
+  {
     id: 'manager-timed-allow',
     group: '经理',
     name: '工作线 · 经理限时允许',

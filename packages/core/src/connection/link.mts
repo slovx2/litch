@@ -299,6 +299,7 @@ export function createLink(options: LinkOptions): Link {
                 EXTENSION.managerIssueWaiting,
                 // managerIssueV2：声明了，X-n 带四态与归属、条目带 issue，issue/changed 带新列表头
                 EXTENSION.managerIssueV2,
+                EXTENSION.managerIssueChat,
                 EXTENSION.harnessProjectPermissions,
                 // timedApprovals：声明了才能授予、撤销限时授权，收得到名单变化
                 TIMED_APPROVALS_EXTENSION,

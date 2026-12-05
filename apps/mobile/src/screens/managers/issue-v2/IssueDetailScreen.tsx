@@ -5,7 +5,11 @@ import { keys, type ManagerBoardTopicView, type ManagerView } from '@litch/core'
 import type { NativeStackScreenProps } from '@react-navigation/native-stack'
 import { useState } from 'react'
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
-import type { ManagerIssueNumber } from '../../../../../../packages/core/src/model-manager-issue-v2.mts'
+import type {
+  ManagerChatMessageRef,
+  ManagerIssueNumber,
+} from '../../../../../../packages/core/src/model-manager-issue-v2.mts'
+import { requestChatReveal } from '../../../detail/chat-reveal'
 import type { RootStackParamList } from '../../../nav/routes'
 import { useKey } from '../../../shell/services'
 import { useT } from '../../../ui/i18n'
@@ -19,6 +23,7 @@ import { errorText, issueV2View, useIssueV2Commands, useIssueV2Watch, useNow } f
 import { IssueBlocks, type IssueLinks, NeedCards } from './IssueBlocks'
 import { IssueFolds } from './IssueFolds'
 import { closeBlock } from './labels'
+import { OriginalSheet } from './OriginalSheet'
 import { PickerSheet } from './PickerSheet'
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ManagerIssue'>
@@ -40,6 +45,7 @@ export function IssueDetailScreen({ route, navigation }: Props) {
   const [closing, setClosing] = useState<'done' | 'dropped' | null>(null)
   const [merging, setMerging] = useState(false)
   const [comment, setComment] = useState('')
+  const [original, setOriginal] = useState<ManagerChatMessageRef | null>(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const detail = v2?.details[id]
@@ -52,6 +58,12 @@ export function IssueDetailScreen({ route, navigation }: Props) {
       navigation.navigate('ManagerConsole', { deviceId, managerId, issue: next }),
     onOpenSession: (sessionId, title) =>
       navigation.push('Detail', { deviceId, sessionId, ...(title ? { title } : {}) }),
+    // 当前经理会话里的消息切到对话页签去找；经理重置前的旧会话直接读设备保存的原文
+    onOpenOriginal: (ref) => {
+      if (ref.threadId !== manager?.threadId) return setOriginal(ref)
+      requestChatReveal(deviceId, ref)
+      navigation.navigate('ManagerConsole', { deviceId, managerId, tab: 'chat' })
+    },
   }
   if (!manager || !view || !v2 || !detail)
     return (
@@ -226,6 +238,9 @@ export function IssueDetailScreen({ route, navigation }: Props) {
             if (into && into !== 'none') run(() => commands.merge(id, into))
           }}
         />
+      ) : null}
+      {original ? (
+        <OriginalSheet target={original} commands={commands} onClose={() => setOriginal(null)} />
       ) : null}
     </Screen>
   )

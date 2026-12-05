@@ -10,7 +10,8 @@
   --iv2-c: var(--wire-yellow);
 }
 [data-state="ended"],
-[data-state="none"] {
+[data-state="none"],
+[data-state="external"] {
   --iv2-c: var(--ink-3);
 }
 
@@ -1025,6 +1026,168 @@ textarea.iv2-capture-text {
   width: round(calc(28px * var(--fs)), 1px);
   padding: 0;
 }
+
+/* ---------- 对话归纳：讨论行、归纳发言、原文、就地展开的讨论 ---------- */
+/* 行里可就地展开的块占满一行，排在这一行下面 */
+.iv2-timeline > li {
+  flex-wrap: wrap;
+}
+.iv2-timeline > li > .grow {
+  min-width: 0;
+}
+.iv2-timeline > li[data-kind="item_discussed"] > .iv2-tl-dot {
+  border-color: var(--ink-2);
+}
+.iv2-timeline > li[data-kind="user_words"] > .iv2-tl-dot {
+  border-color: var(--ink-2);
+  background: var(--ink-2);
+}
+.iv2-tl-toggle {
+  padding: 0;
+  color: var(--ink-2);
+  text-align: left;
+}
+.iv2-tl-toggle:hover {
+  color: var(--ink);
+}
+.iv2-tl-toggle > span[aria-hidden] {
+  display: inline-block;
+  width: 1em;
+  color: var(--ink-3);
+}
+.iv2-tl-act {
+  flex: none;
+  padding: 0 2px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.iv2-tl-act:hover {
+  color: var(--accent);
+}
+/* 归纳发言：你 · 经理归纳 “……” 原文 ↗；引号里的话过长两行截断，点开看全 */
+.iv2-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 6px;
+}
+.iv2-distilled {
+  align-self: center;
+  border-color: var(--line-3);
+  line-height: calc(15px * var(--fs));
+  cursor: help;
+}
+.iv2-words-text {
+  display: -webkit-box;
+  flex: 1 1 12em;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--ink);
+  text-align: left;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.iv2-words-text[data-open] {
+  display: block;
+  white-space: pre-wrap;
+}
+.iv2-original-btn {
+  flex: none;
+  padding: 0 2px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.iv2-original-btn:hover {
+  color: var(--accent);
+}
+.iv2-original-list {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  align-items: baseline;
+}
+/* 原消息不在对话里：设备留的原文 */
+.iv2-original {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: var(--r2);
+  background: var(--sunken);
+}
+.iv2-original-text {
+  flex-basis: 100%;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.iv2-original-close {
+  margin-left: auto;
+  padding: 0 4px;
+  color: var(--ink-3);
+}
+.iv2-original-close:hover {
+  color: var(--ink);
+}
+/* 就地展开的讨论：左侧一条细竖线，对齐到时间线正文；这次折叠范围里的几条高亮 */
+.iv2-disc {
+  flex-basis: 100%;
+  margin: 2px 0 4px calc(3.4em + 23px);
+  padding-left: 10px;
+  border-left: 1px solid var(--line-2);
+}
+.iv2-disc > ol {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.iv2-disc > ol > li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 3px 6px;
+  border-radius: var(--r1);
+}
+.iv2-disc > ol > li[data-hl] {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.iv2-disc > ol > li > time {
+  flex: none;
+}
+.iv2-disc-body {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+}
+.iv2-disc-text {
+  flex: 1 1 12em;
+  min-width: 0;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.iv2-disc-earlier {
+  padding: 2px 6px;
+  color: var(--ink-3);
+}
+.iv2-disc-earlier:hover {
+  color: var(--ink);
+}
+.iv2-disc > p {
+  margin: 2px 6px;
+}
+
 /* 看板顶上有出错条时，吸顶栏不再往上贴边（否则把出错条压住半截） */
 .mg-body:has(> .mg-load-error) .iv2-sticky:first-child {
   margin-top: 0;

@@ -23,6 +23,10 @@ function fixture() {
   const mock = new MockIssueV2({
     clock: time.clock,
     lang: 'zh-CN',
+    issueChat: () => false,
+    itemIssue: () => {
+      throw new Error('旧设备不读条目讨论')
+    },
     board: (_device, managerId) => (managerId === 'm1' ? board : null),
     publish: () => {
       published++

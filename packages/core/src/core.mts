@@ -1720,7 +1720,7 @@ export function createCore(options: CoreOptions): Core {
         case 'managers.issues.more': {
           const { deviceId, managerId, group } =
             params as Commands['managers.issues.more']['params']
-          if (!['waiting', 'stuck', 'active', 'ended', 'none'].includes(group))
+          if (!['waiting', 'stuck', 'active', 'ended', 'none', 'external'].includes(group))
             throw new ChannelError('invalid', 'Unknown issue group')
           return await deviceOf(deviceId).managers.issueMore(managerId, group)
         }
@@ -1745,6 +1745,15 @@ export function createCore(options: CoreOptions): Core {
             filter,
             more === true,
           )
+        }
+        case 'managers.issue.discussion': {
+          const { deviceId, managerId, id } =
+            params as Commands['managers.issue.discussion']['params']
+          return await deviceOf(deviceId).managers.issueDiscussion(managerId, id)
+        }
+        case 'managers.chat.original': {
+          const { deviceId, ...given } = params as Commands['managers.chat.original']['params']
+          return await deviceOf(deviceId).managers.chatOriginal(given)
         }
         case 'managers.issue.capture': {
           const { deviceId, idempotencyKey, ...given } =
@@ -2255,6 +2264,11 @@ export function createCore(options: CoreOptions): Core {
       if (topic.kind === 'machineApprovals') return device.openMachineApprovals(sink)
       if (topic.kind === 'managers') return device.managers.open(sink)
       if (topic.kind === 'managerBoard') return device.managers.openBoard(topic.managerId, sink)
+      if (topic.kind === 'managerChatMarks')
+        return device.managers.openChatMarks(
+          { managerId: topic.managerId, threadId: topic.threadId },
+          sink,
+        )
       if (
         topic.kind === 'externalDevice' ||
         topic.kind === 'externalIdentityLogin' ||

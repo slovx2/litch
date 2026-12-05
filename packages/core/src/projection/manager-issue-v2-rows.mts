@@ -5,7 +5,9 @@ import type {
   ManagerIssueNumber,
 } from '../../../protocol/src/manager-issue-v2.mjs'
 import type { ManagerBoardTopicView } from '../model-manager.mjs'
-import type { ManagerIssueRef } from '../model-manager-issue-v2.mjs'
+import type { ManagerIssueDiscussionRow, ManagerIssueRef } from '../model-manager-issue-v2.mjs'
+
+type DiscussionEvent = Extract<ManagerIssueEvent, { kind: 'item_discussed' }>
 
 /**
  * 时间线的一行。lineReports：同一条线连续多次回报、中间没有别的事件（≥2 次）；
@@ -17,6 +19,15 @@ export type ManagerIssueTimelineRow =
   | { kind: 'lineReports'; threadId: string; title: string; events: ManagerIssueEvent[] }
   | { kind: 'minor'; events: ManagerIssueEvent[] }
   | { kind: 'todos'; events: ManagerIssueEvent[] }
+  | {
+      kind: 'discussion'
+      objectId: DiscussionEvent['body']['id']
+      count: number
+      /** 当前显示顺序里的首尾，展开时按 events 的 entryId + role 标记。 */
+      first: DiscussionEvent
+      last: DiscussionEvent
+      events: DiscussionEvent[]
+    }
 
 const MINOR = new Set(['edited', 'related_changed'])
 const TODOS = new Set(['todo_added', 'todo_closed'])
@@ -49,6 +60,27 @@ export function foldManagerIssueTimeline(
         at = end
         continue
       }
+    } else if (event.kind === 'item_discussed') {
+      const objectId = event.body.id
+      const discussion = [event]
+      while (end < events.length) {
+        const next = events[end]!
+        if (next.kind !== 'item_discussed' || next.body.id !== objectId) break
+        discussion.push(next)
+        end++
+      }
+      if (discussion.length >= 2) {
+        rows.push({
+          kind: 'discussion',
+          objectId,
+          count: discussion.length,
+          first: event,
+          last: discussion.at(-1)!,
+          events: discussion,
+        })
+        at = end
+        continue
+      }
     } else if (MINOR.has(event.kind) || TODOS.has(event.kind)) {
       const set = MINOR.has(event.kind) ? MINOR : TODOS
       while (end < events.length && set.has(events[end]!.kind)) end++
@@ -68,6 +100,31 @@ export function foldManagerIssueTimeline(
     at = at + 1
   }
   return rows
+}
+
+const discussionKey = (row: Pick<ManagerIssueDiscussionRow, 'entryId' | 'role'>) =>
+  JSON.stringify([row.entryId, row.role])
+
+/** 展开讨论：按进入的位置隐藏更早的记录；只有本行的条目高亮，较新的讨论仍可读。 */
+export function expandManagerIssueDiscussion(
+  discussion: readonly ManagerIssueDiscussionRow[],
+  events: readonly (DiscussionEvent | Extract<ManagerIssueEvent, { kind: 'item_resolved' }>)[],
+): {
+  earlier: ManagerIssueDiscussionRow[]
+  entries: { entry: ManagerIssueDiscussionRow; highlighted: boolean }[]
+} {
+  const matches = new Set(
+    events.flatMap((event) => (event.kind === 'item_discussed' ? [discussionKey(event.body)] : [])),
+  )
+  const start = discussion.findIndex((row) => matches.has(discussionKey(row)))
+  const split = Math.max(0, start)
+  return {
+    earlier: discussion.slice(0, split),
+    entries: discussion.slice(split).map((entry) => ({
+      entry,
+      highlighted: matches.has(discussionKey(entry)),
+    })),
+  }
 }
 
 /** 条目页分组的键：归属 X-n，或“不属于任何 issue”（未归类、迁移前的历史、不挂 issue 的线带出的） */

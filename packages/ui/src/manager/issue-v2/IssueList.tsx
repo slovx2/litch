@@ -1,5 +1,5 @@
-// issue 列表（71 号 8.2）：筛选栏 → 外部待分拣 → 等你 → 卡住 → 进行中 → 不属于任何 issue（默认收起）→ 已结束（默认收起，
-// 展开时才读）。分组计数、各组分页都来自设备（核心的 issuesV2.list），每组先一页，组尾“再显示 30 条（共 N）”。
+// issue 列表（71 号 8.2、12.3）：筛选栏 → 外部待分拣 → 等你 → 卡住 → 进行中 → 不属于任何 issue（默认收起）
+// → 外部（外部来的、用户没参与过、也不在等你的，默认收起）→ 已结束（默认收起）；收起的组展开时才读。分组计数、各组分页都来自设备（核心的 issuesV2.list），每组先一页，组尾“再显示 30 条（共 N）”。
 import { useEffect, useState } from 'react'
 import type {
   ManagerIssueFilter,
@@ -208,6 +208,7 @@ export function IssueList({
   const { view, commands } = useIssueV2()
   const [noneOpen, setNoneOpen] = useState(false)
   const [endedOpen, setEndedOpen] = useState(false)
+  const [externalOpen, setExternalOpen] = useState(false)
   /** 最近一次读列表没成的原因（通道错误），出错条按它说 */
   const [error, setError] = useState<unknown>(null)
   const run = (request: Promise<unknown>) =>
@@ -230,6 +231,8 @@ export function IssueList({
   const listLoading = loading.includes('list') && !shown.length
   const noneTotal = list?.counts?.none ?? list?.none.total ?? 0
   const endedTotal = list?.counts?.ended ?? list?.groups.ended.total ?? 0
+  // 外部组：设备有对话扩展、且没在搜索或按来源、相关筛选时才有（核心给 null 就不出现）
+  const externalTotal = list?.counts?.external ?? list?.external?.total ?? 0
   return (
     <div className="iv2-list" data-iv2-list>
       <ListToolbar filter={filter} onFilter={setFilter} counts={list?.counts ?? null} />
@@ -343,6 +346,48 @@ export function IssueList({
                   onMore={() => more('none')}
                 />
               ) : null}
+            </>
+          ) : null}
+        </section>
+      ) : null}
+      {list?.external && externalTotal ? (
+        <section className="iv2-group-sec" data-iv2-state-group="external">
+          <div className="iv2-fold-head" data-state="external">
+            <button
+              type="button"
+              className="iv2-fold-btn"
+              data-act="iv2-external"
+              aria-expanded={externalOpen}
+              onClick={() => {
+                if (!externalOpen && !list.external?.loaded) more('external')
+                setExternalOpen(!externalOpen)
+              }}
+            >
+              <span aria-hidden="true">{externalOpen ? '▾' : '▸'}</span> {t('iv2.external.group')}
+              <span className="iv2-group-count">{externalTotal}</span>
+            </button>
+            <span
+              className="iv2-help"
+              role="img"
+              title={t('iv2.external.tip')}
+              aria-label={t('iv2.external.tip')}
+            >
+              ?
+            </span>
+          </div>
+          {externalOpen ? (
+            <>
+              {list.external.entries.map((head) => (
+                <IssueRow key={head.id} head={head} now={now} onOpen={onOpen} />
+              ))}
+              {loading.includes('group:external') && !list.external.entries.length ? (
+                <p className="dim">{t('manager.loading')}</p>
+              ) : null}
+              <More
+                group={list.external}
+                busy={loading.includes('group:external')}
+                onMore={() => more('external')}
+              />
             </>
           ) : null}
         </section>
