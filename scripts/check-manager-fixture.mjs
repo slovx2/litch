@@ -15,6 +15,7 @@ import {
   MANAGER_DEFAULT_DISPATCH,
   MANAGER_METHOD,
 } from '../packages/device/dist/packages/protocol/src/manager.mjs'
+import { parseSessionEvent } from '../packages/device/dist/packages/protocol/src/session-tree.mjs'
 import {
   MANAGER_ANSWERS_HEARD,
   MANAGER_ENDED,
@@ -22,6 +23,7 @@ import {
   MANAGER_OPENED,
 } from './client-fixture-manager.mjs'
 import {
+  completedManagerTurn,
   managerClient,
   managerReply,
   startManagerFixture,
@@ -49,9 +51,43 @@ assert.ok(
 const replied = (client, threadId, expected, eventKind = null, turnId = null) =>
   managerReply(client, threadId, expected, eventKind, turnId, { pollMs })
 
-async function say(client, threadId, said, expected) {
+async function say(client, threadId, said, expected, manager) {
   const { turn } = await client.call('turn/start', { threadId, input: text(said) })
-  return replied(client, threadId, expected, null, turn.id)
+  const answer = await replied(client, threadId, expected, null, turn.id)
+  if (manager) {
+    // 普通经理用户回合之后还有设备发出的归纳提醒；等它结束才继续本脚本的下一条消息。
+    await until(
+      `经理回合 ${turn.id} 的归纳提醒已完成`,
+      () => client.call('thread/read', { threadId, includeTurns: true }),
+      ({ thread }) => {
+        const origin = thread.turns.findIndex(({ id }) => id === turn.id)
+        if (origin < 0) return false
+        const routing = thread.turns.slice(origin + 1).find(({ items }) =>
+          items.some(
+            (item) =>
+              item.type === 'userMessage' &&
+              item.content?.some(({ text }) => {
+                if (typeof text !== 'string') return false
+                const { event } = parseSessionEvent(text)
+                return (
+                  event?.checks?.some(({ name }) => name === 'chatRouting') ||
+                  (event?.kind.startsWith('manager-') &&
+                    text.includes('<litch-chat-routing-check>'))
+                )
+              }),
+          ),
+        )
+        return (
+          routing &&
+          completedManagerTurn(thread, client.frames, threadId, null, routing.id) &&
+          thread.status.type !== 'active'
+        )
+      },
+      90_000,
+      pollMs,
+    )
+  }
+  return answer
 }
 
 async function checkManager(t, client, cwd, harness) {
@@ -70,6 +106,8 @@ async function checkManager(t, client, cwd, harness) {
   })
   const params = { managerId: manager.id }
   const board = async () => (await client.call(MANAGER_METHOD.boardRead, params)).board
+  const sayTo = (target, message, expected) =>
+    say(client, target, message, expected, target === threadId)
   // 和打开经理页一样订阅会话，真实中断由 turn/completed 通知确认；早于订阅的开场仍读快照。
   await client.call('thread/resume', { threadId })
   await replied(client, threadId, MANAGER_OPENED, 'manager-open')
@@ -80,8 +118,7 @@ async function checkManager(t, client, cwd, harness) {
     options: [{ id: 'go', label: '开始', description: '在当前隔离目录里完成验收。' }],
     recommend: 'go',
   }
-  const heard = await say(
-    client,
+  const heard = await sayTo(
     threadId,
     `经理：add ${JSON.stringify({ kind: 'decision', newIssue: { title: '经理功能验收' }, decision })}`,
     MANAGER_HEARD,
@@ -95,8 +132,7 @@ async function checkManager(t, client, cwd, harness) {
   assert.equal(saved.status, 'open')
   // 工具说明变更不能只靠脚本识别测试；经真实 CLI 调用 answer 并核对设备写入。
   for (const answerText of ['对话中确认开始', '对话中补充：先核对夹具']) {
-    const result = await say(
-      client,
+    const result = await sayTo(
       threadId,
       `经理：answer ${JSON.stringify({ id: saved.id, optionId: 'go', text: answerText })}`,
       MANAGER_HEARD,
@@ -129,8 +165,7 @@ async function checkManager(t, client, cwd, harness) {
   assert.equal((await board()).decisions[0].answer.text, '按此方案执行')
   t.diagnostic(`${harness}：决策入看板，答复入库并收到 manager-answers`)
   const current = (await board()).decisions.find((entry) => entry.id === saved.id)
-  const reply = await say(
-    client,
+  const reply = await sayTo(
     threadId,
     `经理：reply ${JSON.stringify({ id: saved.id, revision: current.revision, text: '已核对，范围是隔离夹具' })}`,
     MANAGER_HEARD,
@@ -146,8 +181,7 @@ async function checkManager(t, client, cwd, harness) {
   )
   t.diagnostic(`${harness}：混合提交后 reply 写回追问记录`)
 
-  const temporaryAdded = await say(
-    client,
+  const temporaryAdded = await sayTo(
     threadId,
     `经理：add ${JSON.stringify({ kind: 'decision', issue, decision: { title: '待追问修正', background: '旧背景' } })}`,
     MANAGER_HEARD,
@@ -199,7 +233,7 @@ async function checkManager(t, client, cwd, harness) {
 
   const invoke = async (tool, args) =>
     JSON.parse(
-      (await say(client, threadId, `经理：${tool} ${JSON.stringify(args)}`, MANAGER_HEARD))
+      (await sayTo(threadId, `经理：${tool} ${JSON.stringify(args)}`, MANAGER_HEARD))
         .slice(MANAGER_HEARD.length)
         .trim(),
     )
@@ -289,15 +323,13 @@ async function checkManager(t, client, cwd, harness) {
   assert.ok(revised.changes.some((c) => c.objectId === published.id && c.by === 'question'))
   t.diagnostic(`${harness}：报告发布/已阅/经理回复/临时原帖更新与关系工具通过`)
 
-  const requestAdded = await say(
-    client,
+  const requestAdded = await sayTo(
     threadId,
     `经理：add ${JSON.stringify({ kind: 'request', issue, revision: 0, why: '需要真机验证', request: { title: '请复验界面', description: '**核对**实际窗口' } })}`,
     MANAGER_HEARD,
   )
   const requestId = JSON.parse(requestAdded.slice(MANAGER_HEARD.length).trim()).id
-  const requestUpdated = await say(
-    client,
+  const requestUpdated = await sayTo(
     threadId,
     `经理：update ${JSON.stringify({ kind: 'request', id: requestId, revision: 1, patch: { buttonLabel: '已复验' }, why: '明确交付文案' })}`,
     MANAGER_HEARD,
@@ -332,8 +364,7 @@ async function checkManager(t, client, cwd, harness) {
         ),
     )
   }
-  await say(
-    client,
+  await sayTo(
     threadId,
     `经理：close ${JSON.stringify({ kind: 'request', id: requestId, revision: 4, status: 'cancelled', reason: '无需进一步复验' })}`,
     MANAGER_HEARD,
@@ -341,8 +372,7 @@ async function checkManager(t, client, cwd, harness) {
   assert.equal((await board()).requests.find((entry) => entry.id === requestId).status, 'cancelled')
   t.diagnostic(`${harness}：请你做新建/更新/文字回复/交付/取消及事件均通过`)
 
-  const ownProposal = await say(
-    client,
+  const ownProposal = await sayTo(
     threadId,
     `会话：start ${JSON.stringify({ title: '经理建议检查', issue, background: '这是经理自己的建议，只有用户点击才开始，工作仅在隔离环境内进行。检查样例的字段和边界，完成后汇报，不修改真实项目、不访问个人配置、不执行外部发布。', prompt: '检查样例字段', initiation: 'propose', worktree: false })}`,
     SESSIONS_HEARD,
@@ -357,8 +387,7 @@ async function checkManager(t, client, cwd, harness) {
 
   const reportMark = '经理夹具工作线回报'
   const prompt = `${reportMark}：这是回环假模型的隔离验收，所有工作只在当前临时目录内完成。请核对任务背景、汇报完成情况和检查结果，不改任何真实项目文件，不访问个人配置，不执行外部发布。\n没验：真实窗口由集成验收执行。`
-  const start = await say(
-    client,
+  const start = await sayTo(
     threadId,
     `会话：start ${JSON.stringify({
       title: '夹具工作线',
@@ -396,8 +425,7 @@ async function checkManager(t, client, cwd, harness) {
     initiation: 'propose',
     worktree: false,
   }
-  const proposed = await say(
-    client,
+  const proposed = await sayTo(
     line.threadId,
     `会话：start ${JSON.stringify(proposalBrief)}`,
     SESSIONS_HEARD,
@@ -431,8 +459,7 @@ async function checkManager(t, client, cwd, harness) {
           ),
       ),
   )
-  await say(
-    client,
+  await sayTo(
     threadId,
     `经理：endorse ${JSON.stringify({ proposalId, reason: '值得用户发起' })}`,
     MANAGER_HEARD,
