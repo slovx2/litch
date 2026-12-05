@@ -15,6 +15,7 @@ import {
   MANAGER_PAGING_METHOD as METHOD,
 } from '../../../protocol/src/manager-paging.mjs'
 import type { ManagerPost } from '../../../protocol/src/manager-posts.mjs'
+import type { ChannelErrorShape } from '../channel/protocol.mjs'
 import type {
   ManagerBoardTopicView,
   ManagerItemPageQuery,
@@ -105,7 +106,7 @@ export class PagedManagerBoard {
   private histories: ManagerPagingView['histories'] = {}
   private busy = new Map<string, Promise<void>>()
   private counts = new Map<string, number>()
-  private error: string | null = null
+  private error: ChannelErrorShape | null = null
   private stopped = false
   private serial: Promise<void> = Promise.resolve()
   private mutation = 0
@@ -275,7 +276,7 @@ export class PagedManagerBoard {
     const promise = (key === 'lines' ? Promise.resolve() : this.serial)
       .then(() => (this.stopped ? undefined : task()))
       .catch((error) => {
-        this.error = String(error)
+        this.error = this.host.fail(error).toShape()
         throw error
       })
       .finally(() => {

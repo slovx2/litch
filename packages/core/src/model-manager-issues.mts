@@ -36,7 +36,7 @@ export interface ManagerIssuesView {
   pages: Record<string, ManagerIssuePage>
   details: Record<string, ManagerIssue>
   loading: string[]
-  error: string | null
+  error: import('./channel/protocol.mjs').ChannelErrorShape | null
 }
 export function managerIssueQueryKey(
   query: ManagerIssueQuery & { issue?: string; groupBy?: 'issue' },

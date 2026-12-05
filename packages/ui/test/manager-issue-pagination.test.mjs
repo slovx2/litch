@@ -469,13 +469,10 @@ function fixture(platform) {
       press(button)
     },
     retry() {
-      const button = nodes(tree).find((node) =>
-        platform === 'desktop'
-          ? node.props?.children === 'manager.paging.retry'
-          : node.props?.label === 'manager.paging.retry',
-      )
-      assert.ok(button, '错误旁应提供重试按钮')
-      ;(button.props.onClick ?? button.props.onPress)()
+      // 两端都是看板出错条（BoardError）上的“重试”
+      const banner = nodes(tree).find((node) => typeof node.props?.onRetry === 'function')
+      assert.ok(banner, '错误旁应提供重试按钮')
+      banner.props.onRetry()
     },
     async deliverPage() {
       await Promise.resolve()

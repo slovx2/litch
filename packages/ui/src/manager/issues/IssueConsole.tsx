@@ -39,6 +39,7 @@ import type { Selection } from '../../app/App.tsx'
 import { useT } from '../../app/appearance.ts'
 import { reasonOf } from '../../app/errors.ts'
 import { Icon } from '../../app/icons.tsx'
+import { BoardError } from '../BoardError.tsx'
 import { Decisions } from '../Decisions.tsx'
 import { useDiscussionPane } from '../discussion-pane.ts'
 import { useBoardFormKeys } from '../form-submit-keys.ts'
@@ -193,7 +194,8 @@ export function IssueConsole({
   }
   /** 看板的滚动容器：阅读页和列表共用 */
   const scroller = () => root.current?.closest<HTMLElement>('.mg-body') ?? null
-  const [error, setError] = useState('')
+  /** 最近一次读取没成的原因（通道错误），出错条按它说 */
+  const [error, setError] = useState<unknown>(null)
   const root = useRef<HTMLDivElement>(null)
   // 换页签：底部抽屉里别的类型的讨论、完整讨论页一起收起
   const shownKind = useRef(kind)
@@ -251,15 +253,12 @@ export function IssueConsole({
     onOrdinaryTotal(total)
     return () => onOrdinaryTotal(null)
   }, [total, kind, onOrdinaryTotal])
-  const invoke = useCallback(
-    (request: Promise<unknown>) => {
-      void request.then(
-        () => setError(''),
-        (cause) => setError(reasonOf(cause, t)),
-      )
-    },
-    [t],
-  )
+  const invoke = useCallback((request: Promise<unknown>) => {
+    void request.then(
+      () => setError(null),
+      (cause) => setError(cause),
+    )
+  }, [])
   const scopeKey = JSON.stringify(scope ?? null)
   // biome-ignore lint/correctness/useExhaustiveDependencies: 范围按内容比较（scopeKey）
   useEffect(() => invoke(commands.list(filter, { scope })), [invoke, commands, filter, scopeKey])
@@ -528,11 +527,7 @@ export function IssueConsole({
   if (embedded)
     return (
       <div ref={root} className="mg-stack" data-issue-console data-issue-embedded={kind}>
-        {error ? (
-          <p role="alert" className="err">
-            {error}
-          </p>
-        ) : null}
+        {error ? <BoardError error={error} /> : null}
         {visible.map(card)}
         {more ? <footer className="mg-issue-foot">{more}</footer> : null}
         {kind === 'decision' ? sendBar : null}
@@ -545,7 +540,7 @@ export function IssueConsole({
         {fullIssue ? (
           thread(full, 'page')
         ) : (
-          <IssuePageLoading id={full} error={error || issues.error || ''} onBack={closePage} />
+          <IssuePageLoading id={full} error={error || issues.error} onBack={closePage} />
         )}
       </div>
     )
@@ -590,16 +585,10 @@ export function IssueConsole({
         />
       ) : null}
       {error || issues.error ? (
-        <p role="alert" className="err">
-          {error || issues.error}{' '}
-          <button
-            type="button"
-            className="btn ghost"
-            onClick={() => invoke(commands.list(filter, { manual: true }))}
-          >
-            {t('manager.paging.retry')}
-          </button>
-        </p>
+        <BoardError
+          error={error || issues.error}
+          onRetry={() => invoke(commands.list(filter, { manual: true }))}
+        />
       ) : null}
       {!page && !linkedHead ? (
         error || issues.error ? null : (
@@ -652,7 +641,8 @@ function IssuePageLoading({
   onBack,
 }: {
   id: ManagerIssueId
-  error: string
+  /** 读这一页没成的原因（通道错误）；没有就是还在读 */
+  error: unknown
   onBack(): void
 }) {
   const t = useT()
@@ -664,13 +654,7 @@ function IssuePageLoading({
           <b className="mono mg-issue-id">{id}</b>
         </h2>
       </header>
-      {error ? (
-        <p role="alert" className="err">
-          {error}
-        </p>
-      ) : (
-        <p className="dim">{t('manager.loading')}</p>
-      )}
+      {error ? <BoardError error={error} /> : <p className="dim">{t('manager.loading')}</p>}
     </section>
   )
 }

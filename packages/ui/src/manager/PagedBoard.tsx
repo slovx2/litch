@@ -22,11 +22,11 @@ import {
 import type { ManagerObjectHead, ManagerPageKind } from '../../../protocol/src/manager-paging.mts'
 import type { Selection } from '../app/App.tsx'
 import { useT } from '../app/appearance.ts'
-import { reasonOf } from '../app/errors.ts'
 import { useKey, useServices } from '../app/services.tsx'
 import { Stamp } from '../transcript/Stamp.tsx'
 import { proposalSummary, shortObjectId } from '../tree/proposal-brief.ts'
 import { ManagerSuggestions } from '../tree/SuggestionsPage.tsx'
+import { BoardError } from './BoardError.tsx'
 import { BoardMarkdown } from './BoardMarkdown.tsx'
 import { BoardPanels, Item } from './BoardPanels.tsx'
 import { useBoardScroll } from './board-memory.ts'
@@ -117,7 +117,8 @@ export function PagedBoard({
   useEffect(() => {
     if (link && !linked) setLink(null)
   }, [link, linked])
-  const [error, setError] = useState('')
+  /** 最近一次读取没成的原因（通道错误），出错条按它说 */
+  const [error, setError] = useState<unknown>(null)
   const root = useRef<HTMLDivElement>(null)
   /** 点开或收起的那张卡：这一轮过渡让它留在原处 */
   const anchor = useRef<string | null>(null)
@@ -126,15 +127,12 @@ export function PagedBoard({
     () => ({ deviceId: manager.deviceId, managerId: manager.id }),
     [manager.deviceId, manager.id],
   )
-  const invoke = useCallback(
-    (request: Promise<unknown>) => {
-      void request.then(
-        () => setError(''),
-        (e) => setError(reasonOf(e, t)),
-      )
-    },
-    [t],
-  )
+  const invoke = useCallback((request: Promise<unknown>) => {
+    void request.then(
+      () => setError(null),
+      (e) => setError(e),
+    )
+  }, [])
   const open = useCallback(
     (id: ManagerObjectId) => {
       setSelected(id)
@@ -181,7 +179,7 @@ export function PagedBoard({
       () => {},
       (error) => {
         if (live) {
-          setError(reasonOf(error, t))
+          setError(error)
           setDetailAttempt(active)
         }
       },
@@ -189,7 +187,7 @@ export function PagedBoard({
     return () => {
       live = false
     }
-  }, [active, post, item, channel, address, t])
+  }, [active, post, item, channel, address])
   const restoring = useBoardScroll(
     root,
     reading,
@@ -295,12 +293,7 @@ export function PagedBoard({
     <InlinePostContext.Provider value={true}>
       <section data-paging-detail={active} data-linked={linked || undefined} tabIndex={-1}>
         {!post && !item && !paging.loading.includes(active) ? (
-          <p role="alert">
-            {error || paging.error}
-            <button type="button" onClick={() => open(active)}>
-              {t('manager.paging.retry')}
-            </button>
-          </p>
+          <BoardError error={error || paging.error} onRetry={() => open(active)} />
         ) : null}
         {paging.loading.includes(active) ? <p>{t('manager.loading')}</p> : null}
         {post?.kind === 'report' ? (
@@ -392,11 +385,7 @@ export function PagedBoard({
       data-manager-paging
       style={{ visibility: restoring ? 'hidden' : undefined }}
     >
-      {error || paging.error ? (
-        <p role="alert" className="err">
-          {error || paging.error}
-        </p>
-      ) : null}
+      {error || paging.error ? <BoardError error={error || paging.error} /> : null}
       {tab === 'overview' ? (
         // 概览的刷新是现状卡头上的小图标
         <Overview

@@ -179,7 +179,7 @@ export function createManagers(host: ManagersHost) {
     } catch (error) {
       if (mine !== epoch || boards.get(managerId) !== entry) return
       entry.observed = null
-      entry.view = { ...entry.view, loadError: String(error) }
+      entry.view = { ...entry.view, loadError: host.fail(error).toShape() }
       publishBoard(entry)
       host.log(`读取经理看板失败：${String(error)}`)
     } finally {

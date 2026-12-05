@@ -1025,3 +1025,7 @@ textarea.iv2-capture-text {
   width: round(calc(28px * var(--fs)), 1px);
   padding: 0;
 }
+/* 看板顶上有出错条时，吸顶栏不再往上贴边（否则把出错条压住半截） */
+.mg-body:has(> .mg-load-error) .iv2-sticky:first-child {
+  margin-top: 0;
+}

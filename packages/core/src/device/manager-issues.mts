@@ -299,7 +299,7 @@ export class ManagerIssueCache {
       } else result = await this.host.request(method, params)
     } catch (error) {
       if (mine === this.epoch) {
-        this.view = { ...this.view, error: String(error) }
+        this.view = { ...this.view, error: this.host.fail(error).toShape() }
         this.publish(this.view)
       }
       throw error
