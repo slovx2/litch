@@ -6,6 +6,7 @@ import type {
   ManagerChange,
   ManagerClosed,
   ManagerDecision,
+  ManagerQuestion,
   ManagerRequest,
 } from '../../../protocol/src/manager.mjs'
 import { managerRequestStatus } from '../../../protocol/src/manager.mjs'
@@ -21,12 +22,18 @@ import type {
   ManagerView,
   SessionManagerMark,
 } from '../model-manager.mjs'
+import { projectManagerChatMessageRef } from './manager-issue-v2.mjs'
 
 export type ManagerSessionSummary = SessionSummary & { litchManager?: SessionManagerMark }
 export const managerMark = (session: SessionSummary): SessionManagerMark | null =>
   (session as ManagerSessionSummary).litchManager ?? null
 const ms = (value: number | null): number | null => (value === null ? null : value * 1000)
 const timed = <T extends { at: number }>(value: T): T => ({ ...value, at: value.at * 1000 })
+const projectManagerQuestion = (q: ManagerQuestion): ManagerQuestion => ({
+  ...timed(q),
+  ...(q.answeredAt === undefined ? {} : { answeredAt: q.answeredAt * 1000 }),
+  ...(q.messages ? { messages: q.messages.map(projectManagerChatMessageRef) } : {}),
+})
 
 /** 待处理只计需行动的三类；报告未读仅留在报告分类（D-29）。 */
 export function managerAttentionCount(
@@ -52,7 +59,10 @@ export function projectManagerDecision(decision: ManagerDecision): ManagerDecisi
     ...decision,
     ...(decision.discussion
       ? {
-          discussion: { ...decision.discussion, messages: decision.discussion.messages.map(timed) },
+          discussion: {
+            ...decision.discussion,
+            messages: decision.discussion.messages.map(projectManagerQuestion),
+          },
         }
       : {}),
     createdAt: decision.createdAt * 1000,
@@ -79,10 +89,7 @@ export function projectManagerPost(post: ManagerPost): ManagerPost {
     versions: post.versions.map(timed),
     discussion: {
       ...post.discussion,
-      messages: post.discussion.messages.map((q) => ({
-        ...timed(q),
-        ...(q.answeredAt === undefined ? {} : { answeredAt: q.answeredAt * 1000 }),
-      })),
+      messages: post.discussion.messages.map(projectManagerQuestion),
     },
   }
 }

@@ -115,6 +115,8 @@ export interface ManagerFeaturesView {
    * 没有时界面照旧显示第一版看板，核心也不发第二版的方法。
    */
   issueV2?: boolean
+  /** 对话归纳、条目讨论时间线、外部分块；依赖 issueV2。 */
+  issueChat?: boolean
   /** 用户忽略请你做请求 */
   requestIgnore?: boolean
   paging?: boolean

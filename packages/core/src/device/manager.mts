@@ -1,6 +1,13 @@
 import {
+  MANAGER_ISSUE_CHAT_NOTIFICATION,
+  type ManagerChatChanged,
+  type ManagerChatMarksParams,
+  type ManagerChatOriginalParams,
+} from '../../../protocol/src/manager-issue-chat.mjs'
+import {
   MANAGER_POST_METHOD,
   type ManagerPost,
+  type ManagerPostId,
   type ManagerPostQuestionParams,
   type ManagerReportReadParams,
 } from '../../../protocol/src/manager-posts.mjs'
@@ -56,6 +63,7 @@ import {
 } from '../projection/manager.mjs'
 import { managerBoardIssueRefIds } from '../projection/manager-issue-v2-rows.mjs'
 import { projectManagerIssue } from '../projection/manager-public-issues.mjs'
+import { ManagerChatMarksCache } from './manager-chat-marks.mjs'
 import { openedManagerDecisions } from './manager-decisions.mjs'
 import { ManagerIssueV2Cache, type ManagerIssueV2Memory } from './manager-issue-v2.mjs'
 import { ManagerIssueCache, type ManagerIssueCallOptions } from './manager-issues.mjs'
@@ -96,6 +104,7 @@ export const IDLE_BOARDS = 8
 
 export function createManagers(host: ManagersHost) {
   const { deviceId } = host
+  const chatMarks = new ManagerChatMarksCache(host)
   const sinks = new Set<HostSink>()
   const managers = new Map<string, ManagerView>()
   const boards = new Map<string, BoardEntry>()
@@ -715,6 +724,16 @@ export function createManagers(host: ManagersHost) {
       await guarded(() => issuesV2(managerId).timeline(id, filter, more))
       return {}
     },
+    async issueDiscussion(managerId: string, id: ManagerPostId) {
+      await guarded(() => issuesV2(managerId).discussion(id))
+      return {}
+    },
+    openChatMarks(position: Omit<ManagerChatMarksParams, 'cursor'>, sink: HostSink) {
+      return chatMarks.open(position, sink)
+    },
+    chatOriginal(params: ManagerChatOriginalParams) {
+      return guarded(() => chatMarks.original(params))
+    },
     issueCapture(
       params: import('../../../protocol/src/manager-issue-v2.mjs').ManagerIssueCaptureParams,
     ) {
@@ -889,6 +908,7 @@ export function createManagers(host: ManagersHost) {
     resync() {
       epoch++
       early = null
+      chatMarks.reset(true)
       for (const entry of boards.values()) {
         entry.issues?.stop()
         if (host.features().issues)
@@ -927,6 +947,7 @@ export function createManagers(host: ManagersHost) {
     offline() {
       epoch++
       early = null
+      chatMarks.reset(false)
       for (const entry of boards.values()) {
         entry.issues?.stop()
         entry.issuesV2?.stop()
@@ -940,6 +961,10 @@ export function createManagers(host: ManagersHost) {
       }
     },
     notification(method: string, params: unknown): boolean {
+      if (method === MANAGER_ISSUE_CHAT_NOTIFICATION.changed) {
+        if (host.online()) chatMarks.notify(params as ManagerChatChanged)
+        return true
+      }
       if ((Object.values(MANAGER_ISSUE_NOTIFICATION) as string[]).includes(method)) {
         if (host.online() && host.features().issues) {
           const event =

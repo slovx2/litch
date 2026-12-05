@@ -1,6 +1,9 @@
 // 模拟核心的 issue 第二版：每个经理一份假设备（mock-issue-v2-device.mts）加核心的真缓存（device/manager-issue-v2.mts）。
 // 界面命令交给真缓存，缓存的请求由这里按协议转给假设备；假设备的写入与看板变化按真设备的样子发 issue/changed（带列表头）。
 // 桌面预览、手机预览、验收都走这一份，不各自造数据。m1 用完整示例（sample-issue-v2.mts），其余经理从空列表开始。
+
+import type { ManagerQuestion } from '../../../protocol/src/manager.mjs'
+import { MANAGER_ISSUE_CHAT_METHOD } from '../../../protocol/src/manager-issue-chat.mjs'
 import {
   isManagerIssueNumber,
   type ManagerIssueCaptureParams,
@@ -15,10 +18,15 @@ import {
 } from '../../../protocol/src/manager-issue-v2.mjs'
 import {
   MANAGER_ISSUE_METHOD,
+  type ManagerIssue,
   type ManagerIssueChangedNotification,
 } from '../../../protocol/src/manager-issues.mjs'
+import { MANAGER_PAGING_METHOD } from '../../../protocol/src/manager-paging.mjs'
+import type { ManagerPostId } from '../../../protocol/src/manager-posts.mjs'
 import { ChannelError, type Clock } from '../channel/protocol.mjs'
+import type { HostSink } from '../channel/server.mjs'
 import type { ManagersHost } from '../device/manager.mjs'
+import { ManagerChatMarksCache } from '../device/manager-chat-marks.mjs'
 import { ManagerIssueV2Cache, type ManagerIssueV2Memory } from '../device/manager-issue-v2.mjs'
 import type { ManagerBoardView } from '../model-manager.mjs'
 import type { ManagerIssueV2View } from '../model-manager-issue-v2.mjs'
@@ -32,6 +40,8 @@ export interface MockIssueV2Host {
   clock: Clock
   lang: SampleLang
   board(deviceId: string, managerId: string): ManagerBoardView | null
+  issueChat(deviceId: string): boolean
+  itemIssue(deviceId: string, managerId: string, id: ManagerPostId): ManagerIssue
   /** 第二版视图变了：把看板重发给订阅者 */
   publish(deviceId: string, managerId: string): void
 }
@@ -39,6 +49,7 @@ export interface MockIssueV2Host {
 interface Entry {
   device: FakeIssueDevice
   cache: ManagerIssueV2Cache
+  marks: ManagerChatMarksCache
   view: ManagerIssueV2View | undefined
   /** 上次发出去的列表头，比较出哪些 issue 要发 state 通知 */
   heads: Map<string, string>
@@ -46,12 +57,20 @@ interface Entry {
 }
 
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+const wireQuestion = (q: ManagerQuestion): ManagerQuestion => ({
+  ...q,
+  at: q.at / 1000,
+  ...(q.answeredAt !== undefined ? { answeredAt: q.answeredAt / 1000 } : {}),
+  ...(q.messages ? { messages: q.messages.map((ref) => ({ ...ref, at: ref.at / 1000 })) } : {}),
+})
 const V2_COMMANDS = new Set([
   'managers.issues.query',
   'managers.issues.more',
   'managers.issues.search',
   'managers.issue.watch',
   'managers.issue.timeline',
+  'managers.issue.discussion',
+  'managers.chat.original',
   'managers.issue.capture',
   'managers.issue.close',
   'managers.issue.reopen',
@@ -86,7 +105,7 @@ export class MockIssueV2 {
     if (entry) return entry
     const seed =
       deviceId === 'local' && managerId === ISSUE_V2_SAMPLE_MANAGER
-        ? sampleIssueV2(this.now(), this.host.lang)
+        ? sampleIssueV2(this.now(), this.host.lang, this.host.issueChat(deviceId))
         : {
             issues: [],
             members: {},
@@ -95,7 +114,12 @@ export class MockIssueV2 {
             looseLines: [],
             lineRequests: [],
           }
-    const device = new FakeIssueDevice(seed, () => this.host.board(deviceId, managerId), this.now)
+    const device = new FakeIssueDevice(
+      seed,
+      () => this.host.board(deviceId, managerId),
+      this.now,
+      this.host.issueChat(deviceId),
+    )
     let memory = this.memory.get(key)
     if (!memory) {
       memory = { filter: {} }
@@ -106,10 +130,19 @@ export class MockIssueV2 {
       deviceId,
       online: () => true,
       supported: () => true,
-      features: () => ({ feedback: true, posts: true, ignore: true, issues: true, issueV2: true }),
+      features: () => ({
+        feedback: true,
+        posts: true,
+        ignore: true,
+        issues: true,
+        issueV2: true,
+        issueChat: this.host.issueChat(deviceId),
+      }),
       request: ((method: string, params: Record<string, unknown>) => {
         this.requests.push({ managerId, method, params: copy(params) })
-        return Promise.resolve().then(() => copy(this.request(created, method, params)))
+        return Promise.resolve().then(() =>
+          copy(this.request(created, deviceId, managerId, method, params)),
+        )
       }) as ManagersHost['request'],
       fail: (error) =>
         error instanceof ChannelError ? error : new ChannelError('internal', String(error)),
@@ -118,6 +151,7 @@ export class MockIssueV2 {
     }
     const created: Entry = {
       device,
+      marks: new ManagerChatMarksCache(host),
       cache: new ManagerIssueV2Cache(host, managerId, memory, (view) => {
         created.view = view
         this.host.publish(deviceId, managerId)
@@ -134,6 +168,14 @@ export class MockIssueV2 {
 
   view(deviceId: string, managerId: string): ManagerIssueV2View | undefined {
     return this.entries.get(JSON.stringify([deviceId, managerId]))?.view
+  }
+
+  openChatMarks(deviceId: string, managerId: string, threadId: string, sink: HostSink) {
+    return this.entry(deviceId, managerId).marks.open({ managerId, threadId }, sink)
+  }
+
+  chatSample(deviceId: string, managerId: string) {
+    return this.entry(deviceId, managerId).device.seed.chat
   }
 
   /** 条目页（第一版 issues/list）的卡头归属；没建过第二版数据的经理按示例的归属给 */
@@ -181,6 +223,11 @@ export class MockIssueV2 {
     this.sync(entry, managerId)
   }
 
+  itemDiscussionChanged(deviceId: string, managerId: string, issueId: ManagerPostId) {
+    const entry = this.entries.get(JSON.stringify([deviceId, managerId]))
+    entry?.cache.notify({ managerId, issueId, change: 'commented', revision: 0 })
+  }
+
   private sync(entry: Entry, managerId: string, created: string[] = []) {
     for (const issue of entry.device.issues.values()) {
       const head = entry.device.head(issue)
@@ -210,7 +257,7 @@ export class MockIssueV2 {
     )
       return Promise.resolve().then(() => this.v1(name, deviceId, managerId, params))
     if (!V2_COMMANDS.has(name)) return undefined
-    const { cache } = this.entry(deviceId, managerId)
+    const { cache, marks } = this.entry(deviceId, managerId)
     const { deviceId: _device, ...given } = params
     const empty = () => ({})
     switch (name) {
@@ -225,6 +272,10 @@ export class MockIssueV2 {
         return Promise.resolve(null)
       case 'managers.issue.timeline':
         return cache.timeline(params.id, params.filter, params.more === true).then(empty)
+      case 'managers.issue.discussion':
+        return cache.discussion(params.id).then(empty)
+      case 'managers.chat.original':
+        return marks.original({ managerId, threadId: params.threadId, id: params.id })
       case 'managers.issue.capture':
         return cache.capture({
           ...(given as ManagerIssueCaptureParams),
@@ -311,7 +362,13 @@ export class MockIssueV2 {
 
   // ---------- 假设备的协议方法 ----------
 
-  private request(entry: Entry, method: string, p: Record<string, any>): unknown {
+  private request(
+    entry: Entry,
+    deviceId: string,
+    managerId: string,
+    method: string,
+    p: Record<string, any>,
+  ): unknown {
     const device = entry.device
     switch (method) {
       case METHOD.query:
@@ -321,7 +378,47 @@ export class MockIssueV2 {
       case METHOD.timeline:
         return device.timeline(p.id, p.filter, p.cursor, p.limit)
       case MANAGER_ISSUE_METHOD.read:
-        return device.read(p.id)
+        if (isManagerIssueNumber(p.id)) return device.read(p.id)
+        return { issue: this.wireItemIssue(this.host.itemIssue(deviceId, managerId, p.id)) }
+      case MANAGER_PAGING_METHOD.detail: {
+        const board = this.host.board(deviceId, managerId)
+        const post = board?.posts?.find(({ id }) => id === p.id)
+        const decision = board?.decisions.find(({ id }) => id === p.id)
+        return {
+          post: post
+            ? {
+                ...post,
+                discussion: {
+                  ...post.discussion,
+                  messages: post.discussion.messages.map(wireQuestion),
+                },
+              }
+            : null,
+          object: decision?.discussion
+            ? {
+                ...decision,
+                discussion: {
+                  ...decision.discussion,
+                  messages: decision.discussion.messages.map(wireQuestion),
+                },
+              }
+            : (decision ?? null),
+          relations: [],
+          previousClosed: null,
+          reopened: null,
+        }
+      }
+      case MANAGER_ISSUE_CHAT_METHOD.marks:
+        return {
+          entries: p.threadId === 'm1' ? (device.seed.chat?.marks ?? []) : [],
+          nextCursor: null,
+        }
+      case MANAGER_ISSUE_CHAT_METHOD.original: {
+        const original = device.seed.chat?.originals.get(p.id)
+        if (!original || original.threadId !== p.threadId) return null
+        const { threadId: _threadId, ...result } = original
+        return result
+      }
       case METHOD.capture:
         return this.capture(entry, p as ManagerIssueCaptureParams)
       case METHOD.close:
@@ -336,6 +433,21 @@ export class MockIssueV2 {
         return this.relate(entry, p as ManagerIssueRelateParams)
     }
     throw new ChannelError('unsupported', `${method} is not simulated`)
+  }
+
+  private wireItemIssue(issue: ManagerIssue): ManagerIssue {
+    return {
+      ...issue,
+      discussion: {
+        ...issue.discussion,
+        comments: issue.discussion.comments.map((c) => ({
+          ...c,
+          createdAt: c.createdAt / 1000,
+          updatedAt: c.updatedAt / 1000,
+        })),
+        questions: issue.discussion.questions.map(wireQuestion),
+      },
+    }
   }
 
   private reject(code: 'rejected' | 'invalid', zh: string, en: string): never {
@@ -489,6 +601,8 @@ export class MockIssueV2 {
     into.lines = [...into.lines, ...from.lines]
     from.lines = []
     into.sources = [...new Set([...into.sources, ...from.sources])]
+    into.userInvolved =
+      device.head(into).userInvolved === true || device.head(from).userInvolved === true
     const at = this.now()
     from.outcome = 'merged'
     from.mergedInto = into.id

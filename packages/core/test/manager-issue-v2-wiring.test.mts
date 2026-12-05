@@ -2,15 +2,21 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  MANAGER_ISSUE_CHAT_METHOD as CHAT,
+  MANAGER_ISSUE_CHAT_NOTIFICATION as CHAT_NOTICE,
+} from '../../protocol/src/manager-issue-chat.mjs'
+import {
   MANAGER_ISSUE_V2_METHOD as M,
   type ManagerIssueListParams,
 } from '../../protocol/src/manager-issue-v2.mjs'
 import { MANAGER_ISSUE_METHOD } from '../../protocol/src/manager-issues.mjs'
+import { MANAGER_PAGING_METHOD } from '../../protocol/src/manager-paging.mjs'
 import type { HostSink } from '../src/channel/server.mjs'
 import { createManagers, IDLE_BOARDS, type ManagersHost } from '../src/device/manager.mjs'
 import { FakeIssueDevice } from '../src/mock/mock-issue-v2-device.mjs'
 import { sampleIssueV2 } from '../src/mock/sample-issue-v2.mjs'
 import type { ManagerBoardTopicView, ManagerFeaturesView } from '../src/model-manager.mjs'
+import type { ManagerChatMarksView } from '../src/model-manager-issue-v2.mjs'
 import { fakeClock } from './helpers.mjs'
 
 const flush = async () => {
@@ -20,8 +26,14 @@ const flush = async () => {
 function fixture(features: Partial<ManagerFeaturesView> = { issues: true, issueV2: true }) {
   const time = fakeClock()
   const now = () => Math.floor(time.clock.now() / 1000)
-  const device = new FakeIssueDevice(sampleIssueV2(now(), 'zh-CN'), () => null, now)
+  const device = new FakeIssueDevice(
+    sampleIssueV2(now(), 'zh-CN', features.issueChat),
+    () => null,
+    now,
+    features.issueChat,
+  )
   let online = true
+  let marked = device.seed.chat?.marks ?? []
   const requests: { method: string; params: any }[] = []
   const host: ManagersHost = {
     clock: time.clock,
@@ -34,7 +46,30 @@ function fixture(features: Partial<ManagerFeaturesView> = { issues: true, issueV
       if (method === M.query) return structuredClone(device.query(params as ManagerIssueListParams))
       if (method === M.unassigned)
         return structuredClone(device.unassigned(params.cursor, params.limit))
-      if (method === MANAGER_ISSUE_METHOD.read) return structuredClone(device.read(params.id))
+      if (method === M.timeline)
+        return structuredClone(
+          device.timeline(params.id, params.filter, params.cursor, params.limit),
+        )
+      if (method === CHAT.marks) {
+        assert.equal(params.threadId, 'm1')
+        const offset = params.cursor === 'opaque:next-page' ? 1 : 0
+        return {
+          entries: marked.slice(offset, offset ? undefined : 1),
+          nextCursor: !offset && marked.length > 1 ? 'opaque:next-page' : null,
+        }
+      }
+      if (method === MANAGER_ISSUE_METHOD.read) {
+        if (params.id === 'D-40' && device.seed.chat)
+          return {
+            issue: { discussion: { comments: device.seed.chat.comments['D-40'], questions: [] } },
+          }
+        return structuredClone(device.read(params.id))
+      }
+      if (method === MANAGER_PAGING_METHOD.detail && params.id === 'D-40' && device.seed.chat)
+        return {
+          object: { discussion: { messages: device.seed.chat.questions['D-40'] } },
+          post: null,
+        }
       if (method === MANAGER_ISSUE_METHOD.list)
         return { page: { query: params, entries: [], total: 0, nextCursor: null } }
       if (method === 'litch/manager/board/read')
@@ -74,8 +109,198 @@ function fixture(features: Partial<ManagerFeaturesView> = { issues: true, issueV
     setOnline: (value: boolean) => {
       online = value
     },
+    removeMark: () => {
+      marked = marked.slice(1)
+    },
   }
 }
+
+test('仅声明 V2 的设备不分外部组，也不发讨论、标记和原文请求', async () => {
+  const f = fixture()
+  f.managers.openBoard('m1', f.sink('m1'))
+  await f.managers.issueList('m1')
+  assert.equal(f.view()?.list.external, null)
+  assert.ok(
+    f.requests.filter(({ method }) => method === M.query).every(({ params }) => !params.audience),
+  )
+  await f.managers.issueTimeline('m1', 'X-12', 'all')
+  assert.equal(f.view()?.timelines['X-12']?.all?.discussions, undefined)
+  const before = f.requests.length
+  await assert.rejects(f.managers.issueMore('m1', 'external'), { code: 'unsupported' })
+  await assert.rejects(f.managers.issueDiscussion('m1', 'D-40'), { code: 'unsupported' })
+  await assert.rejects(f.managers.chatOriginal({ managerId: 'm1', threadId: 'm1', id: 'U-31' }), {
+    code: 'unsupported',
+  })
+  let marks: ManagerChatMarksView | undefined
+  f.managers.openChatMarks(
+    { managerId: 'm1', threadId: 'm1' },
+    {
+      snapshot: (value) => {
+        marks = value as ManagerChatMarksView
+      },
+      delta() {},
+      error(error) {
+        throw error
+      },
+    },
+  )()
+  await flush()
+  assert.equal(marks?.available, false)
+  assert.equal(f.requests.length, before)
+})
+
+test('外部组延迟翻页；翻页和已结束都不覆盖我的状态计数', async () => {
+  const f = fixture({ issues: true, issueV2: true, issueChat: true })
+  f.managers.openBoard('m1', f.sink('m1'))
+  await f.managers.issueList('m1')
+  const counts = f.view()?.list.counts
+  assert.equal(counts?.external, 42)
+  assert.equal(f.view()?.list.external?.loaded, false)
+  assert.equal(f.view()?.list.external?.total, 42)
+  const queries = () =>
+    f.requests
+      .filter(({ method }) => method === M.query)
+      .map(({ params }) => params as ManagerIssueListParams)
+  assert.deepEqual(
+    queries().map(({ audience }) => audience),
+    ['mine', 'mine', 'mine'],
+  )
+  await f.managers.issueMore('m1', 'external')
+  assert.equal(f.view()?.list.external?.entries.length, 30)
+  assert.equal(f.view()?.list.external?.total, 42)
+  const cursor = f.view()?.list.external?.nextCursor
+  assert.ok(cursor)
+  await f.managers.issueMore('m1', 'external')
+  assert.equal(queries().at(-1)?.cursor, cursor)
+  assert.equal(f.view()?.list.external?.entries.length, 42)
+  assert.equal(f.view()?.list.external?.nextCursor, null)
+  await f.managers.issueMore('m1', 'ended')
+  assert.deepEqual(f.view()?.list.counts, counts)
+  assert.equal(queries().at(-1)?.audience, undefined)
+
+  for (const filter of [
+    { externalSources: true } as const,
+    { text: '导出' },
+    { relatedTo: 'X-12' } as const,
+  ]) {
+    await f.managers.issueList('m1', filter)
+    assert.equal(f.view()?.list.external, null)
+    assert.equal(queries().at(-1)?.audience, undefined)
+    if ('externalSources' in filter)
+      assert.deepEqual(queries().at(-1)?.sources, ['github', 'feishu'])
+  }
+  await f.managers.issueList('m1', { states: ['stuck'] })
+  await f.managers.issueMore('m1', 'external')
+  assert.equal(f.view()?.list.counts?.external, 42)
+  assert.ok(f.view()?.list.external?.entries.length)
+  assert.ok(f.view()?.list.external?.entries.every(({ state }) => state === 'stuck'))
+  assert.deepEqual(queries().at(-1)?.states, ['stuck'])
+})
+
+test('外部条目等你时上移，等你结束时回到外部组，用户参与后留在上方', async () => {
+  const f = fixture({ issues: true, issueV2: true, issueChat: true })
+  f.managers.openBoard('m1', f.sink('m1'))
+  await f.managers.issueList('m1')
+  await f.managers.issueMore('m1', 'external')
+  const issue = f.device.issues.get('X-31')!
+  const external = f.device.head(issue)
+  const change = (head: typeof external) =>
+    f.managers.notification('litch/manager/issue/changed', {
+      managerId: 'm1',
+      issueId: issue.id,
+      revision: 2,
+      change: 'state',
+      head,
+    })
+  const list = () => f.view()!.list
+  const inExternal = () => list().external?.entries.some(({ id }) => id === issue.id)
+  assert.equal(inExternal(), true)
+  change({ ...external, state: 'waiting', stateWhy: 'needs', needs: { count: 1, related: 1 } })
+  assert.equal(inExternal(), false)
+  assert.equal(list().counts?.external, 41)
+  assert.ok(list().groups.waiting.entries.some(({ id }) => id === issue.id))
+  change(external)
+  assert.equal(inExternal(), true)
+  assert.equal(list().counts?.external, 42)
+  assert.ok(!list().groups.waiting.entries.some(({ id }) => id === issue.id))
+  f.device.record(
+    issue,
+    'comment',
+    { kind: 'user' },
+    { commentId: 'test-comment', preview: '参与讨论' },
+  )
+  change(f.device.head(issue))
+  assert.equal(inExternal(), false)
+  assert.equal(list().counts?.external, 41)
+  assert.ok(list().groups.stuck.entries.some(({ id }) => id === issue.id))
+  f.time.advance(60)
+  await flush()
+  assert.equal(list().counts?.external, 41)
+})
+
+test('讨论由两次读取合并缓存；收到条目通知后同一编号重新读', async () => {
+  const f = fixture({ issues: true, issueV2: true, issueChat: true })
+  f.managers.openBoard('m1', f.sink('m1'))
+  await f.managers.issueDiscussion('m1', 'D-40')
+  assert.deepEqual(
+    f.view()?.discussions['D-40']?.map(({ role }) => role),
+    ['question', 'comment', 'question', 'answer', 'distilled'],
+  )
+  const before = f.requests.length
+  await f.managers.issueDiscussion('m1', 'D-40')
+  assert.equal(f.requests.length, before)
+  f.managers.notification('litch/manager/issue/changed', {
+    managerId: 'm1',
+    issueId: 'D-40',
+    change: 'commented',
+    revision: 2,
+  })
+  assert.equal(f.view()?.discussions['D-40'], undefined)
+  await f.managers.issueDiscussion('m1', 'D-40')
+  assert.equal(f.requests.filter(({ method }) => method === MANAGER_PAGING_METHOD.detail).length, 2)
+})
+
+test('对话标记按会话订阅、逐页回传游标，通知后更新并删去旧标记', async () => {
+  const f = fixture({ issues: true, issueV2: true, issueChat: true })
+  const position = { managerId: 'm1', threadId: 'm1' }
+  let marks: ManagerChatMarksView | undefined
+  const close = f.managers.openChatMarks(position, {
+    snapshot: (value) => {
+      marks = value as ManagerChatMarksView
+    },
+    delta() {},
+    error(error) {
+      throw error
+    },
+  })
+  await flush()
+  const callCursors = () =>
+    f.requests.filter(({ method }) => method === CHAT.marks).map(({ params }) => params.cursor)
+  assert.deepEqual(
+    marks?.entries.map(({ id }) => id),
+    ['U-30', 'U-31', 'U-32'],
+  )
+  assert.deepEqual(callCursors(), [undefined, 'opaque:next-page'])
+  f.removeMark()
+  f.managers.notification(CHAT_NOTICE.changed, {
+    ...position,
+    threadId: 'unrelated',
+    ids: ['U-30'],
+  })
+  await flush()
+  assert.equal(callCursors().length, 2)
+  f.managers.notification(CHAT_NOTICE.changed, { ...position, ids: ['U-30'] })
+  await flush()
+  assert.deepEqual(
+    marks?.entries.map(({ id }) => id),
+    ['U-31', 'U-32'],
+  )
+  assert.deepEqual(callCursors().slice(-2), [undefined, 'opaque:next-page'])
+  close()
+  f.managers.notification(CHAT_NOTICE.changed, { ...position, ids: ['U-31'] })
+  await flush()
+  assert.equal(callCursors().length, 4)
+})
 
 test('设备没声明第二版：列表命令回 unsupported，不发请求；条目页去掉 issue 筛选与分组', async () => {
   const f = fixture({ issues: true, issueWaiting: true, issueDiscussions: true })

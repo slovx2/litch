@@ -3,10 +3,16 @@ import { managerBoardIssueRefIds } from '../projection/manager-issue-v2-rows.mjs
 import { mockPosts, sampleReport } from './manager-posts.mjs'
 import { MockIssueV2 } from './mock-manager-issue-v2.mjs'
 import { MockManagerIssues } from './mock-manager-issues.mjs'
-import { ISSUE_V2_SAMPLE_MANAGER, sampleIssueV2Chat } from './sample-issue-v2.mjs'
+import {
+  ISSUE_CHAT_SAMPLE,
+  ISSUE_V2_SAMPLE_MANAGER,
+  sampleIssueV2Chat,
+} from './sample-issue-v2.mjs'
 import { sampleManagerIssues } from './sample-manager-issues.mjs'
+
 // 模拟经理：与真实通道同形的快照、增量和命令，答复按项校验版本。
 
+import type { ManagerIssue } from '../../../protocol/src/manager-issues.mjs'
 import { forwardedManagerQuestion } from '../../../protocol/src/manager-question.mjs'
 import { formatSessionEvent } from '../../../protocol/src/session-tree.mjs'
 import { ChannelError, type Commands } from '../channel/protocol.mjs'
@@ -20,6 +26,7 @@ import type {
 } from '../model-manager.mjs'
 import { phrase } from '../phrase.mjs'
 import { managerMark } from '../projection/manager.mjs'
+import { projectManagerChatMessageRef } from '../projection/manager-issue-v2.mjs'
 import type { MockTasksHost } from './mock-tasks.mjs'
 import {
   type ManagerSessionSummary,
@@ -52,6 +59,7 @@ export interface MockManagerHost
   issues?: boolean
   /** 是否宣告 issue 第二版（litchManagerIssueV2）；不给当作不宣告（宣告了 issue 时才算） */
   issuesV2?: boolean
+  issueChat?: boolean
   /** 发出结束事件并开始收尾回合；回合停止时由宿主调用 turnEnded。 */
   ending(deviceId: string, threadId: string, prompt: string, answer: string): string
 }
@@ -62,6 +70,20 @@ export function createMockManagers(host: MockManagerHost) {
     lang: host.lang,
     board: (deviceId, managerId) =>
       state(deviceId).boards.find((board) => board.managerId === managerId) ?? null,
+    issueChat: (deviceId) => features(deviceId).issueChat === true,
+    itemIssue: (deviceId, managerId, id) => {
+      const board = state(deviceId).boards.find((row) => row.managerId === managerId)
+      if (!board) throw new ChannelError('notFound', 'Manager board not found')
+      return (
+        issues.command(
+          key(deviceId, managerId),
+          board,
+          'managers.issue.read',
+          { id },
+          host.clock.now(),
+        ) as { issue: ManagerIssue }
+      ).issue
+    },
     publish: (deviceId, managerId) => {
       for (const sink of boards.get(key(deviceId, managerId)) ?? [])
         sink.delta([{ op: 'managerBoard.set', view: copy(boardView(deviceId, managerId)) }])
@@ -73,13 +95,28 @@ export function createMockManagers(host: MockManagerHost) {
       const [deviceId, managerId] = JSON.parse(managerKey) as [string, string]
       return features(deviceId).issueV2 ? issuesV2.membership(deviceId, managerId, id) : null
     },
-    seed: (key, specials) =>
-      sampleManagerIssues(
-        (JSON.parse(key) as [string, string])[1],
-        specials,
-        host.clock.now(),
-        host.lang,
-      ),
+    seed: (key, specials) => {
+      const [deviceId, managerId] = JSON.parse(key) as [string, string]
+      const sample = sampleManagerIssues(managerId, specials, host.clock.now(), host.lang)
+      if (features(deviceId).issueChat && managerId === ISSUE_CHAT_SAMPLE.managerId) {
+        const seeded = issuesV2.chatSample(deviceId, managerId)
+        for (const id of [
+          ISSUE_CHAT_SAMPLE.foldedDiscussion,
+          ISSUE_CHAT_SAMPLE.resolvedDiscussion,
+        ]) {
+          const issue = sample.find((row) => row.id === id) ?? specials.find((row) => row.id === id)
+          if (!issue || !seeded) continue
+          const comments = seeded.comments[id].map((c) => ({
+            ...c,
+            createdAt: c.createdAt * 1000,
+            updatedAt: c.updatedAt * 1000,
+          }))
+          issue.discussion = { ...issue.discussion, comments }
+          if (!sample.includes(issue)) sample.push(issue)
+        }
+      }
+      return sample
+    },
   })
   const states = new Map<string, ReturnType<typeof sampleManagers>>()
   const histories = new Map<string, ReturnType<typeof sampleManagerHistory>>()
@@ -120,6 +157,9 @@ export function createMockManagers(host: MockManagerHost) {
       issueWaiting: !old && host.issues !== false,
       // 第二版只在显式打开时宣告（不出现这个键与旧设备服务同形）
       ...(!old && host.issues !== false && host.issuesV2 === true ? { issueV2: true } : {}),
+      ...(!old && host.issues !== false && host.issuesV2 === true && host.issueChat === true
+        ? { issueChat: true }
+        : {}),
       resetTarget: !old,
     }
   }
@@ -174,12 +214,68 @@ export function createMockManagers(host: MockManagerHost) {
       for (const manager of value.managers) {
         const board = value.boards.find((board) => board.managerId === manager.id)
         if (!board) continue
+        const chat = features(id).issueChat ? issuesV2.chatSample(id, manager.id) : undefined
+        const answered = board.decisions.find((decision) => decision.id === 'D-11')
+        if (chat && answered) {
+          for (const [decisionId, title] of [
+            ['D-40', chat.titles.d40],
+            ['D-41', chat.titles.d41],
+          ] as const) {
+            board.decisions.push({
+              ...answered,
+              id: decisionId,
+              title,
+              options: [
+                {
+                  id: 'a',
+                  label: decisionId === 'D-41' ? t('保留', 'Keep') : t('原页面', 'Original page'),
+                  description: '',
+                },
+                {
+                  id: 'b',
+                  label: decisionId === 'D-41' ? t('移除', 'Remove') : t('首页', 'Home page'),
+                  description: '',
+                },
+              ],
+              answer: {
+                optionId: 'a',
+                text: '',
+                by: 'user',
+                at: host.clock.now() - (decisionId === 'D-41' ? 41 : 43) * 60_000,
+              },
+              discussion: {
+                light: false,
+                summary: null,
+                forwarded: 0,
+                messages: chat.questions[decisionId].map((q) => ({
+                  ...q,
+                  at: q.at * 1000,
+                  ...(q.answeredAt !== undefined ? { answeredAt: q.answeredAt * 1000 } : {}),
+                  ...(q.messages ? { messages: q.messages.map(projectManagerChatMessageRef) } : {}),
+                })),
+              },
+            })
+          }
+          board.posts = mockPosts(board)
+        }
         const history = sampleManagerHistory(manager, board, host.lang)
         // 第二版示例：经理的回答里提到 X-n，对话里点编号拉起半屏卡
         if (features(id).issueV2 && id === 'local' && manager.id === ISSUE_V2_SAMPLE_MANAGER)
           for (const item of Object.values(history.items))
             if (item.kind === 'agentMessage')
               item.text = `${item.text}\n\n${sampleIssueV2Chat(host.lang)}`
+        if (chat) {
+          const opening = history.turns[0]
+          const firstMessage = chat.history.turns[0]?.startedAt
+          if (
+            opening &&
+            firstMessage != null &&
+            (opening.startedAt ?? firstMessage) >= firstMessage
+          )
+            opening.startedAt = firstMessage - 60_000
+          history.turns.push(...chat.history.turns)
+          Object.assign(history.items, chat.history.items)
+        }
         histories.set(key(id, manager.threadId), history)
       }
     }
@@ -380,6 +476,11 @@ export function createMockManagers(host: MockManagerHost) {
       )
     // 与核心一致：没宣告的能力不发请求；只有决策答复的 feedback 照常（核心改走 answers/submit）
     const has = features(deviceId)
+    if (
+      !has.issueChat &&
+      (name === 'managers.issue.discussion' || name === 'managers.chat.original')
+    )
+      throw oldDevice()
     const given = params as { questions?: unknown[]; requests?: unknown[] }
     if (
       (!has.posts && POSTS_COMMANDS.has(name)) ||
@@ -567,6 +668,15 @@ export function createMockManagers(host: MockManagerHost) {
         params as Record<string, unknown>,
         host.clock.now(),
       )
+      if (name === 'managers.issue.comment' && has.issueChat) {
+        const { id } = params as Commands['managers.issue.comment']['params']
+        if (/^[DRPS]-/.test(id))
+          issuesV2.itemDiscussionChanged(
+            deviceId,
+            managerId,
+            id as import('../../../protocol/src/manager-posts.mjs').ManagerPostId,
+          )
+      }
       publish(deviceId, manager, board)
       // 模拟经理：跟进开着时过一会儿回一条（暂停时不回），回复标成未读
       if (name === 'managers.issue.comment' && manager.status === 'active')
@@ -1246,6 +1356,8 @@ export function createMockManagers(host: MockManagerHost) {
         'managers.issues.search',
         'managers.issue.watch',
         'managers.issue.timeline',
+        'managers.issue.discussion',
+        'managers.chat.original',
         'managers.issue.capture',
         'managers.issue.close',
         'managers.issue.reopen',
@@ -1279,6 +1391,9 @@ export function createMockManagers(host: MockManagerHost) {
       ].includes(name)
         ? run(name, params)
         : undefined
+    },
+    openChatMarks(deviceId: string, managerId: string, threadId: string, sink: HostSink) {
+      return issuesV2.openChatMarks(deviceId, managerId, threadId, sink)
     },
   }
 }

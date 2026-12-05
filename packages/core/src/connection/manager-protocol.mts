@@ -21,12 +21,14 @@ import type {
   ManagerUpdateParams,
   ManagerUpdateResponse,
 } from '../../../protocol/src/manager.mjs'
+import type { ManagerIssueChatRequests } from '../../../protocol/src/manager-issue-chat.mjs'
 import type { ManagerIssueV2Requests } from '../../../protocol/src/manager-issue-v2.mjs'
 import type { ManagerIssueRequests } from '../../../protocol/src/manager-issues.mjs'
 import type { ManagerPagingRequests } from '../../../protocol/src/manager-paging.mjs'
 export interface ManagerRequests
   extends ManagerPagingRequests,
     ManagerIssueRequests,
+    ManagerIssueChatRequests,
     ManagerIssueV2Requests {
   'litch/manager/reference/read': {
     params: { managerId: string; reference: string }

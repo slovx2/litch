@@ -1,9 +1,11 @@
 import type { ManagerIssue, ManagerIssuePage } from '../../../protocol/src/manager-issues.mjs'
+import { projectManagerChatMessageRef } from './manager-issue-v2.mjs'
 export function projectManagerIssue(issue: ManagerIssue): ManagerIssue {
   const question = (q: ManagerIssue['discussion']['questions'][number]) => ({
     ...q,
     at: q.at * 1000,
     ...(q.answeredAt === undefined ? {} : { answeredAt: q.answeredAt * 1000 }),
+    ...(q.messages ? { messages: q.messages.map(projectManagerChatMessageRef) } : {}),
   })
   return {
     ...issue,

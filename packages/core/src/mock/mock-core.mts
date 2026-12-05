@@ -164,6 +164,8 @@ export interface MockCoreOptions {
    * （sample-issue-v2.mts：四态、需要你、待整理、外部来源、不属于任何 issue、60 个以上 issue），桌面与手机预览共用
    */
   managerIssueV2?: boolean
+  /** 第二版示例默认包含 issue-chat 场景；false 时模拟只声明 V2 的设备。 */
+  managerIssueChat?: boolean
   /** 本机整理存在哪（界面预览可以给浏览器存储）。不给就只记在内存里 */
   organizer?: OrganizerStore
 }
@@ -2320,6 +2322,7 @@ export function createMockCore(options: MockCoreOptions): MockCore {
   const managers = createMockManagers({
     issues: options.managerIssues !== false,
     issuesV2: options.managerIssueV2 === true,
+    issueChat: options.managerIssueChat !== false,
     summaries: (deviceId) => sidebars.get(deviceId)?.sessions ?? [],
     suggestions: (deviceId, includeSettled) =>
       suggestionsView(deviceId, includeSettled).suggestions,
@@ -3978,6 +3981,8 @@ export function createMockCore(options: MockCoreOptions): MockCore {
       if (topic.kind === 'managers') return managers.subscribe(topic.deviceId, sink)
       if (topic.kind === 'managerBoard')
         return managers.subscribe(topic.deviceId, sink, topic.managerId)
+      if (topic.kind === 'managerChatMarks')
+        return managers.openChatMarks(topic.deviceId, topic.managerId, topic.threadId, sink)
       if (topic.kind === 'tasks') return tasks.subscribe(topic.deviceId, sink)
       // 扫码绑定手机（mock-pairing.mts）
       if (topic.kind === 'pairing') return pairing.subscribe(topic.deviceId, sink)

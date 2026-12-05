@@ -1,6 +1,12 @@
 // issue 第二版（71 号设计）给界面的显示数据。协议时间是秒，这里一律投影成毫秒（含嵌套的时间线、待办、现状）。
 // 界面经 managerBoard 订阅读 issuesV2，经 managers.issues.* / managers.issue.* 命令读写，不直接发协议请求。
 import type {
+  ManagerChatMark,
+  ManagerChatOriginal,
+  ManagerChatOriginalParams,
+} from '../../protocol/src/manager-issue-chat.mjs'
+import type {
+  ManagerChatMessageRef,
   ManagerIssueCaptureParams,
   ManagerIssueCloseParams,
   ManagerIssueContents,
@@ -21,11 +27,15 @@ import type {
 } from '../../protocol/src/manager-issue-v2.mjs'
 import type {
   ManagerIssue,
+  ManagerIssueComment,
   ManagerIssueHead,
   ManagerIssueQuery,
 } from '../../protocol/src/manager-issues.mjs'
+import type { ManagerPostId } from '../../protocol/src/manager-posts.mjs'
 
+export type { ManagerChatMark, ManagerChatTarget } from '../../protocol/src/manager-issue-chat.mjs'
 export type {
+  ManagerChatMessageRef,
   ManagerIssueCaptureMark,
   ManagerIssueContents,
   ManagerIssueEvent,
@@ -48,13 +58,14 @@ export type {
   ManagerTodo,
 } from '../../protocol/src/manager-issue-v2.mjs'
 
-/** 列表的分组：三个未结束状态、已结束、不属于任何 issue。顺序即显示顺序（外部待分拣由外部来源的话题给）。 */
-export type ManagerIssueGroup = ManagerIssueOpenState | 'ended' | 'none'
+/** 列表的分组，顺序即显示顺序（外部待分拣由外部来源的话题给）。 */
+export type ManagerIssueGroup = ManagerIssueOpenState | 'ended' | 'none' | 'external'
 export const MANAGER_ISSUE_GROUPS: readonly ManagerIssueGroup[] = [
   'waiting',
   'stuck',
   'active',
   'none',
+  'external',
   'ended',
 ]
 export const MANAGER_ISSUE_OPEN_GROUPS: readonly ManagerIssueOpenState[] = [
@@ -71,6 +82,8 @@ export interface ManagerIssueFilter {
   states?: ManagerIssueOpenState[]
   needs?: 'any' | 'owned' | 'relatedOnly'
   sources?: (ManagerIssueSource | 'none')[]
+  /** “外部”来源选项；发给设备时展开为 GitHub 和飞书。 */
+  externalSources?: true
   relatedTo?: ManagerIssueNumber
   untriaged?: true
   /** 2–100 字符才发给设备；更短的当作没有搜索 */
@@ -84,7 +97,7 @@ export interface ManagerIssueGroupView {
   /** 设备给的命中数（“再显示 30 条（共 N）”） */
   total: number
   nextCursor: string | null
-  /** 已结束组展开前、未归类组没有内容时为 false */
+  /** 折叠组首次请求前为 false。 */
   loaded: boolean
 }
 
@@ -103,6 +116,8 @@ export interface ManagerIssueListView {
   groups: Record<ManagerIssueOpenState | 'ended', ManagerIssueGroupView>
   /** 不属于任何 issue：与筛选无关，每个经理一份 */
   none: ManagerIssueUnassignedView
+  /** 有对话扩展且未使用搜索、来源、相关筛选时才有。组头用 counts.external，展开后的分页用 total。 */
+  external: ManagerIssueGroupView | null
   /** 设备算的计数；还没读到为 null。needsYou 是 issue 页签角标 */
   counts: ManagerIssueListCounts | null
   /** 设备判闲置用的时间（毫秒） */
@@ -128,7 +143,9 @@ export interface ManagerIssueV2View {
   list: ManagerIssueListView
   details: Record<string, ManagerIssueDetailView>
   timelines: Record<string, ManagerIssueTimelineView>
-  /** 正在读的：list、group:<分组>、detail:X-n、timeline:X-n:<all|talk> */
+  /** 条目编号 → 按时间从早到晚的完整讨论；没读过或已失效的键不存在。 */
+  discussions: Partial<Record<ManagerPostId, ManagerIssueDiscussionRow[]>>
+  /** 正在读的：list、group:<分组>、detail:X-n、timeline:X-n:<all|talk>、discussion:<条目编号> */
   loading: string[]
   /** 写入在途的 X-n（结束、重开、合并……），界面据此禁用对应按钮 */
   writing: string[]
@@ -138,6 +155,28 @@ export interface ManagerIssueV2View {
    * 核心从看板数据里收集编号，列表、详情、通知里见过的直接给，没见过的批量补读；读不到的不在里面。
    */
   refs: Record<string, ManagerIssueRef>
+}
+
+interface DiscussionEntry {
+  /** 同一问答共用 entryId，用 role 区分。可用两者与 item_discussed 配对。 */
+  entryId: string
+  at: number
+  text: string
+}
+export type ManagerIssueDiscussionRow = DiscussionEntry &
+  (
+    | { role: 'question'; actor: { kind: 'user' } }
+    | { role: 'answer'; actor: { kind: 'manager' | 'question' } }
+    | { role: 'comment'; actor: ManagerIssueComment['author'] }
+    | { role: 'distilled'; actor: { kind: 'user' }; messages: ManagerChatMessageRef[] }
+  )
+
+/** 单订阅键 {kind:'managerChatMarks', deviceId, managerId, threadId} 的快照。 */
+export interface ManagerChatMarksView {
+  available: boolean
+  loading: boolean
+  entries: ManagerChatMark[]
+  error: string | null
 }
 export type ManagerIssueRef = Pick<ManagerIssueHeadV2, 'id' | 'title' | 'state' | 'stateWhy'> & {
   outcome?: ManagerIssueHeadV2['outcome']
@@ -160,6 +199,7 @@ export function emptyIssueList(filter: ManagerIssueFilter): ManagerIssueListView
       ended: emptyIssueGroup(),
     },
     none: { entries: [], total: 0, needs: 0, nextCursor: null, loaded: false },
+    external: null,
     counts: null,
     now: null,
     stale: false,
@@ -171,6 +211,7 @@ export function emptyIssueV2View(filter: ManagerIssueFilter): ManagerIssueV2View
     list: emptyIssueList(filter),
     details: {},
     timelines: {},
+    discussions: {},
     loading: [],
     writing: [],
     error: null,
@@ -190,7 +231,7 @@ export interface ManagerIssueV2Commands {
     params: Device & { managerId: string; filter?: ManagerIssueFilter; manual?: boolean }
     result: Record<string, never>
   }
-  /** “再显示 30 条”；ended、none 第一次调用是展开时的首读（已结束按需加载） */
+  /** “再显示 30 条”；ended、none、external 第一次调用是展开时的首读 */
   'managers.issues.more': {
     params: Device & { managerId: string; group: ManagerIssueGroup }
     result: Record<string, never>
@@ -214,6 +255,15 @@ export interface ManagerIssueV2Commands {
       more?: boolean
     }
     result: Record<string, never>
+  }
+  'managers.issue.discussion': {
+    params: Device & { managerId: string; id: ManagerPostId }
+    result: Record<string, never>
+  }
+  /** 跳转未能定位到消息时按条读取保存的原文，保留期外或不存在返回 null。 */
+  'managers.chat.original': {
+    params: Device & ManagerChatOriginalParams
+    result: ManagerChatOriginal | null
   }
   /** 快速记录：idempotencyKey 由界面每次提交生成、失败重试时沿用；不给时核心生成（重试不去重） */
   'managers.issue.capture': {

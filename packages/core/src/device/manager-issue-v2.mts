@@ -2,8 +2,11 @@
 // 列表按筛选分份缓存（最近 LIST_CACHE 份），换回来先显示旧的再在后台重读；断线保留最后快照、不发请求。
 // 设备的 issue/changed 带新列表头时就地换行、跨组挪动并调计数，不重读整页；放不准时才重读。
 // 写入（结束、重开、合并）先按写完的样子画，回包后落下设备给的列表头，失败原样恢复。
+
+import type { ManagerDecision } from '../../../protocol/src/manager.mjs'
 import {
   isManagerIssueNumber,
+  MANAGER_ISSUE_DETAIL_EVENTS,
   MANAGER_ISSUE_IDS_MAX,
   type ManagerIssueCaptureParams,
   type ManagerIssueCloseParams,
@@ -25,8 +28,11 @@ import {
   type ManagerIssue,
   type ManagerIssueChangedNotification,
 } from '../../../protocol/src/manager-issues.mjs'
-import { MANAGER_PAGE_SIZE } from '../../../protocol/src/manager-paging.mjs'
+import { MANAGER_PAGE_SIZE, MANAGER_PAGING_METHOD } from '../../../protocol/src/manager-paging.mjs'
+import type { ManagerPostId } from '../../../protocol/src/manager-posts.mjs'
+import { ChannelError } from '../channel/protocol.mjs'
 import {
+  emptyIssueGroup,
   emptyIssueList,
   type ManagerIssueDetailView,
   type ManagerIssueFilter,
@@ -37,6 +43,11 @@ import {
   type ManagerIssueV2View,
 } from '../model-manager-issue-v2.mjs'
 import {
+  compareManagerIssueEvents,
+  mergeManagerIssueTimeline,
+  projectManagerIssueDiscussion,
+} from '../projection/manager-issue-chat.mjs'
+import {
   projectIssueContents,
   projectIssueHeadV2,
   projectIssueTimeline,
@@ -45,10 +56,13 @@ import {
 } from '../projection/manager-issue-v2.mjs'
 import {
   issueFilterKey,
+  issueGroupView,
   issueListParams,
   normalizeIssueFilter,
   placeIssueHead,
+  splitExternalIssues,
   visibleOpenGroups,
+  withIssueGroup,
 } from '../projection/manager-issue-v2-list.mjs'
 import { projectManagerIssue } from '../projection/manager-public-issues.mjs'
 import type { ManagersHost } from './manager.mjs'
@@ -62,7 +76,7 @@ const KNOWN_HEADS = 2000
 /** view.refs 至多给多少个编号 */
 const REF_IDS = 500
 
-type GroupKey = ManagerIssueOpenState | 'ended'
+type GroupKey = ManagerIssueOpenState | 'ended' | 'external'
 interface ListEntry {
   list: ManagerIssueListView
   /** 各组已读到第几页：重读时照原样读到这么深 */
@@ -90,6 +104,8 @@ export class ManagerIssueV2Cache {
   private noneDepth = 0
   private details: Record<string, ManagerIssueDetailView> = {}
   private timelines: Record<string, ManagerIssueTimelineView> = {}
+  private discussions: ManagerIssueV2View['discussions'] = {}
+  private issueChat: boolean
   private watchers = new Map<string, Set<ManagerIssueNumber>>()
   private touched = new Map<string, number>()
   private touches = 0
@@ -120,6 +136,7 @@ export class ManagerIssueV2Cache {
     this.memory = memory
     this.memory.filter = normalizeIssueFilter(memory.filter)
     this.publish = publish
+    this.issueChat = host.features().issueChat === true
   }
 
   private remember(heads: readonly ManagerIssueHeadV2[]) {
@@ -138,8 +155,10 @@ export class ManagerIssueV2Cache {
     if (!entry) {
       entry = {
         list: emptyIssueList(this.memory.filter),
-        depth: { waiting: 0, stuck: 0, active: 0, ended: 0 },
+        depth: { waiting: 0, stuck: 0, active: 0, ended: 0, external: 0 },
       }
+      if (this.issueChat && splitExternalIssues(this.memory.filter))
+        entry.list.external = emptyIssueGroup()
       this.lists.set(key, entry)
       while (this.lists.size > LIST_CACHE) this.lists.delete(this.lists.keys().next().value!)
     } else {
@@ -151,11 +170,13 @@ export class ManagerIssueV2Cache {
   }
 
   view(): ManagerIssueV2View {
+    const key = issueFilterKey(this.memory.filter)
+    const groupPrefix = `filtered-group:${key}:`
     let list = { ...this.current().list, filter: this.memory.filter, none: this.none }
     for (const { id, apply } of this.overlays.values()) {
       // 不在已加载行里（例如重开一条已结束组没展开的）就按见过的列表头挪
       const head =
-        Object.values(list.groups)
+        [...Object.values(list.groups), ...(list.external ? [list.external] : [])]
           .flatMap((group) => group.entries)
           .find((one) => one.id === id) ?? this.known.get(id)
       if (head) list = placeIssueHead(list, apply(head), false, head) ?? list
@@ -164,7 +185,16 @@ export class ManagerIssueV2Cache {
       list,
       details: this.details,
       timelines: this.timelines,
-      loading: [...this.loading.keys()],
+      discussions: this.discussions,
+      loading: [
+        ...new Set(
+          [...this.loading.keys()].flatMap((token) => {
+            if (!token.startsWith('list:') && !token.startsWith('filtered-group:')) return [token]
+            if (token === `list:${key}`) return ['list', token]
+            return token.startsWith(groupPrefix) ? [`group:${token.slice(groupPrefix.length)}`] : []
+          }),
+        ),
+      ],
       writing: [...this.writing.keys()],
       error: this.error,
       refs: this.refsView(list),
@@ -223,6 +253,37 @@ export class ManagerIssueV2Cache {
 
   // ---------- 列表 ----------
 
+  private listParams(
+    filter: ManagerIssueFilter,
+    group: GroupKey,
+    cursor?: string | null,
+    limit?: number,
+  ) {
+    return issueListParams(
+      this.managerId,
+      filter,
+      group,
+      cursor,
+      limit,
+      this.issueChat && splitExternalIssues(filter),
+    )
+  }
+
+  private withCounts(
+    list: ManagerIssueListView,
+    result: ManagerIssueListResult,
+  ): ManagerIssueListView {
+    return {
+      ...list,
+      counts: result.counts,
+      now: result.now * 1000,
+      external:
+        list.external && !list.external.loaded
+          ? { ...list.external, total: result.counts.external ?? 0 }
+          : list.external,
+    }
+  }
+
   /**
    * 界面打开列表或改了筛选：给了 filter 就换掉记住的筛选。这份筛选读过就先显示缓存（stale）再后台重读；
    * 断线时只换筛选、不发请求，重连后由 refresh 补读。
@@ -248,6 +309,7 @@ export class ManagerIssueV2Cache {
       const groups: GroupKey[] = [
         ...visibleOpenGroups(filter),
         ...(entry.list.groups.ended.loaded ? (['ended'] as const) : []),
+        ...(entry.list.external?.loaded ? (['external'] as const) : []),
       ]
       const read = await Promise.all(
         groups.map(
@@ -259,9 +321,14 @@ export class ManagerIssueV2Cache {
       let list = entry.list
       let latest: ManagerIssueListResult | null = null
       for (const [group, result] of read) {
-        list = { ...list, groups: { ...list.groups, [group]: result.group } }
+        list = withIssueGroup(list, group, result.group)
         entry.depth[group] = Math.max(1, entry.depth[group])
-        if (!latest || result.last.now >= latest.now) latest = result.last
+        // 有分块时，状态按钮只显示 mine 的计数。
+        if (
+          (!list.external || (group !== 'external' && group !== 'ended')) &&
+          (!latest || result.last.now >= latest.now)
+        )
+          latest = result.last
       }
       // 隐藏的未结束组（状态筛选外）只留计数给的总数
       for (const group of ['waiting', 'stuck', 'active'] as const)
@@ -278,12 +345,7 @@ export class ManagerIssueV2Cache {
           ...list,
           groups: { ...list.groups, ended: { ...list.groups.ended, total: latest.counts.ended } },
         }
-      entry.list = {
-        ...list,
-        counts: latest?.counts ?? list.counts,
-        now: latest ? latest.now * 1000 : list.now,
-        stale: false,
-      }
+      entry.list = { ...(latest ? this.withCounts(list, latest) : list), stale: false }
       if (latest) this.noneCounts(latest.counts)
       this.emit()
       // 没展开过的“不属于任何 issue”只要计数里的条数和需要你；展开过的照原样重读
@@ -298,10 +360,7 @@ export class ManagerIssueV2Cache {
     let entries: ManagerIssueHeadV2[] = []
     let last: ManagerIssueListResult | null = null
     for (let page = 0; page < pages && (page === 0 || cursor); page++) {
-      last = await this.host.request(
-        METHOD.query,
-        issueListParams(this.managerId, filter, group, cursor),
-      )
+      last = await this.host.request(METHOD.query, this.listParams(filter, group, cursor))
       const heads = last.entries.map(projectIssueHeadV2)
       this.remember(heads)
       entries = dedupe([...entries, ...heads])
@@ -317,37 +376,41 @@ export class ManagerIssueV2Cache {
     return { group: view, last: result }
   }
 
-  /** “再显示 30 条”；已结束、不属于任何 issue 第一次调用是展开时的首读 */
+  /** “再显示 30 条”；折叠组第一次调用是展开时的首读 */
   more(group: GroupKey | 'none'): Promise<void> {
+    if (group === 'external' && (!this.issueChat || !splitExternalIssues(this.memory.filter)))
+      return Promise.reject(new ChannelError('unsupported', 'External issue group is unavailable'))
+    if (!this.host.online()) return Promise.resolve()
     if (group === 'none') return this.loadNone(this.none.loaded)
     const filter = this.memory.filter
     const entry = this.current()
-    const current = entry.list.groups[group]
+    const current = issueGroupView(entry.list, group)
+    if (!current) return Promise.resolve()
     if (current.loaded && !current.nextCursor) return Promise.resolve()
     const mine = this.epoch
-    const token = `group:${group}`
+    const token = `filtered-group:${issueFilterKey(filter)}:${group}`
     const pending = this.loading.get(token)
     if (pending) return pending
     const run = (async () => {
       const result = await this.host.request(
         METHOD.query,
-        issueListParams(this.managerId, filter, group, current.loaded ? current.nextCursor : null),
+        this.listParams(filter, group, current.loaded ? current.nextCursor : null),
       )
       if (mine !== this.epoch) return
-      const before = entry.list.groups[group]
+      const before = issueGroupView(entry.list, group)!
       const heads = result.entries.map(projectIssueHeadV2)
       this.remember(heads)
       const entries = before.loaded ? dedupe([...before.entries, ...heads]) : heads
       entry.depth[group] = before.loaded ? entry.depth[group] + 1 : 1
-      entry.list = {
-        ...entry.list,
-        groups: {
-          ...entry.list.groups,
-          [group]: { entries, total: result.total, nextCursor: result.nextCursor, loaded: true },
-        },
-        counts: result.counts,
-        now: result.now * 1000,
-      }
+      entry.list = withIssueGroup(entry.list, group, {
+        entries,
+        total: result.total,
+        nextCursor: result.nextCursor,
+        loaded: true,
+      })
+      if (!entry.list.external || (group !== 'external' && group !== 'ended'))
+        entry.list = this.withCounts(entry.list, result)
+      else if (!entry.list.counts) await this.readCounts(mine, entry, filter)
       this.noneCounts(result.counts)
       this.emit()
     })()
@@ -538,7 +601,12 @@ export class ManagerIssueV2Cache {
   }
 
   /** 读时间线：首读或 more 往更早翻；talk 只要评论和问答 */
-  timeline(id: ManagerIssueNumber, filter: 'all' | 'talk' = 'all', more = false): Promise<void> {
+  timeline(
+    id: ManagerIssueNumber,
+    filter: 'all' | 'talk' = 'all',
+    more = false,
+    refreshDepth = false,
+  ): Promise<void> {
     const loaded = this.timelines[id]?.[filter]
     if (more && loaded && !loaded.nextCursor) return Promise.resolve()
     const token = `timeline:${id}:${filter}`
@@ -546,48 +614,104 @@ export class ManagerIssueV2Cache {
     if (pending) return pending
     const mine = this.epoch
     const run = (async () => {
-      const page = await this.host.request(METHOD.timeline, {
-        managerId: this.managerId,
-        id,
-        filter,
-        ...(more && loaded?.nextCursor ? { cursor: loaded.nextCursor } : {}),
-      })
-      if (mine !== this.epoch) return
-      this.mergeTimeline(id, filter, projectIssueTimeline(page), more && !!loaded)
+      let cursor = more ? loaded?.nextCursor : null
+      const oldest = refreshDepth ? loaded?.entries.at(-1) : undefined
+      let page: ManagerIssueTimelinePage | undefined
+      do {
+        const result: ManagerIssueTimelinePage = await this.host.request(METHOD.timeline, {
+          managerId: this.managerId,
+          id,
+          filter,
+          ...(cursor ? { cursor } : {}),
+        })
+        if (mine !== this.epoch) return
+        const next = projectIssueTimeline(result)
+        page = mergeManagerIssueTimeline(page, next, true, this.issueChat)
+        cursor = result.nextCursor
+      } while (
+        cursor &&
+        oldest &&
+        page.entries.length &&
+        compareManagerIssueEvents(page.entries.at(-1)!, oldest) < 0
+      )
+      if (refreshDepth)
+        this.timelines = { ...this.timelines, [id]: { ...this.timelines[id], [filter]: page } }
+      else this.mergeTimeline(id, filter, page, more && !!loaded)
       this.touch(id)
       this.emit()
     })()
     return this.track(token, run, mine)
   }
 
-  /** more：接在已读的后面；否则是新的首页，已读过的更早部分（seq 更小）接在它后面、游标保留更深的 */
+  /** more 接到更早的一端；换首页时保留超出首页范围的尾部。 */
   private mergeTimeline(
     id: string,
     filter: 'all' | 'talk',
     page: ManagerIssueTimelinePage,
     more: boolean,
   ) {
-    const loaded = this.timelines[id]?.[filter]
-    let next: ManagerIssueTimelinePage = page
-    if (loaded && more)
-      next = {
-        entries: dedupeEvents([...loaded.entries, ...page.entries]),
-        nextCursor: page.nextCursor,
-      }
-    else if (loaded && loaded.entries.length > page.entries.length) {
-      const oldest = page.entries.at(-1)?.seq ?? Number.POSITIVE_INFINITY
-      next = {
-        entries: [...page.entries, ...loaded.entries.filter((event) => event.seq < oldest)],
-        nextCursor: loaded.nextCursor,
-      }
-    }
+    const next = mergeManagerIssueTimeline(this.timelines[id]?.[filter], page, more, this.issueChat)
     this.timelines = { ...this.timelines, [id]: { ...this.timelines[id], [filter]: next } }
+  }
+
+  /** 公开评论与问答分开读；窄读决策本身可覆盖尚未分页到的历史决策。 */
+  discussion(id: ManagerPostId): Promise<void> {
+    if (!this.issueChat)
+      return Promise.reject(new ChannelError('unsupported', 'Issue discussion is unavailable'))
+    if (this.discussions[id] || !this.host.online()) return Promise.resolve()
+    const token = `discussion:${id}`
+    const pending = this.loading.get(token)
+    if (pending) return pending
+    const mine = this.epoch
+    const params = { managerId: this.managerId, id }
+    const run: Promise<void> = Promise.all([
+      this.host.request(MANAGER_PAGING_METHOD.detail, params),
+      this.host.request(MANAGER_ISSUE_METHOD.read, params),
+    ]).then(([detail, { issue }]) => {
+      if (mine !== this.epoch || this.loading.get(token) !== run) return
+      const questions =
+        detail.post?.discussion.messages ??
+        (id.startsWith('D-')
+          ? (detail.object as ManagerDecision | null)?.discussion?.messages
+          : undefined) ??
+        issue.discussion.questions
+      const entries = Object.entries(this.discussions).slice(-(IDLE_DETAILS - 1))
+      this.discussions = {
+        ...Object.fromEntries(entries),
+        [id]: projectManagerIssueDiscussion(questions, issue.discussion.comments),
+      }
+    })
+    return this.track(token, run, mine)
+  }
+
+  private invalidateDiscussions(id?: string) {
+    let changed = false
+    if (id && !isManagerIssueNumber(id)) {
+      changed = this.discussions[id as ManagerPostId] !== undefined
+      const { [id as ManagerPostId]: _removed, ...remaining } = this.discussions
+      if (changed) this.discussions = remaining
+    } else {
+      // 归纳事件可以回填到早先，通知的 latest 不一定是刚写的讨论。
+      changed = Object.keys(this.discussions).length > 0
+      if (changed) this.discussions = {}
+    }
+    for (const key of this.loading.keys())
+      if (
+        key.startsWith('discussion:') &&
+        (!id || isManagerIssueNumber(id) || key === `discussion:${id}`)
+      ) {
+        this.loading.delete(key)
+        changed = true
+      }
+    if (changed) this.emit()
   }
 
   // ---------- 通知与重读 ----------
 
   /** issue/changed：带列表头就就地更新；其余记脏，合并进下一次后台重读 */
   notify(event: ManagerIssueChangedNotification) {
+    if (this.issueChat && event.change !== 'read' && event.change !== 'created')
+      this.invalidateDiscussions(event.issueId)
     if (!isManagerIssueNumber(event.issueId)) {
       // 条目变了（作答、改归属）：所属 issue 会各自收到带列表头的通知；详情里的对象集要重读
       for (const id of Object.keys(this.details)) this.dirty.ids.add(id)
@@ -663,24 +787,25 @@ export class ManagerIssueV2Cache {
     if (dirty.none && !dirty.list) reads.push(this.loadNone(false, mine))
     for (const id of dirty.ids)
       if (watched.has(id)) {
-        reads.push(this.readDetail(id as ManagerIssueNumber))
-        for (const filter of ['talk'] as const)
-          if (this.timelines[id]?.[filter])
-            reads.push(this.timeline(id as ManagerIssueNumber, filter))
+        const issueId = id as ManagerIssueNumber
+        const timeline = this.timelines[id]
+        const deeper =
+          this.issueChat && (timeline?.all?.entries.length ?? 0) > MANAGER_ISSUE_DETAIL_EVENTS
+        const detail = this.readDetail(issueId)
+        reads.push(deeper ? detail.then(() => this.timeline(issueId, 'all', false, true)) : detail)
+        if (timeline?.talk) reads.push(this.timeline(issueId, 'talk', false, this.issueChat))
       }
     await Promise.all(reads)
   }
 
   /** 只要计数：读第一个显示的组一条 */
-  private async readCounts(mine: number) {
-    const filter = this.memory.filter
+  private async readCounts(mine: number, entry = this.current(), filter = this.memory.filter) {
     const result = await this.host.request(
       METHOD.query,
-      issueListParams(this.managerId, filter, visibleOpenGroups(filter)[0]!, null, 1),
+      this.listParams(filter, visibleOpenGroups(filter)[0]!, null, 1),
     )
     if (mine !== this.epoch) return
-    const entry = this.current()
-    entry.list = { ...entry.list, counts: result.counts, now: result.now * 1000 }
+    entry.list = this.withCounts(entry.list, result)
     this.noneCounts(result.counts)
     this.emit()
   }
@@ -688,6 +813,18 @@ export class ManagerIssueV2Cache {
   /** 重连、手动刷新：当前列表（照原样的深度）、在看的详情、展开过的未归类组都重读；别的筛选记成过期 */
   refresh(manual = false): Promise<void> {
     if (!this.host.online()) return Promise.resolve()
+    const issueChat = this.host.features().issueChat === true
+    if (issueChat !== this.issueChat) {
+      const hadList = this.lists.has(issueFilterKey(this.memory.filter))
+      this.issueChat = issueChat
+      this.lists.clear()
+      this.details = {}
+      this.timelines = {}
+      this.known.clear()
+      if (hadList) this.current()
+      this.emit()
+    }
+    if (issueChat || Object.keys(this.discussions).length) this.invalidateDiscussions()
     // 上次没读到的、断线时攒下的编号再读一次
     for (const id of this.absent) if (this.refIds.has(id)) this.refQueue.add(id)
     this.absent.clear()
@@ -823,8 +960,8 @@ export class ManagerIssueV2Cache {
         if (mine === this.epoch) this.emit()
       },
       (error) => {
-        if (this.loading.get(token) === run) this.loading.delete(token)
-        if (mine === this.epoch) {
+        if (this.loading.get(token) === run && mine === this.epoch) {
+          this.loading.delete(token)
           this.error = String(error)
           this.emit()
         }
@@ -838,10 +975,6 @@ export class ManagerIssueV2Cache {
 const dedupe = (heads: ManagerIssueHeadV2[]) => [
   ...new Map(heads.map((head) => [head.id, head])).values(),
 ]
-const dedupeEvents = <T extends { seq: number }>(events: T[]) => [
-  ...new Map(events.map((event) => [event.seq, event])).values(),
-]
-
 /** 详情里的 issue 换上列表头的第二版字段（列表头的 author 等与详情形状不同，只拿第二版字段） */
 const HEAD_FIELDS = [
   'state',
