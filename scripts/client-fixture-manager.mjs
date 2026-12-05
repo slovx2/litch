@@ -11,6 +11,9 @@ export const MANAGER_ENDED = '经理已结束，未完成事项与决策保留�
 export const MANAGER_SPACE = {
   namespace: 'litch_manager',
   marks: {
+    chat_distill: "Record what the user said in this conversation into an issue's timeline",
+    chat_skip: 'Mark user messages that need no record, with a short reason',
+    chat_messages: 'List recent user messages in this manager conversation',
     issue_create: 'Create an issue (X-n) for one thing the user cares about.',
     issue_get: 'Read an issue: derived state and why, summary',
     issue_comment: 'Append a manager comment after reading issue_get;',
@@ -30,8 +33,9 @@ export const MANAGER_SPACE = {
       'Endorse a pending suggestion from your own workline subtree so it appears by default for the user.',
     dismiss: 'Dismiss a pending suggestion from your own workline subtree as manager-ignored.',
     reply: 'Reply to pending user follow-up questions on one decision.',
-    summary: 'Read the situation, every open issue in one line each',
-    get: 'Read one decision or For you request with full fields and change history.',
+    summary: 'Read the board home page: situation, every open issue',
+    board_list: 'List one page of board entries by kind and status.',
+    get: 'Read one decision, For you request or todo with full fields and change history.',
     add: 'Add a decision or For you request under an issue (pass issue or newIssue);',
     update: 'Patch supplied fields and record why.',
     verify: 'Record that you checked the basis and it is still valid.',

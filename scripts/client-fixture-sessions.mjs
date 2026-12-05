@@ -161,6 +161,12 @@ export function sessionsStep(said, { nameOf, results }) {
   }
   // 提醒收尾、用户点名的收尾：都是调 litch_sessions.wrap_up
   const reminded = REMIND.test(said)
+  // 经理没有 wrap_up；夹具在这一回合确认提示送达，归纳由测试单独发起。
+  if (
+    said.trimStart().startsWith('<litch-session-event kind="remind">') &&
+    said.includes('End-of-turn check:')
+  )
+    return { text: REMIND_DONE }
   const wrap = reminded ? null : said.match(WRAP_UP_TRIGGER)
   if (reminded || wrap) {
     if (results.length > 0)
