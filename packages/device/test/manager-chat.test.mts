@@ -18,7 +18,7 @@ import {
   MANAGER_ISSUE_NOTIFICATION,
 } from '../../protocol/src/manager-issues.mjs'
 import { MANAGER_POST_METHOD as POST } from '../../protocol/src/manager-posts.mjs'
-import { formatSessionEvent } from '../../protocol/src/session-tree.mjs'
+import { formatSessionEvent, parseSessionEvent } from '../../protocol/src/session-tree.mjs'
 import { ExternalStore } from '../src/external-store.mjs'
 import { managerNow } from '../src/manager-store.mjs'
 import { managerToolSummary } from '../src/manager-summary.mjs'
@@ -215,27 +215,27 @@ test('条目讨论：经理追问、主动及直接答复、临时问答和公�
 })
 
 test('只记录已承认的客户端输入，快回合与插话在收尾前入账；提醒、会话间消息与被拒插话不入账', async (t) => {
-  const { env, client, managerId, threadId, device, chat, call, startManager } = await setup(t)
-  const seen: { turn: string; pending: string[] }[] = []
-  const tree = env.device.sessionTree
-  const turnEvent = tree.turnEvent.bind(tree)
-  // 设备收尾模块与本线并行；这里在公共回合入口验证它调用的登记和延迟接口。
-  tree.turnEvent = (harness, method, params) => {
-    if (method === 'turn/started') chat.observeInput(method, params)
-    const deliver = () => {
-      if (method === 'turn/completed' && params.threadId === threadId) {
-        const id = String((params.turn as { id: unknown }).id)
-        seen.push({ turn: id, pending: chat.unrouted(threadId, id).map((one) => one.id) })
-      }
-      turnEvent(harness, method, params)
-    }
-    if (
-      method === 'turn/completed' &&
-      params.threadId === threadId &&
-      chat.deferCompletion(threadId, String((params.turn as { id: unknown }).id), deliver)
+  const { env, client, managerId, threadId, device, chat, call, tool, startManager } =
+    await setup(t)
+  // 读真实投递到假引擎的提示，而不是替换回合事件的处理函数。
+  const reminders = () =>
+    env.pi
+      .sent('turn/start')
+      .filter((params) => params.threadId === threadId)
+      .map((params) => parseSessionEvent(String(params.input?.[0]?.text ?? '')).event)
+      .flatMap((event) =>
+        event?.kind === 'remind'
+          ? (event.checks ?? []).filter((check) => check.name === 'chatRouting')
+          : [],
+      )
+  const finishRemind = async (index: number, expected: string[]) => {
+    await until(() => reminders().length > index && env.pi.running(threadId), '收到真实的收尾提示')
+    assert.deepEqual(
+      reminders()[index]?.messages.map(({ id }) => id),
+      expected,
     )
-      return
-    deliver()
+    env.pi.end(threadId, 'completed', '收尾完成')
+    await until(() => !env.device.sessionTree.isActive(threadId), '提示回合结束')
   }
   const start = env.pi.handlers['turn/start']
   assert.ok(start)
@@ -249,9 +249,7 @@ test('只记录已承认的客户端输入，快回合与插话在收尾前入�
     input: text('首条'),
     clientUserMessageId: 'fast',
   })
-  await until(() => seen.some((event) => event.turn === fast.turn.id), '处理快回合的结束通知')
-  assert.deepEqual(seen.find((event) => event.turn === fast.turn.id)?.pending, ['U-1'])
-  chat.markReminded(threadId, ['U-1'])
+  await finishRemind(0, ['U-1'])
   assert.deepEqual(chat.unrouted(threadId, fast.turn.id), [])
 
   const second = await client.call('turn/start', { threadId, input: text('第二条') })
@@ -272,8 +270,7 @@ test('只记录已承认的客户端输入，快回合与插话在收尾前入�
     input: text('插话'),
     clientUserMessageId: 'steer',
   })
-  await until(() => seen.some((event) => event.turn === expectedTurnId), '处理插话回合的结束通知')
-  assert.deepEqual(seen.find((event) => event.turn === expectedTurnId)?.pending, ['U-2', 'U-3'])
+  await finishRemind(1, ['U-2', 'U-3'])
   assert.deepEqual(chat.unrouted(threadId, fast.turn.id), [])
   assert.equal((await client.call(CHAT.original, { managerId, threadId, id: 'U-3' })).text, '插话')
 
@@ -310,6 +307,13 @@ test('只记录已承认的客户端输入，快回合与插话在收尾前入�
     null,
   )
   assert.equal(managerToolSummary(device, managerId, false).chatPending?.count, 3)
+  const { issue } = await tool('issue_create', { title: '快回合的消息' })
+  await tool('chat_distill', { target: issue.id, messages: ['U-3'], text: '插话' })
+  const marks = await client.call(CHAT.marks, { managerId, threadId })
+  assert.deepEqual(
+    marks.entries.map((entry: { id: string }) => entry.id),
+    ['U-3'],
+  )
 })
 
 test('归纳按原时间插入；旧于或同秒不使现状过时，较晚才使现状过时', async (t) => {

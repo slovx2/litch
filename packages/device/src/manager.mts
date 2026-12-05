@@ -91,7 +91,6 @@ import {
 } from './manager-validate.mjs'
 import { requireSupportedPermission, supportedPermissions } from './session-permissions.mjs'
 import type { SessionTree } from './session-tree.mjs'
-import type { UnroutedMessage } from './turn-end-checks.mjs'
 import type { UnattendedRole } from './unattended.mjs'
 import { DeviceError, isObject } from './wire.mjs'
 
@@ -115,17 +114,6 @@ export interface ManagerFeishuHook {
   unattended(managerId: string): boolean
 }
 
-interface ManagerChatSource {
-  unrouted(threadId: string, turnId: string): UnroutedMessage[]
-  markReminded(threadId: string, ids: UnroutedMessage['id'][]): void
-  tool(managerId: string, call: DeviceToolCall): unknown
-}
-
-interface ManagerChatInputBridge {
-  observeInput(method: string, params: Record<string, unknown>): void
-  deferCompletion(threadId: string, turnId: string, deliver: () => void): boolean
-}
-
 export class DeviceManagers {
   private readonly boardBackupDir: string
   readonly store: ManagerStore
@@ -133,7 +121,7 @@ export class DeviceManagers {
   readonly endings: ManagerEndings
   readonly writer: ManagerBoardWriter
   readonly posts: ManagerPosts
-  readonly issues: ManagerIssues & { readonly chat?: ManagerChatInputBridge }
+  readonly issues: ManagerIssues
   readonly issueMembers: IssueMembers
   readonly issueEvents: IssueEvents
   readonly issueIndex: ManagerIssueIndex
@@ -143,14 +131,6 @@ export class DeviceManagers {
   readonly questions: ManagerQuestions
   readonly resets: ManagerResets
   readonly paging: ManagerPaging
-  /** 消息记录接线前由替身提供；集成后使用 issues.chat。 */
-  readonly chat: ManagerChatSource = {
-    unrouted: () => [],
-    markReminded: () => {},
-    tool: () => {
-      throw new ManagerError('invalidManager', 'Manager chat storage is not available.')
-    },
-  }
   external: DeviceExternalService | null = null
   /** 飞书来源（feishu/service.mts）：哪些经理绑了应用、哪些会被飞书自己叫醒 */
   feishu: ManagerFeishuHook | null = null
@@ -203,13 +183,13 @@ export class DeviceManagers {
       name: 'chatRouting',
       collect: ({ threadId, turnId, userDriven }) =>
         userDriven && this.activeChatManager(threadId)
-          ? this.chat.unrouted(threadId, turnId).map((message) => ({
+          ? this.issues.chat.unrouted(threadId, turnId).map((message) => ({
               key: `chatRouting:${message.id}`,
               check: { name: 'chatRouting', messages: [message] },
             }))
           : [],
       sent: (threadId, findings) =>
-        this.chat.markReminded(
+        this.issues.chat.markReminded(
           threadId,
           findings.flatMap(({ check }) =>
             check.name === 'chatRouting' ? check.messages.map(({ id }) => id) : [],
@@ -1106,7 +1086,7 @@ export class DeviceManagers {
             'invalidManager',
             'Chat tools require the active owning manager conversation.',
           )
-        result = await this.chat.tool(manager.id, call)
+        result = this.issues.chat.tool(manager.id, call)
         if (call.tool !== MANAGER_CHAT_TOOL.chatMessages) this.changed(manager.id)
       } else if (call.tool.startsWith('issue_')) {
         const args = validateTool(call.tool, call.arguments)

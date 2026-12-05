@@ -493,7 +493,6 @@ export class ManagerChat {
       }
     })
     this.changed(managerId, rows)
-    if (post) this.owner.changed(managerId)
     return {
       target,
       messages: refs.map(({ id }) => id),

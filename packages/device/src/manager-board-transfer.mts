@@ -219,6 +219,32 @@ export function exportManagerBoard(
       .filter(({ value }) => table !== 'changes' || idPattern.test(String(value.objectId)))
       .map(({ keys, value }) => ({ keys, value: archiveValue(value, device) as Entry['value'] }))
   }
+  // 参与是累计事实：条目曾归属本 issue 后又移走时，单凭导出的当前归属无法推回。
+  // 用既有的 issue_meta 附上时间，不导出索引行，也不带用户原文。
+  if (hasTable(store.db, 'issue_state')) {
+    const meta = new Map(complete.issue_meta.map((row) => [objectId(row), row]))
+    const issues = new Map(complete.issues.map((row) => [objectId(row), row]))
+    const participation = store.db
+      .prepare(`SELECT issue_id,user_involved_at FROM issue_state
+      WHERE manager_id=? AND user_involved=1`)
+      .all(managerId)
+    for (const { issue_id, user_involved_at } of participation) {
+      const id = String(issue_id)
+      const issue = issues.get(id)
+      if (!issue || user_involved_at === null) continue
+      const existing = meta.get(id)
+      if (existing) existing.value.userInvolvedAt = user_involved_at
+      else
+        complete.issue_meta.push({
+          keys: [id],
+          value: {
+            revision: 0,
+            updatedAt: issue.value.updatedAt,
+            userInvolvedAt: user_involved_at,
+          },
+        })
+    }
+  }
   const ids = new Set(complete.manager_board_archived_suggestions.map((entry) => entry.keys[0]))
   for (const suggestion of suggestions)
     if (!ids.has(suggestion.id))
@@ -329,7 +355,9 @@ function validRow(
         /^X-\d+$/.test(id) &&
         d.kind === 'ordinary' &&
         typeof d.body === 'string' &&
-        typeof d.status === 'string' &&
+        (legacy
+          ? typeof d.status === 'string'
+          : d.status === undefined || typeof d.status === 'string') &&
         isObject(d.author) &&
         isObject(d.followUp) &&
         isObject(d.discussion) &&
@@ -346,7 +374,12 @@ function validRow(
         time(d.revision)
       )
     case 'issue_meta':
-      return idPattern.test(id) && time(d.revision) && time(d.updatedAt)
+      return (
+        idPattern.test(id) &&
+        time(d.revision) &&
+        time(d.updatedAt) &&
+        (d.userInvolvedAt === undefined || (id.startsWith('X-') && time(d.userInvolvedAt)))
+      )
     case 'issue_comments':
       return (
         idPattern.test(id) &&

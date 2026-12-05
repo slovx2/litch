@@ -158,7 +158,10 @@ export class ManagerIssueIndex {
     const managerId = ctx.managerId
     const body = this.store.issue(managerId, issueId) as IssueBodyV2 | null
     if (!body) return null
-    const meta = this.store.issueMeta(managerId, issueId) as { revision?: number } | null
+    const meta = this.store.issueMeta(managerId, issueId) as {
+      revision?: number
+      userInvolvedAt?: number
+    } | null
     const members = this.owner.issueMembers.membersOf(managerId, issueId)
     const facts: IssueMemberFact[] = []
     let todosOpen = 0
@@ -295,6 +298,7 @@ export class ManagerIssueIndex {
       participation ??
       [
         body.author?.kind === 'user' ? body.createdAt : null,
+        meta?.userInvolvedAt ?? null,
         this.owner.issueEvents.firstUserParticipation(managerId, scope),
       ].reduce<number | null>(
         (earliest, at) => (at === null ? earliest : Math.min(earliest ?? at, at)),
