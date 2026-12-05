@@ -34,6 +34,7 @@ function fixture(features: Partial<ManagerFeaturesView> = { issues: true, issueV
   )
   let online = true
   let marked = device.seed.chat?.marks ?? []
+  let holdTimeline: Promise<void> | undefined
   const requests: { method: string; params: any }[] = []
   const host: ManagersHost = {
     clock: time.clock,
@@ -46,10 +47,15 @@ function fixture(features: Partial<ManagerFeaturesView> = { issues: true, issueV
       if (method === M.query) return structuredClone(device.query(params as ManagerIssueListParams))
       if (method === M.unassigned)
         return structuredClone(device.unassigned(params.cursor, params.limit))
-      if (method === M.timeline)
-        return structuredClone(
+      if (method === M.timeline) {
+        const page = structuredClone(
           device.timeline(params.id, params.filter, params.cursor, params.limit),
         )
+        const hold = holdTimeline
+        holdTimeline = undefined
+        if (hold) await hold
+        return page
+      }
       if (method === CHAT.marks) {
         assert.equal(params.threadId, 'm1')
         const offset = params.cursor === 'opaque:next-page' ? 1 : 0
@@ -111,6 +117,13 @@ function fixture(features: Partial<ManagerFeaturesView> = { issues: true, issueV
     },
     removeMark: () => {
       marked = marked.slice(1)
+    },
+    holdNextTimeline: () => {
+      let resume = () => {}
+      holdTimeline = new Promise<void>((resolve) => {
+        resume = resolve
+      })
+      return resume
     },
   }
 }
@@ -258,6 +271,73 @@ test('讨论由两次读取合并缓存；收到条目通知后同一编号重�
   assert.equal(f.view()?.discussions['D-40'], undefined)
   await f.managers.issueDiscussion('m1', 'D-40')
   assert.equal(f.requests.filter(({ method }) => method === MANAGER_PAGING_METHOD.detail).length, 2)
+})
+
+test('回填讨论令时间线和讨论缓存失效，即使列表头的 latest 不变', async () => {
+  const f = fixture({ issues: true, issueV2: true, issueChat: true })
+  f.managers.openBoard('m1', f.sink('m1'))
+  f.managers.issueWatch('m1', 'detail', ['X-12'])
+  await flush()
+  await f.managers.issueTimeline('m1', 'X-12', 'talk')
+  await f.managers.issueTimeline('m1', 'X-15', 'all')
+  await f.managers.issueDiscussion('m1', 'D-40')
+  const other = f.view()?.timelines['X-15']
+  assert.ok(other)
+  assert.ok(f.view()?.timelines['X-12']?.all)
+  assert.ok(f.view()?.timelines['X-12']?.talk)
+
+  const resume = f.holdNextTimeline()
+  const oldRead = f.managers.issueTimeline('m1', 'X-12', 'talk')
+  const issue = f.device.issue('X-12')
+  const latest = f.device.head(issue).latest
+  assert.ok(latest)
+  const at = latest.at - 1
+  const id = 'backfilled-discussion'
+  f.device.seed.chat!.questions['D-40'].push({
+    ...f.device.seed.chat!.questions['D-40'][0]!,
+    id,
+    at,
+    question: '按原时间补记的讨论',
+  })
+  f.device.record(
+    issue,
+    'item_discussed',
+    { kind: 'user' },
+    {
+      id: 'D-40',
+      kind: 'decision',
+      title: '回跳到原页面吗？',
+      entryId: id,
+      role: 'question',
+    },
+    'D-40',
+  )
+  issue.events.at(-1)!.at = at
+  const head = f.device.head(issue)
+  assert.deepEqual(head.latest, latest)
+  f.managers.notification('litch/manager/issue/changed', {
+    managerId: 'm1',
+    issueId: issue.id,
+    revision: head.revision,
+    change: 'state',
+    head,
+  })
+  assert.equal(f.view()?.timelines['X-12'], undefined)
+  assert.equal(f.view()?.timelines['X-15'], other)
+  assert.equal(f.view()?.discussions['D-40'], undefined)
+
+  f.time.advance(60)
+  await flush()
+  const refreshed = () => f.view()?.timelines['X-12']
+  const hasDiscussion = (filter: 'all' | 'talk') =>
+    refreshed()?.[filter]?.entries.some((e) => e.kind === 'item_discussed' && e.body.entryId === id)
+  assert.equal(hasDiscussion('all'), true)
+  assert.equal(hasDiscussion('talk'), true)
+  resume()
+  await oldRead
+  assert.equal(hasDiscussion('talk'), true)
+  await f.managers.issueDiscussion('m1', 'D-40')
+  assert.ok(f.view()?.discussions['D-40']?.some((one) => one.entryId === id))
 })
 
 test('对话标记按会话订阅、逐页回传游标，通知后更新并删去旧标记', async () => {
