@@ -424,11 +424,9 @@ export class DeviceServer {
       this.announce(method, params, extension),
     )
     this.timedApprovals.onGranted = (grant) => {
-      const threads = grant.managerId ? this.timedApprovals.managerChildren(grant.managerId) : []
-      for (const threadId of [grant.threadId, ...threads]) {
-        for (const session of this.sessions) session.timedApprovalGranted({ threadId })
-        for (const link of this.engineLinks) link.timedApprovalGranted?.({ threadId })
-      }
+      // 每条连接只遍历一次待答请求；没有审批的工作线不参与代答。
+      for (const session of this.sessions) session.timedApprovalGranted(grant)
+      for (const link of this.engineLinks) link.timedApprovalGranted?.(grant)
     }
     this.background = new DeviceBackground({
       announce: (method, params, extension) => this.announce(method, params, extension),

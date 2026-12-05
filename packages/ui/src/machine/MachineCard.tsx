@@ -358,11 +358,11 @@ function Expires({ at }: { at: number }) {
 /** 对话里的那一张：答复走 session.respond */
 export function MachineSessionCard(props: CardProps<ClientAskRequest> & { ask: MachineAskView }) {
   const { request, deviceId, sessionId, ask, waiting } = props
-  const { busy, error, respond } = useRespond(props)
+  const { busy, error, respond, begin, end } = useRespond(props)
   const device = useKey<DeviceView>(keys.device(deviceId))
   const summary = useKey<SessionSummary>(keys.summary(deviceId, sessionId))
   const t = useT()
-  const timed = useTimedAllow({ ...props, disabled: busy })
+  const timed = useTimedAllow({ ...props, disabled: busy, begin, end })
   return (
     <MachineCard
       timed={timed}

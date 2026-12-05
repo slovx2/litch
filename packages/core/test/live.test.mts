@@ -1475,6 +1475,67 @@ test('审批：按钮来自请求；答复换成协议里的决定；别处答�
   assert.equal(unknown.error?.code, -32601)
 })
 
+test('切回仍待答的会话：失效卡的批准和限时授权都不能答到另一个会话', async () => {
+  const env = setup([
+    thread({ id: 'a', turns: [started('t1')] }),
+    thread({ id: 'b', turns: [started('t2')] }),
+  ])
+  env.core.start()
+  try {
+    await settle()
+    const a = watchSession(env.core, 'a')
+    const b = watchSession(env.core, 'b')
+    await settle()
+    const peer = env.peer.last()
+    const ask = (threadId: string, turnId: string, id: string) =>
+      peer.ask(
+        'item/commandExecution/requestApproval',
+        { threadId, turnId, itemId: 'cmd', command: 'echo check' },
+        id,
+      )
+    let aAnswered = false
+    void ask('a', 't1', 'card-a').then(() => {
+      aAnswered = true
+    })
+    const bAnswer = ask('b', 't2', 'card-b')
+    await settle()
+    assert.equal(a.seen.view?.requests[0]?.id, 'card-a')
+    assert.equal(b.seen.view?.requests[0]?.id, 'card-b')
+    a.close()
+    const reopened = watchSession(env.core, 'a')
+    assert.equal(reopened.seen.view?.requests[0]?.id, 'card-a')
+    peer.notify('serverRequest/resolved', { threadId: 'a', requestId: 'card-a' })
+    await settle()
+    const gone = { code: 'rejected', text: { key: 'request.gone' } }
+    await assert.rejects(
+      env.command('session.respond', { ...where, requestId: 'card-a', optionId: 'accept' }),
+      gone,
+    )
+    await assert.rejects(
+      env.command('timedApproval.grant', {
+        deviceId: 'local',
+        threadId: 'a',
+        requestId: 'card-a',
+        category: 'command',
+        hours: 4,
+      }),
+      gone,
+    )
+    assert.deepEqual(reopened.seen.view?.requests, [])
+    assert.equal(aAnswered, false)
+    assert.equal(b.seen.view?.requests[0]?.id, 'card-b')
+    await env.command('session.respond', {
+      deviceId: 'local',
+      sessionId: 'b',
+      requestId: 'card-b',
+      optionId: 'accept',
+    })
+    assert.deepEqual(((await bAnswer) as { result: unknown }).result, { decision: 'accept' })
+  } finally {
+    env.core.stop()
+  }
+})
+
 test('提问：答案按题目标识回给对面；回合结束时没答的请求作废', async () => {
   const running = turn('t1', [userText('u', '配服务')], { status: 'inProgress' })
   const { core, peer, command } = setup([thread({ id: 'a', turns: [running] })])
@@ -3116,12 +3177,27 @@ test('载入期间重放的审批已在别处解决：历史到达后不留下�
   env.core.start()
   await settle()
   const session = watch(env.core)
+  const snapshotRequests: string[][] = []
+  const closeSnapshot = env.core.subscribe(
+    { kind: 'session', ...where },
+    {
+      snapshot(view) {
+        snapshotRequests.push((view as SessionView).requests.map((request) => request.id))
+      },
+      delta() {},
+      error(error) {
+        throw error
+      },
+    },
+  )
   await settle()
   assert.ok(release)
   release()
   await settle()
+  assert.deepEqual(snapshotRequests, [[]], '首份快照就不能显示已经解决的卡片')
   assert.deepEqual(session.seen.view?.requests, [])
   assert.equal(answered, false)
+  closeSnapshot()
   env.core.stop()
 })
 

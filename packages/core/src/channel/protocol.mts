@@ -655,6 +655,8 @@ export interface Commands
     params: import('../../../protocol/src/timed-approvals.mjs').TimedApprovalGrantParams & {
       deviceId: string
       managerTree?: boolean
+      /** 从会话卡片确认时，先核对显示中的请求仍然待答。只在客户端通道使用。 */
+      requestId?: string
     }
     result: import('../../../protocol/src/timed-approvals.mjs').TimedApproval
   }

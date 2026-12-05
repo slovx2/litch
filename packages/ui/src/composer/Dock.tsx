@@ -151,7 +151,7 @@ export function Requests({ deviceId, sessionId }: DockProps) {
   return (
     <div className="req-slot" style={wireStyle(device?.wire)}>
       <RequestCard
-        key={request.id}
+        key={JSON.stringify([deviceId, sessionId, request.id])}
         deviceId={deviceId}
         sessionId={sessionId}
         request={request}

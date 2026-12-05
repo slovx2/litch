@@ -135,9 +135,9 @@ export function FormCard(props: CardProps<FormRequest>) {
   const t = useT()
   const theme = useTheme()
   const { c } = theme
-  const { busy, error, setError, respond } = useRespond(props)
+  const { busy, error, setError, respond, begin, end } = useRespond(props)
   // 一栏都没有的表只是一句确认：可以按这个 MCP 服务限时允许
-  const timed = useTimedAllow({ ...props, disabled: busy })
+  const timed = useTimedAllow({ ...props, disabled: busy, begin, end })
   const [values, setValues] = useState<Record<string, Filled>>(() =>
     Object.fromEntries(fields.map((field) => [field.id, initialOf(field)])),
   )

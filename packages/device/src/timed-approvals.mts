@@ -220,8 +220,9 @@ export class TimedApprovals {
       if (!dropped) break
       this.db.prepare('DELETE FROM timed_approval_grants WHERE id=?').run(dropped.id)
     }
-    this.changed()
+    // 先代答并撤下待答卡片，再广播可能较大的经理授权名单。
     this.onGranted(grant)
+    this.changed()
     return grant
   }
 
@@ -329,11 +330,19 @@ export class TimedApprovals {
    * 原生审批请求在授权内时给出代答的结果，否则 null。
    * 列了决定列表却没有“允许”的不代答（引擎本来就不让这一次被直接允许）。
    */
-  answer(method: string, params: unknown): unknown | null {
+  answer(method: string, params: unknown, only?: TimedApproval): unknown | null {
     const target = nativeApprovalTarget(method, params)
     if (!target || !isObject(params) || typeof params.threadId !== 'string') return null
     const { category, scope } = target
-    if (!this.active(params.threadId, category, scope)) return null
+    if (
+      only &&
+      (only.category !== category ||
+        only.scope !== scope ||
+        (!only.managerId && only.threadId !== params.threadId))
+    )
+      return null
+    const active = this.active(params.threadId, category, scope)
+    if (!active || (only && active.id !== only.id)) return null
     // MCP：只答这一次允许，不带“记住”（_meta 里的 persist），授权到期后照常再问
     if (category === 'mcp') return { action: 'accept', content: {}, _meta: null }
     if (category === 'permissions') {

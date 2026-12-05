@@ -1800,6 +1800,8 @@ export const zhCN = {
   'request.read': '读取',
   'request.write': '写入',
   'request.more': '另有 {count} 个请求待处理',
+  'request.gone': '此请求已失效，无需再答复。',
+  'timed.granting': '正在授权…',
   'request.failed': '答复失败：{reason}',
   'clientAsk.site': '需要批准：打开网站',
   'clientAsk.from': '来自',

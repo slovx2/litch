@@ -38,14 +38,14 @@ export function ApprovalCard(props: CardProps<ApprovalRequest>) {
   const t = useT()
   const theme = useTheme()
   const { c } = theme
-  const { busy, error, respond } = useRespond(props)
+  const { busy, error, respond, begin, end } = useRespond(props)
   const refuse = request.options.find((option) => option.role === 'decline')
   /** 正在写拒绝的说明时输入框里的字。null：没在写 */
   const [note, setNote] = useState<string | null>(null)
   const noting = note !== null && refuse?.note === true
   const { permissions, tool } = request
   const rules = request.options.filter((option) => option.rule)
-  const timed = useTimedAllow({ ...props, disabled: busy })
+  const timed = useTimedAllow({ ...props, disabled: busy, begin, end })
 
   const declineWithNote = () => {
     const said = (note ?? '').trim()

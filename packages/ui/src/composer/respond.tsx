@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { reasonOf } from '../app/errors.ts'
 import { useServices } from '../app/services.tsx'
+import { showToast } from '../app/toasts.tsx'
 
 export interface CardProps<R extends RequestView = RequestView> {
   deviceId: string
@@ -32,7 +33,13 @@ export const ownsKey = (event: KeyboardEvent, card: HTMLElement | null): boolean
   return target === document.body || (target instanceof Node && !!card?.contains(target))
 }
 
-/** 答复一个请求。答复发出去到卡片消失之间不能再点第二次 */
+export function showGoneRequest(error: unknown): boolean {
+  if ((error as { text?: { key?: string } } | null)?.text?.key !== 'request.gone') return false
+  showToast({ id: 'request-gone', lifeMs: 4000, text: (t) => t('request.gone') })
+  return true
+}
+
+/** 卡片的答复和限时授权共用锁；必须在 React 重画前就挡住第二次操作。 */
 export function useRespond({ deviceId, sessionId, request }: CardProps) {
   const { channel } = useServices()
   const t = useT()
@@ -40,21 +47,29 @@ export function useRespond({ deviceId, sessionId, request }: CardProps) {
   const [error, setError] = useState<string | null>(null)
   /** 发出去了还没有结果。busy 要等重画才变，这里当场就记下：定时交卷和按键挤在一起也只发一次 */
   const sending = useRef(false)
-  const respond = (choice: Choice) => {
-    if (sending.current) return
+  const begin = () => {
+    if (sending.current) return false
     sending.current = true
     setBusy(true)
     setError(null)
+    return true
+  }
+  const end = () => {
+    sending.current = false
+    setBusy(false)
+  }
+  const respond = (choice: Choice) => {
+    if (!begin()) return
     channel
       .command('session.respond', { deviceId, sessionId, requestId: request.id, ...choice })
       .catch((failure: unknown) => {
         // 成功的话卡片会随着请求一起消失，不用把 busy 放开
-        sending.current = false
-        setBusy(false)
+        end()
+        if (showGoneRequest(failure)) return
         setError(t('request.failed', { reason: reasonOf(failure, t) }))
       })
   }
-  return { busy, error, respond }
+  return { busy, error, respond, begin, end }
 }
 
 export function Foot({ waiting, error }: { waiting: number; error: string | null }) {

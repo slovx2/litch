@@ -131,6 +131,7 @@ export type PhraseKey =
   // 导进来的原生会话正被本机另一个进程开着（Claude 桌面端、终端）：只能看，对方放手后自动恢复
   | 'session.nativeOwned'
   | 'session.archived'
+  | 'request.gone'
   | 'session.queueFailed'
   | 'session.switchIncomplete'
   | 'session.switchOffline'

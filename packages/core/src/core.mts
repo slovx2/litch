@@ -1602,18 +1602,18 @@ export function createCore(options: CoreOptions): Core {
           return deviceOf(deviceId).projectPermissions.set(input)
         }
         case 'timedApproval.grant': {
-          const { deviceId, threadId, category, hours, scope, managerTree } =
+          const { deviceId, threadId, category, hours, scope, managerTree, requestId } =
             params as Commands['timedApproval.grant']['params']
+          const device = deviceOf(deviceId)
+          const origin =
+            requestId === undefined
+              ? threadId
+              : device.timedRequestThread(threadId, requestId, { category, scope: scope ?? '' })
+          // 普通授权跟随实际发起请求的会话；经理整树授权仍以经理的主会话为根。
+          const target = managerTree ? threadId : origin
           if (category === 'machine')
-            return machineGrant(deviceId, threadId, hours, undefined, managerTree)
-          return deviceOf(deviceId).timedApprovals.grant(
-            threadId,
-            category,
-            hours,
-            scope,
-            undefined,
-            managerTree,
-          )
+            return machineGrant(deviceId, target, hours, undefined, managerTree)
+          return device.timedApprovals.grant(target, category, hours, scope, undefined, managerTree)
         }
         case 'timedApproval.resize': {
           const { deviceId, id, hours } = params as Commands['timedApproval.resize']['params']

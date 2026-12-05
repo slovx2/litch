@@ -12,12 +12,13 @@ import {
   timedTargetOf,
   validTimedApprovalHours,
 } from '@litch/core'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useAppearance, useT } from '../app/appearance.ts'
 import { useNow } from '../app/clock.ts'
 import { reasonOf } from '../app/errors.ts'
 import { Icon } from '../app/icons.tsx'
 import { useKey, useServices } from '../app/services.tsx'
+import { showGoneRequest } from '../composer/respond.tsx'
 import { timedWhat, untilText, useTimedApprovals } from './timed.ts'
 
 const DEFAULT_HOURS = 4
@@ -31,6 +32,8 @@ interface Props {
   scopedTarget?: boolean
   /** 卡片正在答复别的选项 */
   disabled: boolean
+  begin?(): boolean
+  end?(): void
 }
 
 /** 卡片按钮行里的入口；这张卡片不能限时放行（或设备不支持）时什么都不画 */
@@ -39,6 +42,8 @@ export function useTimedAllow({
   sessionId,
   request,
   disabled,
+  begin,
+  end,
   grantMachine,
   scopedTarget,
 }: Props) {
@@ -59,6 +64,7 @@ export function useTimedAllow({
   const [open, setOpen] = useState(false)
   const [text, setText] = useState(String(DEFAULT_HOURS))
   const [busy, setBusy] = useState(false)
+  const sending = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const what = scopedTarget
     ? t('machine.deferred.thisTarget')
@@ -70,7 +76,8 @@ export function useTimedAllow({
   const hours = Number(text)
   const valid = text.trim() !== '' && validTimedApprovalHours(hours) && hours <= max
   const grant = () => {
-    if (!valid || busy) return
+    if (!valid || disabled || sending.current || begin?.() === false) return
+    sending.current = true
     setBusy(true)
     setError(null)
     const result = grantMachine
@@ -78,13 +85,17 @@ export function useTimedAllow({
       : channel.command('timedApproval.grant', {
           deviceId,
           threadId: sessionId,
+          ...(request ? { requestId: request.id } : {}),
           category: target.category,
           ...(target.scope ? { scope: target.scope } : {}),
           hours,
           ...(managerTree ? { managerTree } : {}),
         })
     result.catch((failure: unknown) => {
+      sending.current = false
+      end?.()
       setBusy(false)
+      if (showGoneRequest(failure)) return
       setError(t('timed.failed', { reason: reasonOf(failure, t) }))
     })
   }
@@ -111,7 +122,7 @@ export function useTimedAllow({
             type="button"
             className={hours === preset ? 'btn timed-preset on' : 'btn timed-preset'}
             aria-pressed={hours === preset}
-            disabled={busy}
+            disabled={disabled || busy}
             onClick={() => setText(String(preset))}
           >
             {t('timed.preset', { hours: preset })}
@@ -126,7 +137,7 @@ export function useTimedAllow({
             max={max}
             step={0.5}
             value={text}
-            disabled={busy}
+            disabled={disabled || busy}
             aria-label={t('timed.hoursLabel')}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
@@ -140,10 +151,17 @@ export function useTimedAllow({
           />
           <span>{t('timed.hoursUnit')}</span>
         </label>
-        <button type="button" className="btn primary" disabled={!valid || busy} onClick={grant}>
-          {t(managerTree ? 'timed.managerConfirm' : 'timed.confirm', {
-            hours: valid ? hours : '—',
-          })}
+        <button
+          type="button"
+          className="btn primary"
+          disabled={!valid || disabled || busy}
+          onClick={grant}
+        >
+          {busy
+            ? t('timed.granting')
+            : t(managerTree ? 'timed.managerConfirm' : 'timed.confirm', {
+                hours: valid ? hours : '—',
+              })}
         </button>
       </div>
       <div className={valid ? 'timed-hint' : 'timed-hint err'}>

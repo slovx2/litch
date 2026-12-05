@@ -12,7 +12,7 @@ import {
   timedTargetOf,
   validTimedApprovalHours,
 } from '@litch/core'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 import { whyNot } from '../../../../../packages/ui/src/app/errors.ts'
 import { useChannel, useKey } from '../../shell/services'
@@ -20,7 +20,7 @@ import { useT } from '../../ui/i18n'
 import { CardTextInput } from '../../ui/kit/KeyboardCardScrollView'
 import { useTheme } from '../../ui/theme'
 import { timedWhat, untilText, useTimedApprovals } from '../timed/timed'
-import { CardButton } from './Card'
+import { CardButton, showGoneRequest } from './Card'
 
 const DEFAULT_HOURS = 4
 
@@ -29,8 +29,10 @@ export function useTimedAllow(props: {
   sessionId: string
   request: RequestView
   disabled: boolean
+  begin?(): boolean
+  end?(): void
 }) {
-  const { deviceId, sessionId, request, disabled } = props
+  const { deviceId, sessionId, request, disabled, begin, end } = props
   const t = useT()
   const theme = useTheme()
   const { c } = theme
@@ -43,6 +45,7 @@ export function useTimedAllow(props: {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState(String(DEFAULT_HOURS))
   const [busy, setBusy] = useState(false)
+  const sending = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const what = target ? timedWhat(t, target) : null
   if (!target || !what || !view?.available) return { button: null, panel: null, open: false }
@@ -51,20 +54,25 @@ export function useTimedAllow(props: {
   const valid = text.trim() !== '' && validTimedApprovalHours(hours) && hours <= max
   const now = Date.now()
   const grant = () => {
-    if (!valid || busy) return
+    if (!valid || disabled || sending.current || begin?.() === false) return
+    sending.current = true
     setBusy(true)
     setError(null)
     channel
       .command('timedApproval.grant', {
         deviceId,
         threadId: sessionId,
+        requestId: request.id,
         category: target.category,
         ...(target.scope ? { scope: target.scope } : {}),
         hours,
         ...(managerTree ? { managerTree } : {}),
       })
       .catch((failure: unknown) => {
+        sending.current = false
+        end?.()
         setBusy(false)
+        if (showGoneRequest(failure, t)) return
         setError(t('timed.failed', { reason: whyNot(failure, t) }))
       })
   }
@@ -88,7 +96,7 @@ export function useTimedAllow(props: {
             kind={hours === preset ? 'plain' : 'ghost'}
             testID={`request:timed:${preset}`}
             label={t('timed.preset', { hours: preset })}
-            disabled={busy}
+            disabled={disabled || busy}
             onPress={() => setText(String(preset))}
           />
         ))}
@@ -98,7 +106,7 @@ export function useTimedAllow(props: {
             onChangeText={setText}
             keyboardType="decimal-pad"
             accessibilityLabel={t('timed.hoursLabel')}
-            editable={!busy}
+            editable={!disabled && !busy}
             testID="request:timed-hours"
             style={[
               styles.input,
@@ -122,10 +130,14 @@ export function useTimedAllow(props: {
       <CardButton
         kind="primary"
         testID="request:timed-confirm"
-        label={t(managerTree ? 'timed.managerConfirm' : 'timed.confirm', {
-          hours: valid ? hours : '—',
-        })}
-        disabled={!valid || busy}
+        label={
+          busy
+            ? t('timed.granting')
+            : t(managerTree ? 'timed.managerConfirm' : 'timed.confirm', {
+                hours: valid ? hours : '—',
+              })
+        }
+        disabled={!valid || disabled || busy}
         onPress={grant}
       />
       {error ? <Text style={[styles.hint, { color: c.err }]}>{error}</Text> : null}

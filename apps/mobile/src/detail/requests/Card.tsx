@@ -3,7 +3,7 @@
 // 内容多的在里面自己滚；空间充足时按钮贴底，短卡片把按钮也放进滚动区，优先露出输入框。
 import type { RequestView } from '@litch/core'
 import { createContext, type ReactNode, useContext, useRef, useState } from 'react'
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { whyNot } from '../../../../../packages/ui/src/app/errors.ts'
 import { useChannel } from '../../shell/services'
 import { useT } from '../../ui/i18n'
@@ -34,6 +34,12 @@ export const CardHeight = createContext(320)
 /** 卡片套在另一张等待色的卡片里（父会话里的“子会话待处理”）：不画自己的外框和底色，不套两层 */
 export const CardNested = createContext(false)
 
+export function showGoneRequest(error: unknown, t: ReturnType<typeof useT>): boolean {
+  if ((error as { text?: { key?: string } } | null)?.text?.key !== 'request.gone') return false
+  Alert.alert(t('request.gone'))
+  return true
+}
+
 export function useRespond({ deviceId, sessionId, request }: CardProps) {
   const channel = useChannel()
   const t = useT()
@@ -41,21 +47,29 @@ export function useRespond({ deviceId, sessionId, request }: CardProps) {
   const [error, setError] = useState<string | null>(null)
   /** 发出去了还没有结果。busy 要等重画才变，这里当场就记下：定时前进和手指挤在一起也只发一次 */
   const sending = useRef(false)
-  const respond = (choice: Choice) => {
-    if (sending.current) return
+  const begin = () => {
+    if (sending.current) return false
     sending.current = true
     setBusy(true)
     setError(null)
+    return true
+  }
+  const end = () => {
+    sending.current = false
+    setBusy(false)
+  }
+  const respond = (choice: Choice) => {
+    if (!begin()) return
     channel
       .command('session.respond', { deviceId, sessionId, requestId: request.id, ...choice })
       .catch((failure: unknown) => {
         // 成功的话卡片会随着请求一起消失，不用把 busy 放开
-        sending.current = false
-        setBusy(false)
+        end()
+        if (showGoneRequest(failure, t)) return
         setError(t('request.failed', { reason: whyNot(failure, t) }))
       })
   }
-  return { busy, error, setError, respond }
+  return { busy, error, setError, respond, begin, end }
 }
 
 export function Card({

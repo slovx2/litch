@@ -229,11 +229,15 @@ The permission shown in the composer is the permission used when sending. Choosi
 
 审批卡上的“限时允许”（时钟图标）展开一行：选 1、4、8、24 小时，或自己填 0.25 到 168 小时，卡片写明到期时刻，确认“N 小时内允许所有动作”后，这个会话里同一类审批在到期前不再询问，当前这张和同会话里同类还在等的卡片一并放行。类别分开计：命令、文件修改、权限申请（各 harness 原生审批）、本机操作（远程会话操作这台电脑）、内置浏览器的网站与下载、Chrome 网站、MCP 工具（按 MCP 服务分开计）。MCP 这一类包括 MCP 工具调用的审批和只有确认、拒绝的 MCP 表单；授予后只放行同一个 MCP 服务，别的服务照常询问。普通会话的授权只管这一个会话。设备支持经理限时允许时，在经理对话里授予会覆盖经理及其整棵工作线（包括之后新开的线），上限为 24 小时。点击输入框上方提示条的剩余时长，可从当前时刻重新设置；工作线会标明授权来自经理，撤销后整个子树都失效。较旧设备仍只授权当前会话。
 
+确认后，按钮显示“正在授权”，处理期间不能再次答复这张卡片。请求已被别处处理或已失效时，卡片会移除。
+
 授权记在会话所在的设备上，按到期时刻计算，设备服务重启后仍在。生效的授权显示在输入框上方（类别和剩余时长），点叉撤销，撤销后立即恢复询问；到期自动失效。会话删除时授权一并删除。本机操作只放行批准授权的那台桌面；它重连后继续生效，手机显示授权适用的桌面名称；修改本机操作授权的时限须在批准它的桌面上进行。
 
 不在限时允许里、仍逐次询问：提问、要填内容或去网页办理的 MCP 表单、计划确认、任务卡与“在这里做”、Computer Use 访问 Litch 自身、浏览器登录交接、开启“操作本机”的确认、命令里提到禁止位置的本机操作、`litch config` 的风险确认。黑名单、“始终允许”与已有名单照旧；完全访问下本来不询问的审批不受影响。设备服务较旧时卡片上不出这个入口。
 
 On an approval card, **Allow for…** (clock icon) opens a row: pick 1, 4, 8 or 24 hours or enter 0.25–168, check the shown end time, then confirm **Allow all for N h**. Until then, that category in this session stops asking; the current card and any waiting cards of the same category in the session are approved. Categories: commands, file changes, permission requests (native harness approvals), actions on this computer (remote sessions operating the desktop), built-in browser sites and downloads, Chrome sites, and MCP tools (counted per MCP server). The MCP category covers MCP tool call approvals and MCP forms that only ask to confirm or decline; a grant approves that one server, other servers still ask. In ordinary sessions the grant applies only to the current session. On supported devices, a grant from the manager conversation applies to the manager and all of its worklines, including lines created later, for up to 24 hours. Select the time remaining above the composer to set a new duration from now. Worklines identify manager grants; revoking one removes it from the whole subtree. On older devices it applies only to the current session.
+
+After confirmation, the button shows that access is being granted and prevents another response to the same card. If the request has already been answered elsewhere or has expired, the card is removed.
 
 Grants live on the session's device and use an absolute end time, so they survive a device service restart. Active grants show above the composer with the time left; the × revokes immediately. Grants expire on their own and are removed when the session is deleted. A grant to operate a computer only covers the desktop that approved it, including after it reconnects. On the phone, the grant shows that desktop’s name; change its duration on the approving desktop.
 

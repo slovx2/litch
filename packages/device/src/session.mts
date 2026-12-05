@@ -482,8 +482,10 @@ export class ClientSession implements ClientToolPeer {
   }
 
   /** 新授予了限时授权：这条连接上同一会话里还在等的同类原生审批一并代答 */
-  timedApprovalGranted(grant: { threadId: string }): void {
-    this.relay.timedApprovalGranted(grant.threadId)
+  timedApprovalGranted(
+    grant: import('../../protocol/src/timed-approvals.mjs').TimedApproval,
+  ): void {
+    this.relay.timedApprovalGranted(grant)
   }
 
   /** 客户端断开：这一组上游连接一起断，它开的终端和文件监听一起清掉 */

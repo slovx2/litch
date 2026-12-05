@@ -25,6 +25,7 @@ import { sessionTurn } from './session-history.mjs'
 import { CLIENT_TOOL_NAMESPACE, isClientToolNamespace } from '../../protocol/src/client-tools.mjs'
 import { prepareSpeed, type SpeedStore } from '../../protocol/src/codex-speeds.mjs'
 import { EXTENSION, EXTENSIONS_CAPABILITY } from '../../protocol/src/device.mjs'
+import type { TimedApproval } from '../../protocol/src/timed-approvals.mjs'
 import { nativeApprovalTarget } from '../../protocol/src/timed-approvals.mjs'
 import { paramFields } from '../../shared/src/log-file.mjs'
 import { NO_RECIPIENT_MESSAGE } from '../../shared/src/server-requests.mjs'
@@ -81,7 +82,7 @@ export interface EngineLink {
   /** 答一条对面发来的请求。连接断了返回 false */
   answer(id: RpcId, result: unknown): boolean
   /** 刚授予了限时授权：这条连接拿着的同一会话、同类原生审批一并代答 */
-  timedApprovalGranted?(grant: { threadId: string }): void
+  timedApprovalGranted?(grant: TimedApproval): void
   /** 连接断了（引擎退出、设备进程关、自己关）。已经断了的当场调用。返回取消订阅 */
   onClose(listener: (reason: string) => void): () => void
   close(): void
@@ -133,7 +134,7 @@ export interface EngineLinkOptions {
   /** 这个 harness 发来的这条请求（按请求号）此刻有没有真正的客户端连接拿着 */
   held(harness: string, requestId: RpcId): boolean
   /** 限时授权：原生审批在授权内时给出代答的结果（timed-approvals.mts） */
-  timedApprovals?: { answer(method: string, params: unknown): unknown | null }
+  timedApprovals?: { answer(method: string, params: unknown, only?: TimedApproval): unknown | null }
   /** 要人答的请求在无人值守时的替人答复（unattended.mts 的 unattendedReply）；null 是照常 */
   unattended?(method: string, params: Record<string, unknown>): Record<string, unknown> | null
   heldGraceMs?: number
@@ -497,14 +498,13 @@ export async function connectEngineLink(options: EngineLinkOptions): Promise<Eng
     timedApprovalGranted(grant) {
       for (const entry of [...approvals.values()]) {
         if (closedWith !== null) return
-        if (entry.params.threadId !== grant.threadId) continue
-        const result = options.timedApprovals?.answer(entry.method, entry.params)
+        const result = options.timedApprovals?.answer(entry.method, entry.params, grant)
         if (result == null) continue
         const key = idKey(entry.id)
         clearTimeout(unanswered.get(key))
         unanswered.delete(key)
         approvals.delete(key)
-        options.log?.(`限时授权代答 ${entry.method} ${grant.threadId}`)
+        options.log?.(`限时授权代答 ${entry.method} ${entry.params.threadId}`)
         send({ id: entry.id, result })
       }
     },

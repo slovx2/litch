@@ -452,6 +452,7 @@ export interface Device {
   /** 停掉会话的一个后台命令（session.stopBackground） */
   stopBackground(sessionId: string, taskId: string, itemId: string | null): Promise<void>
   unqueue(sessionId: string, messageId: string): void
+  timedRequestThread: import('./live.mjs').LiveSessions['timedRequestThread']
   respond(sessionId: string, requestId: string, choice: RequestChoice): void
   /** itemId：切在这个回合里插进去的那条用户消息之前（界面里的条目标识） */
   fork(sessionId: string, turnId: string, itemId?: string): Promise<string>
@@ -3707,6 +3708,8 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       return live.stopBackground(sessionId, taskId, itemId)
     },
     unqueue: (sessionId, messageId) => live.unqueue(sessionId, messageId),
+    timedRequestThread: (sessionId, requestId, target) =>
+      live.timedRequestThread(sessionId, requestId, target),
     respond: (sessionId, requestId, choice) => live.respond(sessionId, requestId, choice),
     fork: (sessionId, turnId, itemId) => live.fork(sessionId, turnId, itemId),
     sideChat: (sessionId) => live.sideChat(sessionId),
