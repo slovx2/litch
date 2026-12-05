@@ -121,6 +121,11 @@ interface ManagerChatSource {
   tool(managerId: string, call: DeviceToolCall): unknown
 }
 
+interface ManagerChatInputBridge {
+  observeInput(method: string, params: Record<string, unknown>): void
+  deferCompletion(threadId: string, turnId: string, deliver: () => void): boolean
+}
+
 export class DeviceManagers {
   private readonly boardBackupDir: string
   readonly store: ManagerStore
@@ -128,7 +133,7 @@ export class DeviceManagers {
   readonly endings: ManagerEndings
   readonly writer: ManagerBoardWriter
   readonly posts: ManagerPosts
-  readonly issues: ManagerIssues
+  readonly issues: ManagerIssues & { readonly chat?: ManagerChatInputBridge }
   readonly issueMembers: IssueMembers
   readonly issueEvents: IssueEvents
   readonly issueIndex: ManagerIssueIndex

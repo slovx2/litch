@@ -803,6 +803,14 @@ export class SessionTree {
     const threadId = typeof params.threadId === 'string' ? params.threadId : null
     const turn = isObject(params.turn) ? params.turn : null
     if (!threadId || typeof turn?.id !== 'string') return
+    // 内部引擎连接也会先收到结束；等客户端应答登记完输入和用户回合再计算收尾。
+    const chat = this.managers?.issues.chat
+    if (method === 'turn/started') chat?.observeInput(method, params)
+    if (
+      method === 'turn/completed' &&
+      chat?.deferCompletion(threadId, turn.id, () => this.turnEvent(harness, method, params))
+    )
+      return
     this.store.dropChildStart(threadId)
     const key = `${threadId}\u0000${turn.id}`
     if (this.ended.has(key)) return
