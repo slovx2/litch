@@ -5,80 +5,39 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 export function readProfile(path) {
-  const xml = execFileSync('/usr/bin/security', ['cms', '-D', '-i', path], { encoding: 'utf8' })
-  return parseProfilePlist(xml)
+  return parseProfilePlist(execFileSync('/usr/bin/security', ['cms', '-D', '-i', path]))
 }
 
-function plistReader(xml) {
-  return (key, { format = 'json', expect, optional = false } = {}) => {
-    try {
-      const args = ['-extract', key, format, ...(expect ? ['-expect', expect] : []), '-o', '-', '-']
-      const value = execFileSync('/usr/bin/plutil', args, {
-        input: xml,
-        encoding: 'utf8',
-        stdio: ['pipe', 'pipe', 'pipe'],
-      })
-      return format === 'json' ? JSON.parse(value) : value.trim()
-    } catch (error) {
-      // 托管 Xcode 镜像的 plutil 会把缺字段诊断写到 stdout。
-      const absent = `No value at that key path or invalid key path: ${key}`
-      if (
-        optional &&
-        error.status === 1 &&
-        [error.stdout, error.stderr].some((output) => String(output).trimEnd().endsWith(absent))
-      ) {
-        return undefined
-      }
-      throw error
-    }
-  }
-}
-
-const raw = { format: 'raw' }
-const readString = (field, key) => field(key, { ...raw, expect: 'string' })
-const readBool = (field, key, optional = false) => {
-  const value = field(key, { ...raw, expect: 'bool', optional })
-  return value === undefined ? undefined : JSON.parse(value)
-}
-
-// 描述文件和签名可能带有 plist 专有类型。读取要核对的字段，避免把整份权限字典转成 JSON。
-export function readSigningEntitlements(xml) {
-  const field = plistReader(xml)
-  return {
-    'com.apple.developer.team-identifier': readString(
-      field,
-      'com\\.apple\\.developer\\.team-identifier',
-    ),
-    'application-identifier': readString(field, 'application-identifier'),
-    'get-task-allow': readBool(field, 'get-task-allow'),
-    'keychain-access-groups': field('keychain-access-groups', { expect: 'array' }),
-  }
-}
-
-export function parseProfilePlist(xml) {
-  const field = plistReader(xml)
-  assert.equal(
-    field('DeveloperCertificates', { ...raw, expect: 'array' }),
-    '1',
-    '专用描述文件必须只绑定一张证书',
+function decodePlist(input, kind) {
+  const script = fileURLToPath(new URL('./read-signing-plist.swift', import.meta.url))
+  return JSON.parse(
+    execFileSync('/usr/bin/swift', [script, kind], {
+      input,
+      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'pipe'],
+    }),
   )
+}
+
+export function readSigningEntitlements(xml) {
+  return decodePlist(xml, 'entitlements')
+}
+
+export function readAppInfo(path) {
+  return decodePlist(readFileSync(path), 'app-info')
+}
+
+export function parseProfilePlist(data) {
+  const { DeveloperCertificates, ...profile } = decodePlist(data, 'profile')
+  assert.equal(DeveloperCertificates.length, 1, '专用描述文件必须只绑定一张证书')
+  const certificate = Buffer.from(DeveloperCertificates[0], 'base64')
+  assert.ok(certificate.length > 0, '分发描述文件中的证书为空')
   return {
-    UUID: readString(field, 'UUID'),
-    Name: readString(field, 'Name'),
-    Entitlements: {
-      'get-task-allow': readBool(field, 'Entitlements.get-task-allow'),
-      'application-identifier': readString(field, 'Entitlements.application-identifier'),
-    },
-    TeamIdentifier: field('TeamIdentifier', { expect: 'array' }),
-    ExpirationDate: field('ExpirationDate', { ...raw, expect: 'date' }),
-    ProvisionedDevices: field('ProvisionedDevices', { expect: 'array', optional: true }),
-    ProvisionsAllDevices: readBool(field, 'ProvisionsAllDevices', true),
-    certificateSHA1: createHash('sha1')
-      .update(Buffer.from(field('DeveloperCertificates.0', { ...raw, expect: 'data' }), 'base64'))
-      .digest('hex')
-      .toUpperCase(),
+    ...profile,
+    certificateSHA1: createHash('sha1').update(certificate).digest('hex').toUpperCase(),
   }
 }
 

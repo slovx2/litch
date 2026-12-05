@@ -4,11 +4,10 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { readAppInfo } from './ios-profile.mjs'
 
 export function auditIOSReview(app, e2e = false) {
-  const info = JSON.parse(
-    execFileSync('plutil', ['-convert', 'json', '-o', '-', join(app, 'Info.plist')]),
-  )
+  const info = readAppInfo(join(app, 'Info.plist'))
   const config = JSON.parse(readFileSync(join(app, 'EXConstants.bundle/app.config'), 'utf8'))
   assert.equal(config.extra?.litchE2E, e2e, '包内 Expo 构建档位不符合预期')
   const binaries = [join(app, info.CFBundleExecutable)]

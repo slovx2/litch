@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { auditIOSReview } from './audit-ios-review.mjs'
 import {
   checkProfile,
+  readAppInfo,
   readProfile,
   readSigningEntitlements,
   withInstalledProfile,
@@ -48,15 +49,6 @@ export function exportPlist(team, profile) {
 
 function run(command, args, cwd = mobile, options = {}) {
   return execFileSync(command, args, { cwd, stdio: 'inherit', ...options })
-}
-
-function plist(path) {
-  return JSON.parse(
-    run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', path], mobile, {
-      stdio: 'pipe',
-      encoding: 'utf8',
-    }),
-  )
 }
 
 export function verifyApp(info, entitlements, profile, expected) {
@@ -154,14 +146,19 @@ function buildArchive(env, signingProfile) {
   checkProfile(profile, team)
   assert.equal(profile.UUID, signingProfile.UUID, '导出描述文件被替换')
   assert.equal(profile.certificateSHA1, signingProfile.certificateSHA1, '导出证书被替换')
-  verifyApp(plist(join(app, 'Info.plist')), readSigningEntitlements(entitlementXML), profile, {
-    team,
-    build,
-    version,
-  })
+  verifyApp(
+    readAppInfo(join(app, 'Info.plist')),
+    readSigningEntitlements(entitlementXML),
+    profile,
+    {
+      team,
+      build,
+      version,
+    },
+  )
   // 原生资源包必须随静态桥一起进入最终 IPA。
   assert.ok(readdirSync(app).includes('LitchSshPrivacy.bundle'), 'IPA 缺少 SSH 隐私资源包')
-  plist(join(app, 'LitchSshPrivacy.bundle/PrivacyInfo.xcprivacy'))
+  run('/usr/bin/plutil', ['-lint', join(app, 'LitchSshPrivacy.bundle/PrivacyInfo.xcprivacy')])
   auditIOSReview(app)
   const proof = {
     sha: sourceSHA,

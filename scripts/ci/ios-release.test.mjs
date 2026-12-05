@@ -69,7 +69,7 @@ test('分发描述文件拒绝错误团队、包名、证书和非商店分发',
   assert.ok(xml.includes(signingProfile.certificateSHA1))
 })
 
-test('原生 plutil：商店描述文件只含一张证书，允许省略设备和企业分发字段', {
+test('系统 plist 解码器：商店描述文件只含一张证书，允许省略设备和企业分发字段', {
   skip: process.platform !== 'darwin',
 }, () => {
   const cert = '<data>YWJj</data>'
@@ -106,7 +106,9 @@ test('原生 plutil：商店描述文件只含一张证书，允许省略设备�
   read('<key>ProvisionsAllDevices</key><false/>')
 })
 
-test('原生 plutil：只提取签名校验需要的权限字段', { skip: process.platform !== 'darwin' }, () => {
+test('系统 plist 解码器：只提取签名校验需要的权限字段', {
+  skip: process.platform !== 'darwin',
+}, () => {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
   <key>com.apple.developer.team-identifier</key><string>ABCD123456</string>
