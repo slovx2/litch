@@ -425,8 +425,7 @@ export class DeviceManagers {
       ),
     })
     if (!result.alreadyImported) {
-      // 导入和目标改号都会动 X-n：索引整份重建
-      this.store.db.prepare('DELETE FROM issue_state WHERE manager_id=?').run(id)
+      // 导入和目标改号后由索引重建统一清理和刷新。
       this.issueIndex.rebuild(id)
       this.changed(id)
     }
