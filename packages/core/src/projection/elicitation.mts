@@ -5,6 +5,7 @@ import type {
   McpServerElicitationRequestParams,
   McpServerElicitationRequestResponse,
 } from '../../../protocol/src/index.mjs'
+import { ACP_MCP_APPROVAL_DECISIONS } from '../../../protocol/src/timed-approvals.mjs'
 import type { ApprovalOption, FormField, FormLimits } from '../model.mjs'
 import type { PendingRequest, RequestChoice } from './requests.mjs'
 
@@ -154,17 +155,24 @@ function toolApproval(
   id: string,
 ): PendingRequest {
   const offered = Array.isArray(meta.persist) ? meta.persist : [meta.persist]
-  const options: Persisting[] = [
-    { id: 'accept', role: 'accept' },
-    ...(offered.includes('session')
-      ? [{ id: 'acceptSession', role: 'acceptSession', persist: 'session' } satisfies Persisting]
-      : []),
-    ...(offered.includes('always')
-      ? [{ id: 'acceptAlways', role: 'acceptAlways', persist: 'always' } satisfies Persisting]
-      : []),
-    { id: 'decline', role: 'decline' },
-    { id: 'cancel', role: 'cancel' },
-  ]
+  const decisions = meta[ACP_MCP_APPROVAL_DECISIONS]
+  const allows = (id: string) =>
+    !Array.isArray(decisions) ||
+    id === 'cancel' ||
+    decisions.includes(id === 'acceptSession' ? 'acceptForSession' : id)
+  const options: Persisting[] = (
+    [
+      { id: 'accept', role: 'accept' },
+      ...(offered.includes('session')
+        ? [{ id: 'acceptSession', role: 'acceptSession', persist: 'session' } satisfies Persisting]
+        : []),
+      ...(offered.includes('always')
+        ? [{ id: 'acceptAlways', role: 'acceptAlways', persist: 'always' } satisfies Persisting]
+        : []),
+      { id: 'decline', role: 'decline' },
+      { id: 'cancel', role: 'cancel' },
+    ] as Persisting[]
+  ).filter(({ id }) => allows(id))
   return {
     threadId: params.threadId,
     turnId: params.turnId,
@@ -187,6 +195,7 @@ function toolApproval(
       options: options.map(({ id: optionId, role }) => ({ id: optionId, role })),
     },
     answer(choice) {
+      if (!allows(choice.optionId ?? '')) return null
       const refused = refusal(choice)
       if (refused) return refused
       const option = options.find((entry) => entry.id === choice.optionId)

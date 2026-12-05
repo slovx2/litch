@@ -139,6 +139,7 @@ export function toolInstructions(raw: unknown): string {
 export function matchDynamicTool(
   specs: readonly DynamicToolSpec[],
   toolCall: any,
+  agy = false,
 ): DynamicToolSpec | null {
   // Litch MCP 工具都以 other 上报。命令和改文件即使标题碰巧同名，也不能借此免审批。
   if (toolCall?.kind != null && toolCall.kind !== 'other') return null
@@ -149,6 +150,8 @@ export function matchDynamicTool(
   const title = typeof toolCall?.title === 'string' ? toolCall.title : ''
   for (const spec of specs) {
     const names = [
+      // agy 的 MCP 工具标题多一层 Run；只认完整名称，命令种类、普通参数都不能借此免审批。
+      ...(agy ? [`Run mcp_${MCP_SERVER_NAME}_${spec.mcpName}`] : []),
       `${spec.mcpName} (${MCP_SERVER_NAME} MCP Server)`,
       `mcp_${MCP_SERVER_NAME}_${spec.mcpName}`,
       `mcp__${MCP_SERVER_NAME}__${spec.mcpName}`,
@@ -228,6 +231,7 @@ interface Bridge {
 
 /** AcpServer 给这里用的那几样 */
 export interface ClientToolsHost {
+  readonly agentId: string
   readonly store: {
     getMeta(scope: string, id: string): any
     setMeta(scope: string, id: string, data: unknown): void
@@ -320,7 +324,20 @@ export class ClientTools {
   /** agent 报的这次工具调用是不是这个会话的动态工具（调用 ID 或完整标题，见 matchDynamicTool） */
   detect(threadId: string, toolCall: unknown): DynamicToolSpec | null {
     const specs = this.specs(threadId)
-    return specs.length ? matchDynamicTool(specs, toolCall) : null
+    return matchDynamicTool(specs, toolCall, this.host.agentId === 'agy')
+  }
+
+  /** 放行时只认本次实际挂到会话上的 MCP 桥；仅出现在本地历史定义里的工具不算。 */
+  detectPermission(threadId: string, toolCall: unknown): DynamicToolSpec | null {
+    const callId = (toolCall as { toolCallId?: unknown } | null)?.toolCallId
+    if (typeof callId !== 'string' || !callId) return null
+    // 会话显式挂了同名服务时，agent 的调用标题不足以区分两者。
+    const servers = this.host.store.getMeta('environment', threadId)?.mcpServers
+    if (Array.isArray(servers) && servers.some((server) => server?.name === MCP_SERVER_NAME))
+      return null
+    const key = this.keys.get(threadId)
+    const bridge = key ? this.bridges.get(key) : null
+    return bridge ? matchDynamicTool(bridge.specs, toolCall, this.host.agentId === 'agy') : null
   }
 
   /** 有新的工具条目了：等着认领的调用再找一遍 */

@@ -7,6 +7,7 @@ import {
   MANAGER_METHOD,
 } from '../../protocol/src/manager.mjs'
 import {
+  ACP_MCP_APPROVAL_DECISIONS,
   MANAGER_TIMED_APPROVAL,
   MANAGER_TIMED_APPROVALS_EXTENSION,
   TIMED_APPROVAL,
@@ -216,6 +217,13 @@ test('MCP：按会话加服务名授予；只代答审批性质的征询，答�
   const method = 'mcpServer/elicitation/request'
   const accepted = { action: 'accept', content: {}, _meta: null }
   assert.deepEqual(store.answer(method, mcpTool('t', 'docs')), accepted)
+  const acp = (server: string, decisions: string[]) =>
+    mcpTool('t', server, {
+      _meta: { codex_approval_kind: 'mcp_tool_call', [ACP_MCP_APPROVAL_DECISIONS]: decisions },
+    })
+  assert.deepEqual(store.answer(method, acp('docs', ['accept', 'cancel'])), accepted)
+  assert.equal(store.answer(method, acp('docs', ['acceptForSession', 'cancel'])), null)
+  assert.equal(store.answer(method, acp('', ['accept', 'cancel'])), null)
   assert.equal(store.answer(method, mcpTool('t', 'mail')), null, '别的 MCP 服务照常问')
   assert.equal(store.answer(method, mcpTool('u', 'docs')), null, '别的会话照常问')
   // 不带特权标记、也不要填栏目的普通征询只有允许、拒绝，同样代答
