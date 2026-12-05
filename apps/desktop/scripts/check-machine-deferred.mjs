@@ -535,6 +535,12 @@ await import(${JSON.stringify(pathToFileURL(join(repo, 'apps/desktop/dist/main.m
     ],
   )
   const harness = browserOnly ? 'claude-code' : 'pi'
+  // 设备聚合面能应答时，隔离 harness 可能还在启动。
+  await until(
+    `${harness} 可用`,
+    async () => (await client.call('runtime/info')).harnesses.find((entry) => entry.id === harness),
+    (entry) => entry?.available === true,
+  )
   const { data: models } = await client.call('model/list', { harness })
   const model = models.find((item) => item.isDefault) ?? models[0]
   assert.ok(model, '夹具没有模型')
