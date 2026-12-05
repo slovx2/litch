@@ -108,6 +108,8 @@ computer" 0.10.0, session trees and scheduled tasks 0.11.0, phone pairing 0.12.0
   itself when the device answers again. After about 60 seconds without an answer Litch reconnects.
   A link that is really down is still detected within the usual heartbeat time. The phone app uses
   SSH keepalives answered by the SSH server, so a busy device does not drop it.
+- If Litch cannot read a device's capabilities after connecting, it retries on the same connection.
+  The desktop sidebar shows “Slow to respond” and keeps the last known manager list while retrying.
 - After reconnecting, Litch rereads sessions, boards and read state a few requests at a time instead
   of all at once.
 - Authentication failures, untrusted host keys, missing or too-old adapters are not retried
