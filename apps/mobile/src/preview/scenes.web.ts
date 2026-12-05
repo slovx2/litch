@@ -46,10 +46,7 @@ export const SCENES: Scene[] = [
     name: 'issue 详情（第二版）',
     note: 'X-12：等你、现状、需要你（照旧的决策卡，相关条目标“属于 X-n”）、时间线 [全部|讨论] 与折叠行、工作线/报告/经理待办/外部/相关折叠；⋯ 完成、放弃、合并到…',
     issueV2: true,
-    steps: [
-      nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'issues' }),
-      nav('ManagerIssue', { deviceId: 'local', managerId: 'm1', id: 'X-12' }),
-    ],
+    steps: [nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', issue: 'X-12' })],
   },
   {
     id: 'manager-issue-v2-capture',
@@ -81,9 +78,9 @@ export const SCENES: Scene[] = [
     id: 'manager-chat-v2',
     group: '经理',
     name: '对话里的 X-n（第二版）',
-    note: '经理开场回答里的 X-12、X-14、X-20 可点，点了拉起 issue 半屏卡，卡里能进详情',
+    note: '直接打开经理默认进入对话；开场回答里的 X-12、X-14、X-20 可点，点了拉起 issue 半屏卡，卡里能进详情',
     issueV2: true,
-    steps: [nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'chat' })],
+    steps: [nav('ManagerConsole', { deviceId: 'local', managerId: 'm1' })],
   },
   {
     id: 'manager-issue-chat-timeline',

@@ -5,7 +5,7 @@
 // 回来时滚动位置和草稿都在；只有对话页签显示着才标已读。默认落在对话；带 issue 的入口（经理事件、#D-n、受阻事项、
 // 工作线回经理）落到控制台（经理事项落到概览）并定位。当前页签存在路由参数里，回经理时可以直接改。
 // 议题卡在 Issue.tsx，对话里点编号拉起的半屏议题卡在 IssueSheet.tsx，工作线列表在 ManagerLines.tsx。
-// 设备有 issue 第二版（71 号）时页签换成“issue · 决策 · 建议 · 请你做 · 报告 · 外部 · 工作线 · 对话”，默认落在 issue 列表，
+// 设备有 issue 第二版时，页签是“对话 · issue · 决策 · 建议 · 请你做 · 报告 · 外部 · 工作线”，
 // 顶栏多一个强调色“＋”快速记录；issue 列表、详情、选择器在 issue-v2/，四个条目页仍是 issues/IssueConsole（按 issue 分组）。
 import {
   type DeviceView,
@@ -113,7 +113,7 @@ const itemTabOf = (id: string): ItemTab =>
 
 /**
  * 页签顺序：GitHub、飞书两个外部收件箱和审批跟在控制台后面，各自有条件才出。
- * 设备有 issue 第二版时：issue 列表在最前，接着四个条目页，对话在最后（71 号 8.6）。
+ * 设备有 issue 第二版时：对话在最前，接着是 issue 列表和四个条目页。
  */
 function managerTabs(
   github: boolean,
@@ -126,7 +126,7 @@ function managerTabs(
     ...(feishu ? (['feishu'] as const) : []),
     ...(reviews ? (['reviews'] as const) : []),
   ]
-  if (v2) return ['issues', ...ITEM_TABS, ...outside, 'lines', 'chat']
+  if (v2) return ['chat', 'issues', ...ITEM_TABS, ...outside, 'lines']
   return [
     'chat',
     'console',
@@ -198,7 +198,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
           ? 'issues'
           : itemTabOf(routeIssue)
         : 'console'
-    : (route.params.tab ?? (v2On ? 'issues' : 'chat'))
+    : (route.params.tab ?? 'chat')
   // 两版页签互换：第二版没有控制台和概览，第一版没有 issue 列表和单独的条目页
   const asked: ManagerTab = v2On
     ? requested === 'console' || requested === 'overview'
