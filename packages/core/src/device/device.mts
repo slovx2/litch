@@ -62,7 +62,7 @@ import { migrateToolSettings, toolSettingEdits } from './tool-settings.mjs'
 // - 设备服务的聚合面，一条连接里有多个 harness：完整模式，在基础层上多了 harness 这个维度——
 //   每个会话记着自己属于哪个 harness；不带会话标识的请求要指明发给哪个；某个 harness 可以单独不可用、
 //   单独恢复，恢复之后它的会话列表要补取、它上面打开着的会话要重新订阅。
-// 握手之后问一次 runtime/info 来认。对面没声明的扩展连参数都不带。
+// 握手之后问 runtime/info 来认。对面没声明的扩展连参数都不带。
 // 数据流的纪律：通知按白名单路由；连接健康时通知是唯一的数据来源；
 // 只在刚连上、重连之后、手动刷新这三个时机做全量对账。
 
@@ -85,6 +85,7 @@ import {
   CLIENT_TOOL_NAMESPACE,
   type ClientInfo,
   DEVICE_SETTINGS_CHANGED,
+  type DeviceRuntimeInfo,
   type DeviceSettingsChangedNotification,
   EXTENSION,
   isUnknownMethodError,
@@ -94,6 +95,7 @@ import {
   PINNED_SECTION_ID,
   type Project,
   type ProjectListResponse,
+  type RuntimeInfoResponse,
   SESSION_TREE_METHOD,
   type ServerNotificationMethod,
   type ServerNotifications,
@@ -620,6 +622,8 @@ const systemOf = (kernel: string, release: string, arch: string): string => {
 const PAGE = 100
 /** 翻页的上限。对面的游标出问题时不至于一直翻下去 */
 const MAX_PAGES = 500
+const IDENTIFY_RETRY_MS = 1000
+const IDENTIFY_RETRY_MAX_MS = 30_000
 /**
  * 设备服务声明了报自己的来历、这次却没给时，隔多久再问、最多再问几次。
  * 第 n 次等 n 个这么久：加起来十来秒，够设备进程从主进程那里拿到第一条状态
@@ -872,6 +876,9 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
   let connection: ConnectionState = 'offline'
   /** 连着但设备忙（见 DeviceView.busy） */
   let busy = false
+  /** 已握手，但还没重新确认对方的身份；上一次的目录和能力继续保留。 */
+  let identificationSlow = false
+  let retryIdentification: (() => void) | null = null
   let note: Text | null = null
   /** 现在用不了、而侧栏里还留着它上次的会话的 harness。连着并且对过账之后才有 */
   let stranded: HarnessId[] = []
@@ -955,7 +962,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     target: config.target,
     wire,
     connection,
-    ...(busy && connection === 'online' ? { busy: true as const } : {}),
+    ...(identificationSlow || (busy && connection === 'online') ? { busy: true as const } : {}),
     mode,
     os: platform,
     timezone: deviceZone,
@@ -2089,10 +2096,46 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
   }
 
   /** 握手之后：认出对面是谁，再做全量对账 */
-  const identify = async () => {
+  const identify = async (retryMs = IDENTIFY_RETRY_MS) => {
     const mine = session
-    latestToolSnapshot = null
-    // 上一次连接时认的声明不算数了：对面可能升级过
+    let info: DeviceRuntimeInfo | RuntimeInfoResponse | null
+    try {
+      info = await link.request(
+        'runtime/info',
+        {},
+        {
+          // SSH 一批数据可能带着应答及后续通知；必须在应答帧处截断，不能等 await 恢复。
+          received: () => {
+            if (mine !== session) return
+            pendingHarnesses.clear()
+            held ??= []
+          },
+        },
+      )
+      if (!info || (!isDeviceRuntime(info) && typeof info.engine !== 'string'))
+        throw new Error('runtime/info 应答没有设备或引擎信息')
+    } catch (error) {
+      if (mine !== session) return
+      if (!lacksMethod(error)) {
+        // 收不到能力声明不等于不支持。保持上次的投影，等这条连接能应答再全量对账。
+        log(`问对面是谁失败：${String(error)}`)
+        held = null
+        if (!identificationSlow) {
+          identificationSlow = true
+          hooks.device(view())
+        }
+        retryIdentification = options.clock.setTimer(() => {
+          retryIdentification = null
+          if (mine === session) void identify(Math.min(retryMs * 2, IDENTIFY_RETRY_MAX_MS))
+        }, retryMs)
+        return
+      }
+      // 原生 Codex 不认识 runtime/info；只有明确的“不支持”应答才走这条路。
+      info = null
+    }
+    if (mine !== session) return
+    held ??= []
+    // 已取得对面的声明，可以清掉上次连接的能力，按这一份重建。
     terms.clear()
     sessionCapabilities.clear()
     serviceDue = false
@@ -2111,18 +2154,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     readStateSupported = false
     readStates.clear()
     pathsSupported = false
-    try {
-      const info = await link.request(
-        'runtime/info',
-        {},
-        {
-          // SSH 一批数据可能带着应答及后续通知；必须在应答帧处截断，不能等 await 恢复。
-          received: () => {
-            if (mine === session) pendingHarnesses.clear()
-          },
-        },
-      )
-      if (mine !== session) return
+    if (info) {
       if (isDeviceRuntime(info)) {
         // 设备服务：一条连接里有多个 harness，各自的名字、版本、状态由它声明
         // 设备级的工作区：它声明了这项扩展的，每次连上都重新去取（上次说没有的，可能是升级之前的事）；
@@ -2259,11 +2291,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
         deviceHostname = null
         deviceZone = null
       }
-    } catch (error) {
-      if (mine !== session) return
-      if (!(error instanceof RpcError) || !isUnknownMethodError(error.code)) {
-        log(`问对面是谁失败：${String(error)}`)
-      }
+    } else {
       const state = link.state
       if (state.phase !== 'connected') return
       if (mode === 'full') hasProjects = null
@@ -2323,6 +2351,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     }
     pendingHarnesses.clear()
     traceHarnesses()
+    identificationSlow = false
     online = true
     everConnected = true
     if (options.machine) {
@@ -2382,6 +2411,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
   const onState = (state: LinkState) => {
     traceState(state)
     busy = false
+    identificationSlow = false
     if (state.phase !== 'connected') {
       session++
       const dropped = online
@@ -2391,6 +2421,8 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       holders = 0
       askingService?.()
       askingService = null
+      retryIdentification?.()
+      retryIdentification = null
       if (dropped) toolCalls.offline()
       if (dropped) peeks.clear()
       if (dropped) machineExec.offline()
@@ -2447,6 +2479,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
         return
       case 'connected':
         session++
+        latestToolSnapshot = null
         // 从这一刻到对账结束，通知都先攒着
         held = []
         holders = 0
@@ -2456,7 +2489,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
 
   /** 立刻重连：连着的时候是丢掉这条连接重新连一次 */
   function retry() {
-    if (online) link.reopen()
+    if (link.state.phase === 'connected') link.reopen()
     else link.retry()
   }
 
@@ -2565,8 +2598,11 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       // 终端的输出和进程的增减：量大、和会话目录无关，不经下面那几道
       if (terminals.notification(method, params)) return
       // 目录的通知在对账期间先攒着；会话里的通知不碰目录，不用等
-      if (held && method in routes) held.push({ method, params })
-      else route(method, params)
+      if (method in routes) {
+        if (held) held.push({ method, params })
+        // 身份重试可能一直没结果；等待期间不攒目录通知，恢复时直接全量取。
+        else if (!identificationSlow) route(method, params)
+      } else route(method, params)
     },
     request(method, params, id) {
       if (method === MACHINE.verify)

@@ -35,7 +35,12 @@ function setup(world: Partial<World> = {}) {
     ...world,
   }
   const unknown = (method: string) => {
-    throw new RpcFailure(state.unknownCode, `unknown: ${method}`)
+    // 原生 Codex 的 -32600 还会用于其他请求错误，夹具保留真实的未知方法原因。
+    const message =
+      state.unknownCode === -32600
+        ? `Invalid request: unknown variant \`${method}\``
+        : `Method not found: ${method}`
+    throw new RpcFailure(state.unknownCode, message)
   }
   const handlers: Record<string, Handler> = {
     'runtime/info': () =>
