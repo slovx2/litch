@@ -42,6 +42,28 @@ function envAfter(command: string, base = BASE): Record<string, string> {
 const run = (value: Record<string, unknown>, base = BASE) =>
   envAfter(shellEnvironmentCommand(resolveShellEnvironmentPolicy(value), '/usr/bin/env -0'), base)
 
+test('筛除 shell 环境时保留设备 GitHub 防护，不能用 set 还原宿主凭据', () => {
+  const guard = {
+    LITCH_DEVICE_GITHUB_GUARD: '1',
+    LITCH_DEVICE_SOCKET: '/state/device.sock',
+    LITCH_DEVICE_GITHUB_HARNESS: 'claude-code',
+    GIT_ALLOW_PROTOCOL: 'file',
+    GH_CONFIG_DIR: '/guard/no-host',
+    GH_PROMPT_DISABLED: '1',
+  }
+  assert.deepEqual(
+    run(
+      {
+        inherit: 'none',
+        set: { GH_TOKEN: 'personal-fixture', GH_CONFIG_DIR: '/host', GIT_ALLOW_PROTOCOL: 'https' },
+        include_only: ['OTHER'],
+      },
+      { ...BASE, ...guard },
+    ),
+    { ...guard, LITCH_THREAD_ID: 'thread-1' },
+  )
+})
+
 test('SHELL-ENV-001：照 codex 解析 shell_environment_policy，写错了报 -32602', () => {
   assert.equal(resolveShellEnvironmentPolicy(undefined), null)
   assert.deepEqual(resolveShellEnvironmentPolicy({}), {

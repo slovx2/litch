@@ -39,7 +39,12 @@ import type { ExternalWireRequests } from '../projection/external.mjs'
 import type { CoreTrace } from '../trace.mjs'
 import type { ManagerRequests } from './manager-protocol.mjs'
 import { createRpc, type Rpc, RpcAbortError, RpcError, type RpcRequestOptions } from './rpc.mjs'
-import { ConnectError, type TransportOpener, toConnectError } from './transport.mjs'
+import {
+  type ClientCloseSource,
+  ConnectError,
+  type TransportOpener,
+  toConnectError,
+} from './transport.mjs'
 
 export interface ConnectFailure {
   stage: ConnectStage
@@ -161,7 +166,7 @@ export function createLink(options: LinkOptions): Link {
     options.state(next)
   }
 
-  const teardown = () => {
+  const teardown = (source: ClientCloseSource) => {
     epoch++
     stopTimer?.()
     stopTimer = null
@@ -169,8 +174,8 @@ export function createLink(options: LinkOptions): Link {
     opening = null
     const old = rpc
     rpc = null
-    old?.close()
-    handshaking?.close()
+    old?.close(source)
+    handshaking?.close(source)
     handshaking = null
   }
 
@@ -206,7 +211,7 @@ export function createLink(options: LinkOptions): Link {
         }
       })
       if (stale()) {
-        transport.close()
+        transport.close('superseded')
         return
       }
       opening = null
@@ -359,11 +364,14 @@ export function createLink(options: LinkOptions): Link {
                 : {}),
             } satisfies DeviceInitializeCapabilities & ClientToolsCapabilities,
           },
-          { timeoutMs: options.handshakeTimeoutMs ?? 10_000 },
+          { timeoutMs: options.handshakeTimeoutMs ?? transport.handshakeTimeoutMs ?? 10_000 },
         )) as InitializeResponse
       } catch (error) {
         if (handshaking === peer) handshaking = null
-        peer.close()
+        if (error instanceof RpcAbortError && error.reason === 'timeout')
+          peer.close('handshakeTimeout')
+        else if (error instanceof RpcError) peer.close('handshakeRejected')
+        else peer.close()
         if (stale()) return
         // 对面明确拒绝了握手，再试也是一样的结果；超时和断开可以再试
         const refused = error instanceof RpcError
@@ -375,7 +383,7 @@ export function createLink(options: LinkOptions): Link {
         )
       }
       if (stale()) {
-        peer.close()
+        peer.close('superseded')
         return
       }
       peer.notify('initialized')
@@ -405,19 +413,19 @@ export function createLink(options: LinkOptions): Link {
     retry() {
       if (paused) return
       if (state.phase !== 'waiting' && state.phase !== 'failed') return
-      teardown()
+      teardown('retry')
       void connect(1)
     },
 
     reopen() {
       if (paused) return
       if (state.phase !== 'connected') return
-      teardown()
+      teardown('retry')
       void connect(1)
     },
 
     stop() {
-      teardown()
+      teardown('stop')
       pausedFailure = null
       setState({ phase: 'idle' })
     },
@@ -427,7 +435,7 @@ export function createLink(options: LinkOptions): Link {
       paused = next
       if (paused) {
         pausedFailure = state.phase === 'failed' ? state : null
-        teardown()
+        teardown('pause')
         setState({ phase: 'idle' })
       } else if (pausedFailure) {
         const failure = pausedFailure

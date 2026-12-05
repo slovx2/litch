@@ -16,6 +16,11 @@ export const enManager = {
   'manager.paging.detail': 'View details',
   'manager.paging.refresh': 'Refresh',
   'manager.paging.retry': 'Retry',
+  // The board didn't load: one line on the error banner, raw error in the tooltip
+  'manager.loadError.offline': 'The device isn’t connected, so the board didn’t load',
+  'manager.loadError.timeout': 'Loading the board timed out',
+  'manager.loadError.other': 'Couldn’t load the board',
+  'manager.loadError.reason': 'Couldn’t load the board: {reason}',
   'manager.paging.loaded': '{n} of {total} loaded',
   'manager.paging.unchecked': 'Workline status not checked yet',
   'manager.paging.checked': 'Last checked',

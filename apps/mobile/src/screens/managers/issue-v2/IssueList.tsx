@@ -15,10 +15,10 @@ import type {
 import { visibleOpenGroups } from '../../../../../../packages/core/src/projection/manager-issue-v2-list.mts'
 import type { ManagerIssueMemberId } from '../../../../../../packages/protocol/src/manager-issue-v2.mts'
 import { useT } from '../../../ui/i18n'
-import { Button } from '../../../ui/kit/controls'
 import { Icon } from '../../../ui/kit/Icon'
 import { useTheme } from '../../../ui/theme'
-import { errorText, type IssueV2Commands, useNow } from './data'
+import { BoardError } from '../BoardError'
+import { type IssueV2Commands, useNow } from './data'
 import { stateTint } from './labels'
 import { PickerSheet } from './PickerSheet'
 import { FoldTitle, GroupTitle, IssueRow, MoreButton, Tag } from './parts'
@@ -54,7 +54,8 @@ export function useIssueList({
   const list = v2?.list ?? null
   const filter: ManagerIssueFilter = list?.filter ?? {}
   const [text, setText] = useState(filter.text ?? '')
-  const [error, setError] = useState('')
+  /** 最近一次读取没成的原因（通道错误），出错条按它说 */
+  const [error, setError] = useState<unknown>(null)
   const [endedOpen, setEndedOpen] = useState(false)
   const [noneOpen, setNoneOpen] = useState(false)
   const [externalOpen, setExternalOpen] = useState(false)
@@ -64,8 +65,8 @@ export function useIssueList({
   filterRef.current = filter
   const apply = (next: ManagerIssueFilter, manual = false) =>
     commands.query(next, manual).then(
-      () => setError(''),
-      (cause) => setError(errorText(cause)),
+      () => setError(null),
+      (cause) => setError(cause),
     )
   const managerKey = `${manager.deviceId}:${manager.id}`
   // biome-ignore lint/correctness/useExhaustiveDependencies: 换经理或回到页签时读一次，筛选用核心记住的
@@ -73,8 +74,8 @@ export function useIssueList({
     if (!active) return
     setEndedOpen(false)
     void commands.query().then(
-      () => setError(''),
-      (cause) => setError(errorText(cause)),
+      () => setError(null),
+      (cause) => setError(cause),
     )
   }, [active, managerKey, commands])
   // 搜索：输入停 300 毫秒再查
@@ -174,16 +175,11 @@ export function useIssueList({
 
   const failure =
     error || v2?.error ? (
-      <View style={styles.failure} testID="iv2-load-error">
-        <Text accessibilityRole="alert" style={{ flex: 1, color: c.err }}>
-          {error || v2?.error}
-        </Text>
-        <Button
-          kind="plain"
-          label={t('manager.paging.retry')}
-          onPress={() => void apply(filter, true)}
-        />
-      </View>
+      <BoardError
+        error={error || v2?.error}
+        testID="iv2-load-error"
+        onRetry={() => void apply(filter, true)}
+      />
     ) : null
 
   if (!list || !counts) {
@@ -224,7 +220,7 @@ export function useIssueList({
               total={group.total}
               loading={loading(`group:${state}`)}
               testID={`iv2-more:${state}`}
-              onPress={() => void commands.more(state).catch((cause) => setError(errorText(cause)))}
+              onPress={() => void commands.more(state).catch((cause) => setError(cause))}
             />
           ) : null}
         </View>
@@ -258,8 +254,7 @@ export function useIssueList({
           onPress={() => {
             const next = !noneOpen
             setNoneOpen(next)
-            if (next && !none.loaded)
-              void commands.more('none').catch((cause) => setError(errorText(cause)))
+            if (next && !none.loaded) void commands.more('none').catch((cause) => setError(cause))
           }}
           extra={
             <FoldTip
@@ -297,7 +292,7 @@ export function useIssueList({
             total={none.total}
             loading={loading('group:none')}
             testID="iv2-more:none"
-            onPress={() => void commands.more('none').catch((cause) => setError(errorText(cause)))}
+            onPress={() => void commands.more('none').catch((cause) => setError(cause))}
           />
         ) : null}
       </View>
@@ -368,8 +363,7 @@ export function useIssueList({
           onPress={() => {
             const next = !endedOpen
             setEndedOpen(next)
-            if (next && !ended.loaded)
-              void commands.more('ended').catch((cause) => setError(errorText(cause)))
+            if (next && !ended.loaded) void commands.more('ended').catch((cause) => setError(cause))
           }}
         />
         {endedOpen ? (
@@ -387,7 +381,7 @@ export function useIssueList({
             total={ended.total}
             loading={loading('group:ended')}
             testID="iv2-more:ended"
-            onPress={() => void commands.more('ended').catch((cause) => setError(errorText(cause)))}
+            onPress={() => void commands.more('ended').catch((cause) => setError(cause))}
           />
         ) : null}
       </View>
@@ -414,7 +408,7 @@ export function useIssueList({
         if (!to) return
         void commands
           .move(moving.object as Exclude<ManagerIssueMemberId, `X-${number}`>, to)
-          .catch((cause) => setError(errorText(cause)))
+          .catch((cause) => setError(cause))
       }}
     />
   ) : null
@@ -581,7 +575,6 @@ const styles = StyleSheet.create({
   stateButton: { minHeight: 30, justifyContent: 'center', paddingHorizontal: 10, borderWidth: 1 },
   body: { padding: 12, gap: 8 },
   group: { gap: 8 },
-  failure: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   empty: {
     alignItems: 'center',
     paddingVertical: 24,

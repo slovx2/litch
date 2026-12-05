@@ -131,7 +131,8 @@ export interface ManagerBoardTopicView {
   issues?: import('./model-manager-issues.mjs').ManagerIssuesView
   /** issue 第二版的分组列表、详情和时间线；设备声明了 litchManagerIssueV2、界面查过一次才有 */
   issuesV2?: import('./model-manager-issue-v2.mjs').ManagerIssueV2View
-  loadError?: string
+  /** 看板没读到：通道错误（离线、超时、设备回的原因），界面据错误码说给人听，原话放悬停提示 */
+  loadError?: import('./channel/protocol.mjs').ChannelErrorShape
   /** 分页模式下 board 仅含已加载详情，不能用数组长度推总数。 */
   paging?: ManagerPagingView
   deviceId: string
@@ -151,7 +152,7 @@ export interface ManagerPagingView {
   pages: Record<string, import('../../protocol/src/manager-paging.mjs').ManagerObjectPage>
   histories: Record<string, import('../../protocol/src/manager-paging.mjs').ManagerHistoryPage>
   loading: string[]
-  error: string | null
+  error: import('./channel/protocol.mjs').ChannelErrorShape | null
 }
 export type ManagerDraft = ManagerCreateParams
 export type ManagerEdit = ManagerPatch

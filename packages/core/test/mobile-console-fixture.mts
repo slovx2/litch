@@ -19,7 +19,12 @@ export function managerBoardFixture(mock: CoreHost) {
     const issues = structuredClone(view.issues)
     if (issues) {
       if (state.mode === 'loading') issues.pages = {}
-      if (state.mode === 'error') issues.error = '隔离验收：列表读取失败'
+      if (state.mode === 'error')
+        issues.error = {
+          code: 'remote',
+          message: 'isolated check: list read failed',
+          said: { 'zh-CN': '隔离验收：列表读取失败', en: 'Isolated check: list read failed' },
+        }
       if (state.mode === 'empty')
         for (const page of Object.values(issues.pages) as any[]) {
           page.entries = []
@@ -29,7 +34,9 @@ export function managerBoardFixture(mock: CoreHost) {
     }
     return {
       ...view,
-      ...(state.mode === 'board-error' ? { loadError: '隔离验收：看板读取失败' } : {}),
+      ...(state.mode === 'board-error'
+        ? { loadError: { code: 'remote', message: '隔离验收：看板读取失败' } }
+        : {}),
       issues,
       features: { ...view.features, paging: true },
       paging: {

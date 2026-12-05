@@ -12,7 +12,9 @@ function fixture(mode = 'completed') {
   let restarts = 0
   let pendingToast = false
   let replying = false
+  let sendBlocked = false
   const sends = []
+  const blockedSends = []
   const waits = []
   const svc = '远程设备'
   const opening = '首句'
@@ -24,11 +26,15 @@ function fixture(mode = 'completed') {
   const original = text('旧回合一点一点出来的。')
   const after = text('收到：重启之后接着说的一句')
   class Textarea {
+    get value() {
+      return this.words ?? ''
+    }
     set value(value) {
       this.words = value
     }
     dispatchEvent(event) {
       if (event.type === 'keydown') {
+        assert.equal(sendBlocked, false, '发送按钮禁用时不能按回车')
         sends.push(this.words)
         replying = sends.length === 1
       }
@@ -39,6 +45,7 @@ function fixture(mode = 'completed') {
     restarts++
     pendingToast = true
     replying = false
+    sendBlocked = true
   }
   const one = (selector, root) => {
     if (selector === '.dev-row:not(.projection-group *) .name') return text(svc)
@@ -56,7 +63,11 @@ function fixture(mode = 'completed') {
     if (selector === '.devp-list' || selector === '.devp') return page === 'devices' ? {} : null
     if (selector === '.devp .arch-head .ibtn') return button(() => (page = 'chat'))
     if (selector === '.ss-row:not(.projection-group *).sel') return row
-    if (selector === 'textarea.cmp-text') return input
+    if (selector === '.dock textarea.cmp-text') return input
+    if (selector === '.dock .send') {
+      if (sendBlocked) blockedSends.push(input.value)
+      return { disabled: sendBlocked }
+    }
     if (selector === '.running-line:not([data-hidden])')
       return replying || (restarts === 2 && mode === 'running') ? {} : null
     if (selector === '.md.live') return replying ? text('正在回复') : null
@@ -89,10 +100,15 @@ function fixture(mode = 'completed') {
     one,
     all,
     text: (node) => node?.textContent ?? '',
-    frame: async () => {},
+    note() {},
     async until(name, check, budget) {
       waits.push({ name, budget })
-      const value = check()
+      let value = check()
+      if (!value && sendBlocked) {
+        // 模拟设备已在线、Pi 到下一次轮询才就绪。
+        sendBlocked = false
+        value = check()
+      }
       if (!value) throw new Error(`等不到：${name}`)
       return value
     },
@@ -109,6 +125,7 @@ function fixture(mode = 'completed') {
   }
   return {
     sends,
+    blockedSends,
     waits,
     run: () => runInNewContext(`(${serviceRestart.toString()})('远程设备', '首句')`, context),
   }
@@ -122,6 +139,7 @@ test('自动继续先于 toast 采样完成：不等短暂提示，核对恢复�
   assert.equal(seen.noteGone, true)
   assert.deepEqual(judgeServiceRestart(seen, '远程设备', '首句'), [])
   assert.deepEqual(page.sends, ['重启设备服务时在说的这一句', '重启之后接着说的一句'])
+  assert.deepEqual(page.blockedSends, page.sends)
   assert.ok(
     page.waits.some(({ name, budget }) => name === '原会话自动继续且回答完成' && budget === 60000),
   )

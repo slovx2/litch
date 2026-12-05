@@ -276,7 +276,15 @@ function Detail({
   )
 }
 
-export function Reviews({ manager, online }: { manager: ManagerView; online: boolean }) {
+export function Reviews({
+  manager,
+  online,
+  hideEmpty = false,
+}: {
+  manager: ManagerView
+  online: boolean
+  hideEmpty?: boolean
+}) {
   const t = useT()
   const { channel } = useServices()
   const now = useNow()
@@ -299,6 +307,7 @@ export function Reviews({ manager, online }: { manager: ManagerView; online: boo
         now,
       )
     : null
+  if (hideEmpty && !view?.error && rows?.length === 0) return null
   // 冲突、已有结果、已过期：重读这一条
   const refetch = (reviewId: string) => {
     channel.command('reviews.get', { deviceId: manager.deviceId, reviewId }).then(

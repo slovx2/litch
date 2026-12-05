@@ -103,6 +103,7 @@ import {
 import { describeHarness, type HarnessCatalog, REQUIRED_EXTENSIONS } from './harness-info.mjs'
 import { instructionsCall } from './instructions.mjs'
 import { listThreads } from './list-threads.mjs'
+import { type LoopWatch, rpcLoopOperation } from './loop-watch.mjs'
 import type { DeviceMachineApprovals } from './machine-approvals.mjs'
 import { type DeviceManagement, MANAGEMENT_PREFIX } from './management.mjs'
 import { type DeviceManagers, managerResetProjection } from './manager.mjs'
@@ -185,6 +186,7 @@ export interface HarnessSource extends UpstreamConfig {
 
 /** 设备进程里各条连接共用的东西 */
 export interface SessionHost {
+  loopWatch?: LoopWatch
   resumeTools: import('./resume-tools.mjs').ResumeTools
   attachments?: AttachmentRetention
 
@@ -625,7 +627,10 @@ export class ClientSession implements ClientToolPeer {
     }
     let outcome: unknown
     try {
-      outcome = this.dispatch(id, method, frame, raw)
+      const watch = this.host.loopWatch
+      outcome = watch
+        ? watch.measure(rpcLoopOperation(method), () => this.dispatch(id, method, frame, raw))
+        : this.dispatch(id, method, frame, raw)
     } catch (error) {
       fail(error)
       return

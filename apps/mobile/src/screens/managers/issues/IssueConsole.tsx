@@ -55,6 +55,7 @@ import { useT } from '../../../ui/i18n'
 import { Button } from '../../../ui/kit/controls'
 import { Caret, Icon, IconButton } from '../../../ui/kit/Icon'
 import { useTheme } from '../../../ui/theme'
+import { BoardError } from '../BoardError'
 import { DiscussionDrawer } from '../DiscussionDrawer'
 import { Issue } from '../Issue'
 import { IssueContext } from '../IssueRelations'
@@ -217,7 +218,8 @@ export function useIssueConsole({
   const [filtering, setFiltering] = useState(false)
   const [creating, setCreating] = useState(false)
   const [sheet, setSheet] = useState<string | null>(null)
-  const [error, setError] = useState('')
+  /** 最近一次读取没成的原因（通道错误），出错条按它说 */
+  const [error, setError] = useState<unknown>(null)
   const page =
     issues.pages[
       v2 ? itemPageKey(manager.id, filter, scope) : managerIssuePageKey(manager.id, filter)
@@ -249,9 +251,7 @@ export function useIssueConsole({
       located.current = false
       setLinked(id)
       setSheet(id)
-      void commands
-        .read(id, { manual: true })
-        .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))
+      void commands.read(id, { manual: true }).catch((cause) => setError(cause))
     },
     [commands, onFull],
   )
@@ -269,8 +269,8 @@ export function useIssueConsole({
           ...(scoped ? { scope: scoped } : {}),
         })
         .then(
-          () => setError(''),
-          (cause) => setError(cause instanceof Error ? cause.message : String(cause)),
+          () => setError(null),
+          (cause) => setError(cause),
         ),
     [commands, filter, scoped],
   )
@@ -474,14 +474,11 @@ export function useIssueConsole({
   // 有上次读到的列表时，读取出错只在顶上提示一行，列表照常显示
   const failure =
     error || issues.error ? (
-      <View style={styles.note} testID="issue-load-error">
-        <Text accessibilityRole="alert" style={{ color: c.err }}>
-          {error || issues.error}
-        </Text>
-        <Button
-          kind="plain"
-          label={t('manager.paging.retry')}
-          onPress={() => list(undefined, true)}
+      <View style={styles.note}>
+        <BoardError
+          error={error || issues.error}
+          testID="issue-load-error"
+          onRetry={() => list(undefined, true)}
         />
       </View>
     ) : null
@@ -658,11 +655,11 @@ export function IssueSheetDrawer({
   const { c, font } = useTheme()
   const issue = issues.details[issueId as keyof typeof issues.details]
   const detailId = issue && issue.kind !== 'ordinary' ? (issue.id as ManagerObjectId) : undefined
-  const [detailError, setDetailError] = useState('')
+  const [detailError, setDetailError] = useState<unknown>(null)
   useEffect(() => {
     if (!features.paging || !detailId) return
     let current = true
-    setDetailError('')
+    setDetailError(null)
     // issue/read 只取公共外壳；分页看板的简报和原卡操作须另取 board.detail。
     void channel
       .command('managers.board.detail', {
@@ -671,7 +668,7 @@ export function IssueSheetDrawer({
         id: detailId,
       })
       .catch((error) => {
-        if (current) setDetailError(error instanceof Error ? error.message : String(error))
+        if (current) setDetailError(error)
       })
     return () => {
       current = false
@@ -751,15 +748,14 @@ export function IssueSheetDrawer({
           </>
         ) : null}
         {special && !talking ? (
-          (quick ?? (
-            <Text
-              testID="issue-quick-loading"
-              accessibilityRole={detailError ? 'alert' : undefined}
-              style={{ color: detailError ? c.err : c.ink3, fontSize: font.size.meta }}
-            >
-              {detailError || t('manager.loading')}
+          (quick ??
+          (detailError ? (
+            <BoardError error={detailError} testID="issue-quick-error" />
+          ) : (
+            <Text testID="issue-quick-loading" style={{ color: c.ink3, fontSize: font.size.meta }}>
+              {t('manager.loading')}
             </Text>
-          ))
+          )))
         ) : (
           <IssueThread
             key={issue.id}

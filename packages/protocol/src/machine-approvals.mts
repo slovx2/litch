@@ -43,6 +43,12 @@ export interface MachineApprovalCard {
   review?: MachineApprovalReview
   /** 只授权同一会话重新发起，不执行原工具调用。 */
   retry?: { namespace: MachineAccessNamespace; always: boolean }
+  /** 设备根据会话树附加，仅供显示。审批、权限及结果仍使用 threadId。 */
+  line?: { managerThreadId: string; title: string }
+}
+
+export function showsMachineApproval(card: MachineApprovalCard, threadId: string): boolean {
+  return card.threadId === threadId || card.line?.managerThreadId === threadId
 }
 
 export type MachineAccessNamespace = 'litch_machine' | 'litch_browser'

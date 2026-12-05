@@ -31,7 +31,7 @@ import {
 } from '../../../protocol/src/manager-issues.mjs'
 import { MANAGER_PAGE_SIZE, MANAGER_PAGING_METHOD } from '../../../protocol/src/manager-paging.mjs'
 import type { ManagerPostId } from '../../../protocol/src/manager-posts.mjs'
-import { ChannelError } from '../channel/protocol.mjs'
+import { ChannelError, type ChannelErrorShape } from '../channel/protocol.mjs'
 import {
   emptyIssueGroup,
   emptyIssueList,
@@ -114,7 +114,7 @@ export class ManagerIssueV2Cache {
   private writing = new Map<string, number>()
   private overlays = new Map<number, Overlay>()
   private token = 0
-  private error: string | null = null
+  private error: ChannelErrorShape | null = null
   /** 等着合并进下一次后台重读的：整张当前列表、计数、哪些详情、不属于任何 issue */
   private dirty = { list: false, counts: false, none: false, ids: new Set<string>() }
   /** 失效的在看页面只保留读过的深度，重读不会沿用旧游标或内容。 */
@@ -1009,7 +1009,7 @@ export class ManagerIssueV2Cache {
       (error) => {
         if (this.loading.get(token) === run && mine === this.epoch) {
           this.loading.delete(token)
-          this.error = String(error)
+          this.error = this.host.fail(error).toShape()
           this.emit()
         }
         throw error

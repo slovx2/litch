@@ -24,6 +24,34 @@ export function githubThreadVariable(harness: string | undefined): string {
  */
 export const THREAD_ID_FILE_VARIABLE = 'LITCH_THREAD_ID_FILE'
 
+// 只在确认需要注入的命令环境中设置；共享运行时保留宿主凭据。
+export const GITHUB_GUARD_ENVIRONMENT = 'LITCH_DEVICE_GITHUB_GUARD'
+export const GITHUB_HOST_SETTINGS = {
+  GH_CONFIG_DIR: 'LITCH_DEVICE_GITHUB_HOST_CONFIG',
+  GH_PROMPT_DISABLED: 'LITCH_DEVICE_GITHUB_HOST_PROMPT',
+  GIT_ALLOW_PROTOCOL: 'LITCH_DEVICE_GITHUB_HOST_PROTOCOLS',
+} as const
+export const GITHUB_GUARD_KEYS = [
+  GITHUB_GUARD_ENVIRONMENT,
+  ...Object.keys(GITHUB_HOST_SETTINGS),
+  ...Object.values(GITHUB_HOST_SETTINGS),
+]
+export const GITHUB_TOKEN_KEYS = [
+  'GH_TOKEN',
+  'GITHUB_TOKEN',
+  'GH_ENTERPRISE_TOKEN',
+  'GITHUB_ENTERPRISE_TOKEN',
+]
+export const GITHUB_COMMAND_GUARD_KEYS = [
+  ...GITHUB_GUARD_KEYS,
+  'LITCH_DEVICE_SOCKET',
+  'LITCH_DEVICE_GITHUB_HARNESS',
+]
+export function isGithubGuardedSetting(name: string): boolean {
+  const upper = name.toUpperCase()
+  return GITHUB_COMMAND_GUARD_KEYS.includes(upper) || GITHUB_TOKEN_KEYS.includes(upper)
+}
+
 /** 读会话号文件：读不到、为空、太长或带空白以外的怪字符都算没有 */
 export function threadIdFromFile(path: string | undefined): string | undefined {
   if (!path) return undefined
@@ -91,32 +119,51 @@ export async function deviceGithubConfigured(deviceSocket: string): Promise<bool
   return value?.injected === true
 }
 
+type GithubCommandScope =
+  | { state: 'host' }
+  | { state: 'error'; code: string; protected?: boolean }
+  | {
+      state: 'lease'
+      env: NodeJS.ProcessEnv
+      ghPath: string
+      ghArgs?: string[]
+      release(uncertain?: boolean): void
+    }
+
 export async function deviceGithubEnvironment(
   harness: string,
   threadId: string,
   env: NodeJS.ProcessEnv,
-): Promise<{
-  env: NodeJS.ProcessEnv
-  ghPath?: string
-  ghArgs?: string[]
-  release(uncertain?: boolean): void
-}> {
+): Promise<GithubCommandScope> {
   const deviceSocket = env.LITCH_DEVICE_SOCKET
-  if (!deviceSocket || !threadId) return { env, release() {} }
+  if (!deviceSocket || !threadId) return { state: 'error', code: 'github_agent_context_missing' }
   const path = deviceGithubEnvironmentSocket(deviceSocket)
   const base = Object.fromEntries(
     Object.entries(env).filter(([key]) => /^(?:PATH|GIT_CONFIG_COUNT)$/i.test(key)),
   )
   const value = (await request(path, { action: 'start', harness, threadId, base })) as {
+    host?: boolean
+    error?: string
+    protected?: boolean
     lease?: string
     env?: Record<string, string>
     ghPath?: string
     ghArgs?: string[]
   } | null
-  if (!value || typeof value.lease !== 'string' || !value.env) return { env, release() {} }
+  if (value?.host === true) return { state: 'host' }
+  if (!value || typeof value.lease !== 'string' || !value.env || !value.ghPath)
+    return {
+      state: 'error',
+      ...(value?.protected === true ? { protected: true } : {}),
+      code:
+        typeof value?.error === 'string' && /^github_[a-z_]+$/.test(value.error)
+          ? value.error
+          : 'github_agent_unavailable',
+    }
   return {
+    state: 'lease',
     env: { ...env, ...value.env },
-    ...(value.ghPath ? { ghPath: value.ghPath } : {}),
+    ghPath: value.ghPath,
     ...(value.ghArgs ? { ghArgs: value.ghArgs } : {}),
     release: (uncertain) => {
       void request(path, {

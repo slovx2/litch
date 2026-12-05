@@ -89,6 +89,39 @@ function linkSetup(handlers: Parameters<typeof fakeOpener>[0] = {}) {
   return { link, peer, time, states, phases, current, notes }
 }
 
+test('连接：使用传输的 25 秒握手预算，超时后自动重试，EOF 不等预算用完', async () => {
+  const { clock, advance } = fakeClock()
+  const peer = fakeOpener({ initialize: () => undefined })
+  const states: LinkState[] = []
+  const link = createLink({
+    async open(signal, report) {
+      return { ...(await peer.open(signal, report)), handshakeTimeoutMs: 25_000 }
+    },
+    clock,
+    clientInfo: CLIENT,
+    state: (state) => states.push(state),
+    notification() {},
+  })
+  const latest = () => states.at(-1)
+  link.start()
+  await settle()
+  advance(24_999)
+  await settle()
+  assert.equal(latest()?.phase, 'handshaking')
+  advance(1)
+  await settle()
+  assert.match(JSON.stringify(latest()), /25000/)
+  assert.equal(latest()?.phase, 'waiting')
+  advance(500)
+  await settle()
+  assert.equal(latest()?.phase, 'handshaking')
+  peer.last().drop()
+  await settle()
+  assert.equal(latest()?.phase, 'waiting')
+  assert.doesNotMatch(JSON.stringify(latest()), /25000/)
+  link.stop()
+})
+
 test('连接：后台暂停保留连接对象，禁止所有重试入口，恢复只连一次', async () => {
   const { link, peer, time, current } = linkSetup()
   link.start()

@@ -5,12 +5,12 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import test from 'node:test'
-import { describeText, type Text } from '@litch/core'
+import { describeText, type Text, type TransportCloseSummary } from '@litch/core'
 import { WebSocket, WebSocketServer } from 'ws'
 import { wrapSocket } from '../transport-ws.mjs'
 
 const HEARTBEAT = { everyMs: 100, timeoutMs: 150 }
-const GRACE = { probeAfterMs: 50, graceMs: 600 }
+const GRACE = { probeAfterMs: 50, pendingDeadlineMs: 250, graceMs: 600 }
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function rig(probe: () => Promise<boolean>) {
@@ -41,12 +41,20 @@ async function rig(probe: () => Promise<boolean>) {
     },
   })
   const busy: boolean[] = []
-  let closed: { reason: string | null; at: number } | null = null
+  let closed: {
+    reason: string | null
+    at: number
+    summary: TransportCloseSummary | undefined
+  } | null = null
   const started = Date.now()
   transport.listen({
     message() {},
-    close(reason: Text | null) {
-      closed = { reason: reason === null ? null : describeText(reason), at: Date.now() - started }
+    close(reason: Text | null, summary) {
+      closed = {
+        reason: reason === null ? null : describeText(reason),
+        at: Date.now() - started,
+        summary,
+      }
     },
     busy(next) {
       busy.push(next)
@@ -101,6 +109,11 @@ test('设备卡住超过上限：按“没有响应”断开重连', async () =>
     const closed = env.closed()
     assert.ok(closed, '超过上限应断开')
     assert.match(String(closed.reason), /unresponsive/)
+    assert.deepEqual(closed.summary, {
+      initiator: 'client',
+      source: 'busyDeadline',
+      probe: 'reachable',
+    })
     assert.deepEqual(env.busy, [true])
   } finally {
     await env.close()
@@ -117,6 +130,7 @@ test('链路真断（探测连不上）：和原来一样在心跳超时时断�
     const closed = env.closed()
     assert.ok(closed)
     assert.match(String(closed.reason), /heartbeat/)
+    assert.deepEqual(closed.summary, { initiator: 'client', source: 'heartbeat', probe: 'failed' })
     // 冻结后第一拍心跳最晚 100 毫秒发出，再等 150 毫秒超时
     assert.ok(Date.now() - frozenAt < 400, `${Date.now() - frozenAt}ms`)
     assert.deepEqual(env.busy, [])
@@ -125,17 +139,48 @@ test('链路真断（探测连不上）：和原来一样在心跳超时时断�
   }
 })
 
-test('探测到心跳超时还没答：按断开处理，不为等它拖慢', async () => {
-  const env = await rig(
-    () => new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 2000)),
-  )
+test('探测超过 15 秒才答：延长等待，保留随后恢复的原连接', async () => {
+  let markProbe = () => {}
+  let answerProbe = (_ok: boolean) => {}
+  const probeStarted = new Promise<void>((resolve) => {
+    markProbe = resolve
+  })
+  const probeAnswer = new Promise<boolean>((resolve) => {
+    answerProbe = resolve
+  })
+  const env = await rig(() => {
+    markProbe()
+    return probeAnswer
+  })
   try {
-    await sleep(120)
+    env.freeze()
+    await probeStarted
+    await sleep(125)
+    assert.equal(env.closed(), null, '第 15 秒探测仍未完成时不断开')
+    assert.deepEqual(env.busy, [], '尚未确认可达，不能报设备忙')
+    answerProbe(true)
+    await sleep(10)
+    assert.deepEqual(env.busy, [true])
+    env.thaw()
+    await sleep(25)
+    assert.deepEqual(env.busy, [true, false])
+    assert.equal(env.closed(), null)
+  } finally {
+    await env.close()
+  }
+})
+
+test('探测一直不答：第 25 秒收场，摘要保留 pending', async () => {
+  const env = await rig(() => new Promise<boolean>(() => {}))
+  try {
     env.freeze()
     const frozenAt = Date.now()
     while (!env.closed() && Date.now() - frozenAt < 1000) await sleep(10)
-    assert.match(String(env.closed()?.reason), /heartbeat/)
-    assert.ok(Date.now() - frozenAt < 400)
+    const closed = env.closed()
+    assert.ok(closed)
+    assert.match(String(closed.reason), /heartbeat/)
+    assert.deepEqual(closed.summary, { initiator: 'client', source: 'heartbeat', probe: 'pending' })
+    assert.ok(Date.now() - frozenAt >= 250)
     assert.deepEqual(env.busy, [])
   } finally {
     await env.close()

@@ -9,6 +9,7 @@ import type {
 } from '../../../../../../packages/core/src/model-manager-issue-v2.mts'
 import { useT } from '../../../ui/i18n'
 import { useTheme } from '../../../ui/theme'
+import { BoardError } from '../BoardError'
 import { DiscussionDrawer } from '../DiscussionDrawer'
 import { type IssueV2Commands, useIssueV2Watch, useNow } from './data'
 import { IssueBlocks, type IssueLinks } from './IssueBlocks'
@@ -69,8 +70,10 @@ export function IssueV2Sheet({
             },
           }}
         />
+      ) : v2.error ? (
+        <BoardError error={v2.error} />
       ) : (
-        <Text style={{ color: v2.error ? c.err : c.ink3 }}>{v2.error ?? t('manager.loading')}</Text>
+        <Text style={{ color: c.ink3 }}>{t('manager.loading')}</Text>
       )}
     </DiscussionDrawer>
   )

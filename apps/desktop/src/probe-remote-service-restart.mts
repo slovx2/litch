@@ -30,7 +30,7 @@ export interface ServiceRestart {
 
 export async function serviceRestart(svc: string, opening: string): Promise<ServiceRestart> {
   const kit = (window as unknown as { __termKit: TerminalKit }).__termKit
-  const { until, one, all, text, frame } = kit
+  const { until, one, all, text } = kit
   const group = () =>
     all('.dev-group').find(
       (element) => text(one('.dev-row:not(.projection-group *) .name', element)) === svc,
@@ -81,11 +81,25 @@ export async function serviceRestart(svc: string, opening: string): Promise<Serv
     )
     target.dispatchEvent(new Event('input', { bubbles: true }))
   }
+  const composer = () => one<HTMLTextAreaElement>('.dock textarea.cmp-text')
   const say = async (words: string) => {
-    const input = await until('输入框', () => one<HTMLTextAreaElement>('textarea.cmp-text'))
+    const input = await until('输入框', composer)
     write(input, words)
-    await frame()
-    input.dispatchEvent(
+    // 设备已连上时 Pi 可能仍在启动：草稿可写，但发送按钮未启用，回车会被忽略。
+    // 等输入区接受这句草稿并允许发送，然后只按一次回车。
+    const ready = await until(
+      '原会话的输入区可发送',
+      () => {
+        const area = composer()
+        const send = one<HTMLButtonElement>('.dock .send')
+        return area?.value === words && send && !send.disabled ? area : null
+      },
+      60_000,
+    ).catch((error: unknown) => {
+      const hint = text(one('.dock .cmp-hint.err'))
+      throw new Error(`${String(error)}；输入区提示：${hint || '无'}`)
+    })
+    ready.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
     )
   }
@@ -124,6 +138,7 @@ export async function serviceRestart(svc: string, opening: string): Promise<Serv
   one<HTMLButtonElement>('.toast-x', idle)?.click()
   await until('连回来', online, 60_000)
   const pidIdle = await pidNow()
+  kit.note(`空闲重启 ${pidBefore} → ${pidIdle}：${idleToast}`)
 
   // ---- 三、回合进行中：确认之后直接停，打断这个会话 ----
   await openSession()

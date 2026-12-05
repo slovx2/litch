@@ -1084,7 +1084,11 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     }
     const at = restarted.get(thread.id)
     if (at !== undefined) summary.restarted = at
-    if (machineCards.has(thread.id)) summary.machineApproval = true
+    if (
+      machineCards.has(thread.id) ||
+      allMachineCards().some((card) => card.line?.managerThreadId === thread.id)
+    )
+      summary.machineApproval = true
     if (!asking.has(thread.id)) return summary
     return { ...summary, status: 'waiting', waitingFor: 'approval' }
   }
@@ -1119,9 +1123,17 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       if (thread) hooks.sidebarOps([{ op: 'session.upsert', session: summaryOf(thread) }])
     }
   }
+  const affectedMachineSessions = (cards: MachineApprovalCard[]) =>
+    cards.flatMap((card) => [card.threadId, ...(card.line ? [card.line.managerThreadId] : [])])
   const putMachineCards = (threadId: string, cards: MachineApprovalCard[]) => {
+    const changed = new Set([
+      threadId,
+      ...affectedMachineSessions(machineCards.get(threadId) ?? []),
+      ...affectedMachineSessions(cards),
+    ])
     if (cards.length) machineCards.set(threadId, cards)
     else machineCards.delete(threadId)
+    return changed
   }
   const resyncMachineCards = async () => {
     if (!machineApprovalsOn || !online) return
@@ -1129,11 +1141,14 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     try {
       const { cards } = await link.request(MACHINE.list, {})
       if (version !== machineCardVersion) return
-      const changed = new Set(machineCards.keys())
+      const changed = new Set(affectedMachineSessions(allMachineCards()))
       machineCards.clear()
       for (const card of cards) {
-        changed.add(card.threadId)
-        putMachineCards(card.threadId, [...(machineCards.get(card.threadId) ?? []), card])
+        for (const id of putMachineCards(card.threadId, [
+          ...(machineCards.get(card.threadId) ?? []),
+          card,
+        ]))
+          changed.add(id)
       }
       publishMachineCards(changed)
     } catch (error) {
@@ -2450,7 +2465,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       pairing.offline()
       approvals.offline()
       machineCardVersion++
-      const removedMachineCards = [...machineCards.keys()]
+      const removedMachineCards = affectedMachineSessions(allMachineCards())
       machineCards.clear()
       publishMachineCards(removedMachineCards)
       install.offline()
@@ -2571,8 +2586,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
         if (method !== expected) return
         const update = params as { threadId: string; cards: MachineApprovalCard[] }
         machineCardVersion++
-        putMachineCards(update.threadId, update.cards)
-        publishMachineCards([update.threadId])
+        publishMachineCards(putMachineCards(update.threadId, update.cards))
         return
       }
       if (machineApprovalsOn && method === MACHINE_NOTICE.stop) {

@@ -54,6 +54,9 @@ import type {
 } from './manager-issue-v2.mjs'
 import { CODEX_WAIT_RULE } from './native-background-wake.mjs'
 
+export const GITHUB_IDENTITY_RULE =
+  'With GitHub injection enabled, use the managed gh and Git. If a login shell hides them, retry Codex exec_command with login: false. If identity verification fails, stop and report it; do not switch to a personal login, token or another machine.'
+
 export { MANAGER_TODO_NOTE }
 
 export const MANAGER_TOOL = {
@@ -246,6 +249,7 @@ export function managerLineRules(
     ...(taskCards ? [PROPOSAL_SUMMARY_RULE] : []),
     'At the end of each turn, report using Markdown (supported in Litch; use it for lists and emphasis): what you did; branch, commits and whether you pushed; checks and results; each unverified part on its own line starting exactly with "没验："; decisions needed from the manager.',
     'Do not merge, push or release unless the brief explicitly authorizes it. You do not inherit litch_manager; report board changes to the manager.',
+    GITHUB_IDENTITY_RULE,
     'Use the folder or worktree assigned in your brief; do not create another worktree on your own. When sharing a folder, respect the brief’s file ownership and preserve other lines’ edits.',
     dispatch.merge === 'manager'
       ? 'Report acceptance evidence to the manager for integration.'

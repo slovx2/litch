@@ -1027,7 +1027,7 @@ textarea.iv2-capture-text {
   padding: 0;
 }
 
-/* ---------- 对话归纳（71 号 12.8）：讨论行、归纳发言、原文、就地展开的讨论 ---------- */
+/* ---------- 对话归纳：讨论行、归纳发言、原文、就地展开的讨论 ---------- */
 /* 行里可就地展开的块占满一行，排在这一行下面 */
 .iv2-timeline > li {
   flex-wrap: wrap;
@@ -1186,4 +1186,9 @@ textarea.iv2-capture-text {
 }
 .iv2-disc > p {
   margin: 2px 6px;
+}
+
+/* 看板顶上有出错条时，吸顶栏不再往上贴边（否则把出错条压住半截） */
+.mg-body:has(> .mg-load-error) .iv2-sticky:first-child {
+  margin-top: 0;
 }

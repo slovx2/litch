@@ -8,6 +8,7 @@ import type {
 import { FEISHU_TOOLS } from '../../protocol/src/client-tools-feishu.mjs'
 import {
   EXTERNAL_INTAKE_RULES,
+  GITHUB_IDENTITY_RULE,
   MANAGER_TOOLS,
   managerLineRules,
   managerRoleRules,
@@ -165,6 +166,7 @@ export function managerInstructions(
   return tagged(
     [
       managerRoleRules(manager.scope),
+      GITHUB_IDENTITY_RULE,
       managerSettingsRules(manager.dispatch, manager.contact),
       manager.rules,
       external || feishu ? EXTERNAL_INTAKE_RULES : '',

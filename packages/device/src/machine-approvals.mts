@@ -45,6 +45,8 @@ interface Entry {
   startedAt: number | null
   stopAsked: boolean
   answering: boolean
+  /** 不能因脱离或经理接班把同一张已提交的卡投到另一段对话。 */
+  line: MachineApprovalCard['line']
 }
 
 interface Host {
@@ -55,6 +57,7 @@ interface Host {
     callId: string,
     namespace: MachineAccessNamespace,
   ): boolean
+  line?(threadId: string): MachineApprovalCard['line']
   allowed(threadId: string, namespace: MachineAccessNamespace): boolean
   announce(method: string, params: unknown, extension: string): void
   task(threadId: string, task: LitchBackgroundTask): void
@@ -137,7 +140,11 @@ export class DeviceMachineApprovals {
       clearTimeout(entry.timer)
       entry.startedAt = Date.now()
       const timeout =
-        entry.card.action === 'copy' ? MACHINE_LIMITS.deferredCopyMaxMs + 60_000 : 120_000
+        entry.card.action === 'exec'
+          ? MACHINE_LIMITS.execTimeoutMaxMs + 60_000
+          : entry.card.action === 'copy'
+            ? MACHINE_LIMITS.deferredCopyMaxMs + 60_000
+            : 120_000
       entry.timer = setTimeout(() => this.end(entry, 'lost'), timeout).unref()
       this.changed(entry.card.threadId)
       this.host.task(entry.card.threadId, this.task(entry, 'running'))
@@ -237,6 +244,7 @@ export class DeviceMachineApprovals {
       startedAt: null,
       stopAsked: false,
       answering: false,
+      line: this.host.line?.(threadId),
       timer,
     })
     this.changed(threadId)
@@ -282,11 +290,11 @@ export class DeviceMachineApprovals {
   }
 
   private cards(signed: boolean, extended: boolean, threadId?: string): MachineApprovalCard[] {
-    return [...this.entries.values()].flatMap(({ card, startedAt }) => {
+    return [...this.entries.values()].flatMap(({ card, line, startedAt }) => {
       if (startedAt !== null || (threadId !== undefined && threadId !== card.threadId)) return []
       if (!extended && isExtendedMachineApproval(card.action)) return []
       const { review, ...base } = card
-      return [signed && review ? card : base]
+      return [{ ...(signed && review ? card : base), ...(line ? { line } : {}) }]
     })
   }
 
@@ -306,6 +314,21 @@ export class DeviceMachineApprovals {
       { threadId, cards: this.cards(true, true, threadId) },
       MACHINE_APPROVAL_CONTROLS,
     )
+  }
+
+  /** 脱离时撤掉镜像；已有卡片不会跟着会话换到另一位经理。 */
+  lineageChanged(): void {
+    const changed = new Set<string>()
+    for (const entry of this.entries.values()) {
+      if (
+        entry.line &&
+        this.host.line?.(entry.card.threadId)?.managerThreadId !== entry.line.managerThreadId
+      ) {
+        entry.line = undefined
+        if (entry.startedAt === null) changed.add(entry.card.threadId)
+      }
+    }
+    for (const threadId of changed) this.changed(threadId)
   }
 
   private task(entry: Entry, status: LitchBackgroundTask['status']): LitchBackgroundTask {

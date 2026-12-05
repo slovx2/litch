@@ -65,6 +65,28 @@ test('无人值守命令提到禁止位置即使不确认也硬拒绝，且不�
   assert.deepEqual(desktop.execs, [])
 })
 
+test('获批的非交互长命令忽略 yield_ms，关闭标准输入并把最终结果送回后台任务', async () => {
+  const { time, desktop, executor, context } = world()
+  context.deferredExecution = true
+  context.unattended = true
+  let resolved = false
+  const pending = executor
+    .call('exec', { command: 'build', yield_ms: 1000, timeout_ms: 3_600_000 }, context)
+    .then((response) => {
+      resolved = true
+      return response
+    })
+  await flush()
+  const [proc] = desktop.execs
+  assert.ok(proc?.stdinClosed, '不留进程标准输入等待下一次工具调用')
+  time.advance(180_000)
+  await flush()
+  assert.equal(resolved, false, '原调用的提前返回参数和两分钟期限都不会截断后台执行')
+  proc.emit('stdout', 'artifact complete')
+  proc.exit(0)
+  assert.match(textOf(await pending), /exit_code: 0[\s\S]*artifact complete/)
+})
+
 test('exec：输出超过上限掐掉中间，留头留尾并写明省了多少字节', async () => {
   const { desktop, executor, context } = world()
   const big = `HEAD${'x'.repeat(100_000)}TAIL`

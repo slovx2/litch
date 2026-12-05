@@ -17,6 +17,7 @@ import { Button, Empty } from '../../../ui/kit/controls'
 import { Dialog, type SheetAction } from '../../../ui/kit/overlays'
 import { Screen } from '../../../ui/kit/Screen'
 import { useTheme } from '../../../ui/theme'
+import { BoardError } from '../BoardError'
 import { BoardActionScrollView } from '../CardActions'
 import { errorText, issueV2View, useIssueV2Commands, useIssueV2Watch, useNow } from './data'
 import { IssueBlocks, type IssueLinks, NeedCards } from './IssueBlocks'
@@ -67,7 +68,13 @@ export function IssueDetailScreen({ route, navigation }: Props) {
   if (!manager || !view || !v2 || !detail)
     return (
       <Screen title={id} testID="iv2-detail-screen">
-        <Empty busy={!v2?.error} title={v2?.error ?? t('manager.loading')} />
+        {v2?.error ? (
+          <View style={{ padding: 12 }}>
+            <BoardError error={v2.error} testID="iv2-detail-load-error" />
+          </View>
+        ) : (
+          <Empty busy title={t('manager.loading')} />
+        )}
       </Screen>
     )
   const { issue, contents } = detail

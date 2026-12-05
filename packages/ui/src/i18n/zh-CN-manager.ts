@@ -16,6 +16,11 @@ export const zhManager = {
   'manager.paging.detail': '查看详情',
   'manager.paging.refresh': '刷新',
   'manager.paging.retry': '重试',
+  // 看板读取没成：出错条上的一句话，原始错误在悬停提示里
+  'manager.loadError.offline': '设备没连上，看板没读到',
+  'manager.loadError.timeout': '看板读取超时',
+  'manager.loadError.other': '看板读取失败',
+  'manager.loadError.reason': '看板读取失败：{reason}',
   'manager.paging.loaded': '已加载 {n} / {total}',
   'manager.paging.unchecked': '尚未核对工作线状态',
   'manager.paging.checked': '上次核对',

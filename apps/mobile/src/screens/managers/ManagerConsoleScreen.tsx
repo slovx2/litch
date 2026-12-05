@@ -41,9 +41,14 @@ import { pagedDraftBoard } from '../../../../../packages/core/src/projection/man
 import { MANAGER_ISSUE_SUMMARY_FILTERS } from '../../../../../packages/core/src/projection/manager-issue-list.mts'
 import type { ManagerIssueNumber } from '../../../../../packages/protocol/src/manager-issue-v2.mjs'
 import type { ManagerPost } from '../../../../../packages/protocol/src/manager-posts.mjs'
+import { boardErrorText } from '../../../../../packages/ui/src/manager/board-error.ts'
 import { idleCompactLabel } from '../../../../../packages/ui/src/manager/idle-compact-label.ts'
 import { sessionMark } from '../../../../../packages/ui/src/sidebar/session-mark.ts'
 import { clearChatMissing, useChatRevealMissing } from '../../detail/chat-reveal'
+import {
+  MachineApprovalCards,
+  useConversationMachineApprovals,
+} from '../../detail/requests/DeferredMachineCards'
 import { useSessionPage } from '../../detail/session-page'
 import { usePane } from '../../nav/pane'
 import type { ManagerTab, RootStackParamList } from '../../nav/routes'
@@ -56,6 +61,7 @@ import { Sheet } from '../../ui/kit/overlays'
 import { Screen } from '../../ui/kit/Screen'
 import { useTheme } from '../../ui/theme'
 import { useManagerFeishuApp } from '../devices/feishu/use-feishu'
+import { BoardError } from './BoardError'
 import { rememberBoardScroll } from './board-return'
 import { BoardActionScrollView } from './CardActions'
 import { DraftSubmitBar } from './DraftSubmitBar'
@@ -203,9 +209,11 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
       : requested
   // 飞书页签：设备支持飞书、且这个经理绑了应用时才有
   const feishu = useManagerFeishuApp(deviceId, managerId, device?.feishu === true) !== null
-  // 审批页签：设备有审批扩展（reviews 快照 available）时才有，计数是这位经理的待批数
+  // 对话和审批页签共用由所属经理可见的本机操作卡。
   const reviewsSummary = useReviewsSummary(manager, device?.feishu === true)
-  const reviews = reviewsSummary.available
+  const machineCards = useConversationMachineApprovals(deviceId, manager.threadId)
+  const reviews = reviewsSummary.available || machineCards.length > 0
+  const reviewsPending = reviewsSummary.pending + machineCards.length
   const tab: ManagerTab =
     (asked === 'github' && !github) ||
     (asked === 'feishu' && !feishu) ||
@@ -671,12 +679,12 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
           }
         : null
     if (key === 'reviews')
-      return reviewsSummary.pending
+      return reviewsPending
         ? {
             kind: 'count',
-            text: String(reviewsSummary.pending),
+            text: String(reviewsPending),
             color: c.wait,
-            label: t('manager.pending', { n: reviewsSummary.pending }),
+            label: t('manager.pending', { n: reviewsPending }),
           }
         : null
     if (key === 'lines') {
@@ -994,11 +1002,33 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
           ) : null}
           {tab === 'feishu' ? <FeishuInbox key={managerId} manager={manager} /> : null}
           {tab === 'reviews' ? (
-            <FeishuReviews
-              key={managerId}
-              manager={manager}
-              online={device?.connection === 'online'}
-            />
+            reviewsSummary.available ? (
+              <FeishuReviews
+                key={managerId}
+                manager={manager}
+                online={device?.connection === 'online'}
+                leading={
+                  machineCards.length ? (
+                    <MachineApprovalCards
+                      deviceId={deviceId}
+                      sessionId={manager.threadId}
+                      cards={machineCards}
+                    />
+                  ) : null
+                }
+              />
+            ) : (
+              <ScrollView
+                contentContainerStyle={{ paddingHorizontal: 12 }}
+                keyboardShouldPersistTaps="handled"
+              >
+                <MachineApprovalCards
+                  deviceId={deviceId}
+                  sessionId={manager.threadId}
+                  cards={machineCards}
+                />
+              </ScrollView>
+            )
           ) : null}
           <BoardActionScrollView
             testID="manager-board-scroll"
@@ -1026,20 +1056,17 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
           >
             {/* 有上次的内容时，读取出错只在顶上提示一行，内容照常显示 */}
             {view?.loadError ? (
-              <>
-                <Text accessibilityRole="alert" style={{ color: c.err }}>
-                  {view.loadError}
-                </Text>
-                <Pressable
-                  onPress={() => {
+              <View style={{ marginHorizontal: 12, marginTop: 12 }}>
+                <BoardError
+                  error={view.loadError}
+                  testID="manager-board-error"
+                  onRetry={() => {
                     void channel
                       .command('managers.board.refresh', { deviceId, managerId })
                       .catch(() => {})
                   }}
-                >
-                  <Text>{t('manager.paging.retry')}</Text>
-                </Pressable>
-              </>
+                />
+              </View>
             ) : null}
             {board ? (
               <IssueContext.Provider value={{ manager, board, features, open: openIssue }}>
@@ -1212,7 +1239,9 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
         <Sheet
           visible
           title={sheet}
-          note={view.paging.error ?? t('manager.loading')}
+          note={
+            view.paging.error ? boardErrorText(view.paging.error, t).text : t('manager.loading')
+          }
           onClose={() => setSheet(null)}
           actions={
             view.paging.error

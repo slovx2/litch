@@ -1,6 +1,6 @@
 // 工作线一张卡（工作线页与详情的“工作线”一节共用，样子同原型）：第一行运行点、标题、issue 标记、
 // harness、状态，右侧 ↗ 打开那条线的对话；下面分支、最近回报、没验项。
-import { type DeviceView, keys } from '@litch/core'
+import { type DeviceView, keys, type SessionSummary } from '@litch/core'
 import type { ReactNode } from 'react'
 import type { ManagerLineView } from '../../../../core/src/model-manager.mts'
 import type { ManagerIssueLine } from '../../../../protocol/src/manager-issue-v2.mts'
@@ -50,6 +50,7 @@ function Card({
   notes?: ReactNode
 }) {
   const t = useT()
+  const summary = useKey<SessionSummary>(keys.summary(deviceId, threadId))
   return (
     <article className="iv2-line" data-iv2-line={threadId} data-failed={failed || undefined}>
       <header>
@@ -57,6 +58,9 @@ function Card({
         <b className="grow ell">{title}</b>
         {mark}
         {harness}
+        {summary?.machineApproval ? (
+          <span className="pill wait">{t('sidebar.waitApproval')}</span>
+        ) : null}
         <span className={failed ? 'pill err' : 'pill mute'}>{status}</span>
         <button
           type="button"
