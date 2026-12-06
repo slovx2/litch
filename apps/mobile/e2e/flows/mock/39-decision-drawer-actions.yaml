@@ -1,0 +1,62 @@
+appId: dev.litch.app
+name: mock-决策抽屉操作栏不遮挡末尾选项
+tags: [mock]
+---
+- runFlow:
+    file: ../_shared/fresh.yaml
+    env:
+      MODE: mock
+      ISSUE_V2: "1"
+      READY: device:local
+- scrollUntilVisible:
+    element:
+      id: devices:managers
+    direction: UP
+- tapOn:
+    id: devices:managers
+- tapOn:
+    id: manager:m1
+- tapOn:
+    id: manager-tab:decision
+- scrollUntilVisible:
+    element:
+      id: issue-card:D-15
+- tapOn:
+    id: issue-card:D-15
+- assertVisible:
+    id: decision-submit:D-15
+- repeat:
+    times: 2
+    commands:
+      # 在半屏和全屏两档都滚到底：最后一个选项可操作，提交按钮也没有被滚走。
+      - assertVisible:
+          id: board-card-actions
+          below:
+            id: discussion-drawer:body
+      - repeat:
+          times: 5
+          commands:
+            - swipe:
+                start: 50%, 72%
+                end: 50%, 39%
+      - assertVisible:
+          id: decision-choice:D-15:c
+          above:
+            id: board-card-actions
+      - tapOn:
+          id: decision-choice:D-15:c
+          above:
+            id: board-card-actions
+      - assertVisible:
+          id: decision-choice:D-15:c
+          checked: true
+      - tapOn:
+          id: decision-choice:D-15:c
+      - assertVisible:
+          id: decision-submit:D-15
+      - assertVisible:
+          id: board-card-actions
+          below:
+            id: discussion-drawer:body
+      - tapOn:
+          id: discussion-drawer:size

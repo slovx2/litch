@@ -52,6 +52,7 @@ export function IssueSheet({
       backLabel={t('mgr.sheet.console')}
       open={{ label: t('mgr.sheet.console'), onPress: () => onConsole(post.id) }}
       stickToEnd={false}
+      pinCardActions
       onClose={onClose}
       onBack={() => onConsole(post.id)}
     >

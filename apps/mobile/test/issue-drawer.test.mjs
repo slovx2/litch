@@ -116,11 +116,14 @@ for (const kind of kinds) {
     const render = sheetFixture(kind)
     let tree = render()
     if (kind !== 'ordinary') {
+      assert.equal(tree.props.pinCardActions, true)
+      assert.equal(tree.props.footer, undefined)
       nodes(tree)
         .find((node) => node.type === 'quick')
         .props.onTalk(true)
       tree = render()
     }
+    assert.equal(tree.props.pinCardActions, false)
     assert.equal(tree.props.footer.type, 'composer')
     assert.equal(tree.props.bodyAction.expanded, false)
     assert.equal(nodes(tree).find((node) => node.type === 'thread').props.bodyOpen, false)

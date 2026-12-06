@@ -708,6 +708,7 @@ export function IssueSheetDrawer({
       testID={`issue-sheet:${issue.id}`}
       open={{ label: t('issue.full.open'), onPress: onFull }}
       stickToEnd={false}
+      pinCardActions={special && !talking}
       onClose={onClose}
       onBack={onClose}
       bodyAction={

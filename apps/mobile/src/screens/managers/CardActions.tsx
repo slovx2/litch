@@ -125,17 +125,7 @@ type ActionsScope = {
 }
 const Actions = createContext<ActionsScope | null>(null)
 
-/** 移动端没有 bottom sticky：只移动卡尾本身，正文布局与原生触控边界仍在这张卡内。 */
-export function CardActionArea(props: ViewProps) {
-  const parent = useContext(Actions)
-  return parent ? <View {...props} /> : <OwnActionArea {...props} />
-}
-
-function OwnActionArea({ children, onLayout, ...props }: ViewProps) {
-  const viewport = useContext(Scroll)
-  const { c } = useTheme()
-  const box = useRef<View>(null)
-  const bar = useRef<View>(null)
+function useActionEntries() {
   const [entries, setEntries] = useState(() => new Map<string, ActionEntry>())
   const scope = useMemo<ActionsScope>(
     () => ({
@@ -150,6 +140,54 @@ function OwnActionArea({ children, onLayout, ...props }: ViewProps) {
     }),
     [],
   )
+  return { entries, scope }
+}
+
+function ActionButtons({ entries }: { entries: ReadonlyMap<string, ActionEntry> }) {
+  return [...entries]
+    .sort(([, a], [, b]) => RANK[a.place] - RANK[b.place])
+    .map(([id, { node, full, place }]) => (
+      <View key={id} style={[styles.group, full && styles.full, place === 'last' && styles.last]}>
+        {node}
+      </View>
+    ))
+}
+
+/** 单卡抽屉的操作区和滚动视图是兄弟节点，各自占布局空间。 */
+export function FixedCardActions({ children }: { children: ReactNode }) {
+  const { entries, scope } = useActionEntries()
+  const { c } = useTheme()
+  return (
+    <Actions.Provider value={scope}>
+      {children}
+      {entries.size ? (
+        <View
+          testID="board-card-actions"
+          style={[
+            styles.actions,
+            styles.fixed,
+            { backgroundColor: c.panel, borderTopColor: c.line1 },
+          ]}
+        >
+          <ActionButtons entries={entries} />
+        </View>
+      ) : null}
+    </Actions.Provider>
+  )
+}
+
+/** 多卡列表没有 bottom sticky：只移动卡尾本身，正文布局与触控边界仍在这张卡内。 */
+export function CardActionArea(props: ViewProps) {
+  const parent = useContext(Actions)
+  return parent ? <View {...props} /> : <OwnActionArea {...props} />
+}
+
+function OwnActionArea({ children, onLayout, ...props }: ViewProps) {
+  const viewport = useContext(Scroll)
+  const { c } = useTheme()
+  const box = useRef<View>(null)
+  const bar = useRef<View>(null)
+  const { entries, scope } = useActionEntries()
   const top = useSharedValue(0)
   const footerY = useSharedValue(0)
   const size = useSharedValue(0)
@@ -217,16 +255,7 @@ function OwnActionArea({ children, onLayout, ...props }: ViewProps) {
               movement,
             ]}
           >
-            {[...entries]
-              .sort(([, a], [, b]) => RANK[a.place] - RANK[b.place])
-              .map(([id, { node, full, place }]) => (
-                <View
-                  key={id}
-                  style={[styles.group, full && styles.full, place === 'last' && styles.last]}
-                >
-                  {node}
-                </View>
-              ))}
+            <ActionButtons entries={entries} />
           </Animated.View>
         ) : null}
       </Actions.Provider>
@@ -234,7 +263,7 @@ function OwnActionArea({ children, onLayout, ...props }: ViewProps) {
   )
 }
 
-/** 操作节点只挂载一次，移到同一卡片尾部，保留按钮自身状态、可访问性和点击行为。 */
+/** 操作节点只挂载一次，交给卡尾或抽屉底部显示。 */
 export function CardActions({
   children,
   full = false,
@@ -274,6 +303,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
+  fixed: { paddingHorizontal: 12, flexShrink: 0 },
   group: { flexShrink: 1, maxWidth: '100%' },
   last: { marginLeft: 'auto' },
   full: { width: '100%' },
