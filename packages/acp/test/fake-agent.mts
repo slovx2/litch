@@ -540,14 +540,16 @@ async function prompt(params: any): Promise<object> {
       break
     case 'permission-title': {
       // 只发权限请求，不执行第三方 MCP 或命令。
-      const { title, kind, once } = JSON.parse(rest.join(' '))
+      const { title, kind, once, always, path } = JSON.parse(rest.join(' '))
       const toolCallId = 'probe-permission'
       const choice = await permit(
         sessionId,
-        { toolCallId, title, kind },
-        once === false
-          ? PERMISSION_OPTIONS.filter((option) => option.kind !== 'allow_once')
-          : PERMISSION_OPTIONS,
+        { toolCallId, title, kind, ...(path ? { locations: [{ path }] } : {}) },
+        PERMISSION_OPTIONS.filter(
+          ({ kind }) =>
+            !(once === false && kind === 'allow_once') &&
+            !(always === false && kind === 'allow_always'),
+        ),
       )
       notify(sessionId, {
         sessionUpdate: 'tool_call_update',

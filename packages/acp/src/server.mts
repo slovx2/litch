@@ -85,11 +85,10 @@ const INTERRUPT_WAIT_MS = 10_000
 
 export interface LiveThread {
   projection: Projection
-  /**
-   * 仅 agy：用户选了完全访问。agy 报了原生 Auto 模式就切到 Auto，审批由 agy 自己定；
-   * 没有 Auto（旧版本、API key、企业账号、没有终端沙箱）时由 Litch 对每次请求只批准本次。
-   */
+  /** 仅 agy：用户显式选了完全访问，所有工具审批按单次允许代答。 */
   agyFullAccess?: boolean
+  /** 用户选了本会话允许的文件操作种类，只在会话打开期间记在 Litch。 */
+  agyFileApprovals?: Set<string>
   /** 会话在第几个 agent 进程里接上了（runtime.mts 的 generation）；0 是还没接上 */
   generation: number
   /** 换了、还没交给 agent 的设置：下一回合开始前交 */
@@ -1779,7 +1778,7 @@ export class AcpServer {
     } else if (params.permissions && params.permissions !== ':danger-full-access') {
       throw new ProtocolError(-32602, 'ACP 入口不提供此沙箱权限档')
     } else if (this.agentId === 'agy' && params.permissions === ':danger-full-access') {
-      // 完全访问：有原生 Auto 就切过去；没有的退回 Default 由 Litch 代答（approvals.mts）。
+      // 完全访问由 Litch 代答；有原生 Auto 时继续使用它的终端沙箱。
       // 不停在原生 Plan；只改变这条会话，不改进程参数或 agy 配置。
       const target = [AGY_AUTO_MODE, 'default'].find((mode) => hasMode(catalog, mode))
       if (target) live.pending.agentMode = target
@@ -1851,7 +1850,7 @@ export class AcpServer {
     const send = (method: string, params: unknown) => this.ask(agent, method, params)
     const { model, effort, mode } = pending
     pending.model = pending.effort = pending.mode = null
-    // 早先选了完全访问（或 agy 升级后才有 Auto）的会话：接上时切到原生 Auto，不再由 Litch 代答
+    // 早先选了完全访问的会话接上时也沿用原生 Auto；Litch 负责 Auto 剩余的审批。
     if (
       this.agentId === 'agy' &&
       live.agyFullAccess &&

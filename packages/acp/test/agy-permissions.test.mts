@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join, relative } from 'node:path'
 import { test } from 'node:test'
 import { SESSION_TOOLS } from '../../protocol/src/client-tools-sessions.mjs'
 import { ACP_MCP_APPROVAL_DECISIONS } from '../../protocol/src/timed-approvals.mjs'
@@ -118,7 +120,7 @@ test('agy 完全访问只放行当前会话且零审批事件；默认权限不�
 })
 
 test('agy 同一活动回合按最新权限处理下一次请求；没有 allow_once 不扩大为永久允许', async () => {
-  const s = await setup()
+  const s = await setup({ FAKE_ACP_MODES: AUTO_MODES })
   try {
     const { thread } = await s.desktop.call('thread/start', { cwd: s.cwd })
     await s.desktop.call('turn/start', { threadId: thread.id, input: text('wait') })
@@ -158,7 +160,7 @@ test('agy 同一活动回合按最新权限处理下一次请求；没有 allow_
     s.desktop.onRequest(() => ({ decision: 'decline' }))
     const before = s.desktop.requests.length
     assert.deepEqual(await ask(false), { outcome: { outcome: 'cancelled' } })
-    assert.equal(s.desktop.requests.length - before, 1)
+    assert.equal(s.desktop.requests.length - before, 0)
     await s.desktop.call('turn/interrupt', { threadId: thread.id })
     assert.deepEqual([...violations], [])
   } finally {
@@ -294,29 +296,100 @@ test('agy 第三方 MCP 走工具审批，保留允许/拒绝语义；完全访�
     desktop.onRequest(() => ({ action: 'decline' }))
     assert.equal(
       lastText(await turn(s, thread.id, reportPermission(title, 'other', false))),
-      'reject_once',
+      'cancelled',
     )
-    assert.equal(desktop.requests.length, before + 1)
-    assert.deepEqual(desktop.requests.at(-1)?.params._meta[ACP_MCP_APPROVAL_DECISIONS], [
-      'acceptForSession',
-      'decline',
-      'cancel',
-    ])
+    assert.equal(desktop.requests.length, before)
     assert.deepEqual([...violations], [])
   } finally {
     await dispose(s)
   }
 })
 
-test('agy 报了原生 Auto：完全访问切到 Auto、不再代答，Auto 不单列，较低档照旧', async () => {
-  const isolated = await isolate({ CHA_ACP_AGENT: 'agy', FAKE_ACP_MODES: AUTO_MODES })
-  isolated.env.CHA_AGY_CLI = isolated.env.CHA_ACP_CLI
-  isolated.env.CHA_AGY_ARGS = isolated.env.CHA_ACP_ARGS
-  const server = new AcpServer(isolated.home, isolated.env)
-  const desktop = client(server)
-  const s = { ...isolated, server, desktop }
+test('agy 原生 Auto 下完全访问：目录内外写文件、命令、MCP 都不产生待答审批', async () => {
+  const s = await setup({ FAKE_ACP_MODES: AUTO_MODES })
   try {
-    await desktop.call('initialize', { capabilities: { litchExtensions: ['threadCapabilities'] } })
+    const { thread } = await s.desktop.call('thread/start', {
+      cwd: s.cwd,
+      permissions: ':danger-full-access',
+    })
+    // 基线发生审批时也继续跑完，逐类记录，不把测试卡在第一张审批上。
+    s.desktop.onRequest((request) =>
+      request.method === 'mcpServer/elicitation/request'
+        ? { action: 'accept' }
+        : { decision: 'accept' },
+    )
+    const outside = join(s.root, 'outside.txt')
+    const inside = join(s.cwd, 'inside.txt')
+    const seen = []
+    for (const [kind, input] of [
+      ['outside', text(`edit ${outside}`)],
+      ['inside', text(`edit ${inside}`)],
+      ['command', text('run')],
+      ['mcp', reportPermission('Run mcp_vendor_docs_search')],
+    ] as const) {
+      const before = s.desktop.requests.length
+      assert.equal((await turn(s, thread.id, input)).status, 'completed')
+      seen.push([kind, s.desktop.requests.slice(before).map((request) => request.method)])
+    }
+    assert.equal(await readFile(outside, 'utf8'), 'added\n')
+    assert.equal(await readFile(inside, 'utf8'), 'added\n')
+    assert.deepEqual(seen, [
+      ['outside', []],
+      ['inside', []],
+      ['command', []],
+      ['mcp', []],
+    ])
+    assert.ok(
+      !s.desktop.notifications.some((n) =>
+        n.params.status?.activeFlags?.includes('waitingOnApproval'),
+      ),
+    )
+    assert.deepEqual([...violations], [])
+  } finally {
+    await dispose(s)
+  }
+})
+
+test('agy 文件本会话允许不发 allow_always，作用于同会话同类；审批理由用绝对路径', async () => {
+  const s = await setup({ FAKE_ACP_MODES: AUTO_MODES })
+  const { desktop } = s
+  try {
+    const { thread } = await desktop.call('thread/start', { cwd: s.cwd })
+    const other = await desktop.call('thread/start', { cwd: s.cwd })
+    desktop.onRequest(() => ({ decision: 'acceptForSession' }))
+    const outside = join(s.root, 'release scan.yaml')
+    const label = `File ${relative(s.cwd, outside)}`
+    // 真 agy 1.5.25 的文件审批只给 Allow / Deny；协议的“本会话允许”应由 Litch 处理。
+    const edit = (title: string, path: string) =>
+      text(`permission-title ${JSON.stringify({ title, kind: 'edit', always: false, path })}`)
+    assert.equal(lastText(await turn(s, thread.id, edit(label, outside))), 'allow_once')
+    assert.equal(desktop.requests.length, 1)
+    assert.equal(desktop.requests[0]?.method, 'item/fileChange/requestApproval')
+    assert.equal(desktop.requests[0]?.params.reason, `File ${outside}`)
+    const next = `File ${relative(s.cwd, join(s.root, 'run-bg-ssh.mjs'))}`
+    assert.equal(
+      lastText(await turn(s, thread.id, edit(next, join(s.root, 'run-bg-ssh.mjs')))),
+      'allow_once',
+    )
+    assert.equal(desktop.requests.length, 1)
+    desktop.onRequest(() => ({ decision: 'decline' }))
+    for (const [id, kind] of [
+      [thread.id, 'delete'],
+      [other.thread.id, 'edit'],
+    ])
+      assert.equal(lastText(await turn(s, id, reportPermission(next, kind))), 'reject_once')
+    assert.equal(desktop.requests.length, 3)
+    assert.equal(desktop.requests.at(-1)?.params.reason, `File ${join(s.root, 'run-bg-ssh.mjs')}`)
+    assert.deepEqual([...violations], [])
+  } finally {
+    await dispose(s)
+  }
+})
+
+test('agy 原生 Auto 和 Litch 完全访问分开；选过完全访问的会话恢复后继续代答', async () => {
+  const s = await setup({ FAKE_ACP_MODES: AUTO_MODES })
+  const { desktop, server } = s
+  try {
     const started = await desktop.call('thread/start', {
       cwd: s.cwd,
       permissions: ':danger-full-access',
@@ -325,24 +398,24 @@ test('agy 报了原生 Auto：完全访问切到 Auto、不再代答，Auto 不�
     const presets = started.thread.litchCapabilities.permissionPresets
     assert.deepEqual(
       presets.map((preset: any) => preset.id),
-      [':danger-full-access', 'acp:mode:default', 'acp:mode:accept-edits', 'acp:mode:plan'],
+      [
+        ':danger-full-access',
+        'acp:mode:default',
+        'acp:mode:accept-edits',
+        'acp:mode:auto',
+        'acp:mode:plan',
+      ],
     )
-    assert.match(presets[0].description['zh-CN'], /Auto 模式/)
+    assert.match(presets[0].description['zh-CN'], /自动批准/)
     assert.equal(started.activePermissionProfile.id, ':danger-full-access')
-    assert.equal(started.approvalPolicy, 'on-request')
+    assert.equal(started.approvalPolicy, 'never')
     const modeCalls = async () =>
       (await s.received())
         .filter((m) => m.method === 'session/set_mode')
         .map((m) => m.params.modeId)
     assert.deepEqual(await modeCalls(), ['auto'])
-    // Auto 下 agy 仍来问的请求交给用户，Litch 不代答
-    desktop.onRequest(() => ({ decision: 'accept' }))
     await turn(s, id, text('run'))
-    assert.ok(
-      desktop.requests.some(
-        (request) => request.method === 'item/commandExecution/requestApproval',
-      ),
-    )
+    assert.equal(desktop.requests.length, 0)
     // 较低档：切回原生模式；再回完全访问又切到 Auto
     await desktop.call('thread/settings/update', { threadId: id, permissions: 'acp:mode:default' })
     await desktop.call('thread/settings/update', {
@@ -350,6 +423,12 @@ test('agy 报了原生 Auto：完全访问切到 Auto、不再代答，Auto 不�
       permissions: ':danger-full-access',
     })
     assert.deepEqual(await modeCalls(), ['auto', 'default', 'auto'])
+    const native = await desktop.call('thread/start', { cwd: s.cwd, permissions: 'acp:mode:auto' })
+    assert.equal(native.activePermissionProfile.id, 'acp:mode:auto')
+    assert.equal(native.approvalPolicy, 'on-request')
+    desktop.onRequest(() => ({ decision: 'accept' }))
+    await turn(s, native.thread.id, text('run'))
+    assert.equal(desktop.requests.at(-1)?.method, 'item/commandExecution/requestApproval')
     // 以前在代答时期选了完全访问、还停在 Default 的会话：接上时补切 Auto
     const old = await desktop.call('thread/start', { cwd: s.cwd })
     assert.equal(old.activePermissionProfile.id, 'acp:mode:default')

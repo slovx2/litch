@@ -1,24 +1,34 @@
 // session/request_permission 转成 Codex 的审批请求；MCP 工具走工具审批，客户端的决定换回 agent 给的选项。
 //
-// agent 给的选项按种类对：allow_once ↔ accept（允许这一次），allow_always ↔ acceptForSession（这个会话里都允许，
-// 记在 agent 那边），reject_once / reject_always ↔ decline，取消 ↔ cancel（回 agent“取消”，并打断回合）。
-// agent 没给的那一种不列在 availableDecisions 里；改文件的审批协议里没有这一项，客户端照固定的四个按钮，
-// 只允许缩小放行范围（总是允许可以降为一次），不得把一次接受扩大成永久放行。
+// 普通决定按 agent 给的选项映射；只有用户另行确认才发送会由 agent 记住的决定。
+// agy 的文件审批单独在 Litch 内记“本会话允许”，每次仍向 agent 选择一次性允许。
+import { resolve } from 'node:path'
 import { ACP_MCP_APPROVAL_DECISIONS } from '../../protocol/src/timed-approvals.mjs'
-import { currentMode } from './catalog.mjs'
 import type { LiveThread } from './server.mjs'
 
 const CANCELLED = { outcome: { outcome: 'cancelled' } }
 
-/** agy 原生 Auto 模式：完全访问优先交给它（agy 1.5.4 起，账号和终端沙箱可用时才报这个模式） */
+/** agy 原生 Auto 保留终端沙箱，但仍可能发出审批。 */
 export const AGY_AUTO_MODE = 'auto'
 
-/**
- * agy 完全访问由 Litch 代答（每次选 allow_once）：只在会话没有真正处于原生 Auto 时。
- * 处于 Auto 时 agy 自己审，仍来问的请求照常交给用户。
- */
-export const agyEmulatesApproval = (live: LiveThread): boolean =>
-  live.agyFullAccess === true && currentMode(live.projection) !== AGY_AUTO_MODE
+const FILE_KINDS = new Set(['edit', 'delete', 'move'])
+
+/** agy 会把标题里的路径写成相对于会话目录的形式。只改卡片显示，不改工具参数。 */
+function agyFileTitle(call: any, cwd: string, title: string | null): string | null {
+  const label = /^(\[.*?\] )?(File|改) (.+)$/.exec(title ?? '')
+  const paths = new Set<string>()
+  const items = [
+    ...(Array.isArray(call?.locations) ? call.locations : []),
+    ...(Array.isArray(call?.content)
+      ? call.content.filter((item: any) => item?.type === 'diff')
+      : []),
+  ]
+  for (const item of items)
+    if (typeof item?.path === 'string' && item.path) paths.add(resolve(cwd, item.path))
+  if (!paths.size && label?.[3]) paths.add(resolve(cwd, label[3]))
+  if (!paths.size) return title
+  return `${label?.[1] ?? ''}${label?.[2] ?? 'File'} ${[...paths].join(', ')}`
+}
 
 export function allowOnce(options: unknown): string | null {
   if (!Array.isArray(options)) return null
@@ -69,12 +79,20 @@ export async function requestPermission(
   const notify = (method: string, value: any) => host.notify(threadId, method, value)
   const options: any[] = Array.isArray(params?.options) ? params.options : []
   if (signal.aborted) return CANCELLED
-  // 用户授权只限当前请求；不选 allow_always，避免修改 agent 的持久规则。
-  // 缺少一次性允许选项时仍请用户决定，不把更宽的授权冒充成本次允许。
-  if (agyEmulatesApproval(live) && typeof params?.toolCall?.toolCallId === 'string') {
-    const once = allowOnce(options)
-    if (once !== null) return { outcome: { outcome: 'selected', optionId: once } }
+  const agy = projection.server === 'agy'
+  const fileKind = params?.toolCall?.kind
+  const fileScope =
+    agy && typeof fileKind === 'string' && FILE_KINDS.has(fileKind) ? fileKind : null
+  const once = allowOnce(options)
+  const selected = (optionId: string) => ({ outcome: { outcome: 'selected', optionId } })
+  const validTool =
+    typeof params?.toolCall?.toolCallId === 'string' && params.toolCall.toolCallId.length > 0
+  if (agy && live.agyFullAccess) {
+    // 只选择协议给出的单次允许；不能用持久授权替代，也不能让无人值守挂在卡片上。
+    return validTool && once !== null ? selected(once) : CANCELLED
   }
+  if (validTool && once !== null && fileScope && live.agyFileApprovals?.has(fileScope))
+    return selected(once)
   const state = projection.active ? projection.ensureTool(params?.toolCall, notify) : undefined
   // 没有活动回合且没有本会话的免审授权，不能替用户批准回合外请求。
   if (!state) return CANCELLED
@@ -94,7 +112,9 @@ export async function requestPermission(
   const { item } = state
   const fileChange = item.type === 'fileChange'
   const tool = fileChange || item.type === 'commandExecution' ? null : mcp
-  const reason = typeof params.toolCall?.title === 'string' ? params.toolCall.title : null
+  const title = typeof params.toolCall?.title === 'string' ? params.toolCall.title : null
+  const reason =
+    agy && fileChange ? agyFileTitle(params.toolCall, projection.thread.cwd, title) : title
   let decision: unknown
   try {
     const reply = await projection.waiting(notify, () =>
@@ -154,6 +174,18 @@ export async function requestPermission(
   }
   if (tool && !decisions.includes(String(decision))) decision = undefined
   // 没有声明过的对象决定也不接受，避免把带说明的拒绝误当成放行。
+  // 文件的“本会话允许”由 Litch 按操作类型记在当前会话；上游仍只收到单次允许。
+  if (
+    validTool &&
+    decision === 'acceptForSession' &&
+    fileChange &&
+    fileScope &&
+    once !== null &&
+    !signal.aborted
+  ) {
+    ;(live.agyFileApprovals ??= new Set()).add(fileScope)
+    return selected(once)
+  }
   const allowed = decision === 'accept'
   let chosen =
     decision === 'acceptForSession'
