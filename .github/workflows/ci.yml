@@ -87,6 +87,8 @@ jobs:
         id: phase-10
       - run: npm run check:external-github
       - run: node --import ./packages/device/dist/packages/device/test/isolate-process.mjs --test packages/device/dist/packages/device/test/github-cli-install.test.mjs packages/device/dist/packages/device/test/external-gh-authorization.test.mjs
+      # 手机纯逻辑单测共用 UI 包里的 Markdown 解析器。
+      - run: npm ci --prefix packages/ui --no-audit --no-fund
       - run: npm run mobile:test
         id: phase-9
       - run: node scripts/ci/test-shard.mjs pi

@@ -32,7 +32,7 @@ const typed = (url) => ({
 
 registerHooks({
   resolve(specifier, context, next) {
-    // 本地安装了手机依赖也不能掩盖纯逻辑模块误引 React；CI 不安装界面运行时。
+    // 纯逻辑单测不加载 React，即使本地或 CI 为 Markdown 解析装了界面包依赖。
     if (specifier === 'react' || specifier.startsWith('react/'))
       throw new Error(`手机纯逻辑单测不能加载 React：${specifier}，来自 ${context.parentURL}`)
     if (specifier === '@litch/core') return { url: core.href, shortCircuit: true }

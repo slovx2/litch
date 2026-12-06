@@ -217,7 +217,9 @@ jobs:
           npm install --prefix .artifacts/context-cli --save-exact "@anthropic-ai/claude-code@$(node -p 'require("./protocol/versions.json").claudeContextCli')" --no-audit --no-fund
           CHA_CLAUDE_CLI="${GITHUB_WORKSPACE}/.artifacts/context-cli/node_modules/.bin/claude" node --import ./packages/claude/dist/claude/test/fixtures/isolate-process.mjs --test --test-force-exit packages/claude/dist/claude/test/context-window-cli/*.mjs
       # TUI 专项暂停自动验收；上游完善并重新验收接入后再恢复，手动入口仍保留。
-      # 这里只跑手机纯逻辑单测；需要手机和 UI 依赖的 Markdown 测试在下面的 mobile 作业执行
+      # 手机纯逻辑单测共用 UI 包里的 Markdown 解析器；手机原生 Markdown 测试由 mobile-build 作业执行。
+      - if: matrix.suite == 'platform'
+        run: npm ci --prefix packages/ui --no-audit --no-fund
       - if: matrix.suite == 'platform'
         id: stage-21
         run: npm run mobile:test

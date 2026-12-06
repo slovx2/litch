@@ -24,12 +24,13 @@ Go 测试验启动时钟（包含深睡）、到期取消、脚本/配对的暂�
 ## 单元测试
 
 ```sh
-cd apps/mobile && npm test        # 或者仓库根目录 npm run mobile:test
+npm ci --prefix packages/ui --no-audit --no-fund
+npm run mobile:test
 ```
 
 - Node 24 自带的测试运行器直接读 `src` 下的 `.ts`（`--experimental-transform-types`：`session-store.ts` 用了参数属性，纯类型剥离不认）。
   `test/register.mjs` 补 Metro 替我们做的几件事：`@litch/core` 的映射、不带扩展名的相对引用、原生模块和导航换成 `test/stubs/` 下的替身。
-- 不需要装任何依赖（`node_modules` 都不用），只测不依赖 React Native 的那一层；带 React 的组件不在这里测，交给端到端。
+- 手机纯逻辑单测共用界面包的 Markdown 解析器，需要安装 `packages/ui` 的依赖。无需安装手机包的原生依赖；带 React 的组件交给端到端验收。
 - 覆盖：`blocks`（流式切块）、`rows`（对话区的行）、`session-store` 接在模拟核心上（新建会话收到流式回答、尾巴单独交出、审批答完、
   展开一组、停了不再交、会话缓存）、远程脚本真交给本机 `sh` 跑（探测、启动、代理时脚本整段读完再执行）、SSH 报错的认法、
   链接改写、会话列表、差异行、终端挑选、本地存储（草稿、新建会话页记住的选择、设备配置、主机钥匙、远程开发参数）、测试链接。
