@@ -3,15 +3,22 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { transformSync } from 'esbuild'
+import { htmlParts, isHtmlBlock } from '../src/transcript/markdown-html.ts'
 import { lex } from '../src/transcript/markdown-lex.ts'
 
 const element = (type, props) => ({ type, props })
 const module = { exports: {} }
 const pass = ({ children }) => children
 const sources = {
-  react: { memo: (fn) => fn, useContext: () => null, useRef: () => ({ current: null }) },
+  react: {
+    createElement: (type, props, children) => element(type, { ...props, children }),
+    memo: (fn) => fn,
+    useContext: () => null,
+    useRef: () => ({ current: null }),
+  },
   'react/jsx-runtime': { jsx: element, jsxs: element },
   './markdown-lex.ts': { lex },
+  './markdown-html.ts': { htmlParts, isHtmlBlock },
   './markdown-policy.ts': { MarkdownPolicyContext: {} },
   './FileLinks.tsx': {
     Link: ({ href, children }) => element('a', { href, children }),
@@ -70,3 +77,17 @@ for (const label of [
         true,
       )
   })
+
+test('HTML 链接复用显式 Markdown 目标，标签内不产生二次导航', () => {
+  const nodes = walk(
+    module.exports.Markdown({
+      text: '<a href="./guide.md" title="说明">**docs/report.md**</a>',
+      streaming: false,
+    }),
+  )
+  assert.deepEqual(
+    nodes.filter((node) => node.type === 'a').map((node) => node.props.href),
+    ['./guide.md'],
+  )
+  assert.ok(nodes.some((node) => node.type === 'strong'))
+})

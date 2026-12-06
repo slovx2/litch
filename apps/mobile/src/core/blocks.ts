@@ -5,6 +5,8 @@
 // 太碎的块（一个标题、一行字）并成一组再出行，一组到了 experiment.seal 个字就封口，之后的块进下一组。
 // 文字只往后长，所以封了口的组永远不变：行的标识（条目标识加组号）和内容在流式和定稿之间都稳定。
 
+import { htmlBlockRanges } from '../../../../packages/ui/src/transcript/markdown-html'
+import { lex } from '../../../../packages/ui/src/transcript/markdown-lex'
 import { experiment } from '../experiment'
 
 export interface Chunk {
@@ -77,9 +79,19 @@ export function chunkText(
 }
 
 function sealFrom(state: ChunkState, text: string, all: boolean): void {
-  const ends = completedBlocks(text, state.consumed)
+  const from = state.consumed
+  const ends = completedBlocks(text, from)
+  const tail = text.slice(from)
+  const html =
+    ends.some((end) => end - from >= experiment.seal) && tail.includes('<')
+      ? htmlBlockRanges(lex(tail))
+      : []
+  let range = 0
   let start = state.consumed
   for (const end of ends) {
+    const offset = end - from
+    while (html[range] && (html[range]?.[1] ?? 0) <= offset) range++
+    if (html[range] && offset > (html[range]?.[0] ?? 0)) continue
     if (end - start >= experiment.seal) {
       state.sealed.push({
         index: state.sealed.length,

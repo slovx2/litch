@@ -8,12 +8,13 @@ import { TranscriptContext } from './context'
 import { isWebUrl, linkify } from './links'
 import { cardMarkdownStyleOf } from './markdownStyle'
 import { EnrichedMarkdownText } from './media/MediaMarkdown'
+import { outsideHtml } from './protect-html'
 
 export function CardMarkdown({ text }: { text: string }) {
   const theme = useTheme()
   const transcript = useContext(TranscriptContext)
   const scope = transcript?.scope ?? null
-  const markdown = useMemo(() => linkify(text, scope), [text, scope])
+  const markdown = useMemo(() => outsideHtml(text, (plain) => linkify(plain, scope)), [text, scope])
   return (
     <EnrichedMarkdownText
       markdown={markdown}

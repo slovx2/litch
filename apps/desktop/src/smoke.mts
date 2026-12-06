@@ -104,6 +104,7 @@ import { managerIssueV2Probe } from './probe-manager-issue-v2.mjs'
 import { issueV2Shots } from './probe-manager-issue-v2-shots.mjs'
 import { managerIssuesProbe } from './probe-manager-issues.mjs'
 import { runManagerChecks } from './probe-manager-run.mjs'
+import { markdownHtmlProbe } from './probe-markdown-html.mjs'
 import { runNavigationChecks } from './probe-navigation.mjs'
 import { judgeOnboard, onboardProbe } from './probe-onboard.mjs'
 import { judgeOrganize, organizeProbe } from './probe-organize.mjs'
@@ -136,6 +137,7 @@ import { judgeWorking, workingProbe } from './probe-working.mjs'
 import type { QuitOutcome } from './quit-terminals.mjs'
 
 type ProbeMode =
+  | 'markdown-html'
   | 'tool-images'
   | 'scroll'
   | 'scroll-entry'
@@ -196,6 +198,7 @@ const DIFF_MODES: readonly string[] = ['diff', 'diff-device', 'diff-entry']
 const SETTINGS_MODES: readonly string[] = ['settings', 'settings-cold']
 
 const PROBE_MODES: readonly string[] = [
+  'markdown-html',
   'tool-images',
   'scroll',
   'scroll-entry',
@@ -231,6 +234,7 @@ const PROBE_MODES: readonly string[] = [
 export const SMOKE_MODES: readonly string[] = ['mock', 'entry', ...PROBE_MODES]
 /** 对着模拟核心跑、不连任何设备的那几种 */
 export const MOCK_MODES: readonly string[] = [
+  'markdown-html',
   'tool-images',
   'mock',
   'scroll',
@@ -341,6 +345,7 @@ async function measure(
     return [result, judgeCritical(result)]
   }
   if (mode === 'sidebar') return runSidebarChecks(window, hooks)
+  if (mode === 'markdown-html') return markdownHtmlProbe(window)
   if (mode === 'tool-images') {
     const failed = await runInPage(window, toolImagesProbe)
     return [{ toolImages: failed.length === 0 }, failed]

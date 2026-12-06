@@ -1,5 +1,7 @@
 import type { zhPreview } from './zh-CN-preview.ts'
 export const enPreview: Record<keyof typeof zhPreview, string> = {
+  'media.loadExternal': 'Load image: {name}',
+  'transcript.htmlDetails': 'Details',
   'media.enlarge': 'Enlarge image: {name}',
   'media.previous': 'Previous image',
   'media.next': 'Next image',

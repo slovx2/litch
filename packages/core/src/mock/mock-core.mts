@@ -1182,6 +1182,36 @@ export function createMockCore(options: MockCoreOptions): MockCore {
       reply(view, turnId, OUTSIDE_FILE_REPLY)
       return turnId
     }
+    if (message.text === 'markdown html fixture') {
+      reply(
+        view,
+        turnId,
+        [
+          '| 角色 | 道具 |',
+          '| --- | --- |',
+          '| 曦塔 | 青羽吊坠<br>夜光护符 |',
+          '| 雾湾 | 银铃<br />星纹指南针 |',
+          '',
+          '<details>',
+          '<summary>制作说明</summary>',
+          '',
+          '使用 **两枚** 星砂与一颗月石。',
+          '',
+          '</details>',
+          '',
+          '格式：<mark>已就绪</mark> · <u>已核对</u> · `<br>`',
+          '',
+          '<img src="https://example.invalid/item.png" alt="示例图片">',
+          '',
+          '<script>HTML_SCRIPT_HIDDEN</script>',
+          '',
+          '<iframe src="https://example.invalid/frame"></iframe>',
+          '',
+          '<a href="javascript:void(0)" onclick="void(0)">禁用的链接</a>',
+        ].join('\n'),
+      )
+      return turnId
+    }
     if (/media p1|图片验收/i.test(message.text)) {
       reply(view, turnId, MEDIA_REPLY)
       return turnId

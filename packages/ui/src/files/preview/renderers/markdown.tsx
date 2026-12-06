@@ -188,6 +188,7 @@ export default function MarkdownPreview(props: PreviewRendererProps) {
   const diagrams = useMemo(() => new Set<string>(), [text])
   const policy = useMemo<MarkdownPolicy>(
     () => ({
+      renderHtml: false,
       link(href: string, children: ReactNode) {
         const target = documentTarget(props.scope.root, props.scope.path, href, true)
         if (target.kind === 'external')

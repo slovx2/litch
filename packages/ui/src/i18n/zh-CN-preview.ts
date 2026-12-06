@@ -1,4 +1,6 @@
 export const zhPreview = {
+  'media.loadExternal': '加载图片：{name}',
+  'transcript.htmlDetails': '详情',
   'media.enlarge': '放大图片：{name}',
   'media.previous': '上一张',
   'media.next': '下一张',

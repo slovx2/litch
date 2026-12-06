@@ -1,0 +1,30 @@
+appId: dev.litch.app
+name: mock-回答中的受限 HTML
+tags: [mock]
+---
+- runFlow:
+    file: ../_shared/fresh.yaml
+    env:
+      MODE: mock
+      READY: device:local
+- openLink: litch://new?device=local&prompt=markdown%20html%20fixture
+- extendedWaitUntil:
+    visible: '禁用的链接'
+    timeout: 40000
+- scrollUntilVisible:
+    element:
+      text: '青羽吊坠\n夜光护符'
+    direction: UP
+    timeout: 15000
+- assertVisible:
+    id: markdown:details
+- assertNotVisible: '使用 两枚 星砂与一颗月石。'
+- assertNotVisible: HTML_SCRIPT_HIDDEN
+- takeScreenshot: android-closed
+- tapOn:
+    id: markdown:details
+- assertVisible: '使用 两枚 星砂与一颗月石。'
+- takeScreenshot: android-open
+- tapOn:
+    id: markdown:details
+- assertNotVisible: '使用 两枚 星砂与一颗月石。'

@@ -8,9 +8,11 @@ import { BoardReferences } from './BoardReferences.tsx'
 
 const plain: MarkdownPolicy = {
   // 链接标题不再嵌套编号按钮，保留作者明确指定的链接目标。
-  link: (href, children) => (
+  link: (href, children, title) => (
     <MarkdownPolicyContext.Provider value={plain}>
-      <ExternalLink href={href}>{children}</ExternalLink>
+      <ExternalLink href={href} title={title}>
+        {children}
+      </ExternalLink>
     </MarkdownPolicyContext.Provider>
   ),
   image: (href, alt) => <ExternalLink href={href}>{alt || href}</ExternalLink>,
