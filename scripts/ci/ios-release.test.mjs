@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { exportPlist, releaseOptions, verifyApp } from '../../apps/mobile/scripts/archive-ios.mjs'
 import {
   checkProfile,
   parseProfilePlist,
+  readAppInfo,
   readSigningEntitlements,
 } from '../../apps/mobile/scripts/ios-profile.mjs'
 
@@ -132,12 +135,61 @@ test('系统 plist 解码器：只提取签名校验需要的权限字段', {
   assert.throws(() => readSigningEntitlements(xml.replace('<false/>', '<string>false</string>')))
 })
 
-test('IPA 校验拒绝错误团队、开发签名、ad-hoc、企业、过期、错版本和错 SDK', () => {
+test('系统 plist 解码器：读取 app-info 含 UIApplicationSceneManifest', {
+  skip: process.platform !== 'darwin',
+}, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'litch-ios-info-'))
+  try {
+    const plistPath = join(dir, 'Info.plist')
+    writeFileSync(
+      plistPath,
+      `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>dev.litch.app</string>
+  <key>CFBundleShortVersionString</key><string>0.56.0</string>
+  <key>CFBundleVersion</key><string>1.0.21</string>
+  <key>CFBundleExecutable</key><string>Litch</string>
+  <key>DTSDKName</key><string>iphoneos27.0</string>
+  <key>UIApplicationSceneManifest</key><dict>
+    <key>UIApplicationSupportsMultipleScenes</key><false/>
+    <key>UISceneConfigurations</key><dict>
+      <key>UIWindowSceneSessionRoleApplication</key><array><dict>
+        <key>UISceneConfigurationName</key><string>Default Configuration</string>
+        <key>UISceneDelegateClassName</key><string>EXExpoAppSceneDelegate</string>
+      </dict></array>
+    </dict>
+  </dict>
+</dict></plist>`,
+    )
+    const parsed = readAppInfo(plistPath)
+    assert.equal(parsed.DTSDKName, 'iphoneos27.0')
+    assert.equal(
+      parsed.UIApplicationSceneManifest?.UISceneConfigurations
+        ?.UIWindowSceneSessionRoleApplication?.[0]?.UISceneDelegateClassName,
+      'EXExpoAppSceneDelegate',
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('IPA 校验拒绝错误团队、开发签名、ad-hoc、企业、过期、错版本、错 SDK 和缺少 Scene 清单', () => {
   const info = {
     CFBundleIdentifier: 'dev.litch.app',
     CFBundleShortVersionString: '0.33.0',
     CFBundleVersion: '1.0.1',
     DTSDKName: 'iphoneos27.0',
+    UIApplicationSceneManifest: {
+      UIApplicationSupportsMultipleScenes: false,
+      UISceneConfigurations: {
+        UIWindowSceneSessionRoleApplication: [
+          {
+            UISceneConfigurationName: 'Default Configuration',
+            UISceneDelegateClassName: 'EXExpoAppSceneDelegate',
+          },
+        ],
+      },
+    },
   }
   const entitlements = {
     'com.apple.developer.team-identifier': 'ABCD123456',
@@ -177,6 +229,32 @@ test('IPA 校验拒绝错误团队、开发签名、ad-hoc、企业、过期、�
   assert.throws(
     () => verifyApp({ ...info, DTSDKName: 'iphoneos26.3' }, entitlements, profile, expected),
     /iOS SDK/,
+  )
+  assert.throws(
+    () =>
+      verifyApp(
+        { ...info, UIApplicationSceneManifest: undefined },
+        entitlements,
+        profile,
+        expected,
+      ),
+    /UIApplicationSceneManifest/,
+  )
+  assert.throws(
+    () =>
+      verifyApp(
+        {
+          ...info,
+          UIApplicationSceneManifest: {
+            UIApplicationSupportsMultipleScenes: false,
+            UISceneConfigurations: { UIWindowSceneSessionRoleApplication: [{}] },
+          },
+        },
+        entitlements,
+        profile,
+        expected,
+      ),
+    /UIApplicationSceneManifest/,
   )
 })
 

@@ -38,6 +38,9 @@
             "minSdkVersion": 24,
             "usesCleartextTraffic": true,
             "buildArchs": ["arm64-v8a"]
+          },
+          "ios": {
+            "enableSceneSupport": true
           }
         }
       ]

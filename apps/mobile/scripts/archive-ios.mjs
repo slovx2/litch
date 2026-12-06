@@ -57,6 +57,18 @@ export function verifyApp(info, entitlements, profile, expected) {
   assert.equal(info.CFBundleShortVersionString, expected.version)
   assert.equal(info.CFBundleVersion, expected.build)
   if (expected.sdk) assert.equal(info.DTSDKName, expected.sdk, 'IPA 使用的 iOS SDK 与归档要求不符')
+  // iOS 27 SDK 起强制要求 UIScene 生命周期，缺省会在冷启动时触发 UIKit 断点崩溃。
+  const sceneConfigs =
+    info.UIApplicationSceneManifest?.UISceneConfigurations?.UIWindowSceneSessionRoleApplication
+  assert.ok(
+    Array.isArray(sceneConfigs) &&
+      sceneConfigs.some(
+        (item) =>
+          typeof item?.UISceneDelegateClassName === 'string' &&
+          item.UISceneDelegateClassName.length > 0,
+      ),
+    'IPA 缺少 UIApplicationSceneManifest 的 UISceneDelegateClassName 配置',
+  )
   assert.equal(entitlements['com.apple.developer.team-identifier'], expected.team)
   assert.equal(entitlements['get-task-allow'], false)
   assert.equal(profile.Entitlements['get-task-allow'], false)

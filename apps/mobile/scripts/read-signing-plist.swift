@@ -1,12 +1,27 @@
 import Foundation
 
 // 用系统的 plist 解码器读取签名检查需要的字段，忽略其他类型。
+struct SceneConfiguration: Codable {
+    let UISceneConfigurationName: String?
+    let UISceneDelegateClassName: String?
+}
+
+struct SceneConfigurations: Codable {
+    let UIWindowSceneSessionRoleApplication: [SceneConfiguration]?
+}
+
+struct SceneManifest: Codable {
+    let UIApplicationSupportsMultipleScenes: Bool?
+    let UISceneConfigurations: SceneConfigurations?
+}
+
 struct AppInfo: Codable {
     let CFBundleIdentifier: String
     let CFBundleShortVersionString: String
     let CFBundleVersion: String
     let DTSDKName: String?
     let CFBundleExecutable: String
+    let UIApplicationSceneManifest: SceneManifest?
 }
 
 struct AppEntitlements: Codable {
