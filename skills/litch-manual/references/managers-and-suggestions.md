@@ -242,13 +242,16 @@ to the input.
 
 决策、建议、请你做、报告和 issue 的长卡片操作栏会吸附在当前可视区域底部，下方有批量提交栏时贴在它的上沿；
 滑到卡尾时回归原位；操作栏随所属卡片离开，不遮挡正文末行。手机按可用视口避让安全区和键盘。
+手机单卡抽屉（包括展开到全屏后）的操作栏固定在面板底部，正文和选项在它上方滚动。
 操作栏的排法统一：主操作（交付按钮、标记已阅、提交给经理）在最前，忽略、回复等次要操作是不带边框的小按钮，
 唯一的讨论入口是末端的讨论图标和评论数；完整讨论从讨论抽屉的标题行进入。控制台打开议题后，自由文本输入默认显示：决策的补充说明、“请你做”的回复、建议的补充说明都无需另点展开；普通 issue 与各类议题讨论页的评论框也直接显示。已处理议题仍按原规则先进入修改或重新打开。建议卡操作区保留“开始”“在来源会话里做”“新工作树”“⋯”（编辑后开始、忽略）和讨论图标，桌面和手机相同，放不下时换行，讨论图标始终在末尾；会话内提案卡和全局建议页仍平铺全部按钮，次要按钮同为无框；手机控制台抽屉里经理未审核的建议与桌面一致，卡头标“待审核”，正文和操作直接显示。桌面类别分段始终一行，看板过窄时横向滚动，选中的类别自动滚入可见区。
 
 On desktop and phone, long decision, suggestion, For you, report and issue cards keep their actions
 at the bottom of the visible area, or just above the batch submit bar when it is shown. Actions remain
 within their card and return to their original position at its end, leaving the final content lines
-visible. Phone layouts account for the safe area and keyboard. Every card uses the same action layout:
+visible. Phone layouts account for the safe area and keyboard. In a single-card drawer on a phone,
+the action bar stays at the bottom in both sizes, and content and options scroll above it.
+Every card uses the same action layout:
 the main action (the delivery button, Mark as read or Submit to manager) comes first, secondary actions
 such as Ignore and Reply are borderless, and the only discussion entry is the discussion icon with its
 comment count at the end. Open the full discussion from the discussion drawer's title row. Free-text fields are visible by default when an issue is opened, including decision notes,

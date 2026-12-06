@@ -19,9 +19,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ModalConsentHost } from '../../privacy/ConsentPresentation'
 import { useT } from '../../ui/i18n'
 import { IconButton } from '../../ui/kit/Icon'
+import { KeyboardFormScrollView } from '../../ui/kit/KeyboardForm'
 import { ModalKeyboardArea } from '../../ui/kit/ModalKeyboardArea'
 import { useTheme } from '../../ui/theme'
-import { BoardActionScrollView } from './CardActions'
+import { BoardActionScrollView, FixedCardActions } from './CardActions'
 import { motionReduced } from './card-motion'
 
 /** 拖过这么远才换档，免得点把手时误触 */
@@ -42,6 +43,7 @@ export function DiscussionDrawer({
   backLabel,
   open,
   bodyAction,
+  pinCardActions = false,
   stickToEnd = true,
   ratio = RATIO,
   header,
@@ -63,6 +65,8 @@ export function DiscussionDrawer({
   open?: { label: string; onPress(): void }
   /** 讨论视图的正文入口；正文折叠状态由议题抽屉管理。 */
   bodyAction?: { label: string; expanded: boolean; onPress(): void }
+  /** 单卡详情：操作栏占独立空间，正文只在它上方滚动。 */
+  pinCardActions?: boolean
   /** 内容变高时滚到底（讨论是最新在下面）；半屏议题卡从头看 */
   stickToEnd?: boolean
   /** 默认档占屏高的比例（快速记录 0.85） */
@@ -136,6 +140,31 @@ export function DiscussionDrawer({
     setFull(false)
     onClose()
   }
+  const ScrollView = pinCardActions ? KeyboardFormScrollView : BoardActionScrollView
+  const body = (
+    <ScrollView
+      ref={scroll}
+      testID="discussion-drawer:body"
+      {...(pinCardActions ? {} : { settled: `${shown}:${full}:${sheet}`, moving: rising })}
+      style={styles.fill}
+      contentContainerStyle={styles.body}
+      keyboardShouldPersistTaps="handled"
+      // 问答按时间排，最新在下面：打开或来了新问答时滚到底
+      onContentSizeChange={() => {
+        if (stickToEnd) scroll.current?.scrollToEnd({ animated: false })
+      }}
+      scrollEventThrottle={onEnd ? 64 : undefined}
+      onScroll={
+        onEnd
+          ? ({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
+              if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 80) onEnd()
+            }
+          : undefined
+      }
+    >
+      {children}
+    </ScrollView>
+  )
   return (
     <Modal
       visible={visible}
@@ -227,36 +256,7 @@ export function DiscussionDrawer({
             />
           </View>
           {header}
-          <BoardActionScrollView
-            ref={scroll}
-            settled={`${shown}:${full}:${sheet}`}
-            moving={rising}
-            style={styles.fill}
-            contentContainerStyle={styles.body}
-            keyboardShouldPersistTaps="handled"
-            // 问答按时间排，最新在下面：打开或来了新问答时滚到底
-            onContentSizeChange={() => {
-              if (stickToEnd) scroll.current?.scrollToEnd({ animated: false })
-            }}
-            {...(onEnd
-              ? {
-                  scrollEventThrottle: 64,
-                  onScroll: (event: {
-                    nativeEvent: {
-                      contentOffset: { y: number }
-                      contentSize: { height: number }
-                      layoutMeasurement: { height: number }
-                    }
-                  }) => {
-                    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
-                    if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 80)
-                      onEnd()
-                  },
-                }
-              : {})}
-          >
-            {children}
-          </BoardActionScrollView>
+          {pinCardActions ? <FixedCardActions>{body}</FixedCardActions> : body}
           {footer ? <View style={[styles.foot, { borderTopColor: c.line1 }]}>{footer}</View> : null}
         </Animated.View>
       </ModalKeyboardArea>
@@ -278,7 +278,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   title: { flex: 1, justifyContent: 'center' },
-  fill: { flex: 1 },
+  fill: { flex: 1, minHeight: 0 },
   body: { padding: 12, gap: 12 },
   foot: { padding: 8, borderTopWidth: StyleSheet.hairlineWidth },
 })
