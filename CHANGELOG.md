@@ -5,6 +5,22 @@ The project is still private in `package.json`; this file tracks release notes
 for maintainers preparing the next public release and does not change package
 versioning or publishing metadata.
 
+## 0.56.1（2026-12-06）
+
+### 中文
+
+- 修复 Litch 在 iOS 27 上打开即崩溃的问题。
+- 手机经理工作台的「对话」页签恢复到第一位，直接打开经理时默认进入对话。
+
+Android：本次需从此发布页下载 APK，手动安装更新。
+
+### English
+
+- Fixed a crash on launch on iOS 27.
+- Chat is first again in the mobile manager workspace. Opening a manager directly now opens Chat.
+
+Android: Download the APK from this release page and install it manually.
+
 ## 0.56.0（2026-12-05）
 
 ### 中文
