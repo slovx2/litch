@@ -169,7 +169,6 @@ export function declarationFor(
   catalog?: (Catalog & { commands?: unknown }) | null,
 ): HarnessDeclaration {
   const agentModes = catalog ? modes(catalog) : []
-  const agyAuto = id === 'agy' && agentModes.some((mode) => mode.value === 'auto')
   return {
     // 名字和徽标不在这里写：和设置里这一组的标题是同一个出处
     ...HARNESS_IDENTITY[id],
@@ -218,17 +217,11 @@ export function declarationFor(
               : []),
             builtinPreset(
               PRESET.fullAccess,
-              agyAuto
-                ? {
-                    'zh-CN':
-                      '切到 agy 的 Auto 模式：工作区内的改动免审，命令在 agy 的终端沙箱里跑；要出沙箱的命令先由 agy 审查，没放行的仍在这里问你',
-                    en: "Switches agy to its Auto mode: workspace edits go ahead, and commands run in agy's terminal sandbox. agy reviews commands that would leave the sandbox and still asks you here about the ones it does not clear",
-                  }
-                : {
-                    'zh-CN':
-                      '本会话的工具审批由 Litch 自动允许一次，不显示审批卡。不加沙箱，不改 agy 的持久规则；agent 没有提供一次性允许时仍需审批',
-                    en: 'Litch allows each tool permission request once in this session without an approval card. No sandbox or persistent agy rule changes. Requests without an allow-once option still need approval',
-                  },
+              {
+                'zh-CN':
+                  'Litch 自动批准本会话的工具请求，不显示审批卡。agy 的终端沙箱和持久规则保持不变',
+                en: 'Litch approves tool requests in this session without showing approval cards. agy’s terminal sandbox and saved rules stay in effect',
+              },
               { switchInSession: true, switchDuringTurn: true },
             ),
           ]
@@ -238,21 +231,18 @@ export function declarationFor(
               requiresConfirmation: false,
             },
           ]),
-      // agy 的 Auto 就是上面的完全访问，不再单列一档
-      ...agentModes
-        .filter((mode) => id !== 'agy' || mode.value !== 'auto')
-        .map((mode) => ({
-          id: `acp:mode:${mode.value}`,
-          title: { 'zh-CN': mode.name, en: mode.name },
-          description: {
-            'zh-CN': mode.description ?? mode.name,
-            en: mode.description ?? mode.name,
-          },
-          risk: 'high' as const,
-          requiresConfirmation: true,
-          switchInSession: true,
-          switchDuringTurn: id === 'agy',
-        })),
+      ...agentModes.map((mode) => ({
+        id: `acp:mode:${mode.value}`,
+        title: { 'zh-CN': mode.name, en: mode.name },
+        description: {
+          'zh-CN': mode.description ?? mode.name,
+          en: mode.description ?? mode.name,
+        },
+        risk: 'high' as const,
+        requiresConfirmation: true,
+        switchInSession: true,
+        switchDuringTurn: id === 'agy',
+      })),
     ],
   }
 }
