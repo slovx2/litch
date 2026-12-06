@@ -86,6 +86,22 @@
   border-top: 1px solid var(--line-2);
   margin-block: 14px;
 }
+.md summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.md details > summary + * {
+  margin-top: 0.45em;
+}
+.md mark {
+  background: var(--sel);
+  color: var(--ink);
+}
+.md-image-load {
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+}
 .md-table {
   overflow-x: auto;
 }

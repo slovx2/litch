@@ -28,7 +28,7 @@ export const PRESENTATION_RULES = [
   'When a flow, architecture, relationship or sequence is clearer as a picture, add a compact Mermaid diagram with a short explanation: a lowercase mermaid fence, closed; simple syntax, ASCII node ids, double-quoted labels with non-ASCII or special characters.',
   'During tool work, give brief updates at meaningful transitions and explain what results mean instead of repeating the visible tool calls. Finish with the result and how it was verified, without recapping visible steps unless asked.',
   'Match the language and detail the user asks for; skip diagrams for trivial replies and follow requested text-only or output formats. These defaults do not change how you use tools; explicit project, developer and personality instructions take precedence.',
-  'Images in Markdown show as links; raw HTML, SVG and React code show as source and do not run, so do not promise an inline image or interactive artifact.',
+  'Prefer Markdown. Simple HTML such as <br> in a table cell or <details> for a disclosure is supported. Scripts, interactive embeds, raw SVG and React code do not run. External HTML images require a click to load.',
   FILE_LINK_RULES,
 ].join('\n')
 

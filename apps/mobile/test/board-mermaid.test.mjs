@@ -4,6 +4,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { transformSync } from '../../../node_modules/esbuild/lib/main.js'
 import { splitMermaid } from '../src/detail/mermaid/segments.ts'
+import { outsideHtml } from '../src/detail/protect-html.ts'
 
 test('手机看板所有正文共用对话的 Mermaid 分段、卡片和全屏查看器', () => {
   const module = { exports: {} }
@@ -16,7 +17,8 @@ test('手机看板所有正文共用对话的 Mermaid 分段、卡片和全屏�
     '../../ui/i18n': { useT: () => () => '' },
     './presentation': { issueMarkdownStyle: () => ({}), situationMarkdownStyle: () => ({}) },
     './relations': { issueLinks: (text) => text },
-    '../../ui/WebLinkMenu': { WebLinkMarkdown: 'markdown' },
+    '../../detail/media/MediaMarkdown': { EnrichedMarkdownText: 'markdown' },
+    '../../detail/protect-html': { outsideHtml },
     '../../detail/mermaid/MermaidCard': { MermaidCard: 'shared-mermaid' },
     '../../detail/mermaid/MermaidViewer': { MermaidViewer: 'viewer' },
     '../../detail/mermaid/segments': { splitMermaid },

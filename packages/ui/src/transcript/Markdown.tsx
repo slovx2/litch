@@ -1,10 +1,10 @@
 // biome-ignore-all lint/suspicious/noArrayIndexKey: 解析出来的块和行内片段只按位置区分，流式输出时只在末尾增长，位置就是稳定的身份
 // 助手回答的 Markdown 渲染。
 // 流式输出时文本每帧都在变，但变的只有结尾：解析只重做最后一块，前面已经稳定的块不重新解析也不重画。
-// 解析结果直接变成 React 元素，不经过 HTML 字符串，所以回答里写的任何 HTML 都只会被当成文字显示。
+// HTML 经白名单转成数据树，与 Markdown 一样逐个渲染为 React 元素。
 import { repairStreamingMarkdown } from '@litch/core'
 import type { Token, Tokens } from 'marked'
-import { memo, type ReactNode, useContext, useRef } from 'react'
+import { createElement, memo, type ReactNode, useContext, useRef } from 'react'
 import { CodeBlock } from './CodeBlock.tsx'
 import { CiteText, HAS_CITE } from './comments/Cite.tsx'
 import { ITEM_ATTR } from './comments/text-range.ts'
@@ -16,6 +16,7 @@ import {
   TranscriptReferencesContext,
 } from './ManagerReferences.tsx'
 import { MermaidBlock } from './Mermaid.tsx'
+import { type HtmlAttrs, type HtmlPart, htmlParts, isHtmlBlock } from './markdown-html.ts'
 import { lex } from './markdown-lex.ts'
 import { MarkdownPolicyContext } from './markdown-policy.ts'
 import { MessageImages, TranscriptImage } from './media/Images.tsx'
@@ -32,11 +33,16 @@ interface Parsed {
  * 增量解析：最后一块之前的都算稳定，下次只要文本还是以它们开头，就只解析后面多出来的部分。
  * 块之间靠引用式链接互相影响的情况很少见，写完之后会整体再解析一次，以那次为准。
  */
-function parse(source: string, previous: Parsed | null, final: boolean): Parsed {
+function parse(
+  source: string,
+  previous: Parsed | null,
+  final: boolean,
+  renderHtml: boolean,
+): Parsed {
   const reuse = !final && previous !== null && source.startsWith(previous.prefix)
   const all = reuse
-    ? [...previous.stable, ...lex(source.slice(previous.prefix.length))]
-    : lex(source)
+    ? [...previous.stable, ...lex(source.slice(previous.prefix.length), true, renderHtml)]
+    : lex(source, !final, renderHtml)
   let last = all.length - 1
   while (last >= 0 && all[last]?.type === 'space') last--
   const stable = last > 0 ? all.slice(0, last) : []
@@ -44,51 +50,99 @@ function parse(source: string, previous: Parsed | null, final: boolean): Parsed 
 }
 
 function inline(tokens: Token[] | undefined, inLink = false): ReactNode {
-  return tokens?.map((token, index) => {
-    const key = index
-    switch (token.type) {
-      case 'strong':
-        return <strong key={key}>{inline((token as Tokens.Strong).tokens, inLink)}</strong>
-      case 'em':
-        return <em key={key}>{inline((token as Tokens.Em).tokens, inLink)}</em>
-      case 'del':
-        return <del key={key}>{inline((token as Tokens.Del).tokens, inLink)}</del>
-      case 'codespan':
-        // 整段是工作区里的文件路径的能点开（FileLinks.tsx）
-        return inLink ? (
-          <code key={key}>{(token as Tokens.Codespan).text}</code>
-        ) : (
-          <PolicyCodeSpan key={key} text={(token as Tokens.Codespan).text} />
-        )
-      case 'br':
-        return <br key={key} />
-      case 'link': {
-        const link = token as Tokens.Link
-        // 显式 href 是唯一导航目标；标签仅展示格式，不能再次识别路径、网址或编号。
-        if (inLink) return <span key={key}>{inline(link.tokens, true)}</span>
-        return (
-          <PolicyLink key={key} href={link.href}>
-            {inline(link.tokens, true)}
-          </PolicyLink>
-        )
-      }
-      case 'image': {
-        // 明确的图片语法才进入受控加载；HTML 与普通链接保持原行为。
-        const image = token as Tokens.Image
-        if (inLink) return image.text
-        return <PolicyImage key={key} href={image.href} alt={image.text} />
-      }
-      case 'text': {
-        const text = token as Tokens.Text
-        if (text.tokens) return <span key={key}>{inline(text.tokens, inLink)}</span>
-        // 可能是这一回合用户提到的会话（SessionMentions.tsx）：对得上的画成片，其余照下面的办
-        return inLink ? text.text : <PolicyText key={key} text={text.text} />
-      }
-      default:
-        // 转义字符、行内 HTML 和以后新出的类型：按原文显示
-        return 'text' in token ? (token as { text: string }).text : token.raw
+  return htmlParts(tokens).map((part, key) => renderPart(part, key, inLink, inlineToken))
+}
+
+function renderPart(
+  part: HtmlPart,
+  key: number,
+  inLink: boolean,
+  renderToken: (token: Token, key: number, inLink: boolean) => ReactNode,
+): ReactNode {
+  if (part.kind === 'text') return part.text
+  if (part.kind === 'markdown') return renderToken(part.token, key, inLink)
+  const { tag, attrs } = part
+  const nested = inLink || tag === 'a'
+  const children = part.children.map((child, i) => renderPart(child, i, nested, renderToken))
+  if (tag === 'a') {
+    return !inLink && attrs.href ? (
+      <PolicyLink key={key} href={attrs.href} title={attrs.title}>
+        {children}
+      </PolicyLink>
+    ) : (
+      <span key={key} title={attrs.title}>
+        {children}
+      </span>
+    )
+  }
+  if (tag === 'img') {
+    return attrs.src && !inLink ? (
+      <PolicyImage key={key} href={attrs.src} alt={attrs.alt ?? ''} html={attrs} />
+    ) : (
+      attrs.alt
+    )
+  }
+  if (tag === 'br' || tag === 'hr') return createElement(tag, { key })
+  if (tag === 'table')
+    return (
+      <div key={key} className="md-table">
+        <table>{children}</table>
+      </div>
+    )
+  return createElement(
+    tag,
+    {
+      key,
+      colSpan: attrs.colSpan,
+      rowSpan: attrs.rowSpan,
+      style: attrs.align ? { textAlign: attrs.align } : undefined,
+    },
+    children,
+  )
+}
+
+function inlineToken(token: Token, key: number, inLink: boolean): ReactNode {
+  switch (token.type) {
+    case 'strong':
+      return <strong key={key}>{inline((token as Tokens.Strong).tokens, inLink)}</strong>
+    case 'em':
+      return <em key={key}>{inline((token as Tokens.Em).tokens, inLink)}</em>
+    case 'del':
+      return <del key={key}>{inline((token as Tokens.Del).tokens, inLink)}</del>
+    case 'codespan':
+      // 整段是工作区里的文件路径的能点开（FileLinks.tsx）
+      return inLink ? (
+        <code key={key}>{(token as Tokens.Codespan).text}</code>
+      ) : (
+        <PolicyCodeSpan key={key} text={(token as Tokens.Codespan).text} />
+      )
+    case 'br':
+      return <br key={key} />
+    case 'link': {
+      const link = token as Tokens.Link
+      // 显式 href 是唯一导航目标；标签仅展示格式，不能再次识别路径、网址或编号。
+      if (inLink) return <span key={key}>{inline(link.tokens, true)}</span>
+      return (
+        <PolicyLink key={key} href={link.href}>
+          {inline(link.tokens, true)}
+        </PolicyLink>
+      )
     }
-  })
+    case 'image': {
+      const image = token as Tokens.Image
+      if (inLink) return image.text
+      return <PolicyImage key={key} href={image.href} alt={image.text} />
+    }
+    case 'text': {
+      const text = token as Tokens.Text
+      if (text.tokens) return <span key={key}>{inline(text.tokens, inLink)}</span>
+      // 可能是这一回合用户提到的会话（SessionMentions.tsx）：对得上的画成片，其余照下面的办
+      return inLink ? text.text : <PolicyText key={key} text={text.text} />
+    }
+    default:
+      // 转义字符和以后新出的类型按原文显示
+      return 'text' in token ? (token as { text: string }).text : token.raw
+  }
 }
 
 function PolicyText({ text }: { text: string }) {
@@ -111,21 +165,32 @@ function PolicyCodeSpan({ text }: { text: string }) {
   const policy = useContext(MarkdownPolicyContext)
   return policy ? (policy.codeSpan?.(text) ?? <code>{text}</code>) : <CodeSpan text={text} />
 }
-function PolicyLink({ href, children }: { href: string; children: ReactNode }) {
+function PolicyLink({
+  href,
+  title,
+  children,
+}: {
+  href: string
+  title?: string | undefined
+  children: ReactNode
+}) {
   const policy = useContext(MarkdownPolicyContext)
   return policy ? (
-    policy.link(href, children)
+    policy.link(href, children, title)
   ) : href.startsWith('litch-board:') ? (
     <BoardReferenceLink href={href}>{children}</BoardReferenceLink>
   ) : (
     <TranscriptReferencesContext.Provider value={null}>
-      <Link href={href}>{children}</Link>
+      <Link href={href} title={title}>
+        {children}
+      </Link>
     </TranscriptReferencesContext.Provider>
   )
 }
-function PolicyImage({ href, alt }: { href: string; alt: string }) {
+function PolicyImage({ href, alt, html }: { href: string; alt: string; html?: HtmlAttrs }) {
   const policy = useContext(MarkdownPolicyContext)
-  return policy ? policy.image(href, alt) : <TranscriptImage href={href} alt={alt} />
+  if (policy) return policy.image(href, alt)
+  return <TranscriptImage href={href} alt={alt} html={html} />
 }
 function PolicyCode({
   code,
@@ -154,19 +219,29 @@ function plainText(text: string, key: number): ReactNode {
 function listItem(item: Tokens.ListItem, key: number): ReactNode {
   return (
     <li key={key} className={item.task ? 'task' : undefined}>
-      {item.tokens.map((token, index) => {
-        if (token.type === 'checkbox') {
-          return (
-            <input key={index} type="checkbox" checked={item.checked === true} readOnly disabled />
-          )
-        }
-        // 紧凑列表里条目的文字是一个 text 块，不包成段落
-        if (token.type === 'text')
-          return <span key={index}>{inline((token as Tokens.Text).tokens)}</span>
-        return block(token, index)
-      })}
+      {htmlParts(item.tokens).map((part, index) => renderPart(part, index, false, listItemToken))}
     </li>
   )
+}
+
+function listItemToken(token: Token, index: number): ReactNode {
+  if (token.type === 'checkbox') {
+    return (
+      <input
+        key={index}
+        type="checkbox"
+        checked={(token as Tokens.Checkbox).checked}
+        readOnly
+        disabled
+      />
+    )
+  }
+  // 紧凑列表里条目的文字是一个 text 块，不包成段落。
+  if (token.type === 'text') {
+    const node = token as Tokens.Text
+    return <span key={index}>{node.tokens ? inline(node.tokens) : node.text}</span>
+  }
+  return block(token, index)
 }
 
 /** 围栏代码块的原文以闭合的围栏结尾（流式输出时最后一块可能还没写到那一行） */
@@ -175,12 +250,15 @@ const fenceClosed = (raw: string): boolean => /\n {0,3}(`{3,}|~{3,})[ \t]*\n*$/.
 function block(token: Token, key: number, anchor?: string, open = false): ReactNode {
   const mark = anchor ? { 'data-anchor': anchor } : {}
   switch (token.type) {
-    case 'paragraph':
+    case 'paragraph': {
+      const parts = htmlParts((token as Tokens.Paragraph).tokens)
+      const Tag = parts.some(isHtmlBlock) ? 'div' : 'p'
       return (
-        <p key={key} {...mark}>
-          {inline((token as Tokens.Paragraph).tokens)}
-        </p>
+        <Tag key={key} {...mark}>
+          {parts.map((part, at) => renderPart(part, at, false, inlineToken))}
+        </Tag>
       )
+    }
     case 'text':
       return (
         <p key={key} {...mark}>
@@ -216,7 +294,9 @@ function block(token: Token, key: number, anchor?: string, open = false): ReactN
     case 'blockquote':
       return (
         <blockquote key={key} {...mark}>
-          {(token as Tokens.Blockquote).tokens.map((child, index) => block(child, index))}
+          {htmlParts((token as Tokens.Blockquote).tokens).map((child, index) =>
+            renderPart(child, index, false, blockToken),
+          )}
         </blockquote>
       )
     case 'hr':
@@ -253,9 +333,10 @@ function block(token: Token, key: number, anchor?: string, open = false): ReactN
     }
     case 'space':
     case 'def':
+    case 'partialHtml':
       return null
     default:
-      // 块级 HTML 和不认识的类型：按原文显示
+      // 不认识的类型按原文显示
       return (
         <p key={key} {...mark}>
           {token.raw}
@@ -263,6 +344,8 @@ function block(token: Token, key: number, anchor?: string, open = false): ReactN
       )
   }
 }
+
+const blockToken = (token: Token, key: number) => block(token, key)
 
 /** 一个顶层块。原文没变就不重画：流式输出时只有最后一块在变。open：它是还没写完的围栏代码块 */
 const Block = memo(
@@ -274,13 +357,15 @@ const Block = memo(
     token: Token
     anchor: string | undefined
     open: boolean
+    streaming: boolean
   }) {
     return block(token, 0, anchor, open)
   },
   (before, after) =>
     before.token.raw === after.token.raw &&
     before.token.type === after.token.type &&
-    before.open === after.open,
+    before.open === after.open &&
+    (before.streaming === after.streaming || !after.token.raw.includes('<')),
 )
 
 interface MarkdownProps {
@@ -298,7 +383,8 @@ export const Markdown = memo(function Markdown({ text, streaming, anchor, item }
   const cache = useRef<Parsed | null>(null)
   const normalized = text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text
   const source = streaming ? repairStreamingMarkdown(normalized) : normalized
-  const parsed = parse(source, cache.current, !streaming)
+  const policy = useContext(MarkdownPolicyContext)
+  const parsed = parse(source, cache.current, !streaming, policy?.renderHtml !== false)
   cache.current = parsed
   // 还在往外流时，最后一块要是围栏没闭合的代码块，就是还没写完
   let tail = parsed.all.length - 1
@@ -310,17 +396,24 @@ export const Markdown = memo(function Markdown({ text, streaming, anchor, item }
     // live：样式据此在最后一块的结尾画一个光标
     <MessageImages streaming={streaming}>
       <div className={streaming ? 'md live' : 'md'} {...(item ? { [ITEM_ATTR]: item } : {})}>
-        {parsed.all.map((token, index) =>
-          token.type === 'space' ? null : (
-            // 块只会在末尾增加，序号就是稳定的键
-            <Block
-              key={index}
-              token={token}
-              anchor={anchor ? `${anchor}:${index}` : undefined}
-              open={index === unfinished}
-            />
-          ),
-        )}
+        {htmlParts(parsed.all).map((part, index) => {
+          const id = anchor ? `${anchor}:${index}` : undefined
+          return part.kind === 'markdown' ? (
+            part.token.type === 'space' ? null : (
+              <Block
+                key={index}
+                token={part.token}
+                anchor={id}
+                open={part.token === parsed.all[unfinished]}
+                streaming={streaming}
+              />
+            )
+          ) : (
+            <div key={index} data-anchor={id}>
+              {renderPart(part, index, false, blockToken)}
+            </div>
+          )
+        })}
       </div>
     </MessageImages>
   )

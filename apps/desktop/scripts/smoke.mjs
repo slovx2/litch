@@ -68,6 +68,7 @@ const probe = useRemote
           'scroll',
           'compose',
           'tool-images',
+          'markdown-html',
           'critical',
           'sidebar',
           'manager',
@@ -325,6 +326,9 @@ const child = spawn(
       LITCH_SMOKE: mode,
       LITCH_SCROLL_CPU: process.env.LITCH_SCROLL_CPU ?? '1',
       LITCH_PROFILE: profile,
+      ...(probe === 'markdown-html' && process.env.LITCH_MARKDOWN_HTML_SHOTS
+        ? { LITCH_MARKDOWN_HTML_SHOTS: process.env.LITCH_MARKDOWN_HTML_SHOTS }
+        : {}),
       // 文件预览空间的验收：给了目录就把铺满和灯箱在两种皮肤下各截一张
       // issue 第二版：给了目录就在三种皮肤亮暗与最窄窗口下截图
       ...(probe === 'manager-issue-v2' && process.env.LITCH_ISSUE_V2_SHOTS

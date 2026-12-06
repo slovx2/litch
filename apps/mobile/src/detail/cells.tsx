@@ -61,6 +61,7 @@ import { markdownStyleOf } from './markdownStyle'
 import { EnrichedMarkdownText } from './media/MediaMarkdown'
 import { MermaidCard } from './mermaid/MermaidCard'
 import { splitMermaid } from './mermaid/segments'
+import { outsideHtml } from './protect-html'
 import { Recovery } from './Recovery'
 import { MentionedText } from './SessionMentions'
 import { currentStep, todoProgress } from './todo/logic'
@@ -305,7 +306,12 @@ const MarkdownBody = memo(function MarkdownBody({ row }: Props<'md'>) {
   const known = whole ? frozen.get(row) : undefined
   const height = !row.open && known?.width === width ? known.height : null
   const freeze =
-    !whole || markdown.includes('![') || row.open || height !== null || !experiment.freeze
+    !whole ||
+    markdown.includes('![') ||
+    /<\/?[a-z][\w-]*(?:[\s/>]|$)/i.test(row.text) ||
+    row.open ||
+    height !== null ||
+    !experiment.freeze
       ? undefined
       : (event: LayoutChangeEvent) => {
           frozen.set(row, { width, height: event.nativeEvent.layout.height })
@@ -427,9 +433,16 @@ function linkedText(
   )
     return known.text
   // 先认路径和网址：它跳过已经有链接的行，看板编号和评论的记号要后加
-  let text = linkify(row.text, scope)
-  if (issues) text = linkIssues(text, issues)
-  if (refs) text = linkCommentRefs(text, count, (n) => refs.t('comment.ref', { n }))
+  const text = outsideHtml(
+    row.text,
+    (plain) => {
+      let linked = linkify(plain, scope)
+      if (issues) linked = linkIssues(linked, issues)
+      if (refs) linked = linkCommentRefs(linked, count, (n) => refs.t('comment.ref', { n }))
+      return linked
+    },
+    row.open,
+  )
   linked.set(row, { scope, count, lang, issues, text })
   return text
 }

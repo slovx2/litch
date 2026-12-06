@@ -108,12 +108,14 @@ function FileLink({
   className,
   children,
   href,
+  title,
 }: {
   links: FileLinks
   target: FileRef
   className?: string
   children: ReactNode
   href?: string
+  title?: string | undefined
 }) {
   const t = useT()
   const [result, setResult] = useState<FileLinkResolution | null>(null)
@@ -149,7 +151,7 @@ function FileLink({
         className={className ? `file-link ${className}` : 'file-link'}
         // 地址只是让它成为一个真的链接（键盘走得到、回车能开）；点了不跳转
         href={`#${encodeURI(target.path)}`}
-        title={t('files.link.open', { path: target.path })}
+        title={title ?? t('files.link.open', { path: target.path })}
         data-file={target.path}
         data-line={target.line ?? undefined}
         onClick={open}
@@ -190,18 +192,31 @@ export function CodeSpan({ text }: { text: string }) {
 }
 
 /** 回答里的文件链接在所属设备打开，网址走浏览器；未识别的明确链接说明原因 */
-export function Link({ href, children }: { href: string; children: ReactNode }) {
+export function Link({
+  href,
+  title,
+  children,
+}: {
+  href: string
+  title?: string | undefined
+  children: ReactNode
+}) {
   const links = useContext(Context)
   const [failure, setFailure] = useState<FileLinkResolution | null>(null)
   let target: FileRef | null = null
   if (links) target = explicitFileRef(href, links.scope)
   if (!links || !target) {
-    if (/^https?:\/\//i.test(href)) return <ExternalLink href={href}>{children}</ExternalLink>
+    if (/^https?:\/\//i.test(href))
+      return (
+        <ExternalLink href={href} title={title}>
+          {children}
+        </ExternalLink>
+      )
     return (
       <>
         <a
           href={`#${encodeURIComponent(href)}`}
-          title={href}
+          title={title ?? href}
           onClick={(event) => {
             event.preventDefault()
             setFailure(unrecognizedFileLink(href))
@@ -220,7 +235,7 @@ export function Link({ href, children }: { href: string; children: ReactNode }) 
     )
   }
   return (
-    <FileLink links={links} target={target} href={href}>
+    <FileLink links={links} target={target} href={href} title={title}>
       {children}
     </FileLink>
   )

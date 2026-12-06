@@ -2,12 +2,13 @@ import { managerRequestStatus } from '@litch/core'
 // 议题正文：沿用对话 Markdown，#D-n 等编号点按跳转、长按看标题与状态。
 import { useContext, useMemo, useState } from 'react'
 import { Alert, Linking, View } from 'react-native'
+import { EnrichedMarkdownText } from '../../detail/media/MediaMarkdown'
 import { MermaidCard } from '../../detail/mermaid/MermaidCard'
 import { type MermaidShown, MermaidViewer } from '../../detail/mermaid/MermaidViewer'
 import { splitMermaid } from '../../detail/mermaid/segments'
+import { outsideHtml } from '../../detail/protect-html'
 import { useT } from '../../ui/i18n'
 import { useTheme } from '../../ui/theme'
-import { WebLinkMarkdown as EnrichedMarkdownText } from '../../ui/WebLinkMenu'
 import { IssueContext } from './IssueRelations'
 import { issueMarkdownStyle, situationMarkdownStyle } from './presentation'
 import { issueLinks } from './relations'
@@ -26,7 +27,7 @@ export function Markdown({ text, situation }: { text: string; situation?: boolea
   const prose = (text: string, key: number) => (
     <EnrichedMarkdownText
       key={key}
-      markdown={issueLinks(text, ids, context?.features.paging)}
+      markdown={outsideHtml(text, (plain) => issueLinks(plain, ids, context?.features.paging))}
       flavor="github"
       markdownStyle={situation ? situationMarkdownStyle(theme) : issueMarkdownStyle(theme)}
       onLinkLongPress={({ url }) => {

@@ -14,12 +14,15 @@ import { imageInfo } from '../../../../../packages/core/src/image-info.mts'
 import type { PreviewScope } from '../../../../../packages/ui/src/files/preview/contract'
 import { PreviewResources } from '../../../../../packages/ui/src/files/preview/resources'
 import type { MessageKey } from '../../../../../packages/ui/src/i18n/index.ts'
+import type { HtmlAttrs } from '../../../../../packages/ui/src/transcript/markdown-html'
 import { useChannel, useKey } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { Icon } from '../../ui/kit/Icon'
 import { useTheme } from '../../ui/theme'
 import { WebLinkMarkdown as NativeMarkdown } from '../../ui/WebLinkMenu'
 import { TranscriptContext, useTranscript } from '../context'
+import { HtmlMarkdown } from './HtmlMarkdown'
+import { richMarkdown } from './html-parts'
 import { ImageSurface } from './ImageSurface'
 import { type ImageSegment, mediaBlocks } from './segments'
 
@@ -32,7 +35,11 @@ export function EnrichedMarkdownText({
   const context = useContext(TranscriptContext)
   const connection = useKey<DeviceView>(keys.device(context?.deviceId ?? ''))?.connection
   const focused = useIsFocused()
-  const blocks = useMemo(() => (markdown.includes('![') ? mediaBlocks(markdown) : []), [markdown])
+  const rich = useMemo(() => richMarkdown(markdown, streaming), [markdown, streaming])
+  const blocks = useMemo(
+    () => (!rich && markdown.includes('![') ? mediaBlocks(markdown) : []),
+    [markdown, rich],
+  )
   // 每条消息独立限额，切会话即取消；最多 4M 解码像素（约 16 MiB RGBA）。
   const [resources, setResources] = useState<PreviewResources | null>(null)
   // biome-ignore lint/correctness/useExhaustiveDependencies: 会话身份或焦点变化时撤销整份媒体资源
@@ -49,30 +56,95 @@ export function EnrichedMarkdownText({
     setResources(next)
     return () => next.dispose()
   }, [channel, context?.deviceId, context?.sessionId, focused, connection])
-  const hasImages = blocks.some((block) => block.images.length)
-  if (!hasImages) return <NativeMarkdown markdown={markdown} {...props} />
-  return (
-    <View onLayout={props.onLayout}>
-      {blocks.map((block, index) => (
-        <View key={index} style={{ marginBottom: block.text.trim() ? 8 : 0 }}>
-          <NativeMarkdown
-            {...props}
-            containerStyle={undefined}
-            onLayout={undefined}
-            markdown={block.text}
+  const canLoad = !streaming && focused && context && resources
+  const renderBlocks = (source: string, blocks: ReturnType<typeof mediaBlocks>, layout = false) => {
+    if (!blocks.some((block) => block.images.length))
+      return (
+        <NativeMarkdown
+          {...props}
+          markdown={source}
+          onLayout={layout ? props.onLayout : undefined}
+          containerStyle={layout ? props.containerStyle : undefined}
+        />
+      )
+    return (
+      <View onLayout={layout ? props.onLayout : undefined}>
+        {blocks.map((block, index) => (
+          <View key={index} style={{ marginBottom: block.text.trim() ? 8 : 0 }}>
+            <NativeMarkdown
+              {...props}
+              containerStyle={undefined}
+              onLayout={undefined}
+              markdown={block.text}
+            />
+            {canLoad
+              ? block.images.map((image, at) => (
+                  <MediaImage key={`${image.href}:${at}`} image={image} resources={resources} />
+                ))
+              : null}
+          </View>
+        ))}
+      </View>
+    )
+  }
+  if (rich)
+    return (
+      <HtmlMarkdown
+        {...props}
+        parts={rich}
+        markdown={(source) =>
+          renderBlocks(source, source.includes('![') ? mediaBlocks(source) : [])
+        }
+        image={(attrs) => (
+          <HtmlImage
+            attrs={attrs}
+            resources={canLoad ? resources : null}
+            onOpen={(url) => props.onLinkPress?.({ url })}
           />
-          {!streaming && focused && context && resources
-            ? block.images.map((image, at) => (
-                <MediaImage key={`${image.href}:${at}`} image={image} resources={resources} />
-              ))
-            : null}
-        </View>
-      ))}
-    </View>
+        )}
+      />
+    )
+  return renderBlocks(markdown, blocks, true)
+}
+
+function HtmlImage({
+  attrs,
+  resources,
+  onOpen,
+}: {
+  attrs: HtmlAttrs
+  resources: PreviewResources | null
+  onOpen(url: string): void
+}) {
+  const [requested, request] = useState<string | null>(null)
+  const { c } = useTheme()
+  const t = useT()
+  const { src, alt = '' } = attrs
+  if (!src) return alt ? <Text style={{ color: c.ink }}>{alt}</Text> : null
+  const image = { href: src, alt }
+  const external = /^https?:\/\//i.test(src)
+  if (resources && (!external || requested === src))
+    return <MediaImage image={image} resources={resources} html={attrs} />
+  return (
+    <Text
+      accessibilityRole={external && resources ? 'button' : 'link'}
+      style={{ color: c.accent, textDecorationLine: 'underline', marginVertical: 4 }}
+      onPress={() => (external && resources ? request(src) : onOpen(src))}
+    >
+      {external && resources ? t('media.loadExternal', { name: alt || src }) : alt || src}
+    </Text>
   )
 }
 
-function MediaImage({ image, resources }: { image: ImageSegment; resources: PreviewResources }) {
+function MediaImage({
+  image,
+  resources,
+  html,
+}: {
+  image: ImageSegment
+  resources: PreviewResources
+  html?: HtmlAttrs
+}) {
   const context = useTranscript()
   const target = transcriptImageTarget(image.href, context.scope)
   const path =
@@ -80,6 +152,7 @@ function MediaImage({ image, resources }: { image: ImageSegment; resources: Prev
   return (
     <ImageCard
       image={image}
+      html={html}
       resources={resources}
       scope={path ? { deviceId: context.deviceId, root: '', path } : null}
       format="image"
@@ -101,6 +174,7 @@ export function ImageCard({
   scope,
   format,
   note = 'preview.invalid',
+  html,
   onOpen,
 }: {
   image: ImageSegment
@@ -108,6 +182,7 @@ export function ImageCard({
   scope: PreviewScope | null
   format: 'image' | 'svg'
   note?: MessageKey
+  html?: HtmlAttrs
   onOpen(): void
 }) {
   const path = scope?.path ?? null
@@ -196,7 +271,8 @@ export function ImageCard({
           testID={ready ? `media:thumbnail:${image.alt}` : 'media:thumbnail-loading'}
           onPress={() => ready && setFull(true)}
           style={{
-            height: Math.min(240, 300 / ratio),
+            width: html?.width ? Math.min(640, html.width) : undefined,
+            height: Math.min(240, html?.height ?? (html?.width ?? 300) / ratio),
             maxWidth: '100%',
             borderRadius: r.m,
             overflow: 'hidden',

@@ -10,6 +10,7 @@ import { openInFiles } from '../../files/state.ts'
 import type { MessageKey } from '../../i18n/index.ts'
 import { ExternalLink } from '../ExternalLink.tsx'
 import { Link, useFileLinks } from '../FileLinks.tsx'
+import type { HtmlAttrs } from '../markdown-html.ts'
 import { MarkdownPolicyContext } from '../markdown-policy.ts'
 import { type GalleryImage, Lightbox } from './Lightbox.tsx'
 import { useMediaMenu } from './MediaMenu.tsx'
@@ -94,19 +95,41 @@ function note(content: FilePreview | null): MessageKey {
   }
 }
 
-export function TranscriptImage({ href, alt }: { href: string; alt: string }) {
+export function TranscriptImage({
+  href,
+  alt,
+  html,
+}: {
+  href: string
+  alt: string
+  html?: HtmlAttrs | undefined
+}) {
   const links = useFileLinks()
   const gallery = useContext(Context)
+  const [requested, request] = useState<string | null>(null)
+  const t = useT()
   const target = transcriptImageTarget(href, links?.scope ?? null)
   const deviceId = links?.deviceId
   if (!gallery || !deviceId || target.kind === 'blocked')
     return <Link href={href}>{alt || href}</Link>
+  if (html && target.kind === 'external' && requested !== href)
+    return (
+      <button
+        type="button"
+        className="transcript-image-note md-image-load"
+        title={href}
+        onClick={() => request(href)}
+      >
+        {t('media.loadExternal', { name: alt || href })}
+      </button>
+    )
   const path = target.kind === 'file' ? target.path : target.href
   return (
     <LoadedImage
       key={path}
       href={href}
       alt={alt}
+      html={html}
       gallery={gallery}
       scope={{ deviceId, path, root: target.kind === 'file' ? target.root : '' }}
     />
@@ -116,11 +139,13 @@ export function TranscriptImage({ href, alt }: { href: string; alt: string }) {
 function LoadedImage({
   href,
   alt,
+  html,
   gallery,
   scope,
 }: {
   href: string
   alt: string
+  html?: HtmlAttrs | undefined
   gallery: Gallery
   scope: PreviewScope
 }) {
@@ -211,7 +236,16 @@ function LoadedImage({
             gallery.open(id)
           }}
         >
-          <img src={image.url} width={image.width} height={image.height} alt={alt} onError={fail} />
+          <img
+            src={image.url}
+            width={html?.width ?? image.width}
+            height={html?.height ?? image.height}
+            style={
+              html?.width || html?.height ? { width: html.width, height: html.height } : undefined
+            }
+            alt={alt}
+            onError={fail}
+          />
         </button>
       ) : (
         <span className="transcript-image-note">
