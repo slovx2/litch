@@ -147,6 +147,10 @@ func (c configuration) forHarness(id string) configuration {
 func (c configuration) harnessEnvironment(id string) map[string]string {
 	values := c.environmentTable(id)
 	c.toolLoadingEnvironment(id, values)
+	if id == "agy" && c.settings.boolean(agyDisableAutoUpdateKey, false) {
+		// 官方 CLI 只认小写 true。开关关着时，保留原来的环境变量来源。
+		values[agyDisableAutoUpdateVariable] = "true"
+	}
 	// 审批开关写过才给变量：开是 1，关是 0，盖过更低几层里的同名变量。没写过就不给，由那几层说了算。
 	var approvals bool
 	if raw, written := c.settings.lookup(piApprovalsKey); id == "pi" && written && json.Unmarshal(raw, &approvals) == nil {
@@ -197,6 +201,9 @@ func (c configuration) defaultPiApprovals() bool {
 // 决定一个运行时怎么起的那几项设置的指纹。运行中的进程用的指纹和现在算出来的不一样，就是“待重启”。
 func (c configuration) runtimeFingerprint(id string, enabled bool) string {
 	settings := []any{enabled, c.settings.text(cliPathKey(id)), c.settings.env(envKey(id))}
+	if id == "agy" {
+		settings = append(settings, c.settings.boolean(agyDisableAutoUpdateKey, false))
+	}
 	if shell := c.backgroundShellFingerprint(id); shell != "" {
 		settings = append(settings, shell)
 	}
@@ -370,6 +377,9 @@ func buildSettingsSchema(c configuration) settingsSchema {
 		schema.Settings = append(schema.Settings, c.clientToolSettings(id, group)...)
 		if id == "pi" {
 			schema.Settings = append(schema.Settings, piApprovalsSetting(c, group))
+		}
+		if id == "agy" {
+			schema.Settings = append(schema.Settings, agyAutoUpdateSetting(group))
 		}
 		if backgroundShellHarnesses[id] {
 			schema.Settings = append(schema.Settings, backgroundShellSetting(c, id, group))
