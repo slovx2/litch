@@ -122,6 +122,7 @@ function fixture(platform) {
   const requests = []
   const listOptions = []
   const filters = []
+  const breadcrumbs = []
   let watched = { pages: [], ids: [] }
   const commands = {
     read: () => Promise.resolve(),
@@ -140,6 +141,7 @@ function fixture(platform) {
     'react-dom': { createPortal: (content) => content },
     'react-native': { StyleSheet: { create: (styles) => styles } },
     '@litch/core': { managerBoardPages: () => ({ decisions: [] }) },
+    '../../../diagnostics': { diagnostics: { mark: (...args) => breadcrumbs.push(args) } },
   }
   const filterOutput = { exports: {} }
   function require(name) {
@@ -307,6 +309,7 @@ function fixture(platform) {
     requests,
     listOptions,
     filters,
+    breadcrumbs,
     positions,
     setActive(value) {
       active = value
@@ -493,6 +496,7 @@ test('手机 issue 控制台接入滚动恢复，加载/错误/空列表仍有�
   const first = f.positions.at(-1).memory
   first.y = 240
   f.pickKind('request')
+  assert.deepEqual(f.breadcrumbs.at(-1), ['manager-tab', 'request'])
   assert.notEqual(f.positions.at(-1).memory, first)
   f.pickKind('decision')
   assert.equal(f.positions.at(-1).memory.y, 240)
@@ -580,6 +584,8 @@ for (const platform of Object.keys(sources)) {
     f.pickOrdinary()
     f.tapCard('ordinary-1')
     assert.equal(f.reading(), 'ordinary-1')
+    if (platform === 'mobile')
+      assert.deepEqual(f.breadcrumbs.at(-1), ['manager-open', 'ordinary-1'])
     // 当前列表页和打开的那条报给核心，变动时只重读它们
     if (platform === 'desktop') assert.ok(f.watched().ids.includes('ordinary-1'))
     assert.equal(f.watched().pages.length, 1)
