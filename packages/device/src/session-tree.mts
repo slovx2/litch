@@ -1976,6 +1976,11 @@ export class SessionTree {
     return this.withNotes(threadId, input)
   }
 
+  /** 上级明确发来消息，可以继续后台任务；它仍然是设备消息。 */
+  beforeExplicitSessionMessage(threadId: string): void {
+    this.setCutShort(threadId, false)
+  }
+
   /** 计划重启的新回合延续原工作；清除中断屏障，不重置用户唤醒预算或重发收尾。 */
   restartContinuing(threadId: string): void {
     this.setCutShort(threadId, false)

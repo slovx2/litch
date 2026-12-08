@@ -342,7 +342,7 @@ test('NATIVE-WAKE-017 活动回合的停止、待答和不明投递仍保留保�
       f.event('turn/started', { turn: { id: 'original' } })
       f.command('job')
       await f.watch('job')
-      if (mode === 'block') f.wake.block('t')
+      if (mode === 'block') f.wake.input('turn/interrupt', { threadId: 't' }, true)
       if (mode === 'pending') f.allowed(false)
       if (mode === 'unknown')
         f.onSteer(() => {
@@ -397,7 +397,7 @@ test('计划重启快照保留 watch 命令、目的和进程号，取消或用�
     )
     f.command('next', '124')
     await f.watch('124')
-    f.wake.block('t')
+    f.wake.input('turn/interrupt', { threadId: 't' }, true)
     assert.deepEqual(f.wake.restartTasks('t'), [])
   } finally {
     f.close()
@@ -576,6 +576,12 @@ test('NATIVE-WAKE-004 结果投递超时不重试，原生重启及设备重启�
     f.finish('2')
     await pause()
     assert.equal(f.starts.length, 1)
+    f.command('3')
+    const rejected = await f.tool('watch', { session_id: '3', purpose: 'check reconnect' })
+    assert.equal(rejected.result.success, false)
+    f.wake.input('turn/start', { threadId: 't' }, true)
+    await f.watch('3')
+    assert.equal(f.store.list('t')[1]?.state, 'lost', '重新登记不恢复已丢失的任务')
     f.store.recover()
     assert.ok(
       f.store

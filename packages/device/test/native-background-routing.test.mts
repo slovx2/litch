@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import test from 'node:test'
+import { SESSION_TOOLS } from '../../protocol/src/client-tools-sessions.mjs'
+import { NATIVE_BACKGROUND_NAMESPACE } from '../../protocol/src/native-background-wake.mjs'
 import { NativeBackgroundStore } from '../src/native-background-store.mjs'
 import { openSessionDatabase } from '../src/session-store.mjs'
 import { listenUnix } from '../src/sockets.mjs'
@@ -9,6 +11,7 @@ import { codexRig, sentTo } from './codex-kit.mjs'
 import { codexThread, FakeCodex } from './fake-codex.mjs'
 import { installConfig } from './fake-codex-config.mjs'
 import { settle, TestClient } from './helpers.mjs'
+import { until } from './tree-kit.mjs'
 
 for (const remote of [false, true])
   test(`NATIVE-WAKE-ROUTE-004 ${remote ? '远程套接字转发' : '直连'}后台插话来源只给声明连接，实时与重载一致`, async () => {
@@ -234,6 +237,128 @@ test('NATIVE-WAKE-ROUTE-003 不满足协议下限的原生 Codex 不注入', asy
         .at(-1)
         .dynamicTools?.some((t: any) => t.name === 'litch_background'),
     )
+  } finally {
+    await env.close()
+  }
+})
+
+test('工作线正常回报、退订和重连后还能登记；只有明确发消息能解除中断', async () => {
+  const parent = codexThread(1, 400, { status: { type: 'idle' } })
+  const child = codexThread(2, 400, { status: { type: 'idle' } })
+  const fake = new FakeCodex([parent, child])
+  fake.cliVersion = '0.163.0'
+  fake.handlers['thread/start'] = () => ({ thread: child })
+  fake.handlers['turn/interrupt'] = () => ({})
+  fake.handlers['turn/steer'] = ({ expectedTurnId }) => ({ turnId: expectedTurnId })
+  let turns = 0
+  fake.handlers['turn/start'] = () => ({
+    turn: { id: `turn-${++turns}`, status: 'inProgress', items: [] },
+  })
+  const env = codexRig({ fake })
+  let client = env.connect()
+  let callId = 0
+  const tool = async (
+    threadId: string,
+    turnId: string,
+    namespace: string,
+    name: string,
+    args: Record<string, unknown>,
+  ) => {
+    const id = ++callId
+    for (const connection of fake.live)
+      connection.send({
+        id,
+        method: 'item/tool/call',
+        params: { threadId, turnId, namespace, tool: name, arguments: args, callId: `call-${id}` },
+      })
+    const answer = () => fake.live.flatMap((c) => c.answers).find((frame) => frame.id === id)
+    await until(() => !!answer(), `${namespace}.${name} 返回结果`)
+    return answer().result
+  }
+  const watch = async (turnId: string) => {
+    const id = `command-${callId}`
+    const processId = String(callId + 100)
+    fake.handlers['thread/backgroundTerminals/list'] = () => ({ data: [{ itemId: id, processId }] })
+    fake.notify('item/started', {
+      threadId: child.id,
+      turnId,
+      item: { type: 'commandExecution', id, command: 'finite', processId, status: 'inProgress' },
+    })
+    return tool(child.id, turnId, NATIVE_BACKGROUND_NAMESPACE, 'watch', {
+      session_id: processId,
+      purpose: '核对有限任务的结果',
+    })
+  }
+  const end = (turnId: string, status: 'completed' | 'interrupted') =>
+    fake.notify('turn/completed', {
+      threadId: child.id,
+      turn: { id: turnId, status, items: [{ type: 'agentMessage', text: '工作线回报' }] },
+    })
+  const input = [{ type: 'text', text: '继续测试', text_elements: [] }]
+  const extensions = ['harness', 'sessionTree', 'backgroundTasks', 'nativeBackgroundWake']
+  try {
+    await client.initialize(extensions)
+    await client.call('thread/resume', { threadId: parent.id })
+    await client.call('thread/start', { harness: 'codex', cwd: child.cwd })
+    const { turn: parentTurn } = await client.call('turn/start', { threadId: parent.id, input })
+    env.device.sessionTree.store.addLineage({
+      threadId: child.id,
+      parentThreadId: parent.id,
+      harness: 'codex',
+      kind: 'fresh',
+      origin: 'model',
+      title: '工作线',
+      prompt: '执行有限命令',
+      wakeParent: true,
+      createdAt: Date.now(),
+    })
+    const link = await env.device.sessionTree.link('codex')
+    const startChild = async () => {
+      await env.device.sessionTree.watch('codex', child.id)
+      const { turn } = await link.request('turn/start', { threadId: child.id, input })
+      return turn.id as string
+    }
+    const first = await startChild()
+    assert.equal((await watch(first)).success, true)
+    end(first, 'completed')
+    await until(
+      () => sentTo(fake, 'turn/steer').some((p) => p.threadId === parent.id),
+      '父会话收到自动回报',
+    )
+    const second = await startChild()
+    assert.equal((await watch(second)).success, true, '正常结束后仍能登记')
+    end(second, 'completed')
+    client.close()
+    // 原生 Codex 在线程无订阅者且空闲后广播这两帧，客户端重连不代表用户发过消息。
+    fake.notify('thread/status/changed', { threadId: child.id, status: { type: 'notLoaded' } })
+    fake.notify('thread/closed', { threadId: child.id })
+    client = env.connect()
+    await client.initialize(extensions)
+    const reconnected = await client.call('thread/resume', { threadId: child.id })
+    assert.deepEqual(
+      reconnected.thread.litchBackground.tasks.map((task: { litchWake: string }) => task.litchWake),
+      ['lost', 'lost'],
+      '卸载取消旧终端登记',
+    )
+    const third = await startChild()
+    assert.equal((await watch(third)).success, true, '重连后新命令能登记')
+
+    await client.call('turn/interrupt', { threadId: child.id, turnId: third })
+    end(third, 'interrupted')
+    assert.match((await watch(third)).contentItems[0].text, /Continuation was stopped/)
+    const stopped = await startChild()
+    assert.equal((await watch(stopped)).success, false, '自动开始回合不解除用户的停止')
+    end(stopped, 'completed')
+    await until(() => !env.device.sessionTree.isActive(child.id), '已停止的线再次空闲')
+    const message = await tool(parent.id, parentTurn.id, SESSION_TOOLS.name, 'send', {
+      thread_id: child.id,
+      message: '重新开始有限任务',
+    })
+    assert.equal(message.success, true)
+    const resumed = env.device.sessionTree.activeTurn(child.id)
+    assert.ok(resumed)
+    end(third, 'interrupted')
+    assert.equal((await watch(resumed)).success, true, '明确发消息后能登记，旧通知不再阻塞')
   } finally {
     await env.close()
   }

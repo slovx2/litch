@@ -27,6 +27,9 @@ interface Command {
   exitCode: number | null
   stopped: boolean
 }
+const unfinished = (task: NativeBackgroundTask): boolean =>
+  ['watching', 'pending', 'paused', 'unknown'].includes(task.state)
+
 export interface NativeBackgroundHost {
   store: NativeBackgroundStore
   sessions: Pick<SessionStore, 'option' | 'setOption' | 'tools' | 'toolHeads'>
@@ -116,10 +119,11 @@ export class NativeBackgroundWake {
     }
   }
 
-  input(method: string, params: Record<string, unknown>, user: boolean): void {
+  input(method: string, params: Record<string, unknown>, explicit: boolean): void {
     const id = typeof params.threadId === 'string' ? params.threadId : null
     if (!id) return
-    if (['turn/interrupt', 'thread/archive', 'thread/delete'].includes(method)) this.block(id)
+    if (['turn/interrupt', 'thread/archive', 'thread/delete'].includes(method))
+      this.block(id, method)
     else if (
       method === 'thread/backgroundTerminals/clean' ||
       method === 'thread/backgroundTerminals/terminate'
@@ -134,9 +138,9 @@ export class NativeBackgroundWake {
           (method.endsWith('/clean') || task.processId === String(params.processId))
         )
           this.cancel(task)
-    } else if (user && (method === 'turn/start' || method === 'turn/steer')) {
+    } else if (explicit && (method === 'turn/start' || method === 'turn/steer')) {
       this.epochs.set(id, (this.epochs.get(id) ?? 0) + 1)
-      // 明确发送才解除停止；待发消息未到此处，不会自动清掉停止标记。
+      // 只有明确发送才解除停止；自动回报和待发消息未到此处。
       this.stopped.delete(id)
       this.terminalStops.delete(id)
       for (const task of this.live.values())
@@ -146,8 +150,8 @@ export class NativeBackgroundWake {
         }
     }
   }
-  block(threadId: string): void {
-    this.trace('blocked', threadId)
+  private block(threadId: string, reason: string): void {
+    this.trace('blocked', threadId, { reason })
     this.stopped.add(threadId)
     this.epochs.set(threadId, (this.epochs.get(threadId) ?? 0) + 1)
     for (const task of this.live.values())
@@ -185,17 +189,18 @@ export class NativeBackgroundWake {
           !this.sending.has(id) &&
           this.working(id)
         )
-          this.block(id)
+          this.block(id, 'externalTurn')
         this.active.set(id, turn.id)
         this.schedule(id)
       }
     }
     if (method === 'turn/completed' && typeof turn?.id === 'string') {
+      if (this.completedTurns.has(turn.id)) return
       this.completedTurns.add(turn.id)
       if (this.completedTurns.size > 2048)
         this.completedTurns.delete(this.completedTurns.values().next().value as string)
       if (this.active.get(id) === turn.id) this.active.delete(id)
-      if (turn.status === 'interrupted' || turn.status === 'failed') this.block(id)
+      if (turn.status === 'interrupted' || turn.status === 'failed') this.block(id, turn.status)
       this.schedule(id)
     }
     if (
@@ -204,7 +209,7 @@ export class NativeBackgroundWake {
         isObject(params.status) &&
         params.status.type === 'notLoaded')
     )
-      this.lost(id)
+      this.lost(id, method)
     if (method === 'thread/deleted') this.forget(id)
     if (!this.installed(id)) return
     const item = isObject(params.item) ? params.item : null
@@ -425,22 +430,29 @@ export class NativeBackgroundWake {
     this.live.set(task.id, task)
     this.save(task)
   }
-  private lost(threadId: string): void {
-    this.block(threadId)
-    this.commands.delete(threadId)
-    this.active.delete(threadId)
+  private lost(
+    threadId: string,
+    reason: 'thread/closed' | 'thread/status/changed' | 'thread/deleted' | 'engineDisconnected',
+  ): void {
+    const tasks = [...this.live.values()].filter((t) => t.threadId === threadId && unfinished(t))
+    const hadCommands = this.commands.delete(threadId)
+    const wasActive = this.active.delete(threadId)
     this.terminalStops.delete(threadId)
-    for (const task of this.live.values())
-      if (
-        task.threadId === threadId &&
-        ['watching', 'pending', 'paused', 'unknown'].includes(task.state)
-      ) {
-        task.state = task.endedAt === undefined ? 'lost' : 'cancelled'
-        this.save(task)
-      }
+    if (!hadCommands && !wasActive && !tasks.length) return
+    // 原生线程空闲退订后会卸载。旧终端不再可信，但卸载不是停止下一回合。
+    this.epochs.set(threadId, (this.epochs.get(threadId) ?? 0) + 1)
+    if (reason === 'engineDisconnected' && tasks.length) {
+      this.stopped.add(threadId)
+      this.trace('blocked', threadId, { reason })
+    }
+    this.trace('lost', threadId, { reason })
+    for (const task of tasks) {
+      task.state = task.endedAt === undefined ? 'lost' : 'cancelled'
+      this.save(task)
+    }
   }
   forget(threadId: string): void {
-    this.lost(threadId)
+    this.lost(threadId, 'thread/deleted')
     this.host.store.forget(threadId)
     for (const [id, task] of this.live) if (task.threadId === threadId) this.live.delete(id)
     clearTimeout(this.timers.get(threadId))
@@ -448,7 +460,9 @@ export class NativeBackgroundWake {
     this.lastStarted.delete(threadId)
   }
   disconnected(harness: string): void {
-    for (const task of this.live.values()) if (task.harness === harness) this.lost(task.threadId)
+    const threads = new Set<string>()
+    for (const task of this.live.values()) if (task.harness === harness) threads.add(task.threadId)
+    for (const threadId of threads) this.lost(threadId, 'engineDisconnected')
   }
   pending(threadId: string): boolean {
     const active = this.active.get(threadId)
