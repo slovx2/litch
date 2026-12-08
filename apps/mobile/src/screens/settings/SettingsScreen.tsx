@@ -205,6 +205,11 @@ export function SettingsScreen({ navigation }: Props) {
         <ApprovalKeySection />
 
         <SectionLabel>{t('settings.group.about')}</SectionLabel>
+        <Row
+          title={t('diagnostics.title')}
+          onPress={() => navigation.navigate('Diagnostics')}
+          testID="settings:diagnostics"
+        />
         <View style={[styles.about, { backgroundColor: c.panel, borderColor: c.line2 }]}>
           <Text style={[styles.name, { color: c.ink }]}>Litch</Text>
           <Text testID="settings:version" style={{ color: c.ink2, fontFamily: theme.font.mono }}>

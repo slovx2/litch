@@ -47,6 +47,7 @@ import {
 } from '../../../../../packages/ui/src/tree/proposal-brief.ts'
 import { useGrow } from '../../detail/composer/grow'
 import { ProposalActs } from '../../detail/proposals/ProposalActs'
+import { diagnostics } from '../../diagnostics'
 import type { RootStackParamList } from '../../nav/routes'
 import { useChannel, useKey, useReplica } from '../../shell/services'
 import { useT } from '../../ui/i18n'
@@ -237,6 +238,7 @@ export function Issue({
   )
   const collapsed = inline ? false : savedCollapsed
   const toggle = () => {
+    if (collapsed) diagnostics.mark('manager-open', post.id)
     animateNextLayout()
     rememberPostCollapsed(viewKey, !collapsed)
     setCollapsed(!collapsed)
@@ -274,6 +276,7 @@ export function Issue({
     try {
       await work()
     } catch (e) {
+      if (post.kind === 'request') diagnostics.mark('request-failed', 'request-action', post.id)
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       inFlight.current = false

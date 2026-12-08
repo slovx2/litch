@@ -9,6 +9,12 @@ iOS 的更新由 App Store 或 TestFlight 管理。隐私查询、删除请求�
 设置中的“反馈或举报内容”打开邮件，“第三方许可”打开许可说明；普通问题也可通过公开 GitHub issues 提交，
 不要附带私钥、验证码、配对二维码或私人会话。
 
+## 应用诊断 / App Diagnostics
+
+应用意外退出后，下次打开可复制或分享诊断。也可从「设置 → 关于 → 应用诊断」查看最近的记录。经理看板遇到渲染错误会显示重试和复制入口。诊断默认留在本机，不含会话正文、令牌或链接参数。
+
+After an unexpected exit, copy or share diagnostics on the next launch. Recent records are available under Settings → About → App Diagnostics. A manager board that fails to render offers retry and copy actions. Records stay on the device unless you share them and exclude session contents, tokens and link parameters.
+
 ## 数据同意 / Data sharing consent
 
 Android 不显示 AI 数据同意框，发送不经过此闸门；隐私政策仍可从设置访问。

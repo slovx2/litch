@@ -50,6 +50,7 @@ import {
   useConversationMachineApprovals,
 } from '../../detail/requests/DeferredMachineCards'
 import { useSessionPage } from '../../detail/session-page'
+import { diagnostics } from '../../diagnostics'
 import { usePane } from '../../nav/pane'
 import type { ManagerTab, RootStackParamList } from '../../nav/routes'
 import { useChannel, useKey, useReplica } from '../../shell/services'
@@ -351,7 +352,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
         managerId,
         id: sheet as import('@litch/core').ManagerObjectId,
       })
-      .catch(() => {})
+      .catch(() => diagnostics.mark('request-failed', 'board-detail', sheet))
   }, [sheet, pagingOn, channel, deviceId, managerId])
 
   const setTab = useCallback(
@@ -359,6 +360,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
     [navigation],
   )
   const go = (next: ManagerTab, category?: Category) => {
+    diagnostics.mark('manager-tab', category ?? next)
     setTalkId(null)
     setSelected(null)
     setFocusItem(null)
@@ -371,6 +373,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
   const issueOpen = useRef<((id: string) => void) | null>(null)
   const openIssue = useCallback(
     (id: string, talk = false) => {
+      diagnostics.mark('manager-open', id)
       setSheet(null)
       setTargetVersion((value) => value + 1)
       // 第二版：X-n 进 issue 详情；经理待办和概览回到 issue 列表；条目到它的条目页并打开抽屉

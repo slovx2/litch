@@ -15,6 +15,7 @@
 // 每个链接都可以带测量开关（src/experiment.ts）：render、seal、pace、freeze、tail、keyboard、markers，以及 probe=1|0。
 import { keys } from '@litch/core'
 import { createNavigationContainerRef, StackActions } from '@react-navigation/native'
+import { armTestRenderFailure, triggerTestFatal } from '../diagnostics/test-fault'
 import { experiment } from '../experiment'
 import type { RootStackParamList } from '../nav/routes'
 import { setRemoteDev } from '../platform/dev'
@@ -93,6 +94,21 @@ export function handleDevLink(url: string, services: Services | null): BootMode 
     return ids[0] ?? null
   }
   switch (parsed.hostname) {
+    case 'test-diagnostics': {
+      if (booted.mode !== 'mock') return null
+      if (params.get('kind') === 'fatal') triggerTestFatal()
+      else if (params.get('kind') === 'render') {
+        armTestRenderFailure()
+        navigationRef.dispatch(
+          StackActions.push('ManagerIssue', {
+            deviceId: 'local',
+            managerId: 'm1',
+            id: 'R-1',
+          }),
+        )
+      }
+      return null
+    }
     case 'test-send': {
       // 仅给模拟核心注入后台消息，验离开对话期间增长的阅读位置，不打开目标页面。
       const sessionId = params.get('session')

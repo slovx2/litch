@@ -1,0 +1,7 @@
+{
+  "name": "litch-diagnostics",
+  "version": "0.0.0",
+  "private": true,
+  "description": "在进程终止前同步保留手机诊断记录",
+  "license": "MIT"
+}

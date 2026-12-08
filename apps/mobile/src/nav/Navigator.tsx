@@ -1,10 +1,13 @@
 // 页面栈。原生栈（react-native-screens）：切页的动画在原生那边做，不占 JS 线程。
 // 每个页面自己画标题栏（src/ui/kit/Screen.tsx），所以这里一律关掉导航库的标题栏。
 
+import type { NativeStackScreenProps } from '@react-navigation/native-stack'
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
 import { Dimensions, Platform } from 'react-native'
 import { WebViewBench } from '../bench/WebViewBench'
 import { AgentScreen } from '../detail/agents/AgentScreen'
+import { DiagnosticsScreen, ManagerErrorBoundary } from '../diagnostics/DiagnosticsUI'
+import { DiagnosticTestRender } from '../diagnostics/test-fault'
 import { BackgroundScreen } from '../screens/background/BackgroundScreen'
 import { AddDeviceScreen } from '../screens/devices/AddDeviceScreen'
 import { DeviceDetailScreen } from '../screens/devices/DeviceDetailScreen'
@@ -62,9 +65,9 @@ export function Navigator() {
         getId={({ params }) =>
           tablet ? JSON.stringify([params.deviceId, params.managerId]) : undefined
         }
-        component={ManagerConsoleScreen}
+        component={SafeManagerConsole}
       />
-      <Stack.Screen name="ManagerIssue" component={ManagerIssueScreen} />
+      <Stack.Screen name="ManagerIssue" component={SafeManagerIssue} />
       <Stack.Screen
         name="Devices"
         getId={() => (tablet ? 'devices' : undefined)}
@@ -101,9 +104,27 @@ export function Navigator() {
       <Stack.Screen name="TaskEdit" component={TaskEditScreen} />
       <Stack.Screen name="TaskDetail" component={TaskDetailScreen} />
       <Stack.Screen name="Settings" component={SettingsScreen} />
+      <Stack.Screen name="Diagnostics" component={DiagnosticsScreen} />
       <Stack.Screen name="Tailscale" component={TailscaleScreen} />
       <Stack.Screen name="Bench" component={WebViewBenchScreen} />
     </Stack.Navigator>
+  )
+}
+
+function SafeManagerConsole(props: NativeStackScreenProps<RootStackParamList, 'ManagerConsole'>) {
+  return (
+    <ManagerErrorBoundary key={props.route.key}>
+      <ManagerConsoleScreen {...props} />
+    </ManagerErrorBoundary>
+  )
+}
+
+function SafeManagerIssue(props: NativeStackScreenProps<RootStackParamList, 'ManagerIssue'>) {
+  return (
+    <ManagerErrorBoundary key={props.route.key}>
+      <DiagnosticTestRender />
+      <ManagerIssueScreen {...props} />
+    </ManagerErrorBoundary>
   )
 }
 

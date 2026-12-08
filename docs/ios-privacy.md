@@ -31,6 +31,8 @@
 
 ### 保留、删除和您的选择
 
+应用在本机保留最近八条诊断，含经过过滤的错误、调用栈、应用及系统版本、设备型号和少量操作类型与对象编号，不含正文、令牌或链接参数。可在设置查看，并由您主动复制或分享。系统崩溃日志也可能包含过滤后的摘要，其共享由系统设置控制。
+
 您可以移除已添加的设备及其本地会话索引，并管理已保存的 SSH 钥匙。请在远程计算机撤销不再使用的手机授权。远程会话和文件需在保存它们的计算机或服务中删除；移除手机上的设备不会替您删除远端资料。
 
 Tailscale 设置提供退出及清除本机节点身份的操作；原节点记录还需在相应控制服务器的管理台删除。iOS Keychain 项目不应被假定会随卸载应用自动删除。系统备份及第三方服务中的副本受各自设置和保留政策控制。
@@ -68,6 +70,8 @@ Node secrets are kept in the device Keychain, are not passed through JavaScript,
 The camera scans pairing QR codes at your request. Local network access connects to your computers. Face ID or Touch ID confirms sensitive approvals through iOS; the app does not receive biometric templates. Selected photos, files and clipboard contents are handled when you use attachment, import or copy/paste features.
 
 You can remove configured devices and their local session indexes, manage saved SSH keys, and revoke phone access on the remote computer. Removing a device on the phone does not delete remote sessions or files. Delete those at their source.
+
+The app keeps up to eight diagnostic records on your device. They contain filtered errors and stack frames, the app and OS versions, the device model, and recent action types and object numbers. They exclude session contents, tokens and link parameters. You can view, copy or share them from Settings. System crash reports may contain a filtered summary and are shared according to your system settings.
 
 Tailscale settings allow sign-out and clearing the local node identity. Remove the old node separately in the control server’s admin console. Do not assume uninstalling the app deletes Keychain entries. System backups and third-party copies follow their respective settings and retention policies.
 

@@ -1,0 +1,3 @@
+import { installDiagnostics } from '.'
+
+installDiagnostics()

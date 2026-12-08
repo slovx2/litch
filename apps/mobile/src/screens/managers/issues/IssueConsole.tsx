@@ -50,6 +50,7 @@ import {
   issueActiveFilterCount,
   normalizeIssueFilter,
 } from '../../../../../../packages/ui/src/manager/issues/filter-groups.ts'
+import { diagnostics } from '../../../diagnostics'
 import { useChannel } from '../../../shell/services'
 import { useT } from '../../../ui/i18n'
 import { Button } from '../../../ui/kit/controls'
@@ -212,6 +213,7 @@ export function useIssueConsole({
     [key, save, saved, kind],
   )
   const pickKind = (one: ManagerIssueKind) => {
+    diagnostics.mark('manager-tab', one)
     setLinked(null)
     save({ ...saved, kind: one })
   }
@@ -419,6 +421,7 @@ export function useIssueConsole({
           }
         }}
         onPress={() => {
+          diagnostics.mark('manager-open', head.id)
           if (head.kind === 'ordinary') {
             onFull(head.id)
             return
@@ -668,6 +671,7 @@ export function IssueSheetDrawer({
         id: detailId,
       })
       .catch((error) => {
+        diagnostics.mark('request-failed', 'board-detail', detailId)
         if (current) setDetailError(error)
       })
     return () => {
