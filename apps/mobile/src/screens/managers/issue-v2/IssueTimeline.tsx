@@ -10,17 +10,28 @@ import type {
   ManagerIssueTimelinePage,
   ManagerIssueV2View,
 } from '../../../../../../packages/core/src/model-manager-issue-v2.mts'
-import { foldManagerIssueTimeline } from '../../../../../../packages/core/src/projection/manager-issue-v2-rows.mts'
+import {
+  foldManagerIssueTimeline,
+  type ManagerIssueTimelineRow,
+} from '../../../../../../packages/core/src/projection/manager-issue-v2-rows.mts'
+import type { ManagerIssue } from '../../../../../../packages/protocol/src/manager-issues.mts'
 import type { ManagerPostId } from '../../../../../../packages/protocol/src/manager-posts.mts'
 import { useT } from '../../../ui/i18n'
 import { Button } from '../../../ui/kit/controls'
 import { useTheme } from '../../../ui/theme'
 import type { IssueV2Commands } from './data'
-import { type DiscussionLinks, DiscussionPanel, WordsRow } from './IssueDiscussion'
+import {
+  buildIssueTalkRows,
+  filterTalkEvents,
+  type IssueTalkRow,
+  resolveTimelineTalkText,
+} from './discussion'
+import { type DiscussionLinks, DiscussionPanel, TalkEntryRow, WordsRow } from './IssueDiscussion'
 import { eventLine, foldText, shortAgo } from './labels'
 
 export function IssueTimeline({
   id,
+  issue,
   first,
   pages,
   commands,
@@ -31,6 +42,8 @@ export function IssueTimeline({
   links,
 }: {
   id: ManagerIssueNumber
+  /** issue 详情（含完整评论与问答，避免只显示时间线 160 字 preview） */
+  issue: ManagerIssue
   /** 详情首读带的最近一页“全部” */
   first: ManagerIssueTimelinePage | null
   pages: { all?: ManagerIssueTimelinePage; talk?: ManagerIssueTimelinePage } | undefined
@@ -50,8 +63,18 @@ export function IssueTimeline({
   useEffect(() => {
     if (filter === 'talk' && !pages?.talk) void commands.timeline(id, 'talk').catch(() => {})
   }, [filter, pages?.talk, commands, id])
-  const events = page?.entries ?? []
-  const rows = foldManagerIssueTimeline(compact ? events.slice(0, 5) : events)
+  const allEvents = (pages?.all ?? first)?.entries ?? []
+  const talkRows: IssueTalkRow[] =
+    filter === 'talk'
+      ? buildIssueTalkRows(
+          issue.discussion,
+          pages?.talk?.entries ?? filterTalkEvents(first?.entries ?? []),
+        )
+      : []
+  const rows: IssueTalkRow[] =
+    filter === 'talk'
+      ? talkRows
+      : foldManagerIssueTimeline(compact ? allEvents.slice(0, 5) : allEvents)
   const counts = { ...first?.discussions, ...pages?.all?.discussions, ...pages?.talk?.discussions }
   const panel = (objectId: ManagerPostId, linked: Linked[]) =>
     links ? (
@@ -64,6 +87,74 @@ export function IssueTimeline({
         now={now}
       />
     ) : null
+  const renderEvent = (event: ManagerIssueEvent) => {
+    if (event.kind === 'comment' || event.kind === 'question' || event.kind === 'answer')
+      return (
+        <TalkEntryRow
+          key={event.seq}
+          now={now}
+          entry={{
+            kind: 'talk',
+            id:
+              event.kind === 'comment'
+                ? `comment:${event.body.commentId}`
+                : `${event.kind}:${event.body.questionId}`,
+            role: event.kind,
+            at: event.at,
+            actor: event.actor,
+            text: resolveTimelineTalkText(event, issue.discussion),
+            ...(event.via ? { via: event.via } : {}),
+            seq: event.seq,
+          }}
+        />
+      )
+    if (event.kind === 'user_words')
+      return (
+        <WordsRow key={event.seq} event={event} now={now} onOpenOriginal={links?.onOpenOriginal} />
+      )
+    if (links && event.kind === 'item_discussed')
+      return (
+        <Expandable key={event.seq} event={event} now={now} lead>
+          {panel(event.body.id, [event])}
+        </Expandable>
+      )
+    if (links && event.kind === 'item_resolved' && counts[event.body.id])
+      return (
+        <Expandable key={event.seq} event={event} now={now}>
+          {panel(event.body.id, [event])}
+        </Expandable>
+      )
+    return <EventRow key={event.seq} event={event} now={now} />
+  }
+  const renderRow = (row: IssueTalkRow) => {
+    if (row.kind === 'talk') return <TalkEntryRow key={row.id} entry={row} now={now} />
+    if (row.kind === 'discussion')
+      return (
+        <FoldedRows
+          key={`fold:${row.first.seq}`}
+          label={foldText(row, t)}
+          at={row.events[0]?.at}
+          now={now}
+          testID={`iv2-fold-disc:${row.objectId}`}
+        >
+          {panel(row.objectId, row.events)}
+        </FoldedRows>
+      )
+    if (row.kind !== 'event')
+      return (
+        <FoldedRows
+          key={`fold:${row.events[0]?.seq}`}
+          label={foldText(row as Exclude<ManagerIssueTimelineRow, { kind: 'event' }>, t)}
+          now={now}
+        >
+          {row.events.map((event) => (
+            <EventRow key={event.seq} event={event} now={now} />
+          ))}
+        </FoldedRows>
+      )
+    return renderEvent(row.event)
+  }
+  const waiting = filter === 'talk' ? !pages?.talk && !rows.length : !page
   return (
     <View style={styles.block} testID="iv2-timeline">
       <View style={styles.head}>
@@ -100,56 +191,12 @@ export function IssueTimeline({
           </View>
         )}
       </View>
-      {!page ? (
+      {waiting ? (
         <Text style={{ color: c.ink3, fontSize: font.size.meta }}>{t('manager.loading')}</Text>
-      ) : !events.length ? (
+      ) : !rows.length ? (
         <Text style={{ color: c.ink3, fontSize: font.size.meta }}>{t('mgr.x.timeline.empty')}</Text>
       ) : (
-        rows.map((row) => {
-          if (row.kind === 'discussion')
-            return (
-              <FoldedRows
-                key={`fold:${row.first.seq}`}
-                label={foldText(row, t)}
-                at={row.events[0]?.at}
-                now={now}
-                testID={`iv2-fold-disc:${row.objectId}`}
-              >
-                {panel(row.objectId, row.events)}
-              </FoldedRows>
-            )
-          if (row.kind !== 'event')
-            return (
-              <FoldedRows key={`fold:${row.events[0]?.seq}`} label={foldText(row, t)} now={now}>
-                {row.events.map((event) => (
-                  <EventRow key={event.seq} event={event} now={now} />
-                ))}
-              </FoldedRows>
-            )
-          const event = row.event
-          if (event.kind === 'user_words')
-            return (
-              <WordsRow
-                key={event.seq}
-                event={event}
-                now={now}
-                onOpenOriginal={links?.onOpenOriginal}
-              />
-            )
-          if (links && event.kind === 'item_discussed')
-            return (
-              <Expandable key={event.seq} event={event} now={now} lead>
-                {panel(event.body.id, [event])}
-              </Expandable>
-            )
-          if (links && event.kind === 'item_resolved' && counts[event.body.id])
-            return (
-              <Expandable key={event.seq} event={event} now={now}>
-                {panel(event.body.id, [event])}
-              </Expandable>
-            )
-          return <EventRow key={event.seq} event={event} now={now} />
-        })
+        rows.map(renderRow)
       )}
       {!compact && page?.nextCursor ? (
         <Button

@@ -21,8 +21,10 @@ import { useChannel, useKey } from '../../../shell/services'
 import { useT } from '../../../ui/i18n'
 import { useTheme } from '../../../ui/theme'
 import { Issue } from '../Issue'
+import { Markdown } from '../IssueMarkdown'
 import { IssueContext } from '../IssueRelations'
 import type { IssueV2Commands } from './data'
+import { issueBodySection } from './discussion'
 import { IssueTimeline } from './IssueTimeline'
 import { eventLine, shortAgo, whyText } from './labels'
 import { StateChip } from './parts'
@@ -71,10 +73,13 @@ export function IssueBlocks({
         ? `${t(`mgr.x.state.${state}`)} · ${whyText(why, t, overdue)}`
         : t(`mgr.x.state.${state}`)
   const [staleOpen, setStaleOpen] = useState(false)
+  const [bodyOpenFor, setBodyOpenFor] = useState<string | null>(null)
+  const bodyOpen = bodyOpenFor === id
   const staleBy = contents?.staleBy ?? []
   const capture = issue.capture
   const untriaged = Boolean(capture && !capture.triaged)
-  return (
+  const bodySection = compact ? null : issueBodySection(issue)
+  const content = (
     <View style={styles.blocks} testID={`iv2-detail:${id}`}>
       <View style={styles.head}>
         <StateChip state={state} outcome={issue.outcome} label={label} />
@@ -127,17 +132,6 @@ export function IssueBlocks({
             })}
           </Text>
         ) : null}
-        {capture && capture.raw.trim() !== issue.title.trim() && !compact ? (
-          <Text
-            style={[
-              styles.raw,
-              { color: c.ink2, fontSize: font.size.meta, borderLeftColor: c.line3 },
-              { backgroundColor: c.sunken },
-            ]}
-          >
-            {capture.raw}
-          </Text>
-        ) : null}
         {issue.mergedInto ? (
           <Pressable
             accessibilityRole="link"
@@ -157,8 +151,42 @@ export function IssueBlocks({
           <NeedCards manager={manager} view={view} needs={contents.needs} links={links} />
         </View>
       ) : null}
+      {bodySection ? (
+        <View style={styles.bodySec}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: bodyOpen }}
+            testID="iv2-body-toggle"
+            onPress={() => setBodyOpenFor(bodyOpen ? null : id)}
+            style={styles.foldHead}
+          >
+            <Text style={{ color: c.ink2, fontSize: font.size.meta, fontWeight: '600' }}>
+              {bodyOpen ? '▾' : '▸'} {t('mgr.x.sec.body')}
+            </Text>
+          </Pressable>
+          {bodyOpen ? (
+            <View style={styles.bodyContent} testID="iv2-body">
+              {bodySection.body ? <Markdown text={bodySection.body} /> : null}
+              {bodySection.raw ? (
+                <Text
+                  accessibilityLabel={t('mgr.x.sec.raw')}
+                  testID="iv2-body-raw"
+                  style={[
+                    styles.raw,
+                    { color: c.ink2, fontSize: font.size.meta, borderLeftColor: c.line3 },
+                    { backgroundColor: c.sunken },
+                  ]}
+                >
+                  {bodySection.raw}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
       <IssueTimeline
         id={id}
+        issue={issue}
         first={contents?.timeline ?? null}
         pages={v2.timelines[id]}
         commands={commands}
@@ -169,6 +197,15 @@ export function IssueBlocks({
         links={compact ? undefined : links}
       />
     </View>
+  )
+  return view.board ? (
+    <IssueContext.Provider
+      value={{ manager, board: view.board, features: view.features, open: links.onOpenItem }}
+    >
+      {content}
+    </IssueContext.Provider>
+  ) : (
+    content
   )
 }
 
@@ -275,6 +312,9 @@ export function NeedCards({
 const styles = StyleSheet.create({
   blocks: { gap: 16 },
   head: { gap: 6 },
+  bodySec: { gap: 8 },
+  foldHead: { minHeight: 32, justifyContent: 'center' },
+  bodyContent: { gap: 8, minWidth: 0 },
   raw: { padding: 8, borderLeftWidth: 2 },
   needs: { gap: 10 },
   need: { gap: 4 },

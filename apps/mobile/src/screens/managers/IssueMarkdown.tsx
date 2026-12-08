@@ -1,7 +1,8 @@
 import { managerRequestStatus } from '@litch/core'
 // 议题正文：沿用对话 Markdown，#D-n 等编号点按跳转、长按看标题与状态。
 import { useContext, useMemo, useState } from 'react'
-import { Alert, Linking, View } from 'react-native'
+import { Alert, Linking, StyleSheet, View } from 'react-native'
+import { isWebUrl, linkify } from '../../detail/links'
 import { EnrichedMarkdownText } from '../../detail/media/MediaMarkdown'
 import { MermaidCard } from '../../detail/mermaid/MermaidCard'
 import { type MermaidShown, MermaidViewer } from '../../detail/mermaid/MermaidViewer'
@@ -27,7 +28,9 @@ export function Markdown({ text, situation }: { text: string; situation?: boolea
   const prose = (text: string, key: number) => (
     <EnrichedMarkdownText
       key={key}
-      markdown={outsideHtml(text, (plain) => issueLinks(plain, ids, context?.features.paging))}
+      markdown={outsideHtml(text, (plain) =>
+        linkify(issueLinks(plain, ids, context?.features.paging), null),
+      )}
       flavor="github"
       markdownStyle={situation ? situationMarkdownStyle(theme) : issueMarkdownStyle(theme)}
       onLinkLongPress={({ url }) => {
@@ -56,12 +59,12 @@ export function Markdown({ text, situation }: { text: string; situation?: boolea
       }}
       onLinkPress={({ url }) => {
         if (url.startsWith('litch-issue:')) context?.open(url.slice('litch-issue:'.length))
-        else if (/^https?:\/\//.test(url)) void Linking.openURL(url)
+        else if (isWebUrl(url)) void Linking.openURL(url)
       }}
     />
   )
   return (
-    <View>
+    <View style={styles.root}>
       {segments.map((segment) =>
         segment.kind === 'md' ? (
           prose(segment.text, segment.at)
@@ -77,3 +80,7 @@ export function Markdown({ text, situation }: { text: string; situation?: boolea
     </View>
   )
 }
+
+const styles = StyleSheet.create({
+  root: { minWidth: 0 },
+})

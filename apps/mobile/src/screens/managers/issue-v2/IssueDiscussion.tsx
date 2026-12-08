@@ -11,7 +11,9 @@ import type {
 import type { ManagerPostId } from '../../../../../../packages/protocol/src/manager-posts.mts'
 import { useT } from '../../../ui/i18n'
 import { useTheme } from '../../../ui/theme'
+import { Markdown } from '../IssueMarkdown'
 import { errorText, type IssueV2Commands } from './data'
+import type { IssueTalkEntry } from './discussion'
 import { actorText, shortAgo } from './labels'
 
 type Linked = Extract<ManagerIssueEvent, { kind: 'item_discussed' | 'item_resolved' }>
@@ -90,7 +92,11 @@ export function WordsRow({
           {shortAgo(event.at, now, t)}
         </Text>
       </View>
-      <Pressable accessibilityRole="button" onPress={() => setFull(!full)}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: full }}
+        onPress={() => setFull(!full)}
+      >
         <Text
           numberOfLines={full ? undefined : 2}
           style={{ color: c.ink, fontSize: font.size.meta }}
@@ -228,12 +234,63 @@ function EntryRow({
           {shortAgo(entry.at, now, t)}
         </Text>
       </View>
-      <Text style={{ color: highlighted ? c.ink : c.ink2, fontSize: font.size.meta }}>
-        {entry.role === 'distilled' ? t('mgr.x.ev.words', { text: entry.text }) : entry.text}
-      </Text>
+      {entry.role === 'distilled' ? (
+        <Text style={{ color: highlighted ? c.ink : c.ink2, fontSize: font.size.meta }}>
+          {t('mgr.x.ev.words', { text: entry.text })}
+        </Text>
+      ) : (
+        <View style={styles.markdown}>
+          <Markdown text={entry.text} />
+        </View>
+      )}
       {entry.role === 'distilled' ? (
         <OriginalLinks messages={entry.messages} onOpen={links.onOpenOriginal} />
       ) : null}
+    </View>
+  )
+}
+
+/** 时间线与讨论区里的单条评论/问答：完整正文按 Markdown 渲染，不截断、不裁切。 */
+export function TalkEntryRow({ entry, now }: { entry: IssueTalkEntry; now: number }) {
+  const t = useT()
+  const { c, font, radius } = useTheme()
+  const note =
+    entry.via && 'related' in entry.via
+      ? t('mgr.x.ev.fromRelated', { id: entry.via.related })
+      : entry.via && 'mergedFrom' in entry.via
+        ? t('mgr.x.ev.fromMerged', { id: entry.via.mergedFrom })
+        : null
+  const accent = entry.actor.kind === 'manager' || entry.actor.kind === 'question'
+  return (
+    <View
+      testID={entry.seq !== undefined ? `iv2-event:${entry.seq}` : `iv2-talk:${entry.id}`}
+      style={[
+        styles.talk,
+        {
+          borderLeftColor: accent ? c.accent : c.line3,
+          backgroundColor: c.sunken,
+          borderRadius: radius.s,
+        },
+      ]}
+    >
+      <View style={styles.entryHead}>
+        <Text style={{ color: c.ink, fontSize: font.size.meta, fontWeight: '600' }}>
+          {actorText(entry.actor, t)}
+        </Text>
+        {entry.role === 'question' || entry.role === 'answer' ? (
+          <Text style={{ color: c.ink3, fontSize: font.size.small }}>
+            {t(entry.role === 'question' ? 'issue.timeline.question' : 'issue.timeline.answer')}
+          </Text>
+        ) : null}
+        {note ? <Text style={{ color: c.ink3, fontSize: font.size.small }}>· {note}</Text> : null}
+        <View style={styles.grow} />
+        <Text style={{ color: c.ink3, fontSize: font.size.small }}>
+          {shortAgo(entry.at, now, t)}
+        </Text>
+      </View>
+      <View style={styles.markdown}>
+        <Markdown text={entry.text} />
+      </View>
     </View>
   )
 }
@@ -245,7 +302,9 @@ const styles = StyleSheet.create({
   wordsHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   grow: { flex: 1 },
   panel: { gap: 6, marginLeft: 6, paddingLeft: 10, borderLeftWidth: 1 },
-  entry: { gap: 2, paddingHorizontal: 6, paddingVertical: 4 },
-  entryHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  entry: { gap: 4, paddingHorizontal: 6, paddingVertical: 6 },
+  entryHead: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
+  talk: { borderLeftWidth: 3, paddingHorizontal: 10, paddingVertical: 8, gap: 4 },
+  markdown: { minWidth: 0 },
   open: { alignSelf: 'flex-start', minHeight: 32, justifyContent: 'center' },
 })
