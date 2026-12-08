@@ -159,7 +159,7 @@ export function ResetSettings({
               {t(
                 target?.harness === 'agy'
                   ? 'manager.resetPermissionAgy'
-                  : harness === 'claude-code'
+                  : target?.harness === 'claude-code'
                     ? 'manager.resetPermissionClaude'
                     : 'manager.resetPermissionCodex',
               )}
