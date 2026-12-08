@@ -95,16 +95,15 @@ gh workflow run promote.yml --ref <已推送验证分支> \
 
 ### 手机崩溃诊断产物
 
-在仓库变量 `LITCH_DIAGNOSTICS_PUBLIC_KEY_PEM` 配置至少 2048 位的 RSA 公钥，由发布负责人离线保管对应私钥。Android 和 iOS 作业分别保留 `android-diagnostics-<attempt>` 和 `ios-diagnostics-<attempt>` 的密文 90 天；它们不进入候选封存或公开 Release。未配置公钥时不上传明文。iOS 验证应用 dSYM 与导出二进制 UUID 一致；两端都保留从同一构建生成的 Hermes 组合源映射和清单。
+Android 和 iOS 发版作业分别上传 `android-diagnostics-<attempt>` 和 `ios-diagnostics-<attempt>`，保留公开仓库允许的最长 90 天。CI 诊断产物独立于候选封存和公开 Release。两端都保存同一构建的 Hermes 组合源映射和清单；iOS 另保存应用 dSYM，上传前核对与导出二进制的 UUID。
+
+发版后，从实际构建该版本的 Prepare 作业下载上述产物，按平台分目录长期保存到 `.local/release-<版本>/symbols/`。内测包单独归档其实际构建号。用「应用诊断」复制的 JSON 作为 `report.json`：
 
 ```sh
-node scripts/ci/mobile-diagnostics-artifact.mjs open diagnostics.enc diagnostics.tar.gz /path/to/private-key.pem
-mkdir private-diagnostics
-tar -xzf diagnostics.tar.gz -C private-diagnostics
-node apps/mobile/scripts/symbolicate-diagnostics.mjs report.json private-diagnostics
+node apps/mobile/scripts/symbolicate-diagnostics.mjs report.json ./symbols/ios
 ```
 
-从产生故障版本的发布作业下载密文，用「应用诊断」复制的 JSON 作为 `report.json`。脚本核对平台、版本、构建号和源映射摘要，再在本机还原 Hermes 栈。
+脚本核对平台、版本、构建号和源映射摘要，再在本机还原 Hermes 栈。
 
 本地 Node 24 跑 `node --test scripts/ci/*.test.mjs` 及根目录影响范围、Full/Release 策略/来源、公证专项。用 actionlint 检查工作流，人工确认 Release→Gate→Full→CI 的 `contents:read`/`actions:read` 权限继承。
 

@@ -478,18 +478,15 @@ jobs:
         env:
           CANDIDATE_SHA: ${{ needs.candidate.outputs.sha }}
         run: node scripts/release-provenance.mjs write "${RUNNER_TEMP}/android" android
-      - name: 加密 Android Hermes 源映射
-        if: ${{ vars.LITCH_DIAGNOSTICS_PUBLIC_KEY_PEM != '' }}
+      - name: 整理 Android Hermes 源映射
         env:
           CANDIDATE_SHA: ${{ needs.candidate.outputs.sha }}
-          LITCH_DIAGNOSTICS_PUBLIC_KEY_PEM: ${{ vars.LITCH_DIAGNOSTICS_PUBLIC_KEY_PEM }}
-        run: node scripts/ci/mobile-diagnostics-artifact.mjs android apps/mobile/android/app/build/generated/sourcemaps/react/release/index.android.bundle.map "${RUNNER_TEMP}/android-diagnostics.enc"
+        run: node scripts/ci/mobile-diagnostics-artifact.mjs android apps/mobile/android/app/build/generated/sourcemaps/react/release/index.android.bundle.map "${RUNNER_TEMP}/android-diagnostics"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ vars.LITCH_DIAGNOSTICS_PUBLIC_KEY_PEM != '' }}
         with:
           name: android-diagnostics-${{ github.run_attempt }}
           retention-days: 90
-          path: ${{ runner.temp }}/android-diagnostics.enc
+          path: ${{ runner.temp }}/android-diagnostics
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -555,14 +552,12 @@ jobs:
           LITCH_DISTRIBUTION_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_PASSWORD }}
           LITCH_APP_STORE_PROFILE: ${{ secrets.IOS_APP_STORE_PROFILE }}
           LITCH_IOS_OUTPUT: ${{ runner.temp }}/litch-ios-release
-          LITCH_DIAGNOSTICS_PUBLIC_KEY_PEM: ${{ vars.LITCH_DIAGNOSTICS_PUBLIC_KEY_PEM }}
         run: node scripts/ci/ios-testflight.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ vars.LITCH_DIAGNOSTICS_PUBLIC_KEY_PEM != '' }}
         with:
           name: ios-diagnostics-${{ github.run_attempt }}
           retention-days: 90
-          path: ${{ runner.temp }}/ios-diagnostics.enc
+          path: ${{ runner.temp }}/ios-diagnostics
           if-no-files-found: error
 
   seal:

@@ -1,4 +1,4 @@
-// 在本机读解密后的 manifest 和源映射。堆栈及源码不会发给服务。
+// 在本机读从 CI 产物下载的清单和源映射。堆栈及源码不会发给服务。
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
