@@ -1,7 +1,8 @@
 // 会话视图 → 对话区的行（src/core/rows.ts）：过程连成一组、展开收起、末尾的状态行、内容没变的行复用同一个对象。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { askQuestionId, askReplyText, projectItem } from '@litch/core'
+import { askQuestionId, askReplyText, projectItem, projectThread } from '@litch/core'
+import { agyThoughtThread } from '../../../packages/core/test/agy-thought-fixture.mts'
 import { emptyReasoning } from '../../../packages/core/test/empty-reasoning-fixture.mts'
 import { formatSessionEvent } from '../../../packages/protocol/src/session-tree.mts'
 import { recoverMessage, restartMessage } from '../../../packages/protocol/src/system-messages.mts'
@@ -1056,6 +1057,26 @@ test('思考是步骤组里的一步：不把组拆开、不算步数；在想�
   const only = [user('u', '想想'), thought('r1', '只是想想'), thought('r2', '', 'completed')]
   const plain = viewOf([{ id: 't', status: 'running', itemIds: ['u', 'r1', 'r2'] }], only)
   assert.deepEqual(types(new RowBuilder().build(plain, 'all')), ['user', 'reasoning', 'status'])
+})
+
+test('agy 手机过程：说明按 Markdown 插在工具摘要间，过程开合后仍在原处', () => {
+  const view = projectThread(agyThoughtThread, { deviceId: 'local', harness: 'agy' })
+  const builder = new RowBuilder()
+  const rows = builder.build(view, 'all')
+  const sequence = (rows) =>
+    rows
+      .filter((row) => row.type === 'md' || row.type === 'group')
+      .map((row) => (row.type === 'md' ? row.itemId : row.ids))
+      .filter((id, index, ids) => id !== ids[index - 1])
+  const expected = ['t:cmd-0', 't:thought-0', 't:cmd-1', 't:thought-1', 't:cmd-2', 't:a']
+  assert.deepEqual(sequence(rows), expected)
+  const head = rows.find((row) => row.type === 'process')
+  assert.ok(head)
+  assert.equal(head.expanded, false)
+  builder.toggle(head.key, 't')
+  const expanded = builder.build(view, 'all')
+  assert.deepEqual(sequence(expanded), expected)
+  assert.ok(!expanded.some((row) => row.type === 'reasoning'))
 })
 
 test('过程收起：回合结束整段收成一行；说明段在过程里；用户展开过、子代理没做完时不自动收；点那一行开合', () => {

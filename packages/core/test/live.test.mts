@@ -159,6 +159,52 @@ test('真实 Codex 事件形状：空 reasoning 与 compaction 独立投影，�
   assert.equal(thoughtShown(readable), true)
 })
 
+test('agy 思考增量无开始帧也保留为过程说明，完成后仍是同一条', async () => {
+  const { core, peer, handlers } = setup([
+    thread({ id: 'a', turns: [turn('t1', [], { status: 'inProgress' })] }),
+  ])
+  runtime(handlers, 'agy')
+  core.start()
+  try {
+    await settle()
+    const session = watch(core)
+    await settle()
+    assert.equal(session.seen.view?.harness, 'agy')
+    const base = { threadId: 'a', turnId: 't1' }
+    const parts = ['先核对清单。', '\n\n然后检查构建产物。']
+    for (const delta of parts)
+      peer.last().notify('item/reasoning/summaryTextDelta', {
+        ...base,
+        itemId: 'thought',
+        summaryIndex: 0,
+        delta,
+      })
+    await settle()
+    const item = {
+      id: 't1:thought',
+      kind: 'reasoning',
+      progress: true,
+      text: parts.join(''),
+      status: 'inProgress',
+    }
+    const displayed = () => {
+      const current = session.seen.view?.items[item.id]
+      assert.ok(current?.kind === 'reasoning')
+      const { id, kind, progress, text, status } = current
+      return { id, kind, progress, text, status }
+    }
+    assert.deepEqual(displayed(), item)
+    peer.last().notify('item/completed', {
+      ...base,
+      item: { type: 'reasoning', id: 'thought', summary: [parts.join('')], content: [] },
+    })
+    await settle()
+    assert.deepEqual(displayed(), { ...item, status: 'completed' })
+  } finally {
+    core.stop()
+  }
+})
+
 test('未打开的原生子代理提问显示在已打开父会话，父回合完成不误撤回', async () => {
   const parent = thread({ id: 'a', turns: [turn('t1', [], { status: 'inProgress' })] })
   const child = thread({ id: 'child', parentThreadId: 'a', turns: [] })

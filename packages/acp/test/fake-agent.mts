@@ -423,6 +423,23 @@ async function prompt(params: any): Promise<object> {
       notify(sessionId, { sessionUpdate: 'usage_update', used: 1200, size: 200000 })
       usage = { totalTokens: 1500, inputTokens: 1000, outputTokens: 500, thoughtTokens: 20 }
       break
+    case 'thoughts-between-tools': {
+      const report = (id: string) =>
+        notify(sessionId, {
+          sessionUpdate: 'tool_call',
+          toolCallId: id,
+          title: `检查 ${id}`,
+          kind: 'execute',
+          rawInput: { command: `echo ${id}` },
+          status: 'completed',
+        })
+      report('before')
+      for (const text of ['先核对清单。', '\n\n然后检查构建产物。'])
+        notify(sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text } })
+      report('after')
+      say('验证完成。')
+      break
+    }
     case 'request-usage-only':
       say('Only the request cost is known.')
       usage = { totalTokens: 180000, inputTokens: 179000, outputTokens: 1000 }

@@ -798,7 +798,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
     const viewId = bind(live, turn.id)
     const existing = live.view?.turns.find((entry) => entry.id === viewId)
     if (!existing) {
-      const projected = projectTurn(turn, viewId, ownerOf(live) === 'codex')
+      const projected = projectTurn(turn, viewId, ownerOf(live))
       emit(live, [
         { op: 'turn.add', turn: projected.turn },
         ...projected.items.map((item): SessionOp => ({ op: 'item.add', turnId: viewId, item })),
@@ -824,7 +824,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
         ops.push({
           op: 'item.add',
           turnId: viewId,
-          item: { ...projectItem(item, false, ownerOf(live) === 'codex'), id: key },
+          item: { ...projectItem(item, false, ownerOf(live)), id: key },
         })
       }
       // 助手消息和推理自己不带状态。回合结束了它们还显示“进行中”就不对了
@@ -908,7 +908,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
     }
     const key = echoed ?? viewItem(live, viewId, item.id, position)
     const view: ItemView = {
-      ...projectItem(item, streaming, ownerOf(live) === 'codex'),
+      ...projectItem(item, streaming, ownerOf(live)),
       id: key,
     }
     if (
@@ -964,12 +964,8 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
     emit(live, ops)
   }
 
-  const blankReasoning = (id: string): ItemView => ({
-    id,
-    kind: 'reasoning',
-    text: '',
-    status: 'inProgress',
-  })
+  const blankReasoning = (live: Live) => (id: string) =>
+    projectItem({ type: 'reasoning', id, summary: [], content: [] }, true, ownerOf(live))
 
   /**
    * 一条还在跑的命令从 at 这一刻起重新计时；at 是 null 就是先不计。
@@ -1194,15 +1190,15 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
       })),
     'item/reasoning/summaryTextDelta': (live, { turnId, itemId, delta }) => {
       live.summarized.add(viewItem(live, viewTurn(live, turnId), itemId))
-      append(live, turnId, itemId, 'text', delta, blankReasoning)
+      append(live, turnId, itemId, 'text', delta, blankReasoning(live))
     },
     'item/reasoning/summaryPartAdded': (live, { turnId, itemId, summaryIndex }) => {
       // 摘要的各段之间空一行，和定稿之后拼出来的一样
-      if (summaryIndex > 0) append(live, turnId, itemId, 'text', '\n\n', blankReasoning)
+      if (summaryIndex > 0) append(live, turnId, itemId, 'text', '\n\n', blankReasoning(live))
     },
     'item/reasoning/textDelta': (live, { turnId, itemId, delta }) => {
       if (live.summarized.has(viewItem(live, viewTurn(live, turnId), itemId))) return
-      append(live, turnId, itemId, 'text', delta, blankReasoning)
+      append(live, turnId, itemId, 'text', delta, blankReasoning(live))
     },
     'item/commandExecution/outputDelta': (live, { turnId, itemId, delta }) =>
       append(live, turnId, itemId, 'output', delta, () => null),
@@ -2259,7 +2255,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
             throw new Error('历史分页游标未前进')
           const older = [...page.data]
             .reverse()
-            .map((turn) => projectTurn(turn, turn.id, ownerOf(live) === 'codex'))
+            .map((turn) => projectTurn(turn, turn.id, ownerOf(live)))
           live.historyCursor = page.nextCursor
           emit(live, [
             {
@@ -3286,7 +3282,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
             isRunning(live.view)
           )
             throw new Error('回退期间会话发生变化，需要重新同步')
-          retained = projectTurn(last, turnId, ownerOf(live) === 'codex')
+          retained = projectTurn(last, turnId, ownerOf(live))
         } catch (error) {
           host.log(`读取回退后的回合失败：${String(error)}`)
           if (sessions.get(live.id) === live) await load(live)

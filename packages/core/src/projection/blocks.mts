@@ -22,6 +22,8 @@ export interface BlockInput {
   id: string
   kind: ItemView['kind']
   phase?: 'commentary' | 'final' | 'unknown'
+  /** agy 思考：按说明段画，过程收起时也保留。 */
+  progress?: true
   /**
    * 画成卡片的条目（cardPlace）：outside 露在过程外面（start 派出的子会话和提的提案、offer 卡、带题的助手消息）；
    * inline 排进过程里它所在的位置（启动子代理那一行），整段过程收起时跟着收；
@@ -40,8 +42,8 @@ export interface BlockInput {
 
 /** 过程里的一段 */
 export type ProcessPart =
-  /** 说明段：一条助手消息，按正文画 */
-  | { type: 'note'; itemId: string }
+  /** 说明段：按正文画；agy 进度说明收起过程后仍在原位。 */
+  | { type: 'note'; itemId: string; progress?: true }
   /** 步骤组：key 是组里第一个条目的标识，组里再加条目它也不变 */
   | { type: 'steps'; key: string; itemIds: string[] }
   /** 启动子代理那一行 */
@@ -166,8 +168,12 @@ export function bucketItems(items: BlockInput[], options: BucketOptions = {}): B
       })
     } else if (item.card === 'inline') {
       process(item.id).push({ type: 'card', itemId: item.id })
-    } else if (item.kind === 'agentMessage') {
-      process(item.id).push({ type: 'note', itemId: item.id })
+    } else if (item.kind === 'agentMessage' || item.progress) {
+      process(item.id).push({
+        type: 'note',
+        itemId: item.id,
+        ...(item.progress ? { progress: true } : {}),
+      })
     } else {
       // 收尾区的卡片在过程里照样占一行（步骤组里），卡片本身记下来排到最后；收尾带的等回合结束
       if (item.card === 'tail' && !(options.turnRunning === true && item.wrapUp === true))
@@ -215,7 +221,7 @@ export interface ProcessSegment {
   answerIds: string[]
   /** 后面已经出现新的用户消息。压缩、计划等分隔不结束这一段。 */
   closed: boolean
-  /** 本段有阶段不明的正文：工具组留在原位，仅各组内容收起，不能整段隐藏。 */
+  /** 本段有保留的阶段不明正文或 agy 进度说明：工具组留在原位，仅各组内容收起。 */
   keepSteps: boolean
 }
 
@@ -231,6 +237,8 @@ export function processSegments(blocks: Block[]): Map<string, ProcessSegment> {
       keepSteps = false
     } else if (block.type === 'process') {
       current ??= { key: block.key, itemIds: [], answerIds: [], closed: false, keepSteps }
+      keepSteps ||= block.parts.some((part) => part.type === 'note' && part.progress === true)
+      current.keepSteps = keepSteps
       current.itemIds.push(...processItemIds(block.parts))
       segments.set(block.key, current)
     } else if (block.type === 'answer') {
@@ -244,13 +252,17 @@ export function processSegments(blocks: Block[]): Map<string, ProcessSegment> {
   return segments
 }
 
-/** 收起过程时，阶段不明的正文之间仍保留各工具组摘要；明确的过程说明照旧隐藏。 */
+/** 收起过程时照常保留 agy 进度说明；它们与阶段不明的正文之间保留各工具组摘要。 */
 export function visibleProcessParts(
   parts: ProcessPart[],
   folded: boolean,
   keepSteps: boolean,
 ): ProcessPart[] {
-  return folded ? (keepSteps ? parts.filter((part) => part.type === 'steps') : []) : parts
+  return folded
+    ? parts.filter(
+        (part) => (part.type === 'steps' && keepSteps) || (part.type === 'note' && part.progress),
+      )
+    : parts
 }
 
 /** 分段后只用完整记录的条目时间，不拿整回合耗时充当每段耗时。 */
@@ -320,6 +332,7 @@ export function blockInput(id: string, item: ItemView): BlockInput {
   const wrapUp = item.kind === 'toolCall' && item.wrapUp !== undefined ? { wrapUp: true } : {}
   if (item.kind === 'agentMessage')
     return { id, kind: item.kind, phase: item.phase, ...(place ? { card: place } : {}) }
+  if (item.kind === 'reasoning' && item.progress) return { id, kind: item.kind, progress: true }
   if (item.kind === 'userMessage' && item.event?.kind === 'remind')
     return { id, kind: item.kind, remind: true }
   if (item.kind === 'userMessage' && systemMessageOf(item))
@@ -586,7 +599,10 @@ export function processTally(
   const steps: ItemView[] = []
   const reported = agentStatesOf(items)
   for (const item of items) {
-    if (item.kind === 'agentMessage') {
+    if (
+      item.kind === 'agentMessage' ||
+      (item.kind === 'reasoning' && item.progress && thoughtShown(item))
+    ) {
       tally.notes++
     } else if (cardPlace(item) === 'inline' && item.kind === 'toolCall') {
       if (!agentRowShown(item, items)) continue
