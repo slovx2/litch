@@ -68,6 +68,36 @@ function isolateGithubCommandHome(env: NodeJS.ProcessEnv, ghPath: string): void 
   env.NETRC = join(privateHome, '.netrc')
 }
 
+/** shell 入口和设备直接执行共用同一套租约环境。 */
+export function prepareGithubCommandEnvironment(
+  childEnv: NodeJS.ProcessEnv,
+  ghPath: string,
+  env: NodeJS.ProcessEnv,
+  guarded: boolean,
+): void {
+  isolateGithubCommandHome(childEnv, ghPath)
+  for (const name of Object.keys(childEnv))
+    if (GITHUB_TOKEN_KEYS.includes(name.toUpperCase())) delete childEnv[name]
+  childEnv.GH_PROMPT_DISABLED = '1'
+  childEnv.GH_CONFIG_DIR = join(dirname(ghPath), 'no-host-gh')
+  const allowed = guarded
+    ? childEnv[GITHUB_HOST_SETTINGS.GIT_ALLOW_PROTOCOL]
+    : env.GIT_ALLOW_PROTOCOL
+  if (allowed !== undefined)
+    childEnv.GIT_ALLOW_PROTOCOL = ['https', 'file']
+      .filter((protocol) => allowed.split(':').includes(protocol))
+      .join(':')
+}
+
+/** 设备明确确认是宿主会话时，恢复入口保存的宿主设置。 */
+export function restoreGithubHostEnvironment(env: NodeJS.ProcessEnv): void {
+  for (const [name, saved] of Object.entries(GITHUB_HOST_SETTINGS)) {
+    if (env[saved] === undefined) delete env[name]
+    else env[name] = env[saved]
+    delete env[saved]
+  }
+}
+
 /** lark-cli：绑了飞书应用的会话用设备给的 sidecar 版和代理；没绑的用宿主自己装的 */
 async function runLark(args: string[]): Promise<void> {
   const env = { ...process.env }
@@ -140,18 +170,7 @@ async function run(): Promise<void> {
   const childEnv = lease?.env ?? env
   if (lease) {
     try {
-      isolateGithubCommandHome(childEnv, lease.ghPath)
-      for (const name of Object.keys(childEnv))
-        if (GITHUB_TOKEN_KEYS.includes(name.toUpperCase())) delete childEnv[name]
-      childEnv.GH_PROMPT_DISABLED = '1'
-      childEnv.GH_CONFIG_DIR = join(dirname(lease.ghPath), 'no-host-gh')
-      const allowed = guarded
-        ? childEnv[GITHUB_HOST_SETTINGS.GIT_ALLOW_PROTOCOL]
-        : env.GIT_ALLOW_PROTOCOL
-      if (allowed !== undefined)
-        childEnv.GIT_ALLOW_PROTOCOL = ['https', 'file']
-          .filter((protocol) => allowed.split(':').includes(protocol))
-          .join(':')
+      prepareGithubCommandEnvironment(childEnv, lease.ghPath, env, guarded)
     } catch {
       lease.release()
       process.stderr.write(
@@ -162,11 +181,7 @@ async function run(): Promise<void> {
     }
   } else if (guarded) {
     // 只有设备明确改为宿主会话时，才还原这条 shell 尚能保留的原配置。
-    for (const [name, saved] of Object.entries(GITHUB_HOST_SETTINGS)) {
-      if (childEnv[saved] === undefined) delete childEnv[name]
-      else childEnv[name] = childEnv[saved]
-      delete childEnv[saved]
-    }
+    restoreGithubHostEnvironment(childEnv)
   }
   const command = script ? process.execPath : bin
   const commandArgs = script && lease?.ghArgs ? [...lease.ghArgs, ...args] : args

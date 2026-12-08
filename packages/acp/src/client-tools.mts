@@ -15,6 +15,7 @@
 // 命名空间的 instructions（挂上时要进系统提示的规矩）放在 MCP initialize 应答的 instructions 里，
 // 读不读看 agent（Gemini CLI 读，拼在它的记忆末尾）；声明了追加系统提示的 agent（agy）改走那里，
 // 见 session-instructions.mts。
+
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
@@ -27,6 +28,10 @@ import {
   type ClientToolCallResponse,
   clientToolFailure,
 } from '../../protocol/src/client-tools.mjs'
+import {
+  AGY_EXTERNAL_NAMESPACE,
+  AGY_EXTERNAL_TOOLS,
+} from '../../protocol/src/client-tools-agy-external.mjs'
 import { withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
 import { resolveAutomationTools } from '../../shared/src/automation-tools.mjs'
 import {
@@ -205,6 +210,9 @@ export function mcpResult(response: ClientToolCallResponse) {
   }
 }
 
+const agyScopedTool = (spec: DynamicToolSpec): boolean =>
+  spec.namespace === CLIENT_TOOL_NAMESPACE.manager || spec.namespace === AGY_EXTERNAL_NAMESPACE
+
 const rpcError = (id: unknown, code: number, message: string) => ({
   jsonrpc: '2.0',
   id,
@@ -379,6 +387,20 @@ export class ClientTools {
     this.cache.set(threadId, specs)
   }
 
+  withAgyExternal(raw: unknown): unknown {
+    if (
+      this.host.agentId !== 'agy' ||
+      (raw != null && !Array.isArray(raw)) ||
+      ![...this.declared.values()].some((entry) => entry.anyThread.has(AGY_EXTERNAL_NAMESPACE)) ||
+      (Array.isArray(raw) && raw.includes(AGY_EXTERNAL_TOOLS))
+    )
+      return raw
+    return [
+      ...(Array.isArray(raw) ? raw.filter((one) => one?.name !== AGY_EXTERNAL_NAMESPACE) : []),
+      AGY_EXTERNAL_TOOLS,
+    ]
+  }
+
   /** 会话记着的那份原样的 dynamicTools；没有是 null */
   raw(threadId: string): unknown {
     return this.host.store.getMeta('dynamicTools', threadId)
@@ -457,19 +479,17 @@ export class ClientTools {
     generation = 0,
   ): Promise<{ servers: StdioMcpServer[]; key: string | null }> {
     const specs = [...dynamicToolSpecs(raw), ...this.builtIn]
-    const agyManager =
-      this.host.agentId === 'agy' &&
-      specs.some((spec) => spec.namespace === CLIENT_TOOL_NAMESPACE.manager)
+    const agyScoped = this.host.agentId === 'agy' && specs.some(agyScopedTool)
     const instructions = withInstructions ? toolInstructions(raw) : ''
     if (!specs.length && !instructions) return { servers: [], key: null }
     let path: string
     try {
       path = await this.listen()
     } catch (error) {
-      if (agyManager)
+      if (agyScoped)
         throw new ProtocolError(
           -32603,
-          'Antigravity manager tools are unavailable: Litch could not start its MCP bridge.',
+          'Antigravity device tools are unavailable: Litch could not start its MCP bridge.',
         )
       // 桥的监听起不来（临时目录用不了之类）：这一次不挂，会话照建、回合照跑，只是没有客户端工具。
       // 会话记着的动态工具还在，下次接回 agent 时再试
@@ -479,21 +499,21 @@ export class ClientTools {
       return { servers: [], key: null }
     }
     const stored =
-      agyManager && threadId ? this.host.store.getMeta(AGY_MANAGER_BRIDGE, threadId) : null
+      agyScoped && threadId ? this.host.store.getMeta(AGY_MANAGER_BRIDGE, threadId) : null
     const key =
       (threadId && this.keys.get(threadId)) ||
       (typeof stored === 'string' && /^[\da-f-]{36}$/.test(stored) ? stored : randomUUID())
     // agy 同进程的多个 litch 服务会被自动改名，主动使用会话专属名字才能准确认领审批。
-    const name = agyManager
+    const name = agyScoped
       ? `${MCP_SERVER_NAME}_${key.replaceAll('-', '').slice(0, 12)}`
       : MCP_SERVER_NAME
     const existing = this.bridges.get(key)
     // 同一个官方进程可能缓存清单，重新接回时沿用已经确认的同一份桥。
-    if (!agyManager || existing?.generation !== generation || existing.threadId !== threadId)
+    if (!agyScoped || existing?.generation !== generation || existing.threadId !== threadId)
       this.bridges.set(key, {
         threadId,
         name,
-        specs: agyManager
+        specs: agyScoped
           ? specs.map((spec) => ({
               ...spec,
               description: compactDescription(spec.description),
@@ -506,7 +526,7 @@ export class ClientTools {
       })
     if (threadId) {
       this.keys.set(threadId, key)
-      if (agyManager && !stored) this.host.store.setMeta(AGY_MANAGER_BRIDGE, threadId, key)
+      if (agyScoped && !stored) this.host.store.setMeta(AGY_MANAGER_BRIDGE, threadId, key)
     }
     return {
       key,
@@ -524,12 +544,7 @@ export class ClientTools {
   /** agy 可以在 MCP 进程启动失败时仍返回会话号；等它实际读取工具清单才算接通。 */
   async confirmManagerBridge(key: string | null): Promise<void> {
     const bridge = key ? this.bridges.get(key) : undefined
-    if (
-      this.host.agentId !== 'agy' ||
-      !key ||
-      !bridge?.specs.some((spec) => spec.namespace === CLIENT_TOOL_NAMESPACE.manager) ||
-      bridge.listed
-    )
+    if (this.host.agentId !== 'agy' || !key || !bridge?.specs.some(agyScopedTool) || bridge.listed)
       return
     try {
       await new Promise<void>((resolve, reject) => {
@@ -538,7 +553,7 @@ export class ClientTools {
             reject(
               new ProtocolError(
                 -32603,
-                'Antigravity manager tools are unavailable: Antigravity did not read the Litch MCP tool list.',
+                'Antigravity device tools are unavailable: Antigravity did not read the Litch MCP tool list.',
               ),
             ),
           5000,

@@ -35,9 +35,13 @@ export type DeviceToolHandler = (
 
 export interface DeviceToolRegistry {
   /** 命名空间必须以 litch_ 开头；同一个注册两次抛错。declare=false 只接管原生动态调用，不声明给适配器。 */
-  register(namespace: string, handler: DeviceToolHandler, options?: { declare?: boolean }): void
+  register(
+    namespace: string,
+    handler: DeviceToolHandler,
+    options?: { declare?: boolean; harness?: string },
+  ): void
   /** 需要声明的命名空间（不包含 declare=false）：给通往引擎的连接补 litchClientTools.namespaces。 */
-  namespaces(): string[]
+  namespaces(harness?: string): string[]
   has(namespace: string): boolean
 }
 
@@ -66,6 +70,7 @@ export class DeviceTools implements DeviceToolRegistry {
   private readonly handlers = new Map<string, DeviceToolHandler>()
   /** 原生动态工具由设备直接接管，不向适配器宣称能执行这类命名空间。 */
   private readonly localOnly = new Set<string>()
+  private readonly harnessOnly = new Map<string, string>()
   /** 正在执行的调用。键：harness + 会话 + callId */
   private readonly running = new Map<string, Running>()
   /** 已经答过的调用到它的回合。之后再到的副本（原生 codex 恢复会话时补发的）直接丢掉；回合结束时清 */
@@ -80,16 +85,25 @@ export class DeviceTools implements DeviceToolRegistry {
     this.log = log
   }
 
-  register(namespace: string, handler: DeviceToolHandler, options?: { declare?: boolean }): void {
+  register(
+    namespace: string,
+    handler: DeviceToolHandler,
+    options?: { declare?: boolean; harness?: string },
+  ): void {
     if (!namespace.startsWith(CLIENT_TOOL_NAMESPACE_PREFIX))
       throw new Error(`设备工具的命名空间要以 ${CLIENT_TOOL_NAMESPACE_PREFIX} 开头：${namespace}`)
     if (this.handlers.has(namespace)) throw new Error(`设备工具 ${namespace} 已经注册过了`)
     this.handlers.set(namespace, handler)
     if (options?.declare === false) this.localOnly.add(namespace)
+    if (options?.harness) this.harnessOnly.set(namespace, options.harness)
   }
 
-  namespaces(): string[] {
-    return [...this.handlers.keys()].filter((name) => !this.localOnly.has(name))
+  namespaces(harness?: string): string[] {
+    return [...this.handlers.keys()].filter(
+      (name) =>
+        !this.localOnly.has(name) &&
+        (!this.harnessOnly.has(name) || this.harnessOnly.get(name) === harness),
+    )
   }
 
   has(namespace: unknown): boolean {
@@ -126,7 +140,10 @@ export class DeviceTools implements DeviceToolRegistry {
       arguments: params.arguments,
     }
     const handler = this.handlers.get(call.namespace)
-    if (!handler) {
+    if (
+      !handler ||
+      (this.harnessOnly.has(call.namespace) && this.harnessOnly.get(call.namespace) !== harness)
+    ) {
       reply(clientToolFailure('invalid', `${call.namespace} is not available on this device.`))
       return
     }

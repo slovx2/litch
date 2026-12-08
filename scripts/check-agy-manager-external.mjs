@@ -1,7 +1,7 @@
 // 官方 agy 的外部工具验收：所有令牌、仓库、用户和群均为回环夹具。
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { managedGithubCliPath } from '../packages/device/dist/packages/device/src/external/github/gh-version.mjs'
@@ -35,6 +35,7 @@ export async function externalFixture({ root, work, state }) {
   const clock = { now: Math.floor(Date.now() / 1000) }
   const cleanup = []
   const github = await scenario({ after: (fn) => cleanup.push(fn) }, clock)
+  github.fixtureCredential = oauth
   const feishu = new FakeFeishu()
   await feishu.start()
   const app = feishu.addApp({ appId: APP })
@@ -49,11 +50,17 @@ export async function externalFixture({ root, work, state }) {
   execFileSync('git', ['-C', work, 'remote', 'add', 'origin', `${web}.git`])
   mkdirSync(join(state, 'tools', 'github-cli'), { recursive: true, mode: 0o700 })
   const gh = managedGithubCliPath(state)
+  const writes = join(root, 'controlled-writes.jsonl')
+  Object.defineProperty(github, 'controlledWrites', {
+    get: () =>
+      existsSync(writes) ? readFileSync(writes, 'utf8').trim().split('\n').map(JSON.parse) : [],
+  })
   mkdirSync(dirname(gh), { recursive: true })
   writeFileSync(
     gh,
     `#!${process.execPath}
 const argv = process.argv.slice(2)
+const fs = require('node:fs')
 if (argv[0] === '--version') console.log('gh version 2.102.0 (fixture)')
 else if (argv[0] === 'auth' && argv[1] === 'login') {
   console.error('! First copy your one-time code: ABCD-EFGH')
@@ -67,6 +74,23 @@ else if (argv[0] === 'api' && argv.at(-2) === '--') {
     .catch(() => process.exit(9))
 }
 else if (argv[0] === 'api') console.log('{"id":"${bot}","login":"litch-device"}')
+else if (argv[0] === 'pr' || argv[0] === 'issue') {
+  const cfg = process.env.GH_CONFIG_DIR && fs.readFileSync(process.env.GH_CONFIG_DIR + '/hosts.yml', 'utf8')
+  if (!cfg?.includes(${JSON.stringify(oauth)}) || process.env.GH_TOKEN || process.env.GITHUB_TOKEN) process.exit(6)
+  const body = argv.find((arg) => arg.startsWith('--body='))?.slice(7)
+  const title = argv.find((arg) => arg.startsWith('--title='))?.slice(8)
+  if (argv[1] === 'comment' || argv[1] === 'create')
+    fs.appendFileSync(${JSON.stringify(writes)}, JSON.stringify({ argv: argv.slice(0, 3), title, body }) + '\\n')
+  if (argv[0] === 'issue' && argv[1] === 'comment') {
+    fetch(${JSON.stringify(github.origin)} + '/repos/example/demo/issues/' + argv[2] + '/comments', {
+      method: 'POST', headers: { authorization: 'Bearer ' + ${JSON.stringify(oauth)}, 'content-type': 'application/json' },
+      body: JSON.stringify({ body }),
+    }).then(async (res) => {
+      if (!res.ok) process.exit(8)
+      console.log('AGY_ROBOT_GH', (await res.json()).html_url)
+    }).catch(() => process.exit(8))
+  } else console.log('AGY_ROBOT_GH', ${JSON.stringify(oauth)})
+}
 else process.exit(7)
 `,
     { mode: 0o700 },
@@ -226,12 +250,16 @@ export async function checkExternal({ fixture, device, manager, remote, wait, re
   const threadId = manager.threadId
   const env = { LITCH_DEVICE_SOCKET: fixture.options.external.deviceSocket }
   try {
+    const sentBefore = feishu.sent.length
     assert.deepEqual(await deviceGithubEnvironment('agy', threadId, env), {
       state: 'error',
       protected: true,
       code: 'github_agent_unsupported_acp',
     })
-    assert.match((await deviceFeishuEnvironment('agy', threadId, env)).message, /use litch_feishu/)
+    assert.match(
+      (await deviceFeishuEnvironment('agy', threadId, env)).message,
+      /use litch_agy_external/,
+    )
     const turn = async (marker, steps) => {
       remote.script(marker, steps)
       const result = await eventually(async () => {
@@ -296,7 +324,7 @@ export async function checkExternal({ fixture, device, manager, remote, wait, re
     })
     assert.equal(device.feishu.outbox.get('agy-feishu-reject').state, 'rejected')
     assert.equal(device.feishu.outbox.get('agy-feishu-cancel').state, 'canceled')
-    assert.equal(feishu.sent.length, 1)
+    assert.equal(feishu.sent.length, sentBefore + 1)
 
     clock.now += 10
     github.request(8)
@@ -413,6 +441,15 @@ export async function checkExternal({ fixture, device, manager, remote, wait, re
     assert.ok(
       ![...github.sent.values()].some(({ body }) => body.includes('AGY_GITHUB_FORBIDDEN_WRITE')),
     )
+    if (process.env.LITCH_AGY_EXTERNAL_TOOLS === '1') {
+      await turn('AGY_CONTROLLED_CREDENTIAL_REVOKED', [
+        call('agy_external_github', { operation: 'issue_list', repo: 'example/demo' }),
+      ])
+      assert.match(
+        toolResponse('AGY_CONTROLLED_CREDENTIAL_REVOKED', 'agy_external_github')?.error ?? '',
+        /github_agent_credential_unavailable/,
+      )
+    }
     report('external.jsonl', {
       feishu: ['sent', 'rejected', 'canceled'],
       github: [first.intake.status, second.intake.status, 'blocked'],

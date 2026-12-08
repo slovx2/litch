@@ -16,6 +16,7 @@ export async function agyModel(log) {
   const errors = []
   const gates = new Map()
   const commands = new Map()
+  const failures = new Map()
   const server = createServer(async (req, res) => {
     try {
       const data = []
@@ -45,6 +46,13 @@ export async function agyModel(log) {
             ?.at(-1)
             ?.parts?.flatMap((item) => (item.functionResponse ? [item.functionResponse] : [])),
         })
+        const failure = [...failures.entries()].find(([marker]) => prompt.includes(marker))?.[1]
+        if (failure) {
+          const { code, status, message } = failure
+          res.writeHead(code, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ error: { code, status, message } }))
+          return
+        }
         if (command) {
           const position = command[1].next++
           const action = command[1].steps[position]
@@ -89,6 +97,11 @@ export async function agyModel(log) {
     url: `http://127.0.0.1:${server.address().port}`,
     requests,
     errors,
+    fail(marker, error) {
+      assert.ok(!failures.has(marker))
+      failures.set(marker, error)
+      return () => failures.delete(marker)
+    },
     script(marker, steps) {
       assert.ok(!commands.has(marker))
       commands.set(marker, { steps, next: 0 })

@@ -393,8 +393,8 @@ export async function connectEngineLink(options: EngineLinkOptions): Promise<Eng
           },
         },
         options.deviceChrome
-          ? [...tools.namespaces(), CLIENT_TOOL_NAMESPACE.browser]
-          : tools.namespaces(),
+          ? [...tools.namespaces(options.harness), CLIENT_TOOL_NAMESPACE.browser]
+          : tools.namespaces(options.harness),
       ),
     )
     const init = await call('initialize', greeting, options.handshakeTimeoutMs)

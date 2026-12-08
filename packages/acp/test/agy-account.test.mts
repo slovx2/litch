@@ -23,7 +23,10 @@ async function agyScene() {
   await writeFile(auth, '{"methodId":"oauth-personal"}')
   const server = new AcpServer(isolated.home, isolated.env)
   const s = { ...isolated, server, desktop: client(server), auth }
-  await s.desktop.call('initialize', { clientInfo: { name: 'test', version: '0' } })
+  await s.desktop.call('initialize', {
+    clientInfo: { name: 'test', version: '0' },
+    capabilities: { litchExtensions: ['acpControls'] },
+  })
   return s
 }
 
@@ -201,6 +204,49 @@ test('有动静的回合不受静默看门狗影响', async () => {
     assert.equal(ended.turn.status, 'interrupted')
   } finally {
     delete process.env.CHA_AGY_SILENCE_MS
+    await dispose(s)
+  }
+})
+
+test('模拟令牌过期与额度耗尽：账号状态、失败回合和恢复可区分', async () => {
+  const s = await agyScene()
+  try {
+    const { thread } = await s.desktop.call('thread/start', { cwd: s.cwd })
+    const auth = () => s.desktop.call('litch/acp/auth/read', {})
+    const run = async (value: string) => {
+      const { turn } = await s.desktop.call('turn/start', {
+        threadId: thread.id,
+        input: text(value),
+      })
+      return (await s.desktop.until('turn/completed', (p) => p.turn.id === turn.id)).turn
+    }
+    assert.equal((await auth()).status, 'signedIn')
+    const limited = await run('fixture quota exhausted')
+    assert.equal(limited.status, 'failed')
+    assert.match(limited.error.message, /429 RESOURCE_EXHAUSTED/)
+    assert.doesNotMatch(limited.error.message, /登录/)
+    // 官方 agy 也可能把错误包在正文里，最后仍回 end_turn。
+    for (const [input, reason] of [
+      ['fixture-executor-error quota', /429 RESOURCE_EXHAUSTED/],
+      ['fixture-executor-error auth', /401 UNAUTHENTICATED/],
+    ] as const) {
+      const failed = await run(input)
+      assert.equal(failed.status, 'failed')
+      assert.match(failed.error.message, reason)
+    }
+    assert.equal((await run('fixture-executor-error quota recovered')).status, 'completed')
+    assert.equal((await auth()).status, 'signedIn')
+    s.env.FAKE_ACP_AUTH_REQUIRED = '1'
+    s.server.accountChanged()
+    assert.equal((await auth()).status, 'signedOut')
+    const expired = await run('expired')
+    assert.equal(expired.status, 'failed')
+    assert.match(expired.error.message, /登录已失效/)
+    delete s.env.FAKE_ACP_AUTH_REQUIRED
+    s.server.accountChanged()
+    assert.equal((await auth()).status, 'signedIn')
+    assert.equal((await run('hello again')).status, 'completed')
+  } finally {
     await dispose(s)
   }
 })

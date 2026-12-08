@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BACKGROUND_TASKS_NOTIFICATION } from '../../protocol/src/background-tasks.mjs'
+import { AGY_EXTERNAL_NAMESPACE } from '../../protocol/src/client-tools-agy-external.mjs'
 import { EXTENSION } from '../../protocol/src/device.mjs'
 import {
   type BackgroundReport,
@@ -149,6 +150,7 @@ interface Running {
   prompt: Promise<any> | null
   /** 交出提示词后 agent 有过动静（更新、反向请求）：agy 的静默看门狗据此不再追究 */
   heard: boolean
+  agyModelError?: string | undefined
 }
 
 /** 适配器库里记的会话摘要（经这个入口建过、打开过的会话） */
@@ -701,6 +703,27 @@ export class AcpServer {
     const id = live.projection.thread.id
     const patch = update as any
     live.running?.timing.update(patch)
+    if (
+      this.agentId === 'agy' &&
+      live.running?.sent &&
+      patch?.sessionUpdate === 'agent_message_chunk' &&
+      patch.content?.type === 'text' &&
+      typeof patch.content.text === 'string' &&
+      patch.content.text.trim()
+    ) {
+      // agy 1.5.25 把模型服务的终止错误作为独立正文更新，再回 end_turn。只识别这两种帧，
+      // 不据此改变账号状态；有后续正文时继续按 ACP 结果收尾。
+      const code =
+        /^\n⚠ agent executor error: generating and executing: Error (401|429), Message: [^\r\n]*, Status: (UNAUTHENTICATED|RESOURCE_EXHAUSTED), Details: \[[^\r\n]*\]\n$/.exec(
+          patch.content.text,
+        )
+      live.running.agyModelError =
+        code?.[1] === '401' && code[2] === 'UNAUTHENTICATED'
+          ? 'Antigravity：模型服务拒绝鉴权（401 UNAUTHENTICATED）。'
+          : code?.[1] === '429' && code[2] === 'RESOURCE_EXHAUSTED'
+            ? 'Antigravity：模型服务额度已耗尽或请求受限（429 RESOURCE_EXHAUSTED）。'
+            : undefined
+    }
     if (live.running) this.agyBackground?.observe(id, patch)
     // v1 没有自发回合的结束帧：仅对收到的正文/新工具建立回合，静默后收尾。
     // 元数据不触发回合；未来 v2 的 state_update/background 在此接显式状态，不靠静默判断。
@@ -857,13 +880,18 @@ export class AcpServer {
         if (!attached || signal.aborted || this.stoppedUnsolicited.has(sessionId))
           return { outcome: { outcome: 'cancelled' } }
         // 设备或客户端工具的审批由执行方负责；这里只同意启动 MCP 调用本身。
-        if (this.clientTools.detectPermission(sessionId, params?.toolCall)) {
+        const deviceTool = this.clientTools.detectPermission(sessionId, params?.toolCall)
+        const commandTool =
+          deviceTool?.namespace === AGY_EXTERNAL_NAMESPACE && deviceTool.tool !== 'feishu'
+        if (deviceTool && !commandTool) {
           const once = allowOnce(params?.options)
           if (once === null) return { outcome: { outcome: 'cancelled' } }
           if (attached.projection.active) attached.projection.ensureTool(params.toolCall, notify)
           return { outcome: { outcome: 'selected', optionId: once } }
         }
-        const mcp = reportedMcpTool(params?.toolCall, this.agentId === 'agy')
+        const mcp = commandTool
+          ? { server: AGY_EXTERNAL_NAMESPACE, tool: deviceTool.tool }
+          : reportedMcpTool(params?.toolCall, this.agentId === 'agy')
         if (this.children.has(sessionId) && params.toolCall)
           params = {
             ...params,
@@ -1068,11 +1096,9 @@ export class AcpServer {
       throw new ProtocolError(-32004, '子会话由父 agent 管理，不能单独恢复')
     const { thread } = live.projection
     // 会话的动态工具每次接上都要重新挂（新的 agent 进程里没有上一次的 MCP 服务）
-    const { servers, key, meta } = await this.equip(
-      agent,
-      thread.id,
-      this.clientTools.raw(thread.id),
-    )
+    const raw = this.clientTools.raw(thread.id)
+    const tools = this.clientTools.withAgyExternal(raw)
+    const { servers, key, meta } = await this.equip(agent, thread.id, tools)
     const environment = sessionOptions(this.store.getMeta('environment', thread.id), agent.caps)
     let response: any
     try {
@@ -1101,6 +1127,7 @@ export class AcpServer {
       this.clientTools.bind(key, null)
       throw error
     }
+    if (tools !== raw) this.clientTools.remember(thread.id, tools)
     this.catalogFrom(live, response)
     live.generation = agent.generation
     for (const update of this.early.get(thread.id) ?? []) this.apply(live, update)
@@ -1299,6 +1326,7 @@ export class AcpServer {
 
   /** thread/start：agent 那边建一个会话（session/new），在这个进程里接上；带了动态工具的挂上 MCP 桥 */
   async create(cwd: string, dynamicTools: unknown, options?: unknown): Promise<LiveThread> {
+    dynamicTools = this.clientTools.withAgyExternal(dynamicTools)
     // 设备开着注入时，Gemini 的新会话先在自己的进程里建（session-agents.mts）
     const incubated = await this.agents.incubate()
     let agent: AgentHandle
@@ -1662,7 +1690,9 @@ export class AcpServer {
         endedNormally = response?.stopReason === 'end_turn'
         if (projection.active === turn)
           projection.finish(
-            { stopReason: String(response?.stopReason ?? 'end_turn'), usage: response?.usage },
+            endedNormally && !running.stopped && running.agyModelError
+              ? { error: running.agyModelError }
+              : { stopReason: String(response?.stopReason ?? 'end_turn'), usage: response?.usage },
             notify,
           )
       } catch (error) {
@@ -1733,6 +1763,7 @@ export class AcpServer {
     if (clientId) live.submitted.set(clientId, current.turn)
     this.remember(threadId, text, input, clientId)
     this.save(live, true)
+    current.agyModelError = undefined
     const prompt = this.ask(agent, 'session/prompt', { sessionId: threadId, prompt: blocks })
     // 前面那条还在等时这条先失败：由 drive 的循环取到，这里只防未处理的拒绝
     prompt.catch(() => {})
