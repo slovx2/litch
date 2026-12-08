@@ -70,14 +70,23 @@ export async function checkDelivery({ client, tree, managerThread, remote, wait,
     { call: 'shell_start', args: { command: 'printf NO_FULL_ACCESS_SHELL_235' } },
   ])
   const defaults = await userTurn('CHECK_DEFAULT_TOOLS')
+  const shellApproval = await client.waitFor(
+    (row) =>
+      row.id != null &&
+      row.method === 'item/commandExecution/requestApproval' &&
+      row.params.turnId === defaults,
+    10_000,
+  )
+  assert.equal(shellApproval.params.command, 'printf NO_FULL_ACCESS_SHELL_235')
+  client.answer(shellApproval.id, { decision: 'decline' })
   assert.equal((await complete(defaults)).status, 'completed')
-  assert.equal(client.requests.length, before, '已登记的经理工具在 Default 下不重复申请审批')
+  assert.equal(client.requests.length, before + 1, '只有后台命令本身申请审批')
   await wait(
     () =>
       remote.requests.some(
         (row) =>
           row.prompt.includes('CHECK_DEFAULT_TOOLS') &&
-          row.contents.includes('requires Full access'),
+          row.contents.includes('No task was started or registered'),
       ),
     'Default 对 Litch 后台执行明确返回权限错误',
   )
@@ -94,7 +103,10 @@ export async function checkDelivery({ client, tree, managerThread, remote, wait,
   ])
   const turn = await userTurn('CHECK_MANAGER_APPROVAL')
   const approval = await client.waitFor(
-    (row) => row.id != null && row.method === 'item/commandExecution/requestApproval',
+    (row) =>
+      row.id != null &&
+      row.method === 'item/commandExecution/requestApproval' &&
+      row.params.turnId === turn,
     10_000,
   )
   pending.release()

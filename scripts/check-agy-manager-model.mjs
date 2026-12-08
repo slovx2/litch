@@ -67,9 +67,8 @@ export async function agyModel(log) {
               name,
               `缺少模型工具：${action.call}；${names.filter((name) => name.includes('litch')).join(' ')}`,
             )
-            part = {
-              functionCall: { name, args: { toolSummary: 'Run fixture step', ...action.args } },
-            }
+            const args = typeof action.args === 'function' ? action.args(body) : action.args
+            part = { functionCall: { name, args: { toolSummary: 'Run fixture step', ...args } } }
           } else part = { text: action?.text ?? 'Fixture completed.' }
         } else if (prompt.includes(sameTask)) {
           part = { text: sameResult }
