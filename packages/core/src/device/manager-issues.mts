@@ -11,6 +11,7 @@ import {
   projectManagerIssuePage,
 } from '../projection/manager-public-issues.mjs'
 import type { ManagersHost } from './manager.mjs'
+import { ManagerIssueRefresh } from './manager-issue-refresh.mjs'
 
 export interface ManagerIssueCallOptions {
   manual?: boolean
@@ -32,9 +33,7 @@ export class ManagerIssueCache {
   private queries = new Map<string, ManagerIssueQuery>()
   private pending = new Map<string, Promise<unknown>>()
   private failed = new Map<string, { at: number; error: unknown }>()
-  private refreshing: Promise<void> | null = null
-  private cancelRefresh: (() => void) | null = null
-  private dirty = false
+  private readonly autoRefresh: ManagerIssueRefresh
   private view: ManagerIssuesView = { pages: {}, details: {}, loading: [], error: null }
   private watchers = new Map<
     string,
@@ -47,15 +46,17 @@ export class ManagerIssueCache {
     this.host = host
     this.managerId = managerId
     this.publish = publish
+    this.autoRefresh = new ManagerIssueRefresh(
+      host.clock,
+      () => host.online(),
+      () => this.refreshOnce(this.epoch),
+    )
   }
   stop() {
     this.epoch++
-    this.cancelRefresh?.()
-    this.cancelRefresh = null
+    this.autoRefresh.stop()
     this.pending.clear()
     this.failed.clear()
-    this.refreshing = null
-    this.dirty = false
     this.view = { ...this.view, loading: [] }
   }
   /**
@@ -158,32 +159,7 @@ export class ManagerIssueCache {
   }
   refresh(options: ManagerIssueCallOptions = {}): Promise<void> {
     if (options.manual) return this.refreshOnce(this.epoch, options)
-    this.dirty = true
-    if (this.refreshing) return this.refreshing
-    const mine = this.epoch
-    const run = Promise.resolve().then(async () => {
-      while (this.dirty && mine === this.epoch && this.host.online()) {
-        // 固定窗口合并跨帧通知；持续收到通知也不延长窗口，读取期间至多积一轮补读。
-        await new Promise<void>((resolve) => {
-          const cancel = this.host.clock.setTimer(resolve, 50)
-          this.cancelRefresh = () => {
-            cancel()
-            resolve()
-          }
-        })
-        if (mine !== this.epoch) return
-        this.cancelRefresh = null
-        this.dirty = false
-        await this.refreshOnce(mine)
-      }
-    })
-    this.refreshing = run
-    void run
-      .finally(() => {
-        if (this.refreshing === run) this.refreshing = null
-      })
-      .catch(() => {})
-    return run
+    return this.autoRefresh.request()
   }
   private async refreshOnce(mine: number, options: ManagerIssueCallOptions = {}) {
     const watched = this.watchedQueries()
@@ -200,9 +176,20 @@ export class ManagerIssueCache {
       ...current,
       ...[...watched].filter(([key]) => !loaded.has(key)).map(([, query]) => query),
     ]
-    // 首页替换、后页追加必须有确定顺序；不能让迟到的首页清掉已加载的后页。
-    for (const query of queries.sort((a, b) => Number(a.cursor ?? 0) - Number(b.cursor ?? 0))) {
+    // 所有在看的列表先读首页，再读后页；退订后跳过剩余的后页。
+    const ordered = queries.sort((a, b) => Number(a.cursor ?? 0) - Number(b.cursor ?? 0))
+    for (const query of ordered) {
+      const key = managerIssueQueryKey(query)
+      if (!options.manual) {
+        // 不能把通知前开始的查询当作这轮补读（例如用户正在翻页）。
+        const inFlight = this.pending.get(`${METHOD.list}:${key}:${query.cursor ?? ''}`)
+        if (inFlight) await Promise.allSettled([inFlight])
+      }
       if (mine !== this.epoch || !this.host.online()) return
+      if (!this.watchedQueries().has(key)) {
+        this.stale.pages.add(key)
+        continue
+      }
       await this.call(METHOD.list, query, options)
     }
     if (mine !== this.epoch || !this.host.online()) return

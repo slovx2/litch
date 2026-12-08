@@ -67,6 +67,7 @@ import {
 } from '../projection/manager-issue-v2-list.mjs'
 import { projectManagerIssue } from '../projection/manager-public-issues.mjs'
 import type { ManagersHost } from './manager.mjs'
+import { ManagerIssueRefresh } from './manager-issue-refresh.mjs'
 
 /** 按筛选留几份列表 */
 export const LIST_CACHE = 8
@@ -125,8 +126,7 @@ export class ManagerIssueV2Cache {
   private refIds = new Set<string>()
   private absent = new Set<string>()
   private refQueue = new Set<string>()
-  private timer: (() => void) | null = null
-  private running: Promise<void> | null = null
+  private readonly autoRefresh: ManagerIssueRefresh
 
   constructor(
     host: ManagersHost,
@@ -140,6 +140,11 @@ export class ManagerIssueV2Cache {
     this.memory.filter = normalizeIssueFilter(memory.filter)
     this.publish = publish
     this.issueChat = host.features().issueChat === true
+    this.autoRefresh = new ManagerIssueRefresh(
+      host.clock,
+      () => host.online(),
+      () => this.flush(this.epoch).catch((error) => this.host.log(String(error))),
+    )
   }
 
   private remember(heads: readonly ManagerIssueHeadV2[]) {
@@ -243,9 +248,7 @@ export class ManagerIssueV2Cache {
 
   stop() {
     this.epoch++
-    this.timer?.()
-    this.timer = null
-    this.running = null
+    this.autoRefresh.stop()
     this.loading.clear()
     this.dirtyTimelines.clear()
     this.writing.clear()
@@ -301,30 +304,65 @@ export class ManagerIssueV2Cache {
     return this.loadList(manual)
   }
 
-  private loadList(manual = false): Promise<void> {
+  private loadList(fresh = false): Promise<void> {
     const key = issueFilterKey(this.memory.filter)
     const token = `list:${key}`
     const pending = this.loading.get(token)
-    if (pending && !manual) return pending
     const mine = this.epoch
+    if (pending) {
+      if (!fresh) return pending
+      // 已在途的快照可能早于这次通知，等它结束后再实际重读。
+      return pending
+        .catch(() => {})
+        .then(() => {
+          if (
+            mine === this.epoch &&
+            this.host.online() &&
+            key === issueFilterKey(this.memory.filter)
+          )
+            return this.loadList()
+        })
+    }
     const filter = this.memory.filter
     const entry = this.current()
     const run = (async () => {
+      const more = [...this.loading].filter(([token]) => token.startsWith(`filtered-group:${key}:`))
+      if (more.length) await Promise.allSettled(more.map(([, pending]) => pending))
+      if (mine !== this.epoch) return
       const groups: GroupKey[] = [
         ...visibleOpenGroups(filter),
         ...(entry.list.groups.ended.loaded ? (['ended'] as const) : []),
         ...(entry.list.external?.loaded ? (['external'] as const) : []),
       ]
-      const read = await Promise.all(
-        groups.map(
-          async (group) =>
-            [group, await this.readGroup(filter, group, entry.depth[group] || 1)] as const,
+      const read = await Promise.allSettled(
+        groups.map((group) =>
+          this.readGroup(filter, group, entry.depth[group] || 1, mine, (first, result) => {
+            // 首页先显示，旧的后页暂留，等新游标链读完再完整替换。
+            const prior = issueGroupView(entry.list, group)!
+            const ids = new Set(first.entries.map((head) => head.id))
+            const tail =
+              first.nextCursor && entry.depth[group] > 1
+                ? prior.entries.slice(first.entries.length).filter((head) => !ids.has(head.id))
+                : []
+            entry.list = withIssueGroup(entry.list, group, {
+              ...first,
+              entries: [...first.entries, ...tail],
+            })
+            if (!entry.list.external || (group !== 'external' && group !== 'ended')) {
+              entry.list = this.withCounts(entry.list, result)
+              this.noneCounts(result.counts)
+            }
+            this.emit()
+          }),
         ),
       )
       if (mine !== this.epoch) return
       let list = entry.list
       let latest: ManagerIssueListResult | null = null
-      for (const [group, result] of read) {
+      for (const [i, settled] of read.entries()) {
+        if (settled.status === 'rejected') throw settled.reason
+        const group = groups[i]!
+        const result = settled.value!
         list = withIssueGroup(list, group, result.group)
         entry.depth[group] = Math.max(1, entry.depth[group])
         // 有分块时，状态按钮只显示 mine 的计数。
@@ -359,16 +397,25 @@ export class ManagerIssueV2Cache {
   }
 
   /** 一组从头读到 pages 页深 */
-  private async readGroup(filter: ManagerIssueFilter, group: GroupKey, pages: number) {
+  private async readGroup(
+    filter: ManagerIssueFilter,
+    group: GroupKey,
+    pages: number,
+    mine: number,
+    firstPage: (group: ManagerIssueGroupView, result: ManagerIssueListResult) => void,
+  ) {
     let cursor: string | null = null
     let entries: ManagerIssueHeadV2[] = []
     let last: ManagerIssueListResult | null = null
     for (let page = 0; page < pages && (page === 0 || cursor); page++) {
       last = await this.host.request(METHOD.query, this.listParams(filter, group, cursor))
+      if (mine !== this.epoch) return
       const heads = last.entries.map(projectIssueHeadV2)
       this.remember(heads)
       entries = dedupe([...entries, ...heads])
       cursor = last.nextCursor
+      if (page === 0)
+        firstPage({ entries, total: last.total, nextCursor: cursor, loaded: true }, last)
     }
     const result = last!
     const view: ManagerIssueGroupView = {
@@ -388,13 +435,22 @@ export class ManagerIssueV2Cache {
     if (group === 'none') return this.loadNone(this.none.loaded)
     const filter = this.memory.filter
     const entry = this.current()
+    const key = issueFilterKey(filter)
+    const mine = this.epoch
+    const token = `filtered-group:${key}:${group}`
+    const pending = this.loading.get(token)
+    if (pending) return pending
+    const list = this.loading.get(`list:${key}`)
+    if (list)
+      return list
+        .catch(() => {})
+        .then(() => {
+          if (mine === this.epoch && key === issueFilterKey(this.memory.filter))
+            return this.more(group)
+        })
     const current = issueGroupView(entry.list, group)
     if (!current) return Promise.resolve()
     if (current.loaded && !current.nextCursor) return Promise.resolve()
-    const mine = this.epoch
-    const token = `filtered-group:${issueFilterKey(filter)}:${group}`
-    const pending = this.loading.get(token)
-    if (pending) return pending
     const run = (async () => {
       const result = await this.host.request(
         METHOD.query,
@@ -765,6 +821,7 @@ export class ManagerIssueV2Cache {
 
   private applyHead(head: ManagerIssueHeadV2, created: boolean) {
     const key = issueFilterKey(this.memory.filter)
+    if (this.loading.has(`list:${key}`)) this.dirty.list = true
     const known = this.known.get(head.id)
     this.remember([head])
     for (const [cacheKey, entry] of this.lists) {
@@ -784,21 +841,8 @@ export class ManagerIssueV2Cache {
     this.emit()
   }
 
-  /** 通知触发的后台重读：固定 50ms 窗口合并，读取期间再来的至多积一轮 */
   private schedule() {
-    if (this.timer || !this.host.online()) return
-    const mine = this.epoch
-    this.timer = this.host.clock.setTimer(() => {
-      this.timer = null
-      if (mine !== this.epoch) return
-      const run = (this.running ?? Promise.resolve()).then(() => this.flush(mine))
-      this.running = run
-      void run
-        .catch((error) => this.host.log(String(error)))
-        .finally(() => {
-          if (this.running === run) this.running = null
-        })
-    }, 50)
+    if (this.host.online()) void this.autoRefresh.request()
   }
 
   private async flush(mine: number) {
@@ -812,7 +856,7 @@ export class ManagerIssueV2Cache {
       if (!watched.has(id) && this.details[id])
         this.details = { ...this.details, [id]: { ...this.details[id], stale: true } }
     const reads: Promise<void>[] = []
-    if (dirty.list) reads.push(this.loadList())
+    if (dirty.list) reads.push(this.loadList(true))
     else if (dirty.counts) reads.push(this.readCounts(mine))
     if (dirty.none && !dirty.list) reads.push(this.loadNone(false, mine))
     for (const id of dirty.ids)
@@ -841,7 +885,8 @@ export class ManagerIssueV2Cache {
             ),
           )
       }
-    await Promise.all(reads)
+    for (const result of await Promise.allSettled(reads))
+      if (result.status === 'rejected') throw result.reason
   }
 
   /** 只要计数：读第一个显示的组一条 */
