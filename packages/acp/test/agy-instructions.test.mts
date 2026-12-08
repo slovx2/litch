@@ -7,6 +7,7 @@ import {
   PRESENTATION_SPEC,
 } from '../../protocol/src/client-tools-presentation.mjs'
 import { AGY_MANAGER_TAKEOVER, RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
+import { AGY_WAIT_RULE } from '../src/agy-shell.mjs'
 import { capabilitiesOf } from '../src/declaration.mjs'
 import { AcpServer } from '../src/server.mjs'
 import { client, type Isolated, isolate, type Scene, text, turn, violations } from './client.mjs'
@@ -36,6 +37,7 @@ const MANAGER = {
   ],
 }
 const RULES = `# Tool instructions: litch_manager\n你是经理：先读看板。\n\n# Tool instructions: litch_presentation\n${PRESENTATION_RULES}`
+const WAIT = `# Tool instructions: litch_shell\n${AGY_WAIT_RULE}`
 
 function agy(isolated: Isolated, caps: string): Scene {
   const env = {
@@ -97,7 +99,7 @@ test('agy 声明了追加系统提示：经理会话的规矩随 session/new 交
     })
     const [created] = await sent(s, 'session/new')
     assert.deepEqual(created.params._meta, {
-      antigravity: { systemPrompt: { append: RULES } },
+      antigravity: { systemPrompt: { append: `${WAIT}\n\n${RULES}` } },
     })
     // 工具照挂，规矩不再放在 MCP 服务里
     const mounted = (await mounts(s)).filter((entry) => entry.sessionId === thread.id)
@@ -110,11 +112,14 @@ test('agy 声明了追加系统提示：经理会话的规矩随 session/new 交
     assert.deepEqual(plain.params.mcpServers, [])
     assert.equal(
       plain.params._meta.antigravity.systemPrompt.append,
-      `# Tool instructions: litch_presentation\n${PRESENTATION_RULES}`,
+      `${WAIT}\n\n# Tool instructions: litch_presentation\n${PRESENTATION_RULES}`,
     )
-    // 没有规矩的会话不带 _meta
+    // 即使后台工具关了，普通 agy 会话也会收到登记失败时怎么办。
     await s.desktop.call('thread/start', { cwd: s.cwd })
-    assert.equal((await sent(s, 'session/new')).at(-1).params._meta, undefined)
+    assert.equal(
+      (await sent(s, 'session/new')).at(-1).params._meta.antigravity.systemPrompt.append,
+      WAIT,
+    )
     await s.server.close()
 
     // 适配器重启：agy 已经把建会话时的那段存进会话，接回时不再带
@@ -160,7 +165,7 @@ test('旧版 agy 没声明：规矩照旧放在 MCP 服务的 instructions 里�
       assert.equal((await turn(s, thread.id, text('hello'))).status, 'completed')
       const resumed = (await sent(s, 'session/resume')).at(-1)
       assert.deepEqual(resumed.params._meta, {
-        antigravity: { systemPrompt: { append: RULES } },
+        antigravity: { systemPrompt: { append: `${WAIT}\n\n${RULES}` } },
       })
       const again = (await mounts(s)).filter((entry) => entry.sessionId === thread.id)
       assert.equal(again.at(-1).servers[0].instructions, null)

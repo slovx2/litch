@@ -50,6 +50,7 @@ import {
 } from '../../shared/src/client-tool-executor.mjs'
 import { ProtocolError, requiredString } from '../../shared/src/protocol-contract.mjs'
 import type { RpcPeer } from '../../shared/src/types.mjs'
+import { approveAgyShell } from './agy-shell.mjs'
 import type { LiveThread } from './server.mjs'
 
 /** 一个动态工具：MCP 里叫 mcpName，agent 多半再拼上服务名（Gemini、OpenCode 给模型的是 litch_<mcpName>） */
@@ -330,6 +331,8 @@ export interface ClientToolsHost {
   readonly shells: BackgroundShells | null
   subscribers(threadId: string): RpcPeer[]
   notify(threadId: string, method: string, params: any): void
+  call(threadId: string, method: string, params: unknown, signal?: AbortSignal): Promise<any>
+  interrupt(threadId: string): Promise<void>
   /** 向客户端发请求等它答（不补送给后来订阅的连接）；signal 中止时撤回 */
   askClient(
     targets: RpcPeer[],
@@ -364,7 +367,9 @@ export class ClientTools {
 
   constructor(host: ClientToolsHost) {
     this.host = host
-    this.builtIn = host.shells ? dynamicToolSpecs([backgroundShellSpec(true)]) : []
+    this.builtIn = host.shells
+      ? dynamicToolSpecs([backgroundShellSpec(true, host.agentId === 'agy')])
+      : []
   }
 
   /** initialize：记下这条连接能执行的命名空间 */
@@ -822,10 +827,14 @@ export class ClientTools {
     turnId: string,
     signal: AbortSignal,
   ): Promise<ClientToolCallResponse> {
-    if (this.host.agentId === 'agy' && spec.tool === 'start' && !live.agyFullAccess)
+    if (
+      this.host.agentId === 'agy' &&
+      spec.tool === 'start' &&
+      !(await approveAgyShell(this.host, live, args, callId, turnId, signal))
+    )
       return clientToolFailure(
         'permission',
-        'Starting a Litch background command in Antigravity requires Full access.',
+        'The background command was not approved. No task was started or registered.',
       )
     const shells = this.host.shells as BackgroundShells
     const { thread } = live.projection

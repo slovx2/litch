@@ -760,6 +760,10 @@ Codex 等 CI 等外部事件时，必须先启动有限命令并取得 `litch_ba
 
 Ending a turn does not register a CI wait. Automatic continuation requires confirmation from `litch_background.watch` after starting a finite command. Without that tool, finish within the turn or explicitly ask the manager/user to check later. Tools are fixed at session creation: restarting the device service or app-server does not add them to old sessions. Upgrade the Codex executable actually selected by the device, then start a new session. This applies to local and remote devices.
 
+Antigravity 订阅会话等待 CI、长构建或一次性事件时，先用 `litch_shell.start` 启动有限命令，收到任务号和自动继续的登记确认后才能结束当前回合。`run_command` 启动的进程没有可登记的任务号。常驻服务和无限监听用 `wake_on_exit=false`。多项结果在会话忙时合并，空闲后接续；`read` 读取已完成的结果会消费待投接续。`cancel` 只撤接续，`stop` 才停进程。运行时重启后保留近期任务记录和输出，旧任务不重新投递；下一回合会获知中断，异常退出后仍需核对实际进程和结果。
+
+In Antigravity subscription sessions, use `litch_shell.start` for a finite CI wait, long build or one-time event. Wait for the task ID and confirmation that continuation is registered before ending the turn. A process started by `run_command` has no Litch task ID. Set `wake_on_exit=false` for persistent services and indefinite listeners. Results that arrive while the session is busy are grouped for the next idle turn. Reading a finished result with `read` consumes any pending continuation. `cancel` cancels continuation; `stop` ends the process. Recent task status and output remain available after a runtime restart. Old completion notices are not replayed; the next turn learns what was interrupted. After an unexpected exit, check the actual process and its effects before retrying.
+
 ## Claude Code sessions started elsewhere
 
 The Claude Code harness also lists Claude Code sessions started elsewhere on the machine (Claude desktop

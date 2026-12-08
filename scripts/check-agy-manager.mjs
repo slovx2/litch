@@ -20,6 +20,7 @@ import {
 } from '../packages/device/dist/packages/protocol/src/manager.mjs'
 import { MANAGER_ISSUE_METHOD } from '../packages/device/dist/packages/protocol/src/manager-issues.mjs'
 import { SESSION_TREE_METHOD } from '../packages/device/dist/packages/protocol/src/session-tree.mjs'
+import { checkAgyBackground } from './check-agy-background.mjs'
 import { checkAgyControlledTools } from './check-agy-controlled-tools.mjs'
 import { checkDelivery } from './check-agy-manager-delivery.mjs'
 import { checkExternal, externalFixture } from './check-agy-manager-external.mjs'
@@ -52,6 +53,7 @@ for (const directory of Object.values(paths)) mkdirSync(directory)
 const evidence = process.env.LITCH_AGY_MANAGER_OUTPUT
 const takeover = process.env.LITCH_AGY_MANAGER_TAKEOVER === '1'
 const external = takeover && process.env.LITCH_AGY_MANAGER_EXTERNAL === '1'
+const backgroundChecks = process.env.LITCH_AGY_BACKGROUND === '1'
 const fixture = external
   ? await externalFixture({ root, work: paths.work, state: paths.device })
   : null
@@ -67,6 +69,7 @@ const codexModel = await startResponsesModel(async (body) => {
     input: userText(body),
     managerTools: body.tools?.some((tool) => tool.name === 'litch_manager') ?? false,
     agyExternalTools: body.tools?.some((tool) => /agy_external/.test(tool.name ?? '')) ?? false,
+    agyWaitRule: JSON.stringify(body).includes('Antigravity ACP: before ending a turn to await CI'),
     oldRole: [originalRule, 'You are a Litch manager.'].some((rule) =>
       JSON.stringify(body).includes(rule),
     ),
@@ -105,6 +108,10 @@ const agyEnv = {
   GOOGLE_GEMINI_BASE_URL: remote.url,
 }
 const control = new FakeControl([managed('agy'), { ...managed('codex'), native: true }])
+if (backgroundChecks) {
+  control.service = { pid: 1, startedAt: 'fixture-1', root, version: 'fixture', detached: true }
+  control.push()
+}
 let acp, router, transport, codexProcess, device, manager, managerThread
 let modelFailureProbe = false
 let cleanupCodexSocket = () => {}
@@ -289,6 +296,7 @@ try {
         input: responses.find((row) => row.input.includes(crossTask)).input,
         managerTools: false,
         agyExternalTools: false,
+        agyWaitRule: false,
         oldRole: false,
       },
     ],
@@ -435,6 +443,49 @@ try {
         wait,
         report,
       })
+  }
+  if (backgroundChecks) {
+    client = await checkAgyBackground({
+      client,
+      threadId: managerThread,
+      remote,
+      root,
+      wait,
+      report,
+      async restart() {
+        const liveDevice = device.device
+        const { thread } = await client.call('thread/read', {
+          threadId: managerThread,
+          includeTurns: true,
+        })
+        report('agy-background-restart.jsonl', {
+          observed: liveDevice.db
+            .prepare('SELECT thread_id, state, turn_id FROM restart_turns')
+            .all(),
+          status: thread.status,
+          lastTurn: thread.turns.at(-1)?.id,
+          lastStatus: thread.turns.at(-1)?.status,
+          lastOrigin: thread.turns.at(-1)?.litchOrigin,
+          running: liveDevice.background.tasks(managerThread),
+          pending: liveDevice.sessionTree.pending.list(managerThread).length,
+          approvals: liveDevice.approvals.list(managerThread, true).length,
+          manager: liveDevice.managers.store.forThread(managerThread)?.status,
+          held: liveDevice.managers.resets.held(managerThread),
+          refusal: liveDevice.managers.resets.refusal(managerThread),
+        })
+        assert.deepEqual(await control.onAsk('restart.prepare'), { prepared: 1 })
+        await device.device.close()
+        await transport.close()
+        if (router) await router.close()
+        else await acp.close()
+        router = undefined
+        control.service = { ...control.service, pid: 2, startedAt: 'fixture-2' }
+        control.push()
+        await openAcp()
+        device = openDevice()
+        return connect()
+      },
+    })
   }
   if (process.env.LITCH_AGY_MODEL_FAILURES === '1') {
     const run = async (marker) => {

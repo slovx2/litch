@@ -4,12 +4,13 @@
 // 进程归引擎的运行时进程：模型调 start 时由引擎起一个 shell（POSIX 上自成一个进程组），标准输入关着，标准输出、
 // 标准错误写进 <引擎目录>/background-shell/ 下的日志文件（单个文件满了换下一个，最多留两个）。命令自己退出、
 // 被模型或用户停掉都记下来；客户端连着与否、会话装没装载都不影响它；运行时退出（关服务、改设置重启）时整组结束。
-// 结束过的只在内存里，每个会话最多留 BACKGROUND_ENDED_LIMIT 个，挤掉的连日志一起删；运行时起来时清掉上次留下的日志。
+// 每个会话最多留 BACKGROUND_ENDED_LIMIT 个已结束的任务，挤掉的连日志一起删；仅 agy 在重启后保留近期记录。
 //
 // 每个会话的任务就是 backgroundTasks 扩展的集合（kind 都是 shell）；集合变了叫 host.changed，由引擎整份发出去。
 // 命令自己退出的（不是被停掉的）攒一小会儿一起交给 host.finished，引擎据此唤醒模型接着做（formatShellEvent 是给
 // 模型的那段话）。
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import {
   createWriteStream,
   existsSync,
@@ -76,7 +77,13 @@ export const BACKGROUND_SHELL_LIMITS = {
 }
 
 /** 谁停的：模型（stop 工具）、用户（backgroundTerminals/terminate、clean）、运行时退出、会话删掉 */
-export type ShellStopper = 'model' | 'user' | 'shutdown' | 'deleted'
+export type ShellStopper = 'model' | 'user' | 'shutdown' | 'deleted' | 'restart'
+
+interface ShellContinuation {
+  state: 'registered' | 'cancelled' | 'delivered' | 'lost'
+  purpose?: string
+  restartNotice?: true
+}
 
 export interface ShellTask {
   id: string
@@ -91,6 +98,7 @@ export interface ShellTask {
   startedAt: number
   endedAt?: number
   stoppedBy?: ShellStopper
+  continuation?: ShellContinuation
   /** 起它的那次工具调用（条目号）、回合 */
   itemId?: string
   turnId?: string
@@ -110,6 +118,12 @@ export interface BackgroundShellHost {
   log?(line: string): void
 }
 
+/** agy 保留最近后台任务的结局和输出；其余引擎维持内存生命周期。 */
+export interface BackgroundShellJournal {
+  read(threadId: string): ShellTask[] | null
+  write(threadId: string, tasks: ShellTask[]): void
+}
+
 export interface ShellStart {
   command: string
   /** 绝对路径，或相对会话目录 */
@@ -117,6 +131,8 @@ export interface ShellStart {
   title?: string
   itemId?: string
   turnId?: string
+  purpose?: string
+  wakeOnExit?: boolean
 }
 
 /** 工具调用的结果。引擎各自换成自己的形状（Pi 的工具结果、MCP 的 content） */
@@ -157,11 +173,18 @@ export function formatDuration(ms: number): string {
 export function statusText(task: ShellTask): string {
   if (task.status === 'running') return 'running'
   if (task.status === 'stopped')
-    return task.stoppedBy === 'model'
-      ? 'stopped by you'
-      : task.stoppedBy === 'user'
-        ? 'stopped by the user'
-        : 'stopped'
+    switch (task.stoppedBy) {
+      case 'model':
+        return 'stopped by you'
+      case 'user':
+        return 'stopped by the user'
+      case 'shutdown':
+        return 'interrupted by runtime shutdown'
+      case 'restart':
+        return 'interrupted by runtime restart (process outcome unverified)'
+      default:
+        return 'stopped'
+    }
   if (task.signal) return `${task.status} (signal ${task.signal})`
   return `${task.status} (exit code ${task.exitCode ?? 'unknown'})`
 }
@@ -200,6 +223,7 @@ export class BackgroundShells {
   private readonly dir: string
   private readonly host: BackgroundShellHost
   private readonly now: () => number
+  private readonly journal: BackgroundShellJournal | undefined
   /** 每个会话的任务，键是任务号 */
   private readonly threads = new Map<string, Map<string, ShellTask>>()
   private readonly running = new Map<string, Running>()
@@ -214,18 +238,67 @@ export class BackgroundShells {
   private readonly flushing = new Map<string, Promise<void>>()
   private seq = 0
   private closed = false
+  private sealed = false
 
-  /** dir：日志放在哪（不存在就建）。起来时清掉里面上次留下的 */
-  constructor(dir: string, host: BackgroundShellHost, now: () => number = Date.now) {
+  /** 没有任务日志索引的引擎，启动时照旧清理旧日志。 */
+  constructor(
+    dir: string,
+    host: BackgroundShellHost,
+    now: () => number = Date.now,
+    journal?: BackgroundShellJournal,
+  ) {
     this.dir = dir
     this.host = host
     this.now = now
-    rmSync(dir, { recursive: true, force: true })
+    this.journal = journal
+    if (!journal) rmSync(dir, { recursive: true, force: true })
+  }
+
+  private restore(threadId: string): Map<string, ShellTask> | undefined {
+    const existing = this.threads.get(threadId)
+    if (existing || !this.journal) return existing
+    const saved = this.journal.read(threadId)
+    if (!saved?.length) return undefined
+    const tasks = new Map<string, ShellTask>()
+    let changed = false
+    for (const task of saved) {
+      // 不复用旧进程号；异常退出时不能断言进程已被杀。
+      task.pid = null
+      if (task.status === 'running') {
+        changed = true
+        task.status = 'stopped'
+        task.exitCode = null
+        task.signal = null
+        task.endedAt = this.now()
+        task.stoppedBy = 'restart'
+        if (task.continuation) {
+          task.continuation.state = 'lost'
+          task.continuation.restartNotice = true
+        }
+      }
+      if (task.continuation?.state === 'registered') {
+        changed = true
+        task.continuation.state = 'lost'
+        task.continuation.restartNotice = true
+      }
+      tasks.set(task.id, task)
+    }
+    this.threads.set(threadId, tasks)
+    if (changed) {
+      this.evict(threadId)
+      this.save(threadId)
+    }
+    return tasks
+  }
+
+  private save(threadId: string): void {
+    if (!this.sealed)
+      this.journal?.write(threadId, [...(this.threads.get(threadId)?.values() ?? [])])
   }
 
   /** 这个会话的任务：运行中的在前（按开始），结束的在后（按结束倒序） */
   list(threadId: string): ShellTask[] {
-    const tasks = [...(this.threads.get(threadId)?.values() ?? [])]
+    const tasks = [...(this.restore(threadId)?.values() ?? [])]
     const running = tasks.filter((task) => task.status === 'running')
     const ended = tasks.filter((task) => task.status !== 'running')
     running.sort((a, b) => a.startedAt - b.startedAt)
@@ -234,7 +307,7 @@ export class BackgroundShells {
   }
 
   get(threadId: string, id: string): ShellTask | null {
-    return this.threads.get(threadId)?.get(id) ?? null
+    return this.restore(threadId)?.get(id) ?? null
   }
 
   /** 这个会话还在跑的有几个 */
@@ -294,7 +367,7 @@ export class BackgroundShells {
       throw new Error('too many background tasks are running on this device; stop one first')
     const cwd = shellCwd(baseCwd, request.cwd)
     if (!existsSync(cwd)) throw new Error(`working directory does not exist: ${cwd}`)
-    const id = `shell-${++this.seq}`
+    const id = `shell-${this.journal ? randomUUID() : ++this.seq}`
     const folder = join(this.dir, threadKey(threadId))
     mkdirSync(folder, { recursive: true })
     const task: ShellTask = {
@@ -308,6 +381,14 @@ export class BackgroundShells {
       exitCode: null,
       signal: null,
       startedAt: this.now(),
+      ...(this.journal
+        ? {
+            continuation: {
+              state: request.wakeOnExit === false ? 'cancelled' : 'registered',
+              ...(request.purpose ? { purpose: request.purpose } : {}),
+            },
+          }
+        : {}),
       ...(request.itemId ? { itemId: request.itemId } : {}),
       ...(request.turnId ? { turnId: request.turnId } : {}),
       log: join(folder, `${id}.log`),
@@ -330,7 +411,8 @@ export class BackgroundShells {
       waiters: new Set(),
     }
     task.pid = child.pid ?? null
-    const tasks = this.threads.get(threadId) ?? new Map<string, ShellTask>()
+    if (!task.pid && task.continuation) task.continuation.state = 'cancelled'
+    const tasks = this.restore(threadId) ?? new Map<string, ShellTask>()
     tasks.set(id, task)
     this.threads.set(threadId, tasks)
     this.running.set(id, entry)
@@ -381,6 +463,12 @@ export class BackgroundShells {
       if (!entry.exited || groupAlive(child)) return
       finish(task.exitCode, task.signal as NodeJS.Signals | null)
     })
+    try {
+      this.save(threadId)
+    } catch (error) {
+      this.stop(threadId, id, 'model')
+      throw error
+    }
     this.host.log?.(`后台 shell ${id}（会话 ${threadId}）起了：${command}`)
     this.host.changed(threadId)
     return task
@@ -436,6 +524,35 @@ export class BackgroundShells {
     return true
   }
 
+  /** 只撤掉接续，命令继续跑；已经投递的结果不能撤回。 */
+  cancelWake(threadId: string, id: string): boolean {
+    const task = this.get(threadId, id)
+    if (task?.continuation?.state !== 'registered') return false
+    task.continuation.state = 'cancelled'
+    this.save(threadId)
+    this.host.changed(threadId)
+    return true
+  }
+
+  /** 只在真正交给 agent 时消费。读取已结束任务可先消费，避免再开一轮。 */
+  claimWake(threadId: string, tasks: ShellTask[]): ShellTask[] {
+    const ready = tasks.filter(
+      (task) =>
+        !task.stoppedBy &&
+        task.continuation?.state === 'registered' &&
+        this.threads.get(threadId)?.has(task.id),
+    )
+    for (const task of ready) {
+      if (task.continuation) task.continuation.state = 'delivered'
+    }
+    if (ready.length) this.save(threadId)
+    return ready
+  }
+
+  hasPendingWake(threadId: string): boolean {
+    return this.list(threadId).some((task) => task.continuation?.state === 'registered')
+  }
+
   /** 停掉这个会话全部在跑的，返回停了几个 */
   stopThread(threadId: string, by: ShellStopper): number {
     let count = 0
@@ -448,6 +565,7 @@ export class BackgroundShells {
     this.stopThread(threadId, 'deleted')
     const tasks = this.threads.get(threadId)
     this.threads.delete(threadId)
+    this.save(threadId)
     this.settling.delete(threadId)
     this.userStops.delete(threadId)
     if (tasks) rmSync(join(this.dir, threadKey(threadId)), { recursive: true, force: true })
@@ -461,7 +579,7 @@ export class BackgroundShells {
     const waits: Promise<void>[] = []
     for (const [id, entry] of this.running) {
       const task = this.findTask(id)
-      if (task) task.stoppedBy = 'shutdown'
+      if (task) task.stoppedBy ??= 'shutdown'
       killTree(entry.child, 'SIGTERM')
       waits.push(
         new Promise<void>((done) => {
@@ -479,6 +597,7 @@ export class BackgroundShells {
       )
     }
     await Promise.all(waits)
+    this.sealed = true
   }
 
   /**
@@ -486,13 +605,27 @@ export class BackgroundShells {
    * 取了就清掉，没有返回 null
    */
   takeStopNotice(threadId: string): string | null {
-    const tasks = this.userStops.get(threadId)
+    const tasks = [...(this.userStops.get(threadId) ?? [])]
     this.userStops.delete(threadId)
-    return tasks?.length ? formatStopNotice(tasks) : null
+    for (const task of this.journal ? this.list(threadId) : []) {
+      if (!task.continuation?.restartNotice) continue
+      tasks.push(task)
+      delete task.continuation.restartNotice
+    }
+    if (tasks.some((task) => task.continuation)) this.save(threadId)
+    return tasks.length ? formatStopNotice(tasks) : null
   }
 
   /** 模型经工具看到了这几个的状态（read、list、stop 的结果）：用户停掉的不用再在下一轮说 */
   seen(threadId: string, ids: string[]): void {
+    let changed = false
+    for (const id of ids) {
+      const task = this.get(threadId, id)
+      if (!task?.continuation?.restartNotice) continue
+      delete task.continuation.restartNotice
+      changed = true
+    }
+    if (changed) this.save(threadId)
     const tasks = this.userStops.get(threadId)
     if (!tasks) return
     const rest = tasks.filter((task) => !ids.includes(task.id))
@@ -578,8 +711,13 @@ export class BackgroundShells {
     task.signal = signal
     task.endedAt = this.now()
     task.status = task.stoppedBy ? 'stopped' : code === 0 && !signal ? 'completed' : 'failed'
+    if (task.continuation && task.stoppedBy) {
+      task.continuation.state = task.stoppedBy === 'shutdown' ? 'lost' : 'cancelled'
+      if (task.stoppedBy === 'shutdown') task.continuation.restartNotice = true
+    }
     this.host.log?.(`后台 shell ${task.id}（会话 ${task.threadId}）结束：${statusText(task)}`)
     this.evict(task.threadId)
+    if (this.threads.has(task.threadId)) this.save(task.threadId)
     this.host.changed(task.threadId)
     if (task.stoppedBy === 'user' && !this.closed)
       this.userStops.set(task.threadId, [...(this.userStops.get(task.threadId) ?? []), task])
@@ -598,7 +736,12 @@ export class BackgroundShells {
 
   /** 日志落盘之后：自己退出的攒一小会儿一起交给 host.finished */
   private afterEnded(task: ShellTask): void {
-    if (task.stoppedBy || this.closed) return
+    if (
+      task.stoppedBy ||
+      this.closed ||
+      (task.continuation && task.continuation.state !== 'registered')
+    )
+      return
     // 自己退出的：攒一小会儿，差不多同时结束的一起交出去
     const pending = this.settling.get(task.threadId)
     if (pending) {
@@ -677,7 +820,7 @@ function killTree(child: ChildProcess, signal: NodeJS.Signals): void {
 /** 命名空间。Pi 没有命名空间这一层，工具名是 litch_shell_start 这样拼起来的 */
 export const BACKGROUND_SHELL_NAMESPACE = 'litch_shell'
 
-export type ShellToolName = 'start' | 'read' | 'stop' | 'list'
+export type ShellToolName = 'start' | 'read' | 'stop' | 'list' | 'cancel'
 
 /** 起命令的那个工具：要走审批的就是它（引擎按自己“跑命令”的规矩问） */
 export const SHELL_START_TOOL: ShellToolName = 'start'
@@ -685,7 +828,7 @@ export const SHELL_START_TOOL: ShellToolName = 'start'
 const ID = { type: 'string', description: 'Task id returned by start, e.g. shell-3.' }
 
 /** 工具定义（形状同客户端工具的命名空间，client-tools.mts 的 ClientToolNamespaceSpec）。wakes：跑完会不会叫醒模型 */
-export function backgroundShellSpec(wakes: boolean): ClientToolNamespaceSpec {
+export function backgroundShellSpec(wakes: boolean, managed = false): ClientToolNamespaceSpec {
   const after = wakes
     ? 'When a task exits on its own you get a <litch-background-event> message and continue automatically, so you can end your turn instead of waiting.'
     : 'You are not notified when a task exits; check it with read.'
@@ -697,7 +840,9 @@ export function backgroundShellSpec(wakes: boolean): ClientToolNamespaceSpec {
       {
         type: 'function',
         name: 'start',
-        description: `Start a shell command in the background and return immediately with its task id. Use it for commands that take more than a couple of minutes or must keep running; run quick commands with your normal shell tool instead. stdin is closed; stdout and stderr go to a log file. ${after}`,
+        description: managed
+          ? 'Start a background command. A successful reply confirms its task ID and whether completion will wake this session.'
+          : `Start a shell command in the background and return immediately with its task id. Use it for commands that take more than a couple of minutes or must keep running; run quick commands with your normal shell tool instead. stdin is closed; stdout and stderr go to a log file. ${after}`,
         inputSchema: {
           type: 'object',
           properties: {
@@ -712,6 +857,19 @@ export function backgroundShellSpec(wakes: boolean): ClientToolNamespaceSpec {
               description:
                 'Short label shown to the user, under 60 characters. Default: the command.',
             },
+            ...(managed
+              ? {
+                  purpose: {
+                    type: 'string',
+                    maxLength: 1000,
+                    description: 'What to do with the result.',
+                  },
+                  wake_on_exit: {
+                    type: 'boolean',
+                    description: 'Default true. Set false for persistent services or listeners.',
+                  },
+                }
+              : {}),
           },
           required: ['command'],
           additionalProperties: false,
@@ -761,6 +919,21 @@ export function backgroundShellSpec(wakes: boolean): ClientToolNamespaceSpec {
         description: "List this session's background tasks with status and run time.",
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       },
+      ...(managed
+        ? [
+            {
+              type: 'function' as const,
+              name: 'cancel',
+              description: 'Cancel automatic continuation for a task without stopping its process.',
+              inputSchema: {
+                type: 'object',
+                properties: { id: ID },
+                required: ['id'],
+                additionalProperties: false,
+              },
+            },
+          ]
+        : []),
     ],
   }
 }
@@ -798,6 +971,10 @@ export async function runShellTool(
   try {
     switch (call.tool) {
       case 'start': {
+        const purpose = text(args.purpose).trim()
+        if (purpose.length > 1000) return fail('purpose must be at most 1000 characters')
+        if (args.wake_on_exit !== undefined && typeof args.wake_on_exit !== 'boolean')
+          return fail('wake_on_exit must be a boolean')
         const task = shells.start(
           call.threadId,
           {
@@ -806,11 +983,19 @@ export async function runShellTool(
             ...(text(args.title) ? { title: text(args.title) } : {}),
             ...(call.itemId ? { itemId: call.itemId } : {}),
             ...(call.turnId ? { turnId: call.turnId } : {}),
+            ...(purpose ? { purpose } : {}),
+            ...(typeof args.wake_on_exit === 'boolean' ? { wakeOnExit: args.wake_on_exit } : {}),
           },
           call.cwd,
         )
+        if (task.continuation && !task.pid) return fail('Background command failed to start.')
+        const wake = task.continuation
+          ? task.continuation.state === 'registered'
+            ? ' Completion registered for automatic continuation.'
+            : ' Automatic continuation is off.'
+          : ''
         return {
-          text: `Started background task ${task.id}${task.pid ? ` (pid ${task.pid})` : ''} in ${task.cwd}. Output log: ${task.log}`,
+          text: `Started background task ${task.id}${task.pid ? ` (pid ${task.pid})` : ''} in ${task.cwd}. Output log: ${task.log}${wake && `.${wake}`}`,
           isError: false,
         }
       }
@@ -824,6 +1009,7 @@ export async function runShellTool(
           { waitSeconds: wait, ...(max !== undefined ? { maxBytes: max } : {}) },
           signal,
         )
+        if (task.continuation && task.status !== 'running') shells.cancelWake(call.threadId, id)
         shells.seen(call.threadId, [task.id])
         const head = taskLine(task, now())
         const note =
@@ -836,10 +1022,23 @@ export async function runShellTool(
         const id = text(args.id)
         const task = shells.get(call.threadId, id)
         if (!task) return fail(`no background task ${id} in this session`)
+        if (task.continuation) shells.cancelWake(call.threadId, id)
         shells.seen(call.threadId, [id])
         if (!shells.stop(call.threadId, id, 'model'))
           return { text: `${id} is not running: ${statusText(task)}`, isError: false }
         return { text: `Stopping ${id}.`, isError: false }
+      }
+      case 'cancel': {
+        const id = text(args.id)
+        const task = shells.get(call.threadId, id)
+        if (!task?.continuation) return fail(`no managed background task ${id} in this session`)
+        const cancelled = shells.cancelWake(call.threadId, id)
+        return {
+          text: cancelled
+            ? `Cancelled automatic continuation for ${id}; the process was not stopped.`
+            : `${id} has no pending continuation (${task.continuation.state}).`,
+          isError: false,
+        }
       }
       case 'list': {
         const tasks = shells.list(call.threadId)
@@ -872,6 +1071,7 @@ export async function formatShellEvent(tasks: ShellTask[]): Promise<string> {
       [
         `Background task ${task.id} exited: ${statusText(task)} after ${formatDuration((task.endedAt ?? task.startedAt) - task.startedAt)}.`,
         `Command: ${task.command}`,
+        ...(task.continuation?.purpose ? [`Purpose: ${task.continuation.purpose}`] : []),
         `Output log: ${task.log}`,
         `<output>\n${output}\n</output>`,
       ].join('\n'),
@@ -887,9 +1087,10 @@ const NOTICE_TAG = 'litch-background-notice'
  * 标签和唤醒的不同：引擎把它接在用户那句话后面，重读历史时不能被当成一轮唤醒
  */
 export function formatStopNotice(tasks: ShellTask[]): string {
-  const lines = tasks.map(
-    (task) =>
-      `Background task ${task.id} was stopped by the user after ${formatDuration((task.endedAt ?? task.startedAt) - task.startedAt)}. Command: ${task.command}`,
+  const lines = tasks.map((task) =>
+    task.continuation?.state === 'lost'
+      ? `Background task ${task.id}: ${statusText(task)}. Its previous continuation will not run after the restart. Read the saved result or verify the outcome before deciding whether to rerun. Command: ${task.command}`
+      : `Background task ${task.id} was stopped by the user after ${formatDuration((task.endedAt ?? task.startedAt) - task.startedAt)}. Command: ${task.command}`,
   )
   return `<${NOTICE_TAG}>\n${lines.join('\n')}\n</${NOTICE_TAG}>`
 }

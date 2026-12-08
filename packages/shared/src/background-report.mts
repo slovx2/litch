@@ -16,6 +16,7 @@ export interface BackgroundReport {
   origin(threadId: string, turnId: string): LitchTurnOrigin | undefined
   /** 后台任务结束后会不会自己接着做 */
   wakes: boolean
+  wakesFor?(threadId: string): boolean
 }
 
 function markTurns(report: BackgroundReport, threadId: string, turns: unknown): unknown {
@@ -46,7 +47,11 @@ export function withBackground<T>(
   const mark = (thread: any) => {
     if (!thread || typeof thread.id !== 'string') return
     const tasks = report.tasks(thread.id)
-    if (tasks.length > 0) thread.litchBackground = { tasks, wakesOnFinish: report.wakes }
+    if (tasks.length > 0)
+      thread.litchBackground = {
+        tasks,
+        wakesOnFinish: report.wakesFor?.(thread.id) ?? report.wakes,
+      }
     if (Array.isArray(thread.turns)) thread.turns = markTurns(report, thread.id, thread.turns)
   }
   if (Array.isArray(body?.data)) for (const thread of body.data) mark(thread)

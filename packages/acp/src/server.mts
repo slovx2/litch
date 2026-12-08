@@ -39,6 +39,7 @@ import { type AcpAgentId, agentId, BACKGROUND_SHELL_AGENTS } from './agent.mjs'
 import { AGY_MAX_REPLAY_BYTES, AgyBackgroundWatch, agyNeedsReadback } from './agy-background.mjs'
 import { AgyCatalog } from './agy-catalog.mjs'
 import { AGY_COMPACT_COMMAND, hasCompactCommand } from './agy-compact.mjs'
+import { AGY_WAIT_RULE } from './agy-shell.mjs'
 import { AGY_AUTO_MODE, allowOnce, reportedMcpTool, requestPermission } from './approvals.mjs'
 import {
   type Catalog,
@@ -78,6 +79,8 @@ const trace = (direction: 'in' | 'out', message: unknown) => {
 }
 
 const EPHEMERAL_PREFIX = 'ephemeral-'
+const AGY_SHELL_JOURNAL = 'backgroundShell'
+const AGY_SHELL_RULE = 'backgroundShellRule'
 /** 回合被打断时撤回挂着的审批用的原因 */
 export const TURN_STOPPED = '回合已停止'
 
@@ -210,6 +213,8 @@ export class AcpServer {
     { turn: AcpTurn; timer?: ReturnType<typeof setTimeout> }
   >()
   private readonly stoppedUnsolicited = new Set<string>()
+  /** agy 忙时的各批完成合并，回合空闲后只启动一次接续。 */
+  private readonly agyShellWake = new Map<string, ShellTask[]>()
   /** 各连接握手时声明认识的扩展：服务端主动给的扩展内容只发给声明过的连接 */
   readonly declared = new Map<string, Set<string>>()
   private closed = false
@@ -259,15 +264,23 @@ export class AcpServer {
     )
     this.shells =
       BACKGROUND_SHELL_AGENTS.has(this.agentId) && backgroundShellEnabled(env)
-        ? new BackgroundShells(join(home, 'background-shell'), {
-            changed: (threadId) => this.publishBackground(threadId),
-            finished: (threadId, tasks) =>
-              void this.wake(threadId, tasks).catch((error) =>
-                this.notify(threadId, 'warning', {
-                  message: `后台命令结束后没能叫醒 ${this.agentName()}：${error instanceof Error ? error.message : String(error)}`,
-                }),
-              ),
-          })
+        ? new BackgroundShells(
+            join(home, 'background-shell'),
+            {
+              changed: (threadId) => this.publishBackground(threadId),
+              finished: (threadId, tasks) => this.shellFinished(threadId, tasks),
+            },
+            Date.now,
+            this.agentId === 'agy'
+              ? {
+                  read: (id) => this.store.getMeta(AGY_SHELL_JOURNAL, id),
+                  write: (id, tasks) => {
+                    if (tasks.length) this.store.setMeta(AGY_SHELL_JOURNAL, id, tasks)
+                    else this.store.deleteMeta(AGY_SHELL_JOURNAL, id)
+                  },
+                }
+              : undefined,
+          )
         : null
     this.agyBackground =
       this.agentId === 'agy'
@@ -339,6 +352,14 @@ export class AcpServer {
       ],
       origin: (threadId, turnId) => this.live.get(threadId)?.projection.origins.get(turnId),
       wakes: true,
+      ...(this.agentId === 'agy'
+        ? {
+            wakesFor: (threadId) =>
+              !this.shellWakeBlocked(threadId) &&
+              ((this.shells?.hasPendingWake(threadId) ?? false) ||
+                (this.agyBackground?.tasks(threadId).length ?? 0) > 0),
+          }
+        : {}),
     }
     this.clientTools = new ClientTools(this)
     // own：会话自己的进程，退出时只收它那几个会话的终端
@@ -574,7 +595,12 @@ export class AcpServer {
 
   /** 后台 shell 的集合变了：整份发给所有声明过 backgroundTasks 的连接（不只是订阅者，侧栏要标没打开的会话） */
   publishBackground(threadId: string): void {
-    const params = { threadId, tasks: this.report.tasks(threadId), wakesOnFinish: true }
+    if (this.closed) return
+    const params = {
+      threadId,
+      tasks: this.report.tasks(threadId),
+      wakesOnFinish: this.report.wakesFor?.(threadId) ?? this.report.wakes,
+    }
     for (const peer of this.peers.values())
       if (this.report.declared(peer.id))
         peer.send({ method: BACKGROUND_TASKS_NOTIFICATION.changed, params })
@@ -884,6 +910,7 @@ export class AcpServer {
         const commandTool =
           deviceTool?.namespace === AGY_EXTERNAL_NAMESPACE && deviceTool.tool !== 'feishu'
         if (deviceTool && !commandTool) {
+          // agy 的后台 start 在 MCP 执行入口另问实际的命令和目录。
           const once = allowOnce(params?.options)
           if (once === null) return { outcome: { outcome: 'cancelled' } }
           if (attached.projection.active) attached.projection.ensureTool(params.toolCall, notify)
@@ -1144,11 +1171,21 @@ export class AcpServer {
     agent: AgentHandle,
     threadId: string | null,
     raw: unknown,
+    inheritsShellRule = false,
   ): Promise<{ servers: unknown[]; key: string | null; meta: { _meta?: unknown } }> {
     const append = agent.caps.systemPromptAppend
     const { servers, key } = await this.clientTools.mount(threadId, raw, !append, agent.generation)
     const stored = threadId !== null && this.store.getMeta(SYSTEM_PROMPT_META, threadId) === true
-    return { servers, key, meta: append && !stored ? systemPromptMeta(toolInstructions(raw)) : {} }
+    const hasShellRule =
+      inheritsShellRule || (threadId !== null && this.store.getMeta(AGY_SHELL_RULE, threadId))
+    const instructions = [
+      // 只补后台规则；已存下的经理角色不重发也不替换。
+      ...(this.agentId === 'agy' && !hasShellRule
+        ? [`# Tool instructions: litch_shell\n${AGY_WAIT_RULE}`]
+        : []),
+      ...(!stored ? [toolInstructions(raw)] : []),
+    ].filter(Boolean)
+    return { servers, key, meta: append ? systemPromptMeta(instructions.join('\n\n')) : {} }
   }
 
   /** 只读确认 fresh 会话的规则与桥接状态，不接受替换旧会话的工具。 */
@@ -1369,7 +1406,11 @@ export class AcpServer {
     this.store.setMeta('environment', response.sessionId, environment)
     this.clientTools.remember(response.sessionId, dynamicTools)
     // agent 把建会话时带的规矩存进了会话，之后接上不再带（session-instructions.mts）
-    if (meta._meta) this.store.setMeta(SYSTEM_PROMPT_META, response.sessionId, true)
+    if (meta._meta) {
+      if (toolInstructions(dynamicTools))
+        this.store.setMeta(SYSTEM_PROMPT_META, response.sessionId, true)
+      if (this.agentId === 'agy') this.store.setMeta(AGY_SHELL_RULE, response.sessionId, true)
+    }
     const now = Math.floor(Date.now() / 1000)
     const live = this.fresh({
       id: response.sessionId,
@@ -1405,7 +1446,8 @@ export class AcpServer {
     const tools = this.clientTools.raw(thread.id)
     const environment = sessionOptions(this.store.getMeta('environment', thread.id), agent.caps)
     // 分叉出来的会话没记过存下规矩，接上时照样带（session-instructions.mts）
-    const { servers, key, meta } = await this.equip(agent, null, tools)
+    const inheritedShellRule = this.store.getMeta(AGY_SHELL_RULE, thread.id) === true
+    const { servers, key, meta } = await this.equip(agent, null, tools, inheritedShellRule)
     const response = await this.ask(agent, 'session/fork', {
       sessionId: thread.id,
       cwd: thread.cwd,
@@ -1425,6 +1467,8 @@ export class AcpServer {
     }
     this.clientTools.bind(key, response.sessionId)
     this.store.setMeta('environment', response.sessionId, environment)
+    if (inheritedShellRule || (this.agentId === 'agy' && meta._meta))
+      this.store.setMeta(AGY_SHELL_RULE, response.sessionId, true)
     if (tools) this.clientTools.remember(response.sessionId, tools)
     const now = Math.floor(Date.now() / 1000)
     const live = this.fresh({
@@ -1776,10 +1820,38 @@ export class AcpServer {
    * 后台 shell 自己结束了（shared/src/background-shell.mts）：把结果作为一句话交给 agent，另开一轮，
    * 记成后台任务唤醒的（不画成用户的话）。正在跑一轮的等它收尾再开（ACP 回合中途不能插话）
    */
+  private shellFinished(threadId: string, tasks: ShellTask[]): void {
+    if (this.closed) return
+    const agy = this.agentId === 'agy'
+    const queued = agy ? this.agyShellWake.get(threadId) : undefined
+    if (queued) {
+      queued.push(...tasks)
+      return
+    }
+    const batch = tasks.slice()
+    if (agy) this.agyShellWake.set(threadId, batch)
+    void this.wake(threadId, batch)
+      .catch((error) => {
+        if (agy) batch.length = 0
+        this.notify(threadId, 'warning', {
+          message: `后台命令结束后没能叫醒 ${this.agentName()}：${error instanceof Error ? error.message : String(error)}`,
+        })
+      })
+      .finally(() => {
+        if (!agy) return
+        this.agyShellWake.delete(threadId)
+        if (batch.length) this.shellFinished(threadId, batch)
+      })
+  }
+
   async wake(threadId: string, tasks: ShellTask[]): Promise<void> {
-    const event = await formatShellEvent(tasks)
+    const managed = this.agentId === 'agy'
     for (let attempt = 0; attempt < 600; attempt++) {
       if (this.closed) return
+      if (managed && this.shellWakeBlocked(threadId)) {
+        for (const task of tasks.splice(0)) this.shells?.cancelWake(threadId, task.id)
+        return
+      }
       const live = await this.load(threadId)
       const busy = live.running
       if (busy) {
@@ -1788,6 +1860,9 @@ export class AcpServer {
       }
       const started = await this.serial(threadId, async () => {
         if (live.running || live.projection.active) return false
+        if (this.closed || (managed && this.shellWakeBlocked(threadId))) return false
+        const batch = managed ? (this.shells?.claimWake(threadId, tasks.splice(0)) ?? []) : tasks
+        if (!batch.length) return true
         const notify = (method: string, value: any) => this.notify(threadId, method, value)
         const turn = live.projection.beginLive(notify, Date.now(), 'backgroundTask')
         live.starter = null
@@ -1795,7 +1870,10 @@ export class AcpServer {
         this.drive(live, turn, async () => [
           {
             type: 'text',
-            text: withStopNotice(event, this.shells?.takeStopNotice(threadId) ?? null),
+            text: withStopNotice(
+              await formatShellEvent(batch),
+              this.shells?.takeStopNotice(threadId) ?? null,
+            ),
           },
         ])
         return true
@@ -1803,6 +1881,14 @@ export class AcpServer {
       if (started) return
       await sleep(100)
     }
+    if (managed) tasks.length = 0
+  }
+
+  private shellWakeBlocked(threadId: string): boolean {
+    return (
+      this.stoppedUnsolicited.has(threadId) ||
+      this.store.getMeta('thread', threadId)?.archived === true
+    )
   }
 
   // 临时线程上的回合：没有 agent 会话。带输出结构的（标题、摘要）以空结果正常结束，客户端走自己的回退；普通回合拒绝
