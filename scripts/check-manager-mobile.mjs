@@ -169,10 +169,12 @@ try {
     await tapId('manager-tab:console')
     await tapId(`issue-capsule:${kind}`)
   }
+  const issueSheet = (id) => `[data-testid="issue-sheet:${id}"]`
+  const actionBar = (id) => `${issueSheet(id)} [data-testid="board-card-actions"]`
   const openIssue = async (id) => {
     await closeSheet()
     await tapId(`issue-card:${id}`)
-    await wait(`[data-testid="issue-sheet:${id}"] [data-testid="manager-issue:${id}"]`)
+    await wait(`${issueSheet(id)} [data-testid="manager-issue:${id}"]`)
   }
   const status = (id, label) =>
     read(
@@ -352,6 +354,9 @@ try {
     ),
   )
   await openIssue('D-12')
+  const reopenButton = `${actionBar('D-12')} [data-testid="decision-reopen:D-12"][role="button"]`
+  // 正文先挂载；单卡抽屉的按钮在独立底栏，等实际入口出现再检查动作。
+  await wait(reopenButton)
   assert.ok(
     await read(
       `document.querySelector('[data-testid="decision-closed:D-12"]').innerText.includes('已关闭 · 经理')`,
@@ -360,7 +365,12 @@ try {
   )
   assert.ok(
     await read(
-      `document.querySelector('[data-testid="manager-issue:D-12"]').innerText.includes('重新打开') && !document.querySelector('[data-testid="manager-issue:D-12"]').innerText.includes('修改答案')`,
+      `(() => {
+        const reopen = document.querySelector('${reopenButton}');
+        const buttons = document.querySelectorAll('${issueSheet('D-12')} [role="button"]');
+        return reopen.innerText.trim() === '重新打开' && !reopen.disabled &&
+          ![...buttons].some(button => button.innerText.trim() === '修改答案');
+      })()`,
     ),
     '从未回答的关闭决策仅提供重开',
   )
@@ -381,7 +391,8 @@ try {
     '不能提交的说明用 ink-2',
   )
   await openIssue('D-12')
-  await press('重新打开')
+  await wait(reopenButton)
+  await tapId('decision-reopen:D-12')
   await wait('[data-testid="decision-submit:D-12"]')
   await noteOpen('D-12')
   await wait('[data-testid="manager-issue:D-12"] textarea')
@@ -764,12 +775,11 @@ try {
   )
   await closeSheet()
   await openIssue('R-1')
-  assert.ok(
-    await read(
-      "!document.querySelector('[data-testid=\"manager-issue:R-1\"]').innerText.includes('提交给经理')",
-    ),
-    '无文字草稿不显示第二个提交按钮',
-  )
+  const deliverButton = `${actionBar('R-1')} [data-testid="request-deliver:R-1"][role="button"]`
+  await wait(deliverButton)
+  const textSubmit = `(() => [...document.querySelectorAll('${actionBar('R-1')} [role="button"]')]
+    .find(button => button.innerText.trim() === '提交给经理'))()`
+  assert.equal(await read(`!!${textSubmit}`), false, '无文字草稿不显示第二个提交按钮')
   await shot('mobile-request-empty')
   await wait('[data-testid="request-reply:R-1"]')
   assert.equal(
@@ -778,19 +788,15 @@ try {
     '请你做回复默认展开',
   )
   await checkGrowth('[data-testid="request-reply:R-1"]', '请你做回复')
-  await read(
-    `(()=>{const input=document.querySelector('[data-testid="manager-issue:R-1"] textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'暂时受阻');input.dispatchEvent(new Event('input',{bubbles:true}))})()`,
-  )
-  await until(
-    () =>
-      read(
-        "[...document.querySelectorAll('[data-testid=\"manager-issue:R-1\"] [role=button]')].some(e=>e.textContent==='提交给经理')",
-      ),
-    '文字回复按钮出现',
-  )
+  await fill('[data-testid="request-reply:R-1"]', '暂时受阻')
+  await until(() => read(`!!${textSubmit}`), '底栏显示文字回复按钮')
   assert.ok(
     await read(
-      "(()=>{const buttons=[...document.querySelectorAll('[data-testid=\"manager-issue:R-1\"] [role=button]')];return getComputedStyle(buttons.find(e=>e.textContent==='已复验')).backgroundColor !== getComputedStyle(buttons.find(e=>e.textContent==='提交给经理')).backgroundColor})()",
+      `(() => {
+        const deliver = document.querySelector('${deliverButton}');
+        return deliver.innerText.trim() === '已复验' &&
+          getComputedStyle(deliver).backgroundColor !== getComputedStyle(${textSubmit}).backgroundColor;
+      })()`,
     ),
     '文字提交是次要按钮',
   )
