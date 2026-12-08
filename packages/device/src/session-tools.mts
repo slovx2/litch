@@ -1155,20 +1155,29 @@ async function send(tree: SessionTree, args: Record<string, unknown>, call: Devi
     }
   }
   const input = [{ type: 'text', text, text_elements: [] }]
+  const explicitSessionMessage = tree.store.descends(threadId, call.threadId)
   // 订阅它，它这一回合结束时设备进程收得到（回报、wait）
   await tree.watch(harness, threadId)
   const link = await tree.link(harness)
   const running = tree.activeTurn(threadId)
   if (running) {
     try {
-      await link.request('turn/steer', { threadId, input, expectedTurnId: running })
+      await link.request(
+        'turn/steer',
+        { threadId, input, expectedTurnId: running },
+        { explicitSessionMessage },
+      )
       tree.store.addContact(call.threadId, threadId)
       return { thread_id: threadId, note: 'Added to the turn it is running now.' }
     } catch {
       // 回合刚好结束了：当新的一句发
     }
   }
-  await link.request('turn/start', { threadId, input }, { restartable: true })
+  await link.request(
+    'turn/start',
+    { threadId, input },
+    { restartable: true, explicitSessionMessage },
+  )
   tree.store.addContact(call.threadId, threadId)
   return { thread_id: threadId, note: 'Sent; it started a new turn.' }
 }

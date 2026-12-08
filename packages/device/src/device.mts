@@ -1656,6 +1656,15 @@ export class DeviceServer {
                   throw new Error('设备正在准备重启，暂不启动工作')
                 this.managers.resets.checkInternalInput(method, params)
                 options?.beforeSend?.()
+                if (
+                  link.native &&
+                  threadId &&
+                  options?.explicitSessionMessage &&
+                  (method === 'turn/start' || method === 'turn/steer')
+                ) {
+                  this.sessionTree.beforeExplicitSessionMessage(threadId)
+                  this.nativeBackground.input(method, { threadId }, true)
+                }
               },
             }
           : options

@@ -51,6 +51,8 @@ interface EngineRequestOptions {
   timeoutMs?: number
   beforeSend?(): void
   restartable?: boolean
+  /** 仅由确认发件方是上级的 litch_sessions.send 设置，不从协议参数取值。 */
+  explicitSessionMessage?: boolean
   /** 仅由设备验证过的后台完成投递设置，不从协议参数取值。 */
   backgroundWake?: boolean
 }
