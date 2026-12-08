@@ -17,6 +17,9 @@ export async function agyModel(log) {
   const gates = new Map()
   const commands = new Map()
   const failures = new Map()
+  const contextSizes = new Map()
+  const compactions = []
+  const compactReplies = []
   const server = createServer(async (req, res) => {
     try {
       const data = []
@@ -33,6 +36,7 @@ export async function agyModel(log) {
       const prompt = user.findLast((entry) => entry.includes('<USER_REQUEST>')) ?? user.at(-1) ?? ''
       const contents = JSON.stringify(body.contents ?? [])
       let part = { text: 'Litch fixture title' }
+      let usageMetadata
       if (names.includes('run_command')) {
         const record = { names, system, prompt, contents }
         requests.push(record)
@@ -53,7 +57,22 @@ export async function agyModel(log) {
           res.end(JSON.stringify({ error: { code, status, message } }))
           return
         }
-        if (command) {
+        const compact = user.at(-1)?.includes('continuation summary')
+        if (compact) {
+          const scripted = compactReplies.shift()
+          compactions.push(record)
+          if (scripted?.gate) await scripted.gate
+          if (scripted?.fail) {
+            res.writeHead(401, { 'content-type': 'application/json' })
+            res.end(
+              JSON.stringify({
+                error: { code: 401, status: 'UNAUTHENTICATED', message: 'Fixture summary refused' },
+              }),
+            )
+            return
+          }
+          part = { text: 'AGY_FIXTURE_COMPACT_SUMMARY: continue the original task.' }
+        } else if (command) {
           const position = command[1].next++
           const action = command[1].steps[position]
           if (action?.native) {
@@ -77,6 +96,15 @@ export async function agyModel(log) {
         }
         const gate = [...gates.entries()].find(([marker]) => prompt.includes(marker))
         if (gate) await gate[1]
+        const tokens = compact
+          ? 500
+          : [...contextSizes.entries()].find(([marker]) => prompt.includes(marker))?.[1]
+        if (tokens)
+          usageMetadata = {
+            promptTokenCount: tokens,
+            candidatesTokenCount: 20,
+            totalTokenCount: tokens + 20,
+          }
       }
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       res.end(
@@ -84,6 +112,7 @@ export async function agyModel(log) {
           candidates: [
             { content: { role: 'model', parts: [part] }, index: 0, finishReason: 'STOP' },
           ],
+          ...(usageMetadata ? { usageMetadata } : {}),
         })}\n\n`,
       )
     } catch (error) {
@@ -96,6 +125,13 @@ export async function agyModel(log) {
     url: `http://127.0.0.1:${server.address().port}`,
     requests,
     errors,
+    compactions,
+    context(marker, tokens) {
+      contextSizes.set(marker, tokens)
+    },
+    compactNext(options = {}) {
+      compactReplies.push(options)
+    },
     fail(marker, error) {
       assert.ok(!failures.has(marker))
       failures.set(marker, error)

@@ -22,6 +22,7 @@ import { MANAGER_ISSUE_METHOD } from '../packages/device/dist/packages/protocol/
 import { SESSION_TREE_METHOD } from '../packages/device/dist/packages/protocol/src/session-tree.mjs'
 import { checkAgyBackground } from './check-agy-background.mjs'
 import { checkAgyControlledTools } from './check-agy-controlled-tools.mjs'
+import { checkAgyIdleCompact } from './check-agy-idle-compact.mjs'
 import { checkDelivery } from './check-agy-manager-delivery.mjs'
 import { checkExternal, externalFixture } from './check-agy-manager-external.mjs'
 import {
@@ -54,6 +55,8 @@ const evidence = process.env.LITCH_AGY_MANAGER_OUTPUT
 const takeover = process.env.LITCH_AGY_MANAGER_TAKEOVER === '1'
 const external = takeover && process.env.LITCH_AGY_MANAGER_EXTERNAL === '1'
 const backgroundChecks = process.env.LITCH_AGY_BACKGROUND === '1'
+const idleCompactChecks = process.env.LITCH_AGY_IDLE_COMPACT === '1'
+let idleCompactNow = Date.now()
 const fixture = external
   ? await externalFixture({ root, work: paths.work, state: paths.device })
   : null
@@ -130,6 +133,18 @@ const idle = () => !device.device.sessionTree.isActive(managerThread)
 const queue = () => device.device.sessionTree.store.notes(managerThread)
 const openAcp = async () => {
   acp = new AcpServer(paths.agy, agyEnv)
+  if (idleCompactChecks) {
+    const notify = acp.agentNotification.bind(acp)
+    acp.agentNotification = (method, params, ...rest) => {
+      if (
+        params?.update?.sessionUpdate === 'usage_update' ||
+        (params?.update?.sessionUpdate === 'agent_message_chunk' &&
+          params.update.content?.text?.includes('⚠'))
+      )
+        report('agy-compact-acp.jsonl', params)
+      return notify(method, params, ...rest)
+    }
+  }
   if (process.env.LITCH_AGY_MODEL_FAILURES === '1') {
     const notify = acp.agentNotification.bind(acp)
     acp.agentNotification = (method, params, ...rest) => {
@@ -159,7 +174,7 @@ const openAcp = async () => {
     }
   }
   await acp.ask(await acp.runtime.agent(), 'authenticate', { methodId: 'gemini-api-key' })
-  if (takeover) {
+  if (takeover || idleCompactChecks) {
     const { AntigravityRouter } = await import(
       '../packages/antigravity/dist/antigravity/src/router.mjs'
     )
@@ -193,6 +208,7 @@ const openDevice = () =>
       stateDir: paths.device,
       control,
       log,
+      ...(idleCompactChecks ? { managerIdleCompactClock: () => idleCompactNow } : {}),
       ...fixture?.options,
       dial: (address) => unixConnector(address === 'fake://agy' ? agySocket : codexSocket),
     },
@@ -444,6 +460,17 @@ try {
         report,
       })
   }
+  if (idleCompactChecks)
+    await checkAgyIdleCompact({
+      client,
+      device: device.device,
+      manager: device.device.managers.manager(manager.id),
+      remote,
+      root,
+      advance: (ms) => (idleCompactNow = Math.max(idleCompactNow, Date.now()) + ms),
+      wait,
+      report,
+    })
   if (backgroundChecks) {
     client = await checkAgyBackground({
       client,

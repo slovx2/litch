@@ -1471,6 +1471,7 @@ export class SessionTree {
 
   /** 全部有回报在排队的父会话都查一遍（有客户端连上来时） */
   checkAll(): void {
+    if (this.closed) return
     for (const parentId of this.store.noteParents()) this.check(parentId)
   }
 
@@ -2478,6 +2479,7 @@ export class SessionTree {
    * 只看最近派的这些，旧的子会话早就报完了
    */
   private async recover(harness?: string): Promise<void> {
+    if (this.closed) return
     const recent = this.store
       .children()
       .filter((child) => harness === undefined || child.harness === harness)
@@ -2487,6 +2489,7 @@ export class SessionTree {
       if (!this.recoveryBudget.begin(child.threadId)) return
       try {
         const { harness, thread } = await this.read(child.threadId, true, 1)
+        if (this.closed) return
         if (busy(thread)) {
           await this.watch(harness, child.threadId)
           this.recoveryBudget.finish(child.threadId, true)
@@ -2498,6 +2501,7 @@ export class SessionTree {
           this.turnEvent(harness, 'turn/completed', { threadId: child.threadId, turn: last })
         this.recoveryBudget.finish(child.threadId, true)
       } catch (error) {
+        if (this.closed) return
         const retry = this.recoveryBudget.finish(child.threadId, false)
         this.host.log(
           `重新盯子会话 ${child.threadId} 没成：${String(error)}${retry === null ? '；已达重试上限，停止自动恢复' : ''}`,
@@ -2535,6 +2539,7 @@ export class SessionTree {
   /** 到这个 harness 的连接断了：隔一阵重开、把它上面的子会话重新盯上。运行时一时起不来就再等等，几次之后放弃 */
   private rewatch(harness: string, attempt: number): void {
     if (
+      this.closed ||
       this.rewatching.has(harness) ||
       attempt >= REWATCH_MS.length ||
       this.store.children().every((child) => child.harness !== harness)

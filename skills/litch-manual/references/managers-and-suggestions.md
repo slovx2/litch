@@ -8,7 +8,7 @@
 
 Antigravity 订阅方式使用官方 `agy acp`，可新建经理、读写本地看板、派发同 harness 或跨 harness 的全新工作线（`fresh`）并接收回报。派线须提供独立的背景和任务；经理不能以分叉方式派线。若工具桥未建立，新建或接回经理会明确报错。
 
-Antigravity 会话保留创建时的规则和工具。保存规则后可从「需换会话」提示打开接班预览，确认后创建新会话。设备会先核对工具和权限，确认失败时保留原会话。Antigravity 不支持原地刷新、空闲自动压缩或临时议题助手。用 `litch_shell.start` 启动并成功登记的命令完成后可唤醒会话。默认权限需批准实际命令；完全访问免逐次审批。无人值守会话不会停在审批卡片上。
+Antigravity 会话保留创建时的规则和工具。保存规则后可从「需换会话」提示打开接班预览，确认后创建新会话。设备会先核对工具和权限，确认失败时保留原会话。Antigravity 不支持原地刷新或临时议题助手。用 `litch_shell.start` 启动并成功登记的命令完成后可唤醒会话。默认权限需批准实际命令；完全访问免逐次审批。无人值守会话不会停在审批卡片上。
 
 GitHub 和飞书投递试点走设备受控的 `external_*` 和 `litch_feishu` 工具。绑定飞书应用后，若当前会话缺少飞书工具，需先确认接班。官方 ACP 的原生命令不提供设备凭据注入。经理和工作线都可使用 `litch_agy_external` 做结构化 Git、GitHub、飞书操作，身份来自经理绑定。接收和处理已分派的 GitHub 来信仍使用 `external_*`。
 
@@ -16,7 +16,7 @@ New managers can use a ready harness on the selected device. Claude Code, Codex,
 
 Antigravity subscription mode uses the official `agy acp` command. It supports new managers, local board operations, fresh worklines on Antigravity or another harness, and workline reports. Provide a self-contained background and task for each workline. Forking a manager into a workline is unavailable. If the tool bridge fails, creation or reconnection reports an error.
 
-Antigravity sessions retain the rules and tools supplied at creation. After saving rule changes, select **Preview handover** from the notice and confirm to create a new session. The device checks the tools and permissions first and keeps the old session if the check fails. In-place refresh, automatic idle compaction and temporary issue chats are unavailable. A command started and registered by `litch_shell.start` can wake the session on completion. Default permissions require approval for the actual command; Full access skips per-command approval. Unattended sessions do not wait for approval.
+Antigravity sessions retain the rules and tools supplied at creation. After saving rule changes, select **Preview handover** from the notice and confirm to create a new session. The device checks the tools and permissions first and keeps the old session if the check fails. In-place refresh and temporary issue chats are unavailable. A command started and registered by `litch_shell.start` can wake the session on completion. Default permissions require approval for the actual command; Full access skips per-command approval. Unattended sessions do not wait for approval.
 
 The GitHub and Feishu delivery pilot uses the device-managed `external_*` and `litch_feishu` tools. After binding a Feishu app, confirm a handover if the current session lacks the Feishu tools. Official ACP shell commands do not receive device credentials. Managers and worklines can use `litch_agy_external` for structured Git, GitHub and Feishu operations under the manager’s identity. Continue to use `external_*` to handle assigned GitHub intake.
 
@@ -465,14 +465,15 @@ these changes leave a “Manager settings updated” event. Creation, board answ
 的时间和压缩前后占用。Claude Code 报的压缩后占用是估计（只算摘要，不含工具与系统提示），
 显示为“约 X%（压缩后估计）”，下一次请求的实际占用通常更高。
 
-经理本身只在 Claude Code 和 Pi 上压缩。Codex 等其他 harness 的经理在设置里提示“本经理所用的
+经理本身只在 Claude Code、Pi 和 Antigravity 订阅会话上压缩。Codex 等其他 harness 的经理在设置里提示“本经理所用的
 harness 不支持自身压缩，仅对子会话生效”。
 
-同一设置也作用于这个经理派出的各层 Claude Code 和 Pi 子会话（工作线、工作线再派出的子会话），
+同一设置也作用于这个经理派出的各层 Claude Code、Pi 和 Antigravity 订阅子会话（工作线、工作线再派出的子会话），
 不论经理本身用哪种 harness，没有单独的开关；关闭经理的开关，子会话也一起停。子会话按同样的
 计时、阈值和回报投递规则判断；正在跑回合、有后台任务、有待处理的审批或没答的提问时不压缩。
 同一设备上最多同时压两条子会话。Codex、DSH、OpenCode 等其他 harness 的子会话不自动压缩。
 Pi 自己判断有没有可压的内容，会话太小或刚压过时这次不压，同一段空闲不再重试。
+Antigravity 只在会话报告了 `/compact` 且普通回合报告了新的上下文用量时自动压缩。后台命令还在跑或结果待送时跳过；压缩期间发来的消息等压缩回合结束再送。压完没有报告新用量时，不显示压缩后占用。
 工作线页签的卡片上显示该子会话最近一次成功的压缩，会话里也有这次压缩的记录。
 
 On desktop, open a manager’s Settings → Environment; the Context maintenance section is saved with
@@ -492,10 +493,10 @@ usage before and after it. Claude Code reports post-compaction usage as an estim
 without tools and the system prompt), shown as “about X% (post-compaction estimate)”; the next
 request usually uses more.
 
-A manager compacts itself only on Claude Code and Pi. For managers on Codex and other harnesses, the
+A manager compacts itself only on Claude Code, Pi and Antigravity subscription sessions. For managers on Codex and other harnesses, the
 settings note that the setting applies only to sub-sessions.
 
-The same setting applies to every Claude Code and Pi session the manager starts, at any depth: work
+The same setting applies to Claude Code, Pi and Antigravity subscription sessions the manager starts, at any depth: work
 lines and the sessions they start, whatever harness the manager itself uses. There is no separate
 switch; turning the manager’s setting off stops them too. Sub-sessions use the same clock and
 thresholds and report delivery rules. They are skipped while a turn or background task is running
@@ -504,6 +505,8 @@ compacts at most two sub-sessions at a time. Sub-sessions on Codex, DSH, OpenCod
 are not compacted automatically. Pi decides whether there is anything to compact; if the session is
 too small or was just compacted, it is skipped for the rest of that idle period. Each work line card
 shows its most recent successful compaction, which also appears in the session.
+
+Antigravity compacts only when that session advertises `/compact` and the last ordinary turn reports fresh context usage. Litch skips a session while a background command is running or its result is waiting for delivery. Messages sent during compaction wait for the compaction turn to finish. If Antigravity supplies no new usage after compaction, Litch leaves the after value blank.
 
 ### 无人值守时不等人 / No waiting while unattended
 

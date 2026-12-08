@@ -31,6 +31,12 @@ import {
 const LINEAGE = 'litch/thread/lineage/updated'
 const PROPOSALS = 'litch/sessionProposal/changed'
 
+test('设备关闭后晚到的引擎重连不再从旧库读取回报', async () => {
+  const env = treeRig()
+  await env.close()
+  assert.doesNotThrow(() => env.device.sessionTree.checkAll())
+})
+
 /** 设备进程自己的连接替 pi 上的父会话开的回合（唤醒），按顺序 */
 const wakesOf = (env: ReturnType<typeof treeRig>, threadId: string) =>
   env.pi

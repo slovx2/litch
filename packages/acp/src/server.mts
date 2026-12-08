@@ -1,9 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { BACKGROUND_TASKS_NOTIFICATION } from '../../protocol/src/background-tasks.mjs'
 import { AGY_EXTERNAL_NAMESPACE } from '../../protocol/src/client-tools-agy-external.mjs'
 import { EXTENSION } from '../../protocol/src/device.mjs'
+import {
+  type IdleCompactSnapshot,
+  MANAGER_IDLE_COMPACT_EXTENSION,
+} from '../../protocol/src/manager-idle-compact.mjs'
 import {
   type BackgroundReport,
   notificationWithOrigin,
@@ -38,7 +43,14 @@ import { sleep } from '../../shared/src/util.mjs'
 import { type AcpAgentId, agentId, BACKGROUND_SHELL_AGENTS } from './agent.mjs'
 import { AGY_MAX_REPLAY_BYTES, AgyBackgroundWatch, agyNeedsReadback } from './agy-background.mjs'
 import { AgyCatalog } from './agy-catalog.mjs'
-import { AGY_COMPACT_COMMAND, hasCompactCommand } from './agy-compact.mjs'
+import {
+  AGY_COMMANDS_META,
+  AGY_COMPACT_COMMAND,
+  AGY_CONTEXT_META,
+  type AgyContextUsage,
+  hasCompactCommand,
+  readContextUsage,
+} from './agy-compact.mjs'
 import { AGY_WAIT_RULE } from './agy-shell.mjs'
 import { AGY_AUTO_MODE, allowOnce, reportedMcpTool, requestPermission } from './approvals.mjs'
 import {
@@ -154,6 +166,7 @@ interface Running {
   /** 交出提示词后 agent 有过动静（更新、反向请求）：agy 的静默看门狗据此不再追究 */
   heard: boolean
   agyModelError?: string | undefined
+  agyContext?: AgyContextUsage | undefined
 }
 
 /** 适配器库里记的会话摘要（经这个入口建过、打开过的会话） */
@@ -728,7 +741,15 @@ export class AcpServer {
   private apply(live: LiveThread, update: unknown): void {
     const id = live.projection.thread.id
     const patch = update as any
-    live.running?.timing.update(patch)
+    const running = live.running
+    running?.timing.update(patch)
+    if (
+      this.agentId === 'agy' &&
+      patch?.sessionUpdate === 'usage_update' &&
+      running?.sent &&
+      running.turn === live.projection.active
+    )
+      running.agyContext = readContextUsage(patch, running.turn.id, currentModel(live.projection))
     if (
       this.agentId === 'agy' &&
       live.running?.sent &&
@@ -770,14 +791,20 @@ export class AcpServer {
       return
     }
     const compactable = hasCompactCommand(live.projection.commands)
+    const previousModel =
+      this.agentId === 'agy' && patch?.sessionUpdate === 'config_option_update'
+        ? currentModel(live.projection)
+        : undefined
     const change = live.projection.update(update, (method, params) =>
       this.notify(id, method, params),
     )
     if (change === 'settings') {
+      if (previousModel !== undefined) this.checkAgyContextModel(live, previousModel)
       this.saveCatalog(live)
       this.notify(id, 'thread/settings/updated', { threadSettings: settings(this, live) })
     } else if (change === 'commands') {
       this.store.setMeta('commands', live.projection.thread.cwd, live.projection.commands)
+      this.saveAgyCommands(live)
       // agy 能不能压缩跟着命令清单走（declaration.mts）：变了让客户端重读会话能力
       if (this.agentId === 'agy' && hasCompactCommand(live.projection.commands) !== compactable)
         this.notify(id, 'thread/settings/updated', { threadSettings: settings(this, live) })
@@ -1054,7 +1081,10 @@ export class AcpServer {
         this.store.getMeta('turnOrigins', id) ?? {},
       )
       Object.assign(live.projection, this.store.getMeta('catalog', id) ?? {})
-      live.projection.commands = this.store.getMeta('commands', record.cwd) ?? []
+      live.projection.commands =
+        (this.agentId === 'agy'
+          ? this.store.getMeta(AGY_COMMANDS_META, id)?.commands
+          : this.store.getMeta('commands', record.cwd)) ?? []
       this.live.set(id, live)
       return live
     }
@@ -1073,7 +1103,8 @@ export class AcpServer {
       this.catalogFrom(live, response)
       live.generation = agent.generation
     }
-    live.projection.commands = this.store.getMeta('commands', listed.cwd) ?? []
+    if (this.agentId !== 'agy')
+      live.projection.commands = this.store.getMeta('commands', listed.cwd) ?? []
     this.live.set(id, live)
     return live
   }
@@ -1209,13 +1240,32 @@ export class AcpServer {
   /** session/new、load、resume、fork 的应答里带的模型、模式、配置项 */
   private catalogFrom(live: LiveThread, response: any): void {
     const { projection } = live
+    const previousModel = currentModel(projection)
     if (Array.isArray(response?.configOptions)) projection.configOptions = response.configOptions
     if (response?.models && Array.isArray(response.models.availableModels))
       projection.models = response.models
     if (response?.modes && Array.isArray(response.modes.availableModes))
       projection.modes = response.modes
-    if (Array.isArray(response?.availableCommands)) projection.commands = response.availableCommands
+    if (Array.isArray(response?.availableCommands)) {
+      projection.commands = response.availableCommands
+      this.saveAgyCommands(live)
+    }
+    this.checkAgyContextModel(live, previousModel)
     this.saveCatalog(live)
+  }
+
+  private checkAgyContextModel(live: LiveThread, previousModel: string | null): void {
+    if (this.agentId !== 'agy' || currentModel(live.projection) === previousModel) return
+    this.store.deleteMeta(AGY_CONTEXT_META, live.projection.thread.id)
+    if (live.running) live.running.agyContext = undefined
+  }
+
+  private saveAgyCommands(live: LiveThread): void {
+    if (this.agentId !== 'agy' || live.projection.thread.ephemeral) return
+    this.store.setMeta(AGY_COMMANDS_META, live.projection.thread.id, {
+      commands: live.projection.commands,
+      build: this.runtime.known?.agentInfo?.version ?? null,
+    })
   }
 
   private saveCatalog(live: LiveThread): void {
@@ -1424,7 +1474,7 @@ export class AcpServer {
     })
     live.generation = agent.generation
     this.catalogFrom(live, response)
-    if (!Array.isArray(response.availableCommands))
+    if (this.agentId !== 'agy' && !Array.isArray(response.availableCommands))
       live.projection.commands = this.store.getMeta('commands', cwd) ?? []
     this.live.set(live.projection.thread.id, live)
     this.save(live)
@@ -1487,7 +1537,7 @@ export class AcpServer {
       modes: structuredClone(source.projection.modes),
     })
     this.catalogFrom(live, response)
-    live.projection.commands = source.projection.commands
+    if (this.agentId !== 'agy') live.projection.commands = source.projection.commands
     this.live.set(live.projection.thread.id, live)
     this.save(live, true)
     this.saveTurns(live)
@@ -1588,17 +1638,89 @@ export class AcpServer {
     return turn
   }
 
-  /**
-   * thread/compact/start，仅 agy（agy-compact.mts）：开一个只有压缩条目的回合，交一条“/compact”。
-   * 会话的命令清单里没有 compact 的（旧版 agy、还没报过清单）答 -32601，和声明一致（declaration.mts）
-   */
-  compact(peer: RpcPeer, live: LiveThread): void {
+  requireIdleCompact(peer: RpcPeer): void {
+    if (this.agentId !== 'agy' || !this.declared.get(peer.id)?.has(MANAGER_IDLE_COMPACT_EXTENSION))
+      throw new ProtocolError(-32601, '未声明经理空闲压缩能力')
+  }
+
+  private hasAgyCompact(id: string): boolean {
+    const advertised = this.store.getMeta(AGY_COMMANDS_META, id)
+    return (
+      advertised?.build === (this.runtime.known?.agentInfo?.version ?? null) &&
+      hasCompactCommand(advertised?.commands)
+    )
+  }
+
+  private compactBackgroundBusy(id: string): boolean {
+    return (
+      (this.shells?.runningCount(id) ?? 0) > 0 ||
+      this.shells?.hasPendingWake(id) === true ||
+      this.agyShellWake.has(id) ||
+      (this.agyBackground?.tasks(id).length ?? 0) > 0
+    )
+  }
+
+  async idleCompactSnapshot(peer: RpcPeer, id: string): Promise<IdleCompactSnapshot> {
+    this.requireIdleCompact(peer)
+    // 探测只读适配器记录，不为探测载入原生会话。
+    if (!this.record(id)) throw new ThreadNotFound(id)
+    return this.compactSnapshot(await this.load(id))
+  }
+
+  private compactSnapshot(live: LiveThread): IdleCompactSnapshot {
+    const { projection } = live
+    const id = projection.thread.id
+    if (!this.hasAgyCompact(id))
+      throw new ProtocolError(-32601, '这个 Antigravity 会话未声明 compact 命令')
+    const meta = this.store.getMeta('thread', id)
+    const latest = projection.turns.at(-1)
+    const work = projection.turns.findLast((turn) => turn.items[0]?.type !== 'contextCompaction')
+    const saved: AgyContextUsage | null = this.store.getMeta(AGY_CONTEXT_META, id)
+    const usage =
+      saved &&
+      latest?.status === 'completed' &&
+      saved.turnId === latest.id &&
+      saved.model === currentModel(projection)
+        ? saved
+        : null
+    return {
+      idle:
+        !projection.thread.ephemeral &&
+        !meta?.archived &&
+        !meta?.parentThreadId &&
+        !live.running &&
+        projection.status().type === 'idle' &&
+        !this.compactBackgroundBusy(id) &&
+        this.queue.list(id).length === 0,
+      lastTurnId: work?.id ?? null,
+      lastTurnActivityAt: work ? Math.max(work.startedAt, work.completedAt ?? 0) * 1000 : null,
+      usageTurnId: usage?.turnId ?? null,
+      usedTokens: usage?.usedTokens ?? null,
+      windowTokens: usage?.windowTokens ?? null,
+    }
+  }
+
+  /** 通过会话的 /compact 命令压缩；自动模式还要用当前快照核对。 */
+  compact(peer: RpcPeer, live: LiveThread, snapshot?: unknown): { turnId?: string } {
     const { projection } = live
     const threadId = projection.thread.id
-    if (this.agentId !== 'agy' || !hasCompactCommand(projection.commands))
+    if (this.agentId !== 'agy' || !this.hasAgyCompact(threadId))
       throw new ProtocolError(-32601, `${this.agentName()} 不支持手动压缩`)
     if (projection.thread.ephemeral) throw new ProtocolError(-32004, '临时线程没有 agent 会话')
-    if (!projection.hasActiveTools()) this.finishUnsolicited(threadId)
+    const unattended = snapshot !== undefined
+    let sampled: string | null = null
+    if (unattended) {
+      this.requireIdleCompact(peer)
+      const current = this.compactSnapshot(live)
+      if (
+        !current.idle ||
+        !current.usageTurnId ||
+        current.usageTurnId !== current.lastTurnId ||
+        !isDeepStrictEqual(current, snapshot)
+      )
+        throw new ProtocolError(-32009, '自动压缩之前会话状态已改变或用量未知')
+      sampled = current.usageTurnId
+    } else if (!projection.hasActiveTools()) this.finishUnsolicited(threadId)
     if (projection.active) throw new ProtocolError(-32009, '会话已有活动回合')
     // 什么都没有时 agy 会把“/compact”当普通的话交给模型
     if (!projection.turns.some((turn) => turn.status === 'completed'))
@@ -1607,11 +1729,39 @@ export class AcpServer {
     this.stoppedUnsolicited.delete(threadId)
     const notify = (method: string, value: any) => this.notify(threadId, method, value)
     this.subscribe(peer, threadId)
-    const turn = projection.beginLive(notify)
+    // 先占用回合，等应答交给设备认领 turnId 再发维护回合通知。
+    const staged: Array<() => void> = []
+    const announce = unattended
+      ? (method: string, value: any) => staged.push(() => notify(method, value))
+      : notify
+    const turn = projection.beginLive(announce)
     live.starter = { turnId: turn.id, peerId: peer.id }
-    projection.compaction(notify)
+    projection.compaction(announce)
     this.save(live, true)
-    this.drive(live, turn, async () => [{ type: 'text', text: `/${AGY_COMPACT_COMMAND}` }])
+    const gate = unattended
+      ? new Promise<void>((resolve) => {
+          setImmediate(() => {
+            for (const emit of staged) emit()
+            resolve()
+          })
+        })
+      : undefined
+    this.drive(
+      live,
+      turn,
+      async () => {
+        if (
+          unattended &&
+          (!this.hasAgyCompact(threadId) ||
+            this.compactBackgroundBusy(threadId) ||
+            this.store.getMeta(AGY_CONTEXT_META, threadId)?.turnId !== sampled)
+        )
+          throw new Error('自动压缩之前会话能力、后台任务或用量已改变')
+        return [{ type: 'text', text: `/${AGY_COMPACT_COMMAND}` }]
+      },
+      gate,
+    )
+    return unattended ? { turnId: turn.id } : {}
   }
 
   /**
@@ -1672,6 +1822,7 @@ export class AcpServer {
     live: LiveThread,
     turn: AcpTurn,
     prompt: (agent: AgentHandle) => Promise<unknown[]>,
+    announce?: Promise<void>,
   ): void {
     const { projection } = live
     const threadId = projection.thread.id
@@ -1700,6 +1851,8 @@ export class AcpServer {
       let endedNormally = false
       let silence: ReturnType<AcpServer['watchSilence']> | null = null
       try {
+        if (announce) await announce
+        if (running.stopped || projection.active !== turn) return
         timing.mark('attach.started')
         const agent = await this.attach(live)
         timing.mark('attach.ended', { generation: agent.generation })
@@ -1732,13 +1885,26 @@ export class AcpServer {
           if (running.prompt === current) break
         }
         endedNormally = response?.stopReason === 'end_turn'
-        if (projection.active === turn)
+        if (projection.active === turn) {
+          const compactError =
+            announce &&
+            response?.stopReason !== 'cancelled' &&
+            (!endedNormally || turn.items.some((item) => item.type === 'agentMessage'))
+              ? 'Antigravity 未正常完成 /compact。'
+              : undefined
+          const error = running.agyModelError ?? compactError
           projection.finish(
-            endedNormally && !running.stopped && running.agyModelError
-              ? { error: running.agyModelError }
-              : { stopReason: String(response?.stopReason ?? 'end_turn'), usage: response?.usage },
+            running.stopped
+              ? { interrupted: true }
+              : error && (announce || endedNormally)
+                ? { error }
+                : {
+                    stopReason: String(response?.stopReason ?? 'end_turn'),
+                    usage: response?.usage,
+                  },
             notify,
           )
+        }
       } catch (error) {
         if (projection.active === turn)
           projection.finish(
@@ -1754,6 +1920,8 @@ export class AcpServer {
         if (live.running === running) live.running = null
         this.save(live, true)
         this.saveTurns(live)
+        if (endedNormally && turn.status === 'completed' && running.agyContext)
+          this.store.setMeta(AGY_CONTEXT_META, threadId, running.agyContext)
         if (
           endedNormally &&
           turn.status === 'completed' &&
@@ -2027,7 +2195,11 @@ export class AcpServer {
       }
       delete pending.agentMode
     }
-    if (model && model !== currentModel(projection)) await setModel(send, id, projection, model)
+    if (model && model !== currentModel(projection)) {
+      const previousModel = currentModel(projection)
+      await setModel(send, id, projection, model)
+      this.checkAgyContextModel(live, previousModel)
+    }
     if (effort && effort !== currentEffort(projection))
       await setEffort(send, id, projection, effort)
     const plan = planMode(projection)
@@ -2154,6 +2326,8 @@ export class AcpServer {
       'catalog',
       'turns',
       'turnOrigins',
+      AGY_COMMANDS_META,
+      AGY_CONTEXT_META,
       'agyApproval',
       'environment',
       'dynamicTools',

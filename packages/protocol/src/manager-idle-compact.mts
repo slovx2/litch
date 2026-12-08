@@ -1,4 +1,4 @@
-/** 经理设备设置和 Claude 内部压缩入口共用的形状。 */
+/** 经理设备设置和引擎内部压缩入口共用的形状。 */
 export const MANAGER_IDLE_COMPACT_EXTENSION = 'litchManagerIdleCompact'
 export const IDLE_COMPACT_READ = 'litch/thread/idleCompact/read'
 
@@ -12,7 +12,7 @@ export interface ManagerIdleCompactSettings {
  * 引擎有带条件的压缩入口（idleCompact/read、thread/compact/start 带快照）的 harness。
  * 设置对所有经理开放；经理本身只在这些 harness 上压缩，子会话也只压这些 harness 的。
  */
-export const IDLE_COMPACT_HARNESSES: readonly string[] = ['claude-code', 'pi']
+export const IDLE_COMPACT_HARNESSES: readonly string[] = ['claude-code', 'pi', 'agy']
 export const idleCompactSupports = (harness: string): boolean =>
   IDLE_COMPACT_HARNESSES.includes(harness)
 

@@ -7,11 +7,39 @@
 //   - 会话里还什么都没有时，agy 把“/compact”当普通的话交给模型，所以没有回合的会话不压，直接拒绝；
 //   - 回放历史里“/compact”是一条用户的话（适配器经手的会话以适配器库里的回合为准，不受影响）。
 //
-// 能力按命令清单判断，不按版本：会话报的斜杠命令（available_commands_update，按目录记着）里有 compact，
+// 能力按会话的命令清单判断，不按固定版本：会话报的斜杠命令（available_commands_update）里有 compact，
 // 才声明 features.compact（declaration.mts）。旧版或没报过命令清单的不声明，调了答 -32601。
 
 /** agy 的压缩命令名 */
 export const AGY_COMPACT_COMMAND = 'compact'
+export const AGY_COMMANDS_META = 'agyCommands'
+export const AGY_CONTEXT_META = 'agyContext'
+
+export interface AgyContextUsage {
+  turnId: string
+  model: string | null
+  usedTokens: number
+  windowTokens: number
+}
+
+/** 只取 ACP 报的当前占用；prompt 响应里的 usage 是本次请求消耗，不能拿来算是否压缩。 */
+export function readContextUsage(
+  value: { used?: unknown; size?: unknown },
+  turnId: string,
+  model: string | null,
+): AgyContextUsage | undefined {
+  const { used, size } = value
+  if (
+    typeof used !== 'number' ||
+    !Number.isSafeInteger(used) ||
+    used < 0 ||
+    typeof size !== 'number' ||
+    !Number.isSafeInteger(size) ||
+    size <= 0
+  )
+    return undefined
+  return { turnId, model, usedTokens: used, windowTokens: size }
+}
 
 /** 命令清单里有没有压缩命令 */
 export function hasCompactCommand(commands: unknown): boolean {
