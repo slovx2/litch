@@ -5,6 +5,17 @@ import { verifyPatchBase } from './ci/release-patch-base.mjs'
 import { isCompleteReleaseFull } from './full-proof.mjs'
 import { readFullProofArtifact } from './full-proof-artifact.mjs'
 
+const desktopReleaseTag = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
+const mobileOnlySuffix = '-mobile'
+
+function isMobileOnlyTag(tag) {
+  return (
+    typeof tag === 'string' &&
+    tag.endsWith(mobileOnlySuffix) &&
+    desktopReleaseTag.test(tag.slice(0, -mobileOnlySuffix.length))
+  )
+}
+
 export function checkNightly({
   nightly,
   fullPassed,
@@ -47,7 +58,7 @@ export function checkNightly({
 
 export function checkVersion(tag, latest) {
   const parse = (value) => {
-    const match = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(value)
+    const match = desktopReleaseTag.exec(value)
     if (!match) throw new Error(`正式发布只接受 v主.次.补丁：${value}`)
     return match.slice(1).map(BigInt)
   }
@@ -202,8 +213,11 @@ export async function releasePolicy(
     }
     if (published.length) {
       checkVersion(process.env.TAG, api(`repos/${repo}/releases/latest`).tag_name)
-      // 同时防止 latest 标记曾被手工设旧时继续倒退。
-      for (const release of published) checkVersion(process.env.TAG, release.tag_name)
+      // GitHub 不在读取结果中返回 make_latest；只有约定的手机单发后缀不参与桌面版本排序。
+      // Latest 仍须是桌面正式标签，已公开的所有桌面正式版也照常检查，避免手工设旧 Latest 后倒退。
+      for (const release of published) {
+        if (!isMobileOnlyTag(release.tag_name)) checkVersion(process.env.TAG, release.tag_name)
+      }
     } else checkVersion(process.env.TAG)
   }
   return message

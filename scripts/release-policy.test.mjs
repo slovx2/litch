@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { checkNightly, checkVersion } from './release-policy.mjs'
+import { checkNightly, checkVersion, releasePolicy } from './release-policy.mjs'
 
 const sha = 'a'.repeat(40)
 const nightly = { id: 123, conclusion: 'failure', html_url: 'https://example.test/run/123' }
@@ -51,6 +52,72 @@ test('发布版本严格递增，不能覆盖已公开的同版本', () => {
   for (const tag of ['v0.28.1', 'v0.28.2', 'v0.28.3-beta', 'main']) {
     assert.throws(() => checkVersion(tag, 'v0.28.2'))
   }
+})
+
+test('0.57.0 的 77 条 Release 历史允许手机单发版，并保持正式版的防倒退检查', async (t) => {
+  // 保留 0.57.0 首次 Verify 时 GitHub 返回的顺序，仅留版本政策使用的三个字段。
+  const releases = JSON.parse(
+    readFileSync(
+      new URL('./fixtures/release-policy-v0.57.0-history.json', import.meta.url),
+      'utf8',
+    ),
+  ).map(([tag_name, draft, prerelease]) => ({ tag_name, draft, prerelease }))
+  assert.equal(releases.length, 77)
+  assert.deepEqual(releases[0], { tag_name: 'v0.56.1-mobile', draft: false, prerelease: false })
+  for (const [key, value] of Object.entries({
+    GITHUB_REPOSITORY: 'fixture/repo',
+    CANDIDATE_SHA: sha,
+    TAG: 'v0.57.0',
+    GITHUB_STEP_SUMMARY: '',
+    NIGHTLY_TRIAGE: '',
+  })) {
+    const previous = process.env[key]
+    process.env[key] = value
+    t.after(() => {
+      if (previous === undefined) delete process.env[key]
+      else process.env[key] = previous
+    })
+  }
+  let latest = 'v0.56.0'
+  let history = releases
+  let tagExists = false
+  const services = {
+    api(path, paginate) {
+      if (path.includes('/workflows/full.yml/runs?')) {
+        return { workflow_runs: [{ ...nightly, conclusion: 'success' }] }
+      }
+      if (path.includes('/issues?labels=release-blocker')) return []
+      if (path.includes('/git/matching-refs/tags/')) {
+        return tagExists ? [{ ref: `refs/tags/${process.env.TAG}` }] : []
+      }
+      if (path.includes('/commits/')) return { sha }
+      if (path.endsWith('/releases/latest')) return { tag_name: latest }
+      if (path.includes('/releases?')) {
+        assert.equal(paginate, true)
+        return history
+      }
+      throw new Error(`意外请求：${path}`)
+    },
+  }
+  await releasePolicy({ allowMissingTag: true }, services)
+  tagExists = true
+  await releasePolicy({}, services)
+
+  latest = 'v0.56.1-mobile'
+  await assert.rejects(releasePolicy({}, services), /正式发布只接受.*v0\.56\.1-mobile/)
+  latest = 'v0.56.0'
+  const published = (tag_name) => ({ tag_name, draft: false, prerelease: false })
+  history = [published('v0.58.0-mobile'), ...releases]
+  await releasePolicy({}, services)
+  history = [published('v0.58.0'), ...releases]
+  await assert.rejects(releasePolicy({}, services), /早于最新版 v0\.58\.0/)
+  history = [published('v0.57.0'), ...releases]
+  await assert.rejects(releasePolicy({}, services), /已经公开/)
+  history = [published('v0.58.0-unknown'), ...releases]
+  await assert.rejects(releasePolicy({}, services), /正式发布只接受.*v0\.58\.0-unknown/)
+  history = releases
+  process.env.TAG = 'v0.57.1-mobile'
+  await assert.rejects(releasePolicy({}, services), /正式发布只接受.*v0\.57\.1-mobile/)
 })
 
 test('修复版政策不查询夜间，仍重查blocker与正式基线；没有patch证明不能借环境变量绕过', async (t) => {
