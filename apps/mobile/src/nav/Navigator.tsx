@@ -17,7 +17,9 @@ import { PairDeviceScreen } from '../screens/devices/PairDeviceScreen'
 import { FilesScreen } from '../screens/files/FilesScreen'
 import { ManagerIssueScreen } from '../screens/managers/issues/ManagerIssueScreen'
 import { ManagerConsoleScreen } from '../screens/managers/ManagerConsoleScreen'
+import { ManagerSettingsScreen } from '../screens/managers/ManagerSettingsScreen'
 import { ManagersScreen } from '../screens/managers/ManagersScreen'
+import { NewManagerScreen } from '../screens/managers/NewManagerScreen'
 import { NewSessionScreen } from '../screens/new-session/NewSessionScreen'
 import { ProposalStartScreen } from '../screens/proposals/ProposalStartScreen'
 import { ProposalsScreen } from '../screens/proposals/ProposalsScreen'
@@ -65,6 +67,8 @@ export function Navigator() {
         component={ManagerConsoleScreen}
       />
       <Stack.Screen name="ManagerIssue" component={ManagerIssueScreen} />
+      <Stack.Screen name="NewManager" component={NewManagerScreen} />
+      <Stack.Screen name="ManagerSettings" component={ManagerSettingsScreen} />
       <Stack.Screen
         name="Devices"
         getId={() => (tablet ? 'devices' : undefined)}

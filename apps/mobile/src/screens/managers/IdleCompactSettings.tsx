@@ -1,64 +1,38 @@
-// 手机上的经理设置：空闲自动压缩。开关与名称同一行，两个短数值并排；只提交 idleCompact。
+// 经理设置页里“上下文维护”一节：空闲自动压缩。开关与名称同一行，两个短数值并排；
+// 草稿、校验和提交补丁与桌面共用 packages/ui/src/manager/idle-compact-draft.ts，由设置页一起保存。
 import {
   IDLE_COMPACT_MINUTES,
   IDLE_COMPACT_PERCENT,
   idleCompactSupports,
-  type ManagerIdleCompactSettings,
   type ManagerView,
 } from '@litch/core'
-import { useState } from 'react'
 import { StyleSheet, Switch, Text, TextInput, View } from 'react-native'
-import { reasonOf } from '../../../../../packages/ui/src/app/errors.ts'
-import {
-  checkIdleCompact,
-  idleCompactDraft,
+import type {
+  IdleCompactCheck,
+  IdleCompactDraft,
 } from '../../../../../packages/ui/src/manager/idle-compact-draft.ts'
-import { useChannel } from '../../shell/services'
 import { useT } from '../../ui/i18n'
-import { Button } from '../../ui/kit/controls'
-import { IconButton } from '../../ui/kit/Icon'
-import { Dialog } from '../../ui/kit/overlays'
+import { SectionLabel } from '../../ui/kit/controls'
+import { InfoTip } from '../../ui/kit/InfoTip'
 import { useTheme } from '../../ui/theme'
 
-export function IdleCompactSettings({
+export function IdleCompactFields({
   manager,
-  saved,
+  draft,
+  check,
   disabled,
-  onClose,
+  onChange,
 }: {
   manager: ManagerView
-  saved: ManagerIdleCompactSettings
+  draft: IdleCompactDraft
+  check: IdleCompactCheck
   disabled: boolean
-  onClose(): void
+  onChange(next: IdleCompactDraft): void
 }) {
   const t = useT()
-  const channel = useChannel()
   const theme = useTheme()
   const { c, font } = theme
-  const [draft, setDraft] = useState(() => idleCompactDraft(saved))
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [explain, setExplain] = useState(false)
-  const check = checkIdleCompact(draft, saved)
-  const locked = disabled || busy
-  async function submit() {
-    if (locked || !check.changed || !check.value) return
-    setBusy(true)
-    setError('')
-    try {
-      await channel.command('managers.update', {
-        deviceId: manager.deviceId,
-        managerId: manager.id,
-        patch: { idleCompact: check.value },
-      })
-      onClose()
-    } catch (cause) {
-      setError(reasonOf(cause, t))
-    } finally {
-      setBusy(false)
-    }
-  }
-  const valuesOff = locked || !draft.enabled
+  const valuesOff = disabled || !draft.enabled
   const number = (
     field: 'minutes' | 'percent',
     label: string,
@@ -75,7 +49,7 @@ export function IdleCompactSettings({
           keyboardType="number-pad"
           value={draft[field]}
           editable={!valuesOff}
-          onChangeText={(value) => setDraft({ ...draft, [field]: value })}
+          onChangeText={(value) => onChange({ ...draft, [field]: value })}
           style={[
             styles.input,
             {
@@ -96,40 +70,19 @@ export function IdleCompactSettings({
     </View>
   )
   return (
-    <Dialog
-      visible
-      onClose={onClose}
-      footer={
-        <View style={styles.footer}>
-          <Button kind="quiet" label={t('app.cancel')} onPress={onClose} />
-          <Button
-            label={t('manager.save')}
-            busy={busy}
-            testID="manager-idle-save"
-            disabled={locked || !check.changed || !check.value}
-            onPress={() => void submit()}
-          />
-        </View>
-      }
-    >
-      <View style={styles.body} testID="manager-idle-compact">
-        {/* 已在对话框里：问号就地展开说明，不再叠一层弹窗 */}
-        <View style={styles.titleRow}>
-          <Text style={{ color: c.ink, fontSize: font.size.body, fontWeight: '600' }}>
-            {t('manager.idleCompact.title')}
-          </Text>
-          <IconButton
-            icon="help"
-            size={15}
-            label={`${t('manager.idleCompact.title')} · ${t('help.label')}`}
-            expanded={explain}
+    <View testID="manager-idle-compact">
+      <SectionLabel
+        help={
+          <InfoTip
+            title={t('manager.idleCompact.title')}
+            text={t('manager.idleCompact.hint')}
             testID="manager-idle-help"
-            onPress={() => setExplain(!explain)}
           />
-        </View>
-        {explain ? (
-          <Text style={[styles.note, { color: c.ink3 }]}>{t('manager.idleCompact.hint')}</Text>
-        ) : null}
+        }
+      >
+        {t('manager.idleCompact.title')}
+      </SectionLabel>
+      <View style={[styles.body, { backgroundColor: c.panel }]}>
         <View>
           <View style={styles.switchRow}>
             <Text style={{ flex: 1, color: c.ink, fontSize: font.size.body }}>
@@ -137,8 +90,8 @@ export function IdleCompactSettings({
             </Text>
             <Switch
               value={draft.enabled}
-              onValueChange={(enabled) => setDraft({ ...draft, enabled })}
-              disabled={locked}
+              onValueChange={(enabled) => onChange({ ...draft, enabled })}
+              disabled={disabled}
               accessibilityLabel={t('manager.idleCompact.enabled')}
               testID="manager-idle-enabled"
             />
@@ -165,19 +118,13 @@ export function IdleCompactSettings({
             IDLE_COMPACT_PERCENT,
           )}
         </View>
-        {error ? (
-          <Text role="alert" style={{ color: c.err }}>
-            {error}
-          </Text>
-        ) : null}
       </View>
-    </Dialog>
+    </View>
   )
 }
 
 const styles = StyleSheet.create({
-  body: { gap: 14 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  body: { gap: 14, paddingHorizontal: 16, paddingVertical: 12 },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   note: { fontSize: 12, lineHeight: 17 },
   values: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 20, rowGap: 10 },
@@ -185,5 +132,4 @@ const styles = StyleSheet.create({
   label: { fontSize: 13, fontWeight: '500' },
   inputRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   input: { width: 72, borderWidth: 1, paddingHorizontal: 10, fontSize: 15, textAlign: 'right' },
-  footer: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
 })

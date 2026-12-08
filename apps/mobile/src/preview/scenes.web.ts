@@ -217,8 +217,25 @@ export const SCENES: Scene[] = [
     id: 'managers',
     group: '经理',
     name: '经理目录',
-    note: '首页经理入口进入：进行中按设备分组；已结束汇总在默认折叠的一组',
+    note: '首页经理入口进入：进行中按设备分组；已结束汇总在默认折叠的一组；页头“＋”新建经理',
     steps: [nav('Managers', undefined)],
+  },
+  {
+    id: 'manager-new',
+    group: '经理',
+    name: '新建经理',
+    note: '经理目录页头“＋”进入：名称、首个任务、经理设定，设备、harness、项目或目录、模型强度权限',
+    steps: [nav('Managers', undefined), nav('NewManager', {})],
+  },
+  {
+    id: 'manager-settings',
+    group: '经理',
+    name: '经理设置',
+    note: '经理页头齿轮进入：基本信息、运行环境（只读）、上下文维护、任务分配、通知',
+    steps: [
+      nav('ManagerConsole', { deviceId: 'local', managerId: 'm1', tab: 'chat' }),
+      nav('ManagerSettings', { deviceId: 'local', managerId: 'm1' }),
+    ],
   },
   {
     id: 'manager-chat',

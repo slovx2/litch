@@ -399,19 +399,28 @@ task asks it to plan and wait for the user to say to start. Manager settings can
 preferences and project rules, or stay empty. Litch generates its operating rules from the current
 dispatch and waiting settings; those generated rules are not a text field to edit.
 
+On a phone, open Managers and tap **+** in the header. One page asks for the name, first task and
+Manager settings, then the device (online devices that support managers), manager harness (pick an
+Antigravity account when needed), project or folder, and model, reasoning effort and access. Workline
+dispatch and notifications start with the defaults below; change them later in the manager’s settings.
+
+手机上在经理目录点页头的“＋”新建。一页里填名称、首个任务和经理设定，再选设备（在线且支持经理的）、
+经理使用的 harness（Antigravity 另选账号）、项目或目录，以及模型、强度和访问权限。任务分配与通知
+先用下面的默认值，建好后在经理设置里改。经理目录只列已有经理，不再有“新建经理”行。
+
 After a manager is created successfully, this desktop remembers the device and, for each device,
 the folder/project, manager harness/model/effort, workline settings, notifications and custom rules.
 The next creation form prefills them; name and first task stay blank. An explicitly chosen device
 or project takes priority. An entry with no project specified restores the saved project as well as its folder; choosing No project in the form still clears that choice. Missing devices, harnesses, models or effort levels fall back to defaults;
 a removed project becomes a custom folder using the saved path. Cancelled or failed creation and
 edits to an existing manager do not replace these defaults. Like ordinary new-session choices,
-this memory stays on the client and is not shared with the phone (which has no manager creation form).
+this memory stays on the client and is not shared with the phone.
 
 成功创建经理后，本机记住上次的设备，并按设备保存目录/工作区、经理 harness/模型/强度、派线设置、
 通知及自定义规则。下次新建时预填，名称和首个任务留空；入口明确指定的设备或工作区优先。
 已移除的设备、harness、模型或强度退回默认值；工作区被删除后保留原目录，改为自定义目录。
 取消、创建失败或编辑已有经理不覆盖新建偏好。与普通新建对话一样，记忆只保存在当前客户端；
-手机目前没有新建经理表单。
+这份记忆不与手机共享。
 
 Defaults: worklines inherit the manager's harness/model/effort, share its folder, and are reviewed and
 merged by the manager; separate worktrees are off, maximum running worklines is **4**, desktop
@@ -451,10 +460,24 @@ concurrency selects the dispatch tab; a failed save keeps the form. Cancel disca
 ended managers are read-only. On harnesses that apply updated instructions in the current conversation,
 these changes leave a “Manager settings updated” event. Creation, board answers and ending have their own event labels as well.
 
+On a phone, tap the gear on the manager page. The settings page has the same editable fields in
+sections: Basic information, Environment (read-only, including the manager’s GitHub identity and
+repository count; change those on desktop or with `litch config`), Context maintenance, Dispatch and
+Notifications. Save stays unavailable until something changes. Changing Antigravity manager settings
+shows below the field that a new session is needed.
+
+手机上点经理页的齿轮进入设置。可改的项和桌面相同，按分区排列：基本信息、运行环境（只读，含这位经理的
+GitHub 身份和所接仓库数，修改在桌面或 `litch config`）、上下文维护、任务分配、通知。没有改动时“保存”不可点。
+Antigravity 经理改了经理设定，字段下方会写明需换会话。
+
+经理目录和桌面经理列表里的最近动态，设备记的固定原因（如更新了当前情况、新增待办）按界面语言显示；
+经理或你写的原因照原文。The latest activity in manager lists shows device-generated reasons such as
+“Situation updated” in the app language; reasons written by the manager or you appear as written.
+
 ### 空闲自动压缩 / Automatic idle compaction
 
 桌面经理设置的“运行环境”页签下方有“上下文维护”一节，和其他设置一起由页面的“保存”提交；
-手机上点经理页右上角的设置。所有活动经理默认开启空闲压缩；关闭后两个数值保留但不可改。
+手机在经理设置的“上下文维护”一节，和其他设置一起保存。所有活动经理默认开启空闲压缩；关闭后两个数值保留但不可改。
 默认空闲满 50 分钟且占用超过 70% 时运行。空闲时长可设 5–55 分钟，占用阈值可设 1–99%。
 空闲时长应短于提示缓存有效期；例如缓存有效期为一小时，可用默认值，让压缩尽量在缓存失效前发起。
 
@@ -477,7 +500,7 @@ Antigravity 只在会话报告了 `/compact` 且普通回合报告了新的上�
 工作线页签的卡片上显示该子会话最近一次成功的压缩，会话里也有这次压缩的记录。
 
 On desktop, open a manager’s Settings → Environment; the Context maintenance section is saved with
-the page’s Save button. On a phone, tap the settings button on the manager page. Idle compaction is
+the page’s Save button. On a phone, it is the Context maintenance section of the manager’s settings, saved with the rest. Idle compaction is
 enabled by default for all active managers. Turning it off keeps both values visible but read-only.
 The default is 50 idle minutes and usage above 70%. Set 5–55 minutes and a 1–99% threshold. Set the
 delay below your prompt cache lifetime; with a one-hour cache, the default aims to compact before

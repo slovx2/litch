@@ -6,6 +6,7 @@ import { type ManagersRoute, requestManagers } from '../app/actions.ts'
 import { useT } from '../app/appearance.ts'
 import { wireStyle } from '../app/device.ts'
 import { Close, Plus } from '../app/icons.tsx'
+import { managerActivityText } from './activity-text.ts'
 import { ManagerForm } from './ManagerForm.tsx'
 
 export function ManagersPage({
@@ -41,7 +42,7 @@ export function ManagersPage({
           <b>{manager.name || t('manager.manager')}</b>
           <span className="dim">{manager.rules}</span>
           {manager.latestActivity ? (
-            <small className="dim">{manager.latestActivity.text}</small>
+            <small className="dim">{managerActivityText(manager.latestActivity.text, t)}</small>
           ) : null}
         </span>
         {manager.status === 'active' ? (
