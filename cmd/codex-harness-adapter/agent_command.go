@@ -161,9 +161,15 @@ func runAgentCommand(ctx context.Context, args []string) error {
 	// 注入的会话里 gh 一律用设备给的版本和身份，gh --version 也不例外，以免报出宿主 gh 的版本。
 	// lark-cli 同样一律问设备：经理绑了飞书应用的会话用设备给的版本和代理，没绑的再交回宿主。
 	local := mode == "git" && localGitCommand(argv)
-	if !local && os.Getenv(agyAcpShellEnvironment) == "1" {
-		return errors.New(tr("Antigravity ACP 的外部命令已拦截。请使用 litch_agy_external 工具。",
-			"External commands from Antigravity ACP are blocked. Use litch_agy_external tools."))
+	if os.Getenv(agyAcpShellEnvironment) == "1" {
+		env = agyLocalGitEnvironment(env)
+		local = mode == "git" && agyLocalGitCommand(argv, func(name string) bool {
+			return gitBuiltin(ctx, binary, env, name)
+		})
+		if !local {
+			return errors.New(tr("Antigravity ACP 的外部命令已拦截。请使用 litch_agy_external 工具。",
+				"External commands from Antigravity ACP are blocked. Use litch_agy_external tools."))
+		}
 	}
 	hasContext := agentHasGithubContext()
 	if !hasContext && !local && mode != "lark-cli" && os.Getenv(githubGuardEnvironment) == "1" {
