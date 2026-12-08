@@ -2,6 +2,20 @@
 
 ## Managers
 
+### 经理使用的 harness / Manager harnesses
+
+新建经理可选目标设备上已就绪的 harness。Claude Code、Codex、Pi 和 Antigravity 等均可用于设备本地看板；各 harness 提供的权限、分叉和后台能力不同。
+
+Antigravity 订阅方式使用官方 `agy acp`，可新建经理、读写本地看板、派发同 harness 或跨 harness 的全新工作线（`fresh`）并接收回报。派线须提供独立的背景和任务；经理不能以分叉方式派线。若工具桥未建立，新建或接回经理会明确报错。
+
+Antigravity 会话保留创建时的规则和工具。保存规则后会提示需要更换会话；当前会话不会原地更新，Antigravity 尚不能作为接班目标。Antigravity 经理不支持空闲自动压缩、临时议题助手或无人值守的 GitHub、飞书投递。Litch 后台命令完成后可唤醒会话；在 Antigravity 中启动此类命令须显式选择完全访问。
+
+New managers can use a ready harness on the selected device. Claude Code, Codex, Pi and Antigravity can use the device-local board. Permissions, forks and background capabilities vary by harness.
+
+Antigravity subscription mode uses the official `agy acp` command. It supports new managers, local board operations, fresh worklines on Antigravity or another harness, and workline reports. Provide a self-contained background and task for each workline. Forking a manager into a workline is unavailable. If the tool bridge fails, creation or reconnection reports an error.
+
+Antigravity sessions retain the rules and tools supplied at creation. Saved rule changes require a different session; Antigravity cannot yet be selected as a handover target. Automatic idle compaction, temporary issue chats and unattended GitHub or Feishu delivery are unavailable for Antigravity managers. A Litch background command can wake the session when it finishes. Starting one in Antigravity requires explicitly selecting Full access.
+
 ### 看板中的 Mermaid / Mermaid on the board
 
 经理看板的报告、决策背景与讨论、issue 正文与评论、请你做和建议正文支持 Mermaid 代码围栏，图表沿用对话区主题，卡头可切换图和源码，复制和放大是图标按钮（悬停或读屏显示名称）。语法或渲染失败时显示源码。桌面和手机相同。
@@ -428,8 +442,8 @@ custom Manager settings, workline dispatch and notifications. Device, folder and
 harness/model/effort are read-only after creation; there is no first-task field. Saving dispatch or
 notifications preserves custom instructions and does not change existing worklines. Invalid
 concurrency selects the dispatch tab; a failed save keeps the form. Cancel discards edits. Ending and
-ended managers are read-only. Instruction changes leave a “Manager settings updated” event in the
-conversation. Creation, board answers and ending have their own event labels as well.
+ended managers are read-only. On harnesses that apply updated instructions in the current conversation,
+these changes leave a “Manager settings updated” event. Creation, board answers and ending have their own event labels as well.
 
 ### 空闲自动压缩 / Automatic idle compaction
 
@@ -1082,4 +1096,4 @@ Litch watches CI on the current commit of a linked PR. To wait for an external p
 
 经理的文字规则可以随时保存，下一回合按新规则执行，GitHub 请求照常投递。旧工具确实需要更新时，收件箱和设备的「无人值守」会显示原因；有候选在等待时，经理看板的页签行也会显示原因，从页头的刷新按钮恢复。Claude Code 会在满足投递条件时尝试原地刷新；若刷新失败，可按提示重试。需要换会话的经理走原有的接班确认。
 
-Editing a manager’s written rules takes effect on the next turn and does not block GitHub delivery. When the GitHub tools need an update, the inbox and Unattended settings show the reason; when a request is waiting, the manager board shows the reason beside its tabs; recover from the refresh button in the manager header. Claude Code tries to refresh the current session when delivery is allowed. If it fails, retry from the recovery action. A change that requires a new session uses the existing handover confirmation.
+For managers with in-session rule updates, editing written rules takes effect on the next turn and does not block GitHub delivery. When the GitHub tools need an update, the inbox and Unattended settings show the reason; when a request is waiting, the manager board shows the reason beside its tabs; recover from the refresh button in the manager header. Claude Code tries to refresh the current session when delivery is allowed. If it fails, retry from the recovery action. A change that requires a new session uses the existing handover confirmation.

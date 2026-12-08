@@ -354,3 +354,31 @@ test('REPORT-007：唤醒准备期间关闭其中一个子会话，重新核对�
     await env.close()
   }
 })
+
+test('父会话等待审批时回报留队，审批回答且当前回合结束后只投递一次', async () => {
+  const env = treeRig()
+  try {
+    const client = await litch(env)
+    const { threadId } = await parent(client)
+    const id = await child(env, threadId)
+    const requestId = env.pi.approval(threadId)
+    const request = await client.waitFor(
+      (frame) => frame.method === 'item/commandExecution/requestApproval',
+    )
+    const tree = env.device.sessionTree
+    await until(() => tree.pendingRequests(threadId).length === 1, '已进入待答审批')
+    env.claude.end(id, 'completed', '等审批的回报')
+    await until(() => tree.store.notes(threadId).length === 1, '回报已入队')
+    await settle(40)
+    assert.equal(env.pi.sent('turn/steer').length, 0)
+    assert.equal(wakes(env, threadId).length, 0)
+
+    client.answer(request.id, { decision: 'decline' })
+    env.pi.notify('serverRequest/resolved', { requestId })
+    env.pi.end(threadId)
+    await until(() => wakes(env, threadId).length === 1, '审批回合之后投递')
+    assert.equal(tree.store.notes(threadId).length, 0)
+  } finally {
+    await env.close()
+  }
+})

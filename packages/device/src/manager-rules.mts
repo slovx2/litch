@@ -19,7 +19,7 @@ import {
 import { PRESENTATION_SPEC } from '../../protocol/src/client-tools-presentation.mjs'
 import { REPOSITORY_TOOLS } from '../../protocol/src/client-tools-repository.mjs'
 import type { Manager } from '../../protocol/src/manager.mjs'
-import { MANAGER_SETTINGS_MARK } from '../../protocol/src/prompt-text.mjs'
+import { MANAGER_SETTINGS_MARK, withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
 import { EXTERNAL_ANSWER_FIELDS, MANAGER_EXTERNAL_TOOLS } from './external/manager-tools.mjs'
 
 type RuleSettings = Pick<Manager, 'name' | 'scope' | 'rules' | 'dispatch' | 'contact'>
@@ -246,6 +246,7 @@ export function managerCapabilities(
   expected: readonly ClientToolNamespaceSpec[],
   installed: readonly unknown[] | null,
   applied: string | null,
+  immutablePrompt = false,
 ) {
   const normalized = (spec: unknown) =>
     typeof spec === 'object' &&
@@ -254,7 +255,12 @@ export function managerCapabilities(
     'name' in spec &&
     typeof spec.instructions === 'string' &&
     typeof spec.name === 'string'
-      ? { ...spec, instructions: toolInstructions(spec.name, spec.instructions) }
+      ? {
+          ...spec,
+          instructions: immutablePrompt
+            ? withoutSettingsComment(spec.instructions)
+            : toolInstructions(spec.name, spec.instructions),
+        }
       : spec
   const current = managerFingerprint(expected.map((spec) => normalized({ ...spec })))
   // 没有已装快照时，只有完整指纹本来就一致才足以确认；不把缺失的能力当成已安装。

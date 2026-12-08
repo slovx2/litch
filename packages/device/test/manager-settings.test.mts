@@ -9,7 +9,9 @@ import {
 import { prepareInstructions } from '../src/codex-instructions.mjs'
 import { managerInstructions, managerTools, refreshManagerRules } from '../src/manager-rules.mjs'
 import { validateCreate, validatePatch } from '../src/manager-validate.mjs'
-import { treeRig } from './tree-kit.mjs'
+import { FakeEngine } from './fake-engine.mjs'
+import { rig } from './helpers.mjs'
+import { treeRig, until } from './tree-kit.mjs'
 
 const settings = (cwd: string): ManagerCreateParams => ({
   cwd,
@@ -126,6 +128,33 @@ test('经理自动规则：更新任务分配后恢复和分叉均采用最新�
       assert.match(text, /CUSTOM-PROMPT-END/)
       assert.doesNotMatch(text, /At most 4 work lines|Keep at most 4 lines/)
     }
+  } finally {
+    await env.close()
+  }
+})
+
+test('Antigravity 规则变更保存但不改已安装指纹；恢复原值解除过期标记', async () => {
+  const env = rig({ agy: new FakeEngine('agy') })
+  try {
+    const client = env.connect()
+    await client.initialize(['harness', 'litchManager'])
+    const { manager, threadId } = await client.call(MANAGER_METHOD.create, {
+      ...settings(env.stateDir),
+      harness: 'agy',
+      rules: '创建时的规则',
+    })
+    await until(() => env.device.sessionTree.isActive(threadId), '经理开场')
+    const record = env.device.sessionTree.store.instructions(threadId)
+    const save = (rules: string) =>
+      client.call(MANAGER_METHOD.update, { managerId: manager.id, rules })
+    assert.equal(manager.reset.outdated, false)
+    const edited = (await save('保存新规则')).manager
+    assert.equal(edited.rules, '保存新规则')
+    assert.equal(edited.reset.outdated, true)
+    assert.equal(edited.reset.applied, manager.reset.applied)
+    assert.deepEqual(env.device.sessionTree.store.instructions(threadId), record)
+    assert.equal(env.device.managers.store.deliveries(manager.id).length, 0)
+    assert.equal((await save(manager.rules)).manager.reset.outdated, false)
   } finally {
     await env.close()
   }

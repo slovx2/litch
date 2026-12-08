@@ -727,7 +727,11 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
                 ...(reset.attention
                   ? {
                       accessibilityLabel: t(
-                        manager.reset?.outdated ? 'manager.resetOutdated' : 'manager.reset',
+                        manager.reset?.outdated
+                          ? manager.harness === 'agy'
+                            ? 'manager.agyRulesNeedSession'
+                            : 'manager.resetOutdated'
+                          : 'manager.reset',
                       ),
                     }
                   : {}),

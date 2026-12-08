@@ -208,7 +208,7 @@ export class SessionTree {
    * 上一个回合被打断、出错的会话：不唤醒它，等用户先说话（同 Claude 桌面端的 lastTurnCutShort）。
    * 下一个回合正常做完、用户又发了话时去掉
    */
-  private readonly cutShort = new Set<string>()
+  private readonly cutShort: Set<string>
   /** 会话最近一个回合结束的时刻（毫秒）。设备进程重启后没有的，取引擎报的会话更新时刻 */
   private readonly turnEndedAt = new Map<string, number>()
   /** 自动恢复预算按会话保留，不能在共享连接重建时归零。 */
@@ -274,6 +274,7 @@ export class SessionTree {
 
   constructor(host: SessionTreeHost) {
     this.host = host
+    this.cutShort = new Set(host.store.cutShortThreads())
     this.turnEndChecks.register({
       name: 'wrapUp',
       collect: ({ threadId, harness, turnId, userDriven, wrapped }) =>
@@ -851,10 +852,8 @@ export class SessionTree {
       return
     }
     // 定时任务的回合超时、出错不算（不是用户打断的，也不是父会话自己走岔了）
-    if (this.host.taskTurn(threadId, turn.id)) {
-    } else if (turn.status === 'interrupted' || turn.status === 'failed')
-      this.cutShort.add(threadId)
-    else this.cutShort.delete(threadId)
+    if (!this.host.taskTurn(threadId, turn.id))
+      this.setCutShort(threadId, turn.status === 'interrupted' || turn.status === 'failed')
     if (this.ended.size >= ENDED_LIMIT) this.ended.clear()
     this.ended.add(key)
     this.turnEndedAt.set(threadId, Date.now())
@@ -1482,9 +1481,15 @@ export class SessionTree {
   private async steerNotes(parentId: string): Promise<void> {
     if (this.managers?.resets.handoverPending(parentId)) return
     if (this.managers?.resets.held(parentId) || this.managers?.resets.refusal(parentId)) return
-    if (this.closed || !this.enabledFor(parentId)) return
+    if (this.closed || !this.enabledFor(parentId) || this.userStops.has(parentId)) return
     const running = this.active.get(parentId)
-    if (running === undefined || this.store.notes(parentId).length === 0) return
+    // 审批或提问还在等用户时，插话可能抢占那个回合；先保留回报。
+    if (
+      running === undefined ||
+      this.pendingRequests(parentId).length ||
+      this.store.notes(parentId).length === 0
+    )
+      return
     const harness = await this.owner(parentId)
     if (this.noSteer.has(harness)) return
     // 设备进程的连接要订阅着它才插得进（有的引擎只认装着这个会话的连接），回合结束时 turnEvent 退订
@@ -1493,7 +1498,13 @@ export class SessionTree {
     const notes = this.store
       .notes(parentId)
       .filter((note) => !this.managers?.questions.managerFor(note.threadId))
-    if (notes.length === 0 || this.active.get(parentId) !== running) return
+    if (
+      notes.length === 0 ||
+      this.active.get(parentId) !== running ||
+      this.userStops.has(parentId) ||
+      this.pendingRequests(parentId).length
+    )
+      return
     const latest = latestPerSession(notes)
     const current = latest.flatMap((note) => this.pendingNote(note))
     if (current.length === 0) {
@@ -1602,6 +1613,13 @@ export class SessionTree {
     if (manager && manager.status !== 'active') return 'managerInactive'
     if (this.host.index.archived(threadId)) return 'archived'
     return this.managerTurnBlock(threadId)
+  }
+
+  private setCutShort(threadId: string, blocked: boolean): void {
+    if (this.cutShort.has(threadId) === blocked) return
+    this.store.setCutShort(threadId, blocked)
+    if (blocked) this.cutShort.add(threadId)
+    else this.cutShort.delete(threadId)
   }
 
   private autoWakeBlock(threadId: string): string | null {
@@ -1859,7 +1877,7 @@ export class SessionTree {
       mark('queue')
       if (this.store.notes(parentId).length === 0) return
       if (this.store.wakes(parentId) > 0) this.store.setWakes(parentId, 0)
-      this.cutShort.delete(parentId)
+      this.setCutShort(parentId, false)
       const active = this.active.has(parentId) || !(await this.idle(parentId))
       mark('idle')
       if (active) {
@@ -1951,13 +1969,13 @@ export class SessionTree {
   beforeUserTurn(threadId: string, input: unknown): unknown[] | null {
     this.userSpoke(threadId)
     if (this.store.wakes(threadId) > 0) this.store.setWakes(threadId, 0)
-    this.cutShort.delete(threadId)
+    this.setCutShort(threadId, false)
     return this.withNotes(threadId, input)
   }
 
   /** 计划重启的新回合延续原工作；清除中断屏障，不重置用户唤醒预算或重发收尾。 */
   restartContinuing(threadId: string): void {
-    this.cutShort.delete(threadId)
+    this.setCutShort(threadId, false)
     this.turnEndChecks.discard(threadId)
   }
 
@@ -2354,6 +2372,7 @@ export class SessionTree {
 
   /** 会话删掉了：它带的动态工具、记下的速度跟着删 */
   deleted(threadId: string): void {
+    this.setCutShort(threadId, false)
     this.turnEndChecks.discard(threadId)
     for (const proposal of this.store.pending(threadId))
       if (proposal.status === 'pending' && !proposal.offer)

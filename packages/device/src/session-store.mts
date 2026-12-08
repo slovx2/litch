@@ -180,6 +180,8 @@ const MIGRATIONS: readonly string[] = [
   // 后台插话来源独立于有限保留的任务结果，历史翻页与重启后仍能识别。
   `CREATE TABLE native_background_inputs(thread_id TEXT NOT NULL, item_id TEXT NOT NULL, batch_id TEXT NOT NULL,
      PRIMARY KEY(thread_id, item_id)) WITHOUT ROWID;`,
+  // 上一回合中断或失败时阻止自动唤醒；设备重启不能把待交回报误作唤醒许可。
+  `CREATE TABLE cut_short_threads(thread_id TEXT PRIMARY KEY) WITHOUT ROWID;`,
 ]
 
 export const SESSION_SCHEMA_VERSION = MIGRATIONS.length
@@ -402,6 +404,9 @@ export class SessionStore {
         'DELETE FROM notes WHERE parent_thread_id=? AND seq IN (SELECT value FROM json_each(?))',
       ),
       dropNotes: prepare('DELETE FROM notes WHERE parent_thread_id=? AND seq<=?'),
+      cutShortThreads: prepare('SELECT thread_id FROM cut_short_threads'),
+      addCutShort: prepare('INSERT OR IGNORE INTO cut_short_threads(thread_id) VALUES(?)'),
+      dropCutShort: prepare('DELETE FROM cut_short_threads WHERE thread_id=?'),
       wakes: prepare('SELECT count FROM wakes WHERE thread_id=?'),
       setWakes: prepare(
         'INSERT INTO wakes(thread_id, count) VALUES(?, ?) ON CONFLICT(thread_id) DO UPDATE SET count=excluded.count',
@@ -907,6 +912,14 @@ export class SessionStore {
   }
 
   // ---------- 唤醒计数 ----------
+
+  cutShortThreads(): string[] {
+    return (this.statements.cutShortThreads?.all() ?? []).map((row) => text(row.thread_id))
+  }
+
+  setCutShort(threadId: string, blocked: boolean): void {
+    this.run(blocked ? 'addCutShort' : 'dropCutShort', threadId)
+  }
 
   wakes(threadId: string): number {
     return Number(this.statements.wakes?.get(threadId)?.count ?? 0)

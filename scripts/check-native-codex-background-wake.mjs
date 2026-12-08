@@ -75,6 +75,7 @@ const respond = (body) => {
             initiation: entry === 'accept' ? 'propose' : 'user_asked',
             worktree: false,
             wake_parent: false,
+            ...(entry === 'manager-line' ? { noIssue: true } : {}),
           }),
         },
       }

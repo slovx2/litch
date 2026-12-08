@@ -48,7 +48,9 @@ function LegacyResetManager({ manager, disabled, autoOpenFailure = true }: Reset
       : busy
         ? 'manager.resetApplying'
         : state?.outdated
-          ? 'manager.resetOutdated'
+          ? manager.harness === 'agy'
+            ? 'manager.agyRulesNeedSession'
+            : 'manager.resetOutdated'
           : 'manager.reset',
   )
   const submit = async () => {

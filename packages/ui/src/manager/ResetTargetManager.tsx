@@ -215,7 +215,9 @@ export function ResetTargetManager({
                 busy
                   ? 'manager.resetApplying'
                   : state?.outdated
-                    ? 'manager.resetOutdated'
+                    ? manager.harness === 'agy'
+                      ? 'manager.agyRulesNeedSession'
+                      : 'manager.resetOutdated'
                     : 'manager.reset',
               )
         }

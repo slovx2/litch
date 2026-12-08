@@ -194,7 +194,10 @@ async function connectMcp(server: any): Promise<McpClient> {
 /** 照参数里的 mcpServers 把会话的 MCP 服务换成新的一批 */
 async function mountMcp(sessionId: string, servers: unknown): Promise<void> {
   for (const old of mcp.get(sessionId) ?? []) old.child.kill()
-  const list = Array.isArray(servers) ? servers.filter((server) => server?.command) : []
+  const list =
+    Array.isArray(servers) && process.env.FAKE_ACP_SKIP_MCP !== '1'
+      ? servers.filter((server) => server?.command)
+      : []
   const clients = await Promise.all(list.map(connectMcp))
   mcp.set(sessionId, clients)
   log({
@@ -238,10 +241,14 @@ function create(cwd: string): Session {
   }
   sessions.set(created.sessionId, created)
   persist()
-  // 和 opencode 一样，命令清单在应答之后才报
+  return created
+}
+
+function announceCommands(sessionId: string): void {
+  // 在 MCP 建连、会话应答之后再报命令清单。
   setTimeout(
     () =>
-      notify(created.sessionId, {
+      notify(sessionId, {
         sessionUpdate: 'available_commands_update',
         availableCommands: process.env.FAKE_ACP_COMMANDS
           ? JSON.parse(process.env.FAKE_ACP_COMMANDS)
@@ -252,7 +259,6 @@ function create(cwd: string): Session {
       }),
     5,
   )
-  return created
 }
 
 // ---------- 回合 ----------
@@ -701,6 +707,7 @@ async function handle(method: string, params: any): Promise<unknown> {
         })
       }
       await mountMcp(created.sessionId, params?.mcpServers)
+      announceCommands(created.sessionId)
       return { sessionId: created.sessionId, ...settings(created) }
     }
     case 'authenticate':
@@ -760,6 +767,7 @@ async function handle(method: string, params: any): Promise<unknown> {
       forked.history = structuredClone(source.history)
       persist()
       await mountMcp(forked.sessionId, params?.mcpServers)
+      announceCommands(forked.sessionId)
       return { sessionId: forked.sessionId, ...settings(forked) }
     }
     case 'session/set_config_option': {

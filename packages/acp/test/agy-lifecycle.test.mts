@@ -164,3 +164,54 @@ test('agy 无原生删除/归档：删除拒绝，本地归档跨重启保留且
     await dispose(s)
   }
 })
+
+test('agy 关闭时等待正在接回的回合收尾，保留中断状态', async () => {
+  const work = await isolate({ CHA_ACP_AGENT: 'agy', FAKE_ACP_CAPS: JSON.stringify(caps) })
+  work.env.CHA_AGY_CLI = work.env.CHA_ACP_CLI
+  work.env.CHA_AGY_ARGS = work.env.CHA_ACP_ARGS
+  const server = new AcpServer(work.home, work.env)
+  const desktop = client(server)
+  let release = () => {}
+  let closed: Promise<void> | undefined
+  try {
+    await desktop.call('initialize')
+    const { thread } = await desktop.call('thread/start', { cwd: work.cwd })
+    const original = server.attach.bind(server)
+    const wait = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    server.attach = async (live) => {
+      await wait
+      return original(live)
+    }
+    const { turn: active } = await desktop.call('turn/start', {
+      threadId: thread.id,
+      input: text('会话在接回途中'),
+    })
+    closed = server.close()
+    // 关闭 agent 后还有回合的收尾在等；数据库必须等它收尾才能关闭。
+    const premature = await Promise.race([
+      closed.then(() => true),
+      new Promise((resolve) => setTimeout(() => resolve(false), 150)),
+    ])
+    release()
+    await closed
+    assert.equal(premature, false)
+    const reopened = new AcpServer(work.home, work.env)
+    try {
+      const reader = client(reopened)
+      await reader.call('initialize')
+      const read = await reader.call('thread/read', { threadId: thread.id, includeTurns: true })
+      assert.equal(
+        read.thread.turns.find((item: any) => item.id === active.id)?.status,
+        'interrupted',
+      )
+    } finally {
+      await reopened.close()
+    }
+  } finally {
+    release()
+    await (closed ?? server.close())
+    await work.restore()
+  }
+})

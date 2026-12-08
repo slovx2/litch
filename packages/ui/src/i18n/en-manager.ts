@@ -35,6 +35,8 @@ export const enManager = {
     'Waiting for the manager turn, background tasks and questions to finish. You can cancel the reset.',
   'manager.resetApplying': 'The manager reset is being applied. Continue when it finishes.',
   'manager.resetCancel': 'Cancel reset',
+  'manager.agyRulesNeedSession':
+    'This Antigravity session keeps its original rules. Switch sessions to apply changes.',
   'manager.resetOutdated': 'Reset manager session: new capabilities available',
   'manager.resetNote':
     'Reset to install the latest tools and instructions. You can cancel while waiting; sending a message cancels the pending reset and continues the conversation. Worklines keep running.',

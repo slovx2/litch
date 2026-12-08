@@ -33,6 +33,7 @@ export const zhManager = {
   'manager.resetWaitingReplace': '等待经理回合、后台任务和临时追问结束；可取消重置',
   'manager.resetApplying': '经理正在应用重置，完成后可继续操作',
   'manager.resetCancel': '取消重置',
+  'manager.agyRulesNeedSession': '当前 Antigravity 会话仍使用创建时的规则。应用更改需更换会话。',
   'manager.resetOutdated': '重置经理会话：有新版本能力可用',
   'manager.resetNote':
     '重置可让经理获得新版本的工具和指令。等待期间可取消重置；发送消息会自动取消等待并继续对话。工作线继续运行。',

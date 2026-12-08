@@ -192,8 +192,8 @@ export class AcpServer {
   /** 动态工具（含 Litch 的客户端工具）：按会话挂给 agent 的 MCP 桥 */
   readonly clientTools: ClientTools
   /**
-   * 注入的后台 shell（shared/src/background-shell.mts）：只给通用入口 acp（gemini、qwen 有自己的，不带），
-   * 设置 harness.acp.backgroundShell 关着时是 null。进程归这个运行时，运行时退出时一起结束
+   * 注入的后台 shell（shared/src/background-shell.mts）：给通用 ACP 和 agy。
+   * 对应 harness 的 backgroundShell 关着时是 null；运行时退出会收掉它启动的命令。
    */
   readonly shells: BackgroundShells | null
   /** 后台任务的集合、回合的来历怎么加到给声明过 backgroundTasks 的连接的应答和通知上 */
@@ -1055,7 +1055,11 @@ export class AcpServer {
   async attach(live: LiveThread): Promise<AgentHandle> {
     let agent: AgentHandle
     try {
-      agent = await (await this.agents.pick(live.projection.thread.id, spoken(live))).agent()
+      if (this.closed) throw new Error('适配器正在关闭')
+      const runtime = await this.agents.pick(live.projection.thread.id, spoken(live))
+      // pick 可能在等待前一个进程退出；关闭开始后不再启动 agent。
+      if (this.closed) throw new Error('适配器正在关闭')
+      agent = await runtime.agent()
     } catch (error) {
       throw new ProtocolError(-32603, error instanceof Error ? error.message : String(error))
     }
@@ -1064,29 +1068,39 @@ export class AcpServer {
       throw new ProtocolError(-32004, '子会话由父 agent 管理，不能单独恢复')
     const { thread } = live.projection
     // 会话的动态工具每次接上都要重新挂（新的 agent 进程里没有上一次的 MCP 服务）
-    const { servers, meta } = await this.equip(agent, thread.id, this.clientTools.raw(thread.id))
+    const { servers, key, meta } = await this.equip(
+      agent,
+      thread.id,
+      this.clientTools.raw(thread.id),
+    )
     const environment = sessionOptions(this.store.getMeta('environment', thread.id), agent.caps)
     let response: any
-    if (agent.caps.resume)
-      response = await this.ask(agent, 'session/resume', {
-        sessionId: thread.id,
-        cwd: thread.cwd,
-        ...environment,
-        mcpServers: [...environment.mcpServers, ...servers],
-        ...meta,
-      })
-    else if (agent.caps.loadSession)
-      response = await this.replay(
-        agent,
-        this.fresh({ ...thread }).projection,
-        [...environment.mcpServers, ...servers],
-        meta,
-      )
-    else
-      throw new ProtocolError(
-        -32600,
-        `${agent.resolved.spec.displayName} 不支持接回旧会话（没有 session/resume，也没有 session/load）。它的进程重启过，这个会话不能再继续，请新建会话`,
-      )
+    try {
+      if (agent.caps.resume)
+        response = await this.ask(agent, 'session/resume', {
+          sessionId: thread.id,
+          cwd: thread.cwd,
+          ...environment,
+          mcpServers: [...environment.mcpServers, ...servers],
+          ...meta,
+        })
+      else if (agent.caps.loadSession)
+        response = await this.replay(
+          agent,
+          this.fresh({ ...thread }).projection,
+          [...environment.mcpServers, ...servers],
+          meta,
+        )
+      else
+        throw new ProtocolError(
+          -32600,
+          `${agent.resolved.spec.displayName} 不支持接回旧会话（没有 session/resume，也没有 session/load）。它的进程重启过，这个会话不能再继续，请新建会话`,
+        )
+      await this.clientTools.confirmManagerBridge(key)
+    } catch (error) {
+      this.clientTools.bind(key, null)
+      throw error
+    }
     this.catalogFrom(live, response)
     live.generation = agent.generation
     for (const update of this.early.get(thread.id) ?? []) this.apply(live, update)
@@ -1277,17 +1291,25 @@ export class AcpServer {
       throw new ProtocolError(-32603, error instanceof Error ? error.message : String(error))
     }
     const environment = sessionOptions(options, agent.caps)
-    const { servers, key, meta } = await this.equip(agent, null, dynamicTools)
-    const response = await this.ask(agent, 'session/new', {
-      cwd,
-      ...environment,
-      mcpServers: [...environment.mcpServers, ...servers],
-      ...meta,
-    }).catch(async (error) => {
+    let key: string | null = null
+    let meta: { _meta?: unknown }
+    let response: any
+    try {
+      const equipped = await this.equip(agent, null, dynamicTools)
+      key = equipped.key
+      meta = equipped.meta
+      response = await this.ask(agent, 'session/new', {
+        cwd,
+        ...environment,
+        mcpServers: [...environment.mcpServers, ...equipped.servers],
+        ...meta,
+      })
+      await this.clientTools.confirmManagerBridge(key)
+    } catch (error) {
       this.clientTools.bind(key, null)
       await incubated.discard()
       throw error
-    })
+    }
     if (typeof response?.sessionId !== 'string') {
       this.clientTools.bind(key, null)
       await incubated.discard()
@@ -2046,6 +2068,10 @@ export class AcpServer {
       this.runtime.close(signalled),
       this.agyCatalog?.close(signalled),
     ])
+    // agent 退出后，接回途中或正在收尾的回合仍可能写本地历史。
+    await Promise.allSettled(
+      [...this.live.values()].flatMap((live) => (live.running ? [live.running.done] : [])),
+    )
     await this.clientTools.close()
     await this.terminals.closeAll()
     this.files.close()

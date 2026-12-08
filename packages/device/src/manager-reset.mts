@@ -63,6 +63,7 @@ export class ManagerResets {
       bundle,
       bound ? this.owner.tree.store.tools(manager.threadId) : null,
       bound ? (record?.applied ?? null) : null,
+      manager.harness === 'agy',
     )
     return {
       mode: record?.plan?.mode ?? (manager.harness === 'claude-code' ? 'refresh' : 'replace'),
