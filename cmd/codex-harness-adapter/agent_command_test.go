@@ -45,6 +45,45 @@ func TestLocalGitCommandPreservesCredentialRouting(t *testing.T) {
 	}
 }
 
+func TestAgyLocalGitCommandDistinguishesTransportAndBuiltins(t *testing.T) {
+	// 新版本才有的内建命令按宿主 Git 的清单放行，不需要更新 Litch 白名单。
+	builtin := func(command string) bool { return command != "external-helper" && command != "st" }
+	for _, args := range [][]string{
+		{"-C", "repo with spaces", "-c", "user.name=Test User", "commit", "-m", "docs: notes"},
+		{"diff", "--", "a.txt"}, {"show", "v0.57.0:README.md"}, {"show", "stash@{0}:README.md"},
+		{"remote", "-v"}, {"remote", "get-url", "origin"}, {"remote", "rename", "old", "new"},
+		{"submodule", "--quiet", "status", "--recursive"}, {"submodule", "sync"}, {"future-local-builtin"},
+	} {
+		if !agyLocalGitCommand(args, builtin) {
+			t.Errorf("误拦本地命令: %q", args)
+		}
+	}
+	for _, command := range []string{"add", "commit", "log", "diff", "show", "checkout", "switch", "restore", "reset", "stash", "merge", "rebase", "cherry-pick", "worktree", "rm", "mv"} {
+		if !agyLocalGitCommand([]string{command}, builtin) {
+			t.Errorf("误拦本地内建命令: %s", command)
+		}
+	}
+	for _, args := range [][]string{
+		{"fetch"}, {"pull"}, {"push"}, {"clone"}, {"ls-remote"}, {"fetch-pack"}, {"send-pack"}, {"backfill"},
+		{"remote", "-v", "update"}, {"remote", "--verb", "update"}, {"remote", "show", "origin"}, {"remote", "prune", "origin"},
+		{"remote", "add", "-f", "origin", "repo"}, {"remote", "add", "--fet", "origin", "repo"},
+		{"remote", "set-url", "origin", "https://example.invalid/repo"}, {"archive", "--rem=origin", "HEAD"},
+		{"remote", "add", "origin", "example.invalid:repo"}, {"remote", "set-url", "origin", "short-host:repo"},
+		{"submodule", "-q", "update"}, {"submodule", "foreach", "command"}, {"submodule--helper", "update"},
+		{"diff", "ssh://example.invalid/repo"}, {"show", "git@example.invalid:repo"}, {"show", "ext::command"},
+		{"-c", "alias.x=!other-command", "x"}, {"-calias.x=fetch", "x"}, {"-c", "credential.helper=!other-command", "status"},
+		{"-c", "include.path=alternate-config", "log"}, {"-c", "core.hooksPath=other-dir", "commit"},
+		{"--config-env=credential.helper=HELPER", "log"}, {"--exec-path=/somewhere", "submodule", "status"},
+		{"st"}, {"external-helper"}, {"credential"}, {"credential-store"}, {"remote-ext"},
+		{"rebase", "--exec=other-command"}, {"difftool", "-xother-command"}, {"bisect", "run", "other-command"},
+		{"maintenance", "start"}, {"maintenance", "register"},
+	} {
+		if agyLocalGitCommand(args, builtin) {
+			t.Errorf("放过远端或未经验证的命令: %q", args)
+		}
+	}
+}
+
 func TestAgentCommandSlotsAreIndependentAndReusable(t *testing.T) {
 	commands, credentials := t.TempDir(), t.TempDir()
 	var held []*os.File

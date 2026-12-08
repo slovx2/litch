@@ -181,12 +181,18 @@ func TestAgyAcpAgentCommandNeverFallsBackToHostIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range []string{"git", "gh", "lark-cli"} {
-		if err := os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\nprintf 'host command\\n'\n"), 0o700); err != nil {
+		const fake = `#!/bin/sh
+if [ "$1" = --list-cmds=builtins ]; then printf 'status\nadd\ncommit\nlog\n'; exit; fi
+[ "$GIT_ALLOW_PROTOCOL" = '' ] && [ "$GIT_NO_LAZY_FETCH" = 1 ] && [ -z "$GIT_CONFIG_COUNT" ] || exit 78
+printf 'host command\n'
+`
+		if err := os.WriteFile(filepath.Join(dir, tool), []byte(fake), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	entry := filepath.Join(dir, "unused")
-	env := []string{"HOME=" + dir, "PATH=" + shims + ":" + dir, agyAcpShellEnvironment + "=1"}
+	env := []string{"HOME=" + dir, "PATH=" + shims + ":" + dir, agyAcpShellEnvironment + "=1",
+		"GIT_ALLOW_PROTOCOL=https:ssh", "GIT_NO_LAZY_FETCH=0", "GIT_CONFIG_COUNT=1"}
 	run := func(args ...string) cliResult {
 		return runCLI(t, "", env, append([]string{"agent-command", shims, entry, entry}, args...)...)
 	}
@@ -196,7 +202,68 @@ func TestAgyAcpAgentCommandNeverFallsBackToHostIdentity(t *testing.T) {
 			t.Fatalf("ACP 外部命令未被拦截 %v: %+v", args, got)
 		}
 	}
-	if got := run("git", "status"); got.code != 0 || got.stdout != "host command\n" {
-		t.Fatalf("ACP 本地 Git 不应被拦截: %+v", got)
+	for _, command := range []string{"status", "add", "commit", "log"} {
+		if got := run("git", command); got.code != 0 || got.stdout != "host command\n" {
+			t.Fatalf("ACP 本地 Git %s 不应被拦截: %+v", command, got)
+		}
+	}
+}
+
+func TestAgyAcpStagesCommitsAndReadsRealGit(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("未装 Git")
+	}
+	home := t.TempDir()
+	repo, shims := filepath.Join(home, "repo"), filepath.Join(home, "shims")
+	if err := os.Mkdir(shims, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"} {
+		// 不继承运行单测时的仓库；Git 将空字符串当成无效路径，须真正取消变量。
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := []string{
+		"HOME=" + home, "XDG_CONFIG_HOME=" + home, "PATH=" + filepath.Dir(git),
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + filepath.Join(home, "gitconfig"),
+		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=alias.shortcut", "GIT_CONFIG_VALUE_0=!exit 79",
+		"GIT_ALLOW_PROTOCOL=https:ssh", "GIT_NO_LAZY_FETCH=0", agyAcpShellEnvironment + "=1", githubGuardEnvironment + "=1",
+	}
+	entry := filepath.Join(home, "unused")
+	base := []string{"agent-command", shims, entry, entry, "git"}
+	run := func(args ...string) string {
+		t.Helper()
+		got := runCLI(t, "", env, append(append([]string{}, base...), args...)...)
+		if got.code != 0 {
+			t.Fatalf("Git %q 未成功: %+v", args, got)
+		}
+		return got.stdout
+	}
+	run("init", repo)
+	if err := os.WriteFile(filepath.Join(repo, "notes.txt"), []byte("local fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run("-C", repo, "add", "notes.txt")
+	run("-C", repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-m", "local commit")
+	if got := run("-C", repo, "log", "-1", "--format=%s"); got != "local commit\n" {
+		t.Fatalf("未读到本地提交: %q", got)
+	}
+	if got := run("-C", repo, "show", "HEAD:notes.txt"); got != "local fixture\n" {
+		t.Fatalf("未读到本地树对象: %q", got)
+	}
+	// 仓库已有的命令别名也不能交给宿主 Git 解析。
+	run("-C", repo, "config", "alias.shortcut", "!exit 79")
+	got := runCLI(t, "", env, append(base, "-C", repo, "shortcut")...)
+	if got.code != 1 || !strings.Contains(got.stderr, "litch_agy_external") {
+		t.Fatalf("仓库别名未被拦截: %+v", got)
+	}
+	// 单独开启 GitHub 守卫时，仍使用此前的凭据分流；不能借 agy 本地规则绕过身份核验。
+	guard := append(env, agyAcpShellEnvironment+"=0", githubHarnessEnvironment+"=")
+	got = runCLI(t, "", guard, append(base, "-C", repo, "log")...)
+	if got.code != 1 || !strings.Contains(got.stderr, "找不到 Litch 会话身份") {
+		t.Fatalf("GitHub 守卫改变了已有的拦截: %+v", got)
 	}
 }
