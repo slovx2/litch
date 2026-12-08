@@ -176,9 +176,25 @@ async function reach(host: RunHost, harness: string): Promise<EngineLink> {
   }
 }
 
-/** 引擎说的“没有这个会话” */
-function threadMissing(error: unknown): boolean {
-  return error instanceof UpstreamRpcError
+/** 只有引擎明确说目标会话不存在或已归档，才能让调度器暂停。错误码也可能用于临时拒绝。 */
+function threadMissing(error: unknown, harness: string, threadId: string): boolean {
+  if (!(error instanceof UpstreamRpcError)) return false
+  const { code, message } = error
+  // Antigravity 在设备侧的 ID 带后端和账号前缀，后端报错里用的是原生 ID。
+  const id = harness === 'agy' ? threadId.replace(/^agy:(?:sdk|acp(?::@[^:]+)?):/, '') : threadId
+  if (code === -32602)
+    return (
+      message === `thread not found: ${id}` || (harness === 'claude-code' && message === '未知会话')
+    )
+  if (code === -32000) return harness === 'claude-code' && message === `unknown thread: ${id}`
+  if (code !== -32600) return false
+  return (
+    message === `thread not found: ${id}` ||
+    message === `no rollout found for thread id ${id}` ||
+    message.startsWith(`session ${id} is archived.`) ||
+    /^(?:thread|session) is archived$/i.test(message) ||
+    message === '会话已归档'
+  )
 }
 
 export function summaryOf(text: string | null): string | null {
@@ -307,13 +323,16 @@ export async function executeRun(
       try {
         resumed = await link.request('thread/resume', { threadId, excludeTurns: true })
       } catch (error) {
-        if (threadMissing(error))
+        if (target.kind === 'thread' && threadMissing(error, run.harness, threadId))
           throw new RunFailure('threadMissing', `the thread ${threadId} is gone: ${message(error)}`)
         throw error
       }
       const thread = isObject(resumed) && isObject(resumed.thread) ? resumed.thread : null
       if (thread?.id !== threadId)
-        throw new RunFailure('threadMissing', `the thread ${threadId} could not be resumed`)
+        throw new RunFailure(
+          'internal',
+          `${run.harness} did not return the requested thread ${threadId}`,
+        )
       if (run.threadId !== threadId) {
         run = { ...run, threadId }
         host.progress(run)

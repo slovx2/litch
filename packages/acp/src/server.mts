@@ -1134,7 +1134,8 @@ export class AcpServer {
     // 不是经这里建的会话：只认 agent 清单里有的（别的 harness 的会话号不为它去起 agent）
     let listed = this.known.get(id)
     if (!listed && this.runtime.current()?.caps.list) {
-      await this.sessions().catch(() => [])
+      // 清单查不出来时还不能断定会话不存在，保留 agent 的错误。
+      await this.refreshAgentSessions(await this.runtime.agent(), false)
       listed = this.known.get(id)
     }
     if (!listed) throw new ThreadNotFound(id)
@@ -1410,40 +1411,7 @@ export class AcpServer {
     const known = this.runtime.known
     const agent =
       localOnly || (known && !known.list) ? null : await this.runtime.agent().catch(() => null)
-    if (agent?.caps.list) {
-      const known = new Map<string, AcpThread>()
-      let cursor: string | null = null
-      for (let page = 0; page < 100; page++) {
-        const response: any = await this.ask(agent, 'session/list', {
-          ...(cursor !== null ? { cursor } : {}),
-          ...(agent.caps.archive ? { archived } : {}),
-        })
-        for (const entry of Array.isArray(response?.sessions) ? response.sessions : []) {
-          if (typeof entry?.sessionId !== 'string') continue
-          if (agent.caps.archive)
-            this.store.setMeta('thread', entry.sessionId, {
-              ...(this.store.getMeta('thread', entry.sessionId) ?? {}),
-              archived: entry.archived ?? archived,
-            })
-          const updated = Date.parse(String(entry.updatedAt ?? ''))
-          const time = Number.isFinite(updated) ? Math.floor(updated / 1000) : 0
-          const title = typeof entry.title === 'string' && entry.title ? entry.title : null
-          known.set(entry.sessionId, {
-            id: entry.sessionId,
-            cwd: typeof entry.cwd === 'string' ? entry.cwd : '',
-            name: title,
-            preview: title ?? '',
-            createdAt: time,
-            updatedAt: time,
-            forkedFromId: null,
-            ephemeral: false,
-          })
-        }
-        cursor = typeof response?.nextCursor === 'string' ? response.nextCursor : null
-        if (cursor === null) break
-      }
-      this.known = known
-    }
+    if (agent) await this.refreshAgentSessions(agent, archived)
     const rows = new Map<string, AcpThread>()
     for (const [id, thread] of this.known) rows.set(id, thread)
     for (const record of this.store.listMeta('session') as SessionRecord[]) {
@@ -1453,6 +1421,42 @@ export class AcpServer {
     for (const [id, live] of this.live)
       if (rows.has(id) || this.record(id)?.spoken) rows.set(id, live.projection.thread)
     return [...rows.values()]
+  }
+
+  private async refreshAgentSessions(agent: AgentHandle, archived: boolean): Promise<void> {
+    if (!agent.caps.list) return
+    const known = new Map<string, AcpThread>()
+    let cursor: string | null = null
+    for (let page = 0; page < 100; page++) {
+      const response: any = await this.ask(agent, 'session/list', {
+        ...(cursor !== null ? { cursor } : {}),
+        ...(agent.caps.archive ? { archived } : {}),
+      })
+      for (const entry of Array.isArray(response?.sessions) ? response.sessions : []) {
+        if (typeof entry?.sessionId !== 'string') continue
+        if (agent.caps.archive)
+          this.store.setMeta('thread', entry.sessionId, {
+            ...(this.store.getMeta('thread', entry.sessionId) ?? {}),
+            archived: entry.archived ?? archived,
+          })
+        const updated = Date.parse(String(entry.updatedAt ?? ''))
+        const time = Number.isFinite(updated) ? Math.floor(updated / 1000) : 0
+        const title = typeof entry.title === 'string' && entry.title ? entry.title : null
+        known.set(entry.sessionId, {
+          id: entry.sessionId,
+          cwd: typeof entry.cwd === 'string' ? entry.cwd : '',
+          name: title,
+          preview: title ?? '',
+          createdAt: time,
+          updatedAt: time,
+          forkedFromId: null,
+          ephemeral: false,
+        })
+      }
+      cursor = typeof response?.nextCursor === 'string' ? response.nextCursor : null
+      if (cursor === null) break
+    }
+    this.known = known
   }
 
   /** thread/start：agent 那边建一个会话（session/new），在这个进程里接上；带了动态工具的挂上 MCP 桥 */

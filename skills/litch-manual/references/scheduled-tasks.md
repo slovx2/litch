@@ -53,9 +53,10 @@ Exact flags: `scripts/litch tasks --help`.
   a one-time task still runs once.
 - A run is limited to 2 hours. A failed run does not pause the task; a task whose target session is
   gone is paused.
-- Existing targets use the same session-resume path regardless of type. Archiving a target does not
-  retarget its task: if the harness rejects resume, that run fails and the task pauses as a missing target.
-  已有目标归档后不会改为新会话；恢复被引擎拒绝时，本次失败并按目标不存在暂停任务。
+- Existing targets use the same session-resume path regardless of type. The task pauses when the
+  harness reports that the target is missing or archived. If the session is changing or temporarily
+  unavailable, the run history records the error and recurring tasks keep their next scheduled run.
+  引擎明确报告目标会话不存在或已归档时，任务才会暂停。会话正在变更或暂时不可用时，运行记录会保留失败原因，周期任务仍按下个时间点运行。
 - Approvals and questions in a task's turn wait for a person: the session shows "waiting for you" in the
   session list on the desktop and phone, opening it shows the approval, and the desktop shows a system
   notification. Unanswered after `tasks.approvalTimeoutMinutes` (default 30), the device declines them
