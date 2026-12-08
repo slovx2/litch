@@ -23,7 +23,8 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { BACKGROUND_TASKS_NOTIFICATION } from '../../protocol/src/background-tasks.mjs'
-import { CLIENT_TOOL_NAMESPACE } from '../../protocol/src/client-tools.mjs'
+import { CLIENT_TOOL_NAMESPACE, clientToolFailure } from '../../protocol/src/client-tools.mjs'
+import { AGY_EXTERNAL_NAMESPACE } from '../../protocol/src/client-tools-agy-external.mjs'
 import { REPOSITORY_NAMESPACE } from '../../protocol/src/client-tools-repository.mjs'
 import { EXTENSION } from '../../protocol/src/device.mjs'
 import {
@@ -73,6 +74,7 @@ import { DeviceLayer } from './device-layer.mjs'
 import type { ProcessLimits } from './device-processes.mjs'
 import { DeviceTools } from './device-tools.mjs'
 import { connectEngineLink, type EngineLink, EngineUnavailable } from './engine-link.mjs'
+import { agyExternalTool } from './external/agy-external-tools.mjs'
 import { DeviceExternalRpc } from './external/device-rpc.mjs'
 import { type DeviceExternalOptions, DeviceExternalService } from './external/device-service.mjs'
 import { FeishuManagerTools } from './feishu/manager-tools.mjs'
@@ -800,6 +802,42 @@ export class DeviceServer {
           announce: (method, params) => this.announce(method, params, FEISHU_EXTENSION),
         })
       : null
+    if (this.external?.agent || this.feishu) {
+      const feishu = this.feishu
+      const feishuTools =
+        feishu &&
+        new FeishuManagerTools(feishu, {
+          manager: (call) => {
+            const mark = this.managers.lines.mark(call.threadId)
+            const manager = mark && this.managers.store.manager(mark.managerId)
+            if (
+              manager?.status !== 'active' ||
+              !this.sessionTree.isCurrentExternalTurn(call.threadId, call.turnId)
+            )
+              return null
+            if (
+              mark?.role === 'line' &&
+              isObject(call.arguments) &&
+              typeof call.arguments.operationId === 'string'
+            ) {
+              const record = feishu.outbox.get(call.arguments.operationId)
+              if (record && record.threadId !== call.threadId) return null
+            }
+            return manager
+          },
+        })
+      this.deviceTools.register(
+        AGY_EXTERNAL_NAMESPACE,
+        agyExternalTool(
+          this.sessionTree,
+          () => this.external?.agent ?? null,
+          (call, context) =>
+            feishuTools?.handle(call, context) ??
+            Promise.resolve(clientToolFailure('disabled', 'Feishu is disabled on this device.')),
+        ),
+        { harness: 'agy' },
+      )
+    }
     if (this.feishu) info.extensions.push(FEISHU_EXTENSION, REVIEWS_EXTENSION)
     const autostart = new DeviceAutostart(this.control, log)
     if (this.control) info.extensions.push(DEVICE_AUTOSTART_EXTENSION)

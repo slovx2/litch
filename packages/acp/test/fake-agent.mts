@@ -310,6 +310,14 @@ async function prompt(params: any): Promise<object> {
   const argument = rest.join(' ')
   let usage: object | undefined
   switch (word) {
+    case 'fixture-executor-error': {
+      const quota = rest[0] === 'quota'
+      say(
+        `\n⚠ agent executor error: generating and executing: Error ${quota ? 429 : 401}, Message: Fixture, Status: ${quota ? 'RESOURCE_EXHAUSTED' : 'UNAUTHENTICATED'}, Details: []\n`,
+      )
+      if (rest.includes('recovered')) say('Fixture recovered within the same turn.')
+      break
+    }
     // 照 agy 的压缩：不推正文，压完报一次占用；历史换成一条摘要
     case '/compact': {
       await Promise.race([stopped, sleep(Number(process.env.FAKE_ACP_COMPACT_MS ?? 0))])
@@ -803,6 +811,8 @@ async function handle(method: string, params: any): Promise<unknown> {
       return {}
     }
     case 'session/prompt': {
+      if (params.prompt?.some((block: any) => block?.text === 'fixture quota exhausted'))
+        throw { code: -32603, message: '429 RESOURCE_EXHAUSTED: model quota is exhausted' }
       if (signedOutAtStart) throw AUTH_REQUIRED
       if (process.env.FAKE_ACP_STEER !== '1') return prompt(params)
       const sessionId = String(params.sessionId)

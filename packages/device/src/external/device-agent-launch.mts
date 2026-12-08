@@ -6,12 +6,15 @@ import { createServer, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { adapterCliPath } from '../../../shared/src/adapter-cli.mjs'
-import { deviceGithubEnvironmentSocket } from '../../../shared/src/device-github-environment.mjs'
+import {
+  deviceGithubEnvironmentSocket,
+  GITHUB_GUARD_ENVIRONMENT,
+} from '../../../shared/src/device-github-environment.mjs'
 import type { ExternalStore } from '../external-store.mjs'
 import type { FeishuCliActor, FeishuCliProxy } from '../feishu/cli-proxy.mjs'
 import type { DeviceManagers } from '../manager.mjs'
 import { isObject } from '../wire.mjs'
-import { executableOnPath } from './device-agent-command.mjs'
+import { executableOnPath, restoreGithubHostEnvironment } from './device-agent-command.mjs'
 import { agentBashEnvironment, agentCommandShim } from './device-agent-shim.mjs'
 import type { ExternalDeviceConfiguration } from './device-configuration.mjs'
 import { probeAgentGithubIdentity } from './execution-boundary.mjs'
@@ -22,6 +25,10 @@ import { ExternalPrivateFiles } from './secrets-files.mjs'
 
 const execute = promisify(execFile)
 const windows = process.platform === 'win32'
+
+type AgyGithubScope =
+  | { managed: false; env: NodeJS.ProcessEnv }
+  | { managed: true; env: NodeJS.ProcessEnv; ghPath: string; ghArgs?: string[] }
 
 export class DeviceAgentLaunch {
   private readonly server: Server
@@ -177,7 +184,9 @@ export class DeviceAgentLaunch {
     ) {
       if (raw.action === 'start') return { error: 'github_agent_unsupported_acp', protected: true }
       if (raw.action === 'feishu')
-        return { error: 'Antigravity ACP cannot use a Feishu CLI lease; use litch_feishu.' }
+        return {
+          error: 'Antigravity ACP cannot use a Feishu CLI lease; use litch_agy_external.feishu.',
+        }
       if (raw.action === 'probe') return { injected: false }
     }
     // lark-cli：经理绑了飞书应用的会话拿设备代理的租约；没绑的回空，命令入口交给宿主的 lark-cli
@@ -258,6 +267,47 @@ export class DeviceAgentLaunch {
     }
     this.leases.set(id, { dispose: lease.dispose, at: Date.now() })
     return { lease: id, ghPath: lease.ghPath, ghArgs: lease.ghArgs, env: lease.env }
+  }
+
+  /** 仅供设备收到当前回合的工具调用后使用。原生命令入口仍不能拿 ACP 租约。 */
+  async withAgyGithub<T>(
+    threadId: string,
+    base: NodeJS.ProcessEnv,
+    current: () => void,
+    run: (scope: AgyGithubScope) => Promise<T>,
+  ): Promise<T> {
+    current()
+    const actor = this.actor(threadId, 'agy')
+    const { managers } = this.options
+    if (!actor && managers.lines.mark(threadId)) throw new Error('github_agent_context_missing')
+    if (!actor || !this.injects(actor.managerId)) {
+      const env = { ...base }
+      if (env[GITHUB_GUARD_ENVIRONMENT] === '1') restoreGithubHostEnvironment(env)
+      return run({ managed: false, env })
+    }
+    const login = await this.service()
+    current()
+    if (
+      !login ||
+      this.closed ||
+      this.actor(threadId, 'agy')?.managerId !== actor.managerId ||
+      !this.injects(actor.managerId)
+    )
+      throw new Error('github_agent_unavailable')
+    const lease = login.environment(actor, base)
+    try {
+      if (lease.resolution.state === 'broken') throw new Error(lease.resolution.reason)
+      if (lease.resolution.state !== 'active' || !lease.ghPath)
+        throw new Error('github_agent_unavailable')
+      return await run({
+        managed: true,
+        env: lease.env,
+        ghPath: lease.ghPath,
+        ...(lease.ghArgs ? { ghArgs: lease.ghArgs } : {}),
+      })
+    } finally {
+      lease.dispose()
+    }
   }
 
   private release(id: string): void {

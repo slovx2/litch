@@ -1806,7 +1806,7 @@ export class ClientSession implements ClientToolPeer {
       // 调用落到这条连接上，设备进程在这里拦下（relay.mts）
       initializeParams: declareDeviceTools(
         this.initializeParams,
-        this.host.deviceTools.namespaces(),
+        this.host.deviceTools.namespaces(source.id),
         ['litch_browser', 'litch_computer', 'litch_machine'],
       ),
       retryMs: timing.retryMs,

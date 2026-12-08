@@ -192,7 +192,7 @@ func TestAgyAcpAgentCommandNeverFallsBackToHostIdentity(t *testing.T) {
 	}
 	for _, args := range [][]string{{"gh", "--version"}, {"lark-cli", "--version"}, {"git", "fetch"}} {
 		got := run(args...)
-		if got.code == 0 || got.stdout != "" || !strings.Contains(got.stderr, "litch_feishu") {
+		if got.code == 0 || got.stdout != "" || !strings.Contains(got.stderr, "litch_agy_external") {
 			t.Fatalf("ACP 外部命令未被拦截 %v: %+v", args, got)
 		}
 	}

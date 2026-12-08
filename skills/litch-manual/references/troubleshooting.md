@@ -124,6 +124,8 @@ network-share folders are not supported in the files panel.
   this). Claude Code's `debug.jsonl` rotates at 50 MB and keeps 3 older files instead
   (`CHA_CLAUDE_DEBUG_LOG_MAX_BYTES`, `CHA_CLAUDE_DEBUG_LOG_KEEP`); the 7-day rule applies to it too. Logs left in the old places (`device/*.log`, `<harness>/*.log`, `claude-code/debug.jsonl`) by
   versions before this layout are no longer written.
+- Antigravity 订阅会话报模型鉴权错误时，请检查该设备的 Antigravity「账号」页。账号仍显示已登录时，模型服务也可能拒绝该请求。额度用尽或限流时，等额度恢复后重试原会话。
+- If a model request fails authentication in an Antigravity subscription session, check **Account** in the device’s Antigravity settings. The model service can reject a request even while the account shows as signed in. If you reach a quota or rate limit, retry in the same session once capacity returns.
 - For Antigravity subscription sessions, find the session ID in `logs/agy/rpc.jsonl`. The `acp.prompt.*`,
   `acp.turn.ended` and `acp.request.*` entries show when a prompt and permission request started,
   when they were answered, and how long they waited. These entries omit prompts, tool arguments and results.

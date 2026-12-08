@@ -20,6 +20,7 @@ import {
 } from '../packages/device/dist/packages/protocol/src/manager.mjs'
 import { MANAGER_ISSUE_METHOD } from '../packages/device/dist/packages/protocol/src/manager-issues.mjs'
 import { SESSION_TREE_METHOD } from '../packages/device/dist/packages/protocol/src/session-tree.mjs'
+import { checkAgyControlledTools } from './check-agy-controlled-tools.mjs'
 import { checkDelivery } from './check-agy-manager-delivery.mjs'
 import { checkExternal, externalFixture } from './check-agy-manager-external.mjs'
 import {
@@ -65,6 +66,7 @@ const codexModel = await startResponsesModel(async (body) => {
   responses.push({
     input: userText(body),
     managerTools: body.tools?.some((tool) => tool.name === 'litch_manager') ?? false,
+    agyExternalTools: body.tools?.some((tool) => /agy_external/.test(tool.name ?? '')) ?? false,
     oldRole: [originalRule, 'You are a Litch manager.'].some((rule) =>
       JSON.stringify(body).includes(rule),
     ),
@@ -104,6 +106,7 @@ const agyEnv = {
 }
 const control = new FakeControl([managed('agy'), { ...managed('codex'), native: true }])
 let acp, router, transport, codexProcess, device, manager, managerThread
+let modelFailureProbe = false
 let cleanupCodexSocket = () => {}
 const text = (value) => [{ type: 'text', text: value }]
 const wait = async (predicate, description, ms = 30_000) => {
@@ -120,6 +123,20 @@ const idle = () => !device.device.sessionTree.isActive(managerThread)
 const queue = () => device.device.sessionTree.store.notes(managerThread)
 const openAcp = async () => {
   acp = new AcpServer(paths.agy, agyEnv)
+  if (process.env.LITCH_AGY_MODEL_FAILURES === '1') {
+    const notify = acp.agentNotification.bind(acp)
+    acp.agentNotification = (method, params, ...rest) => {
+      if (modelFailureProbe) report('model-failure-acp.jsonl', { method, params })
+      return notify(method, params, ...rest)
+    }
+    const ask = acp.ask.bind(acp)
+    acp.ask = async (agent, method, params, ...rest) => {
+      const result = await ask(agent, method, params, ...rest)
+      if (modelFailureProbe && method === 'session/prompt')
+        report('model-failure-acp.jsonl', { method, result })
+      return result
+    }
+  }
   if (takeover) {
     const request = acp.agentRequest.bind(acp)
     acp.agentRequest = (method, params, ...rest) => {
@@ -261,7 +278,7 @@ try {
   assert.equal(firstBoard.lines.length, 2)
   assert.equal((await issue()).contents?.lines.length, 2)
   const same = remote.requests.find((row) => row.prompt.includes(sameTask))
-  assert.ok(same.names.includes('mcp_litch_sessions_list'))
+  assert.ok(same.names.some((name) => name.endsWith('_sessions_list')))
   assert.ok(!same.names.some((name) => name.startsWith('mcp_litch_manager_')))
   assert.ok(!same.system.includes(originalRule) && !same.contents.includes(input.firstTask))
   assert.ok(!same.system.includes('You are a Litch manager.'))
@@ -271,6 +288,7 @@ try {
       {
         input: responses.find((row) => row.input.includes(crossTask)).input,
         managerTools: false,
+        agyExternalTools: false,
         oldRole: false,
       },
     ],
@@ -397,6 +415,17 @@ try {
     assert.equal((await client.call(MANAGER_METHOD.list, {})).managers[0]?.threadId, managerThread)
     assert.equal((await board()).lines.length, 6)
     console.log('通过：设备重启后保留 agy 接班绑定、工作线与结案数据')
+    if (fixture && process.env.LITCH_AGY_EXTERNAL_TOOLS === '1')
+      await checkAgyControlledTools({
+        fixture,
+        device: device.device,
+        client,
+        manager: device.device.managers.manager(manager.id),
+        remote,
+        root,
+        wait,
+        report,
+      })
     if (fixture)
       await checkExternal({
         fixture,
@@ -406,6 +435,52 @@ try {
         wait,
         report,
       })
+  }
+  if (process.env.LITCH_AGY_MODEL_FAILURES === '1') {
+    const run = async (marker) => {
+      let started
+      for (let attempt = 0; !started && attempt < 200; attempt++) {
+        try {
+          started = await client.call('turn/start', {
+            threadId: managerThread,
+            input: text(marker),
+          })
+        } catch (error) {
+          // 设备先收到完成，再等 ACP 把会话从进程释放。
+          if (error?.code !== -32009) throw error
+          await sleep(25)
+        }
+      }
+      assert.ok(started, `会话没有空闲：${marker}`)
+      const finished = await client.waitFor(
+        (row) => row.method === 'turn/completed' && row.params.turn.id === started.turn.id,
+        240_000,
+      )
+      assert.equal(finished.params.threadId, managerThread)
+      await wait(idle, '失败或恢复回合已收尾')
+      return finished.params.turn
+    }
+    for (const [code, status, message] of [
+      [401, 'UNAUTHENTICATED', 'Fixture model credential expired'],
+      [429, 'RESOURCE_EXHAUSTED', 'Fixture model quota exhausted'],
+    ]) {
+      const marker = `AGY_MODEL_FAILURE_${code}`
+      const restore = remote.fail(marker, { code, status, message })
+      try {
+        modelFailureProbe = true
+        const failed = await run(marker)
+        report('model-failures.jsonl', { code, turn: failed })
+        assert.ok(remote.requests.some((row) => row.prompt.includes(marker)))
+        assert.equal(failed.status, 'failed')
+        assert.match(failed.error?.message ?? '', new RegExp(`${code} ${status}`))
+      } finally {
+        modelFailureProbe = false
+        restore()
+      }
+      assert.equal((await run(`AGY_MODEL_RESTORED_${code}`)).status, 'completed')
+      assert.equal((await client.call(MANAGER_METHOD.list, {})).managers[0].threadId, managerThread)
+    }
+    console.log('通过：探测真实 agy 对回环模型 401、429 的回包，恢复后原会话继续工作')
   }
   await client.call(MANAGER_METHOD.end, { managerId: manager.id })
   await wait(() => device.device.managers.manager(manager.id).status === 'ended', '经理结束后只读')

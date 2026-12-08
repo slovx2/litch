@@ -10,7 +10,7 @@ Antigravity 订阅方式使用官方 `agy acp`，可新建经理、读写本地�
 
 Antigravity 会话保留创建时的规则和工具。保存规则后可从「需换会话」提示打开接班预览，确认后创建新会话。设备会先核对工具和权限，确认失败时保留原会话。Antigravity 不支持原地刷新、空闲自动压缩或临时议题助手。Litch 后台命令完成后可唤醒会话；启动此类命令须显式选择完全访问。
 
-GitHub 和飞书投递试点走设备受控的 `external_*` 和 `litch_feishu` 工具。绑定飞书应用后，若当前会话缺少飞书工具，需先确认接班。官方 ACP 的原生命令不提供设备凭据注入。
+GitHub 和飞书投递试点走设备受控的 `external_*` 和 `litch_feishu` 工具。绑定飞书应用后，若当前会话缺少飞书工具，需先确认接班。官方 ACP 的原生命令不提供设备凭据注入。经理和工作线都可使用 `litch_agy_external` 做结构化 Git、GitHub、飞书操作，身份来自经理绑定。接收和处理已分派的 GitHub 来信仍使用 `external_*`。
 
 New managers can use a ready harness on the selected device. Claude Code, Codex, Pi and Antigravity can use the device-local board. Permissions, forks and background capabilities vary by harness.
 
@@ -18,7 +18,7 @@ Antigravity subscription mode uses the official `agy acp` command. It supports n
 
 Antigravity sessions retain the rules and tools supplied at creation. After saving rule changes, select **Preview handover** from the notice and confirm to create a new session. The device checks the tools and permissions first and keeps the old session if the check fails. In-place refresh, automatic idle compaction and temporary issue chats are unavailable. A Litch background command can wake the session when it finishes; starting one requires explicitly selecting Full access.
 
-The GitHub and Feishu delivery pilot uses the device-managed `external_*` and `litch_feishu` tools. After binding a Feishu app, confirm a handover if the current session lacks the Feishu tools. Official ACP shell commands do not receive device credentials.
+The GitHub and Feishu delivery pilot uses the device-managed `external_*` and `litch_feishu` tools. After binding a Feishu app, confirm a handover if the current session lacks the Feishu tools. Official ACP shell commands do not receive device credentials. Managers and worklines can use `litch_agy_external` for structured Git, GitHub and Feishu operations under the manager’s identity. Continue to use `external_*` to handle assigned GitHub intake.
 
 ### 看板中的 Mermaid / Mermaid on the board
 

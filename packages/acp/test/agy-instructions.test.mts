@@ -257,3 +257,48 @@ test('没有持久规则的旧 Antigravity 不宣告或确认经理接班', asyn
     await work.restore()
   }
 })
+
+test('设备声明专属执行器后，既有和新建 ACP 会话都挂载受控外部工具', async () => {
+  const work = await isolate()
+  let s = agy(work, APPEND_CAPS)
+  try {
+    await open(s)
+    const { thread } = await s.desktop.call('thread/start', { cwd: work.cwd })
+    assert.equal((await turn(s, thread.id, text('hello'))).status, 'completed')
+    assert.ok(
+      !(await mounts(s)).some((entry) =>
+        entry.servers.some((server: any) => server.tools.includes('agy_external_git')),
+      ),
+    )
+    await s.server.close()
+    s = agy(work, APPEND_CAPS)
+    await s.desktop.call('initialize', {
+      capabilities: {
+        litchExtensions: ['clientTools'],
+        litchClientTools: {
+          namespaces: ['litch_agy_external'],
+          anyThread: ['litch_agy_external'],
+        },
+      },
+    })
+    await assert.rejects(
+      s.desktop.call('thread/start', { cwd: work.cwd, dynamicTools: {} }),
+      /dynamicTools 必须是数组/,
+    )
+    assert.equal((await turn(s, thread.id, text('resume'))).status, 'completed')
+    const fresh = await s.desktop.call('thread/start', { cwd: work.cwd })
+    for (const id of [thread.id, fresh.thread.id]) {
+      const mounted = (await mounts(s)).findLast((entry) => entry.sessionId === id)
+      assert.ok(
+        mounted?.servers.some((server: any) =>
+          ['git', 'github', 'feishu'].every((name) =>
+            server.tools.includes(`agy_external_${name}`),
+          ),
+        ),
+      )
+    }
+  } finally {
+    await s.server.close()
+    await work.restore()
+  }
+})
