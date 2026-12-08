@@ -760,7 +760,11 @@ export class DeviceManagers {
         this.store.transaction(() => {
           this.store.saveManager(after)
           this.store.record(id, 'manager', 'user', before, after, 'Manager settings updated')
-          if (before.scope !== after.scope || before.rules !== after.rules)
+          // agy 的追加系统提示随会话持久化，新的规则不能通过一条消息替换旧规则。
+          if (
+            after.harness !== 'agy' &&
+            (before.scope !== after.scope || before.rules !== after.rules)
+          )
             this.store.enqueue(
               id,
               formatSessionEvent({
@@ -770,7 +774,8 @@ export class DeviceManagers {
               }),
             )
         })
-        if (Object.keys(patch).some((field) => field !== 'idleCompact')) this.rememberRules(after)
+        if (after.harness !== 'agy' && Object.keys(patch).some((field) => field !== 'idleCompact'))
+          this.rememberRules(after)
         this.kick(id)
         if (patch.idleCompact) this.idleCompact.tick(id)
         if (patch.name !== undefined) {

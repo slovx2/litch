@@ -17,7 +17,7 @@ and redo the change. Devices that only have Codex (no device service) have no se
 
 ## Keys
 
-`<id>` is a harness id: `claude-code`, `codex`, `pi`, `dsh`, `opencode`, `gemini`, `qwen`, `acp`.
+`<id>` is a harness id: `claude-code`, `codex`, `pi`, `dsh`, `opencode`, `gemini`, `qwen`, `agy`, `acp`.
 
 ### Harnesses (one group per harness; changes restart unless stated otherwise)
 
@@ -27,7 +27,7 @@ and redo the change. Devices that only have Codex (no device service) have no se
 | `harness.<id>.cliPath` | path | empty | Absolute path of the harness's command. Empty means look it up on the login `PATH` (and a few usual places). For `acp` it is required: the command of the ACP agent to run |
 | `harness.<id>.env` | environment | empty | Environment variables only for this harness: proxy, API endpoint, API keys, `CODEX_HOME` for Codex. They override the service's own environment and the adapter's `env` file. Values can be marked secret |
 | `harness.<id>.taskCards` | boolean | on | Suggested tasks, new-session offers, wrap-up and reminders for this harness; applies immediately to existing sessions too. Explicitly authorized sub-session starts remain available |
-| `harness.<id>.backgroundShell` | boolean | on | Only `pi`, `opencode` and `acp`. "Background commands": gives the model `litch_shell` tools (start, read, stop, list) so dev servers, watchers and long builds or scripts keep running after the turn ends; they show under Background tasks and the model continues on its own when one finishes by itself. Commands run on this device like the model's own; running ones stop when this harness's runtime restarts. Claude Code, Codex and DSH have their own background commands; Gemini CLI and Qwen Code do not get this. Restarts the harness. |
+| `harness.<id>.backgroundShell` | boolean | on | Only `pi`, `opencode`, `agy` (subscription mode) and `acp`. "Background commands": gives the model `litch_shell` tools (start, read, stop, list) so dev servers, watchers and long builds or scripts keep running after the turn ends; they show under Background tasks and the model continues on its own when one finishes by itself. Commands run on this device like the model's own; running ones stop when this harness's runtime restarts. Claude Code, Codex and DSH have their own background commands; In Antigravity, starting a Litch background command requires explicit Full access. Gemini CLI and Qwen Code do not get this. Restarts the harness. |
 | `harness.pi.approvals` | boolean | off | "Ask before acting": Pi asks before running commands, writing or editing files and other side effects in the main session. Not a security boundary (no sandbox; subagents are not asked about) |
 | `harness.claude-code.toolLoading` | enum `auto` / `on` / `off` | `auto` | On-demand tool defaults; Automatic applies to custom gateways and any model, sets `ENABLE_TOOL_SEARCH=true` when unset, and keeps everything upfront only when tool search is off (`ENABLE_TOOL_SEARCH=false`, experimental betas disabled, Bedrock/Vertex/Foundry, Claude 3 models). An older CLI (before 2.1.305) behind a gateway without tool search may fail with 400: update the CLI or choose Off. Explicit per-tool declarations win. Restart Claude Code to apply. |
 | `harness.claude-code.toolLoadingOverrides` | string | empty | Comma-separated `namespace=always` or `namespace.tool=defer`. Goal and permission keys: `goal-tools`, `permission-tools`. Applies when on-demand loading is enabled; restart to apply. See harnesses for environment equivalents and priority. |

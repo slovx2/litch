@@ -22,7 +22,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
-import { type ClientToolCallResponse, clientToolFailure } from '../../protocol/src/client-tools.mjs'
+import {
+  CLIENT_TOOL_NAMESPACE,
+  type ClientToolCallResponse,
+  clientToolFailure,
+} from '../../protocol/src/client-tools.mjs'
 import { withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
 import { resolveAutomationTools } from '../../shared/src/automation-tools.mjs'
 import {
@@ -140,24 +144,23 @@ export function matchDynamicTool(
   specs: readonly DynamicToolSpec[],
   toolCall: any,
   agy = false,
+  serverName = MCP_SERVER_NAME,
 ): DynamicToolSpec | null {
   // Litch MCP 工具都以 other 上报。命令和改文件即使标题碰巧同名，也不能借此免审批。
   if (toolCall?.kind != null && toolCall.kind !== 'other') return null
   const callId = typeof toolCall?.toolCallId === 'string' ? toolCall.toolCallId : ''
   const identity = /^([A-Za-z0-9_-]+?)__(.+)$/s.exec(callId)
   if (identity)
-    return specs.find((spec) => identity[1] === `mcp_${MCP_SERVER_NAME}_${spec.mcpName}`) ?? null
+    return specs.find((spec) => identity[1] === `mcp_${serverName}_${spec.mcpName}`) ?? null
   const title = typeof toolCall?.title === 'string' ? toolCall.title : ''
   for (const spec of specs) {
     const names = [
       // agy 的 MCP 工具标题多一层 Run；只认完整名称，命令种类、普通参数都不能借此免审批。
-      ...(agy ? [`Run mcp_${MCP_SERVER_NAME}_${spec.mcpName}`] : []),
-      `${spec.mcpName} (${MCP_SERVER_NAME} MCP Server)`,
-      `mcp_${MCP_SERVER_NAME}_${spec.mcpName}`,
-      `mcp__${MCP_SERVER_NAME}__${spec.mcpName}`,
-      ...['_', '__', '.', '/', ':'].map(
-        (separator) => `${MCP_SERVER_NAME}${separator}${spec.mcpName}`,
-      ),
+      ...(agy ? [`Run mcp_${serverName}_${spec.mcpName}`] : []),
+      `${spec.mcpName} (${serverName} MCP Server)`,
+      `mcp_${serverName}_${spec.mcpName}`,
+      `mcp__${serverName}__${spec.mcpName}`,
+      ...['_', '__', '.', '/', ':'].map((separator) => `${serverName}${separator}${spec.mcpName}`),
     ]
     if (names.includes(title)) return spec
   }
@@ -225,8 +228,29 @@ export interface StdioMcpServer {
 /** 一个桥：挂给某个会话的那份工具。新建、分叉时会话号要等 agent 应答了才知道，先是 null */
 interface Bridge {
   threadId: string | null
+  name: string
   specs: DynamicToolSpec[]
   instructions: string
+  listed: boolean
+}
+
+// agy 在工具清单过大时会丢工具。保留完整参数形状和工具说明，缩减重复的参数说明。
+function compactSchema(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(compactSchema)
+  if (!value || typeof value !== 'object') return value
+  const { description: _description, properties, items, ...rest } = value as Record<string, unknown>
+  const schema = { ...rest }
+  if (properties && typeof properties === 'object')
+    schema.properties = Object.fromEntries(
+      Object.entries(properties).map(([key, entry]) => [key, compactSchema(entry)]),
+    )
+  if (items && typeof items === 'object')
+    schema.items = compactSchema(items as Record<string, unknown>)
+  for (const keyword of ['anyOf', 'oneOf', 'allOf']) {
+    const variants = rest[keyword]
+    if (Array.isArray(variants)) schema[keyword] = variants.map(compactSchema)
+  }
+  return schema
 }
 
 /** AcpServer 给这里用的那几样 */
@@ -265,6 +289,7 @@ export class ClientTools {
   private readonly bridges = new Map<string, Bridge>()
   /** 会话号 → 它的桥的标识：接回会话时用同一个，桥的个数不随接回的次数涨 */
   private readonly keys = new Map<string, string>()
+  private readonly listings = new Map<string, () => void>()
   /** 等 agent 报 tool_call 的调用：有新的工具条目时叫醒它们去认领 */
   private readonly waiters = new Set<() => void>()
   private readonly sockets = new Set<Socket>()
@@ -324,20 +349,30 @@ export class ClientTools {
   /** agent 报的这次工具调用是不是这个会话的动态工具（调用 ID 或完整标题，见 matchDynamicTool） */
   detect(threadId: string, toolCall: unknown): DynamicToolSpec | null {
     const specs = this.specs(threadId)
-    return matchDynamicTool(specs, toolCall, this.host.agentId === 'agy')
+    return matchDynamicTool(
+      specs,
+      toolCall,
+      this.host.agentId === 'agy',
+      this.bridge(threadId)?.name,
+    )
   }
 
   /** 放行时只认本次实际挂到会话上的 MCP 桥；仅出现在本地历史定义里的工具不算。 */
   detectPermission(threadId: string, toolCall: unknown): DynamicToolSpec | null {
     const callId = (toolCall as { toolCallId?: unknown } | null)?.toolCallId
     if (typeof callId !== 'string' || !callId) return null
+    const bridge = this.bridge(threadId)
+    if (!bridge) return null
     // 会话显式挂了同名服务时，agent 的调用标题不足以区分两者。
     const servers = this.host.store.getMeta('environment', threadId)?.mcpServers
-    if (Array.isArray(servers) && servers.some((server) => server?.name === MCP_SERVER_NAME))
+    if (Array.isArray(servers) && servers.some((server) => server?.name === bridge.name))
       return null
+    return matchDynamicTool(bridge.specs, toolCall, this.host.agentId === 'agy', bridge.name)
+  }
+
+  private bridge(threadId: string): Bridge | undefined {
     const key = this.keys.get(threadId)
-    const bridge = key ? this.bridges.get(key) : null
-    return bridge ? matchDynamicTool(bridge.specs, toolCall, this.host.agentId === 'agy') : null
+    return key ? this.bridges.get(key) : undefined
   }
 
   /** 有新的工具条目了：等着认领的调用再找一遍 */
@@ -357,12 +392,20 @@ export class ClientTools {
     withInstructions = true,
   ): Promise<{ servers: StdioMcpServer[]; key: string | null }> {
     const specs = [...dynamicToolSpecs(raw), ...this.builtIn]
+    const agyManager =
+      this.host.agentId === 'agy' &&
+      specs.some((spec) => spec.namespace === CLIENT_TOOL_NAMESPACE.manager)
     const instructions = withInstructions ? toolInstructions(raw) : ''
     if (!specs.length && !instructions) return { servers: [], key: null }
     let path: string
     try {
       path = await this.listen()
     } catch (error) {
+      if (agyManager)
+        throw new ProtocolError(
+          -32603,
+          'Antigravity manager tools are unavailable: Litch could not start its MCP bridge.',
+        )
       // 桥的监听起不来（临时目录用不了之类）：这一次不挂，会话照建、回合照跑，只是没有客户端工具。
       // 会话记着的动态工具还在，下次接回 agent 时再试
       console.error(
@@ -371,18 +414,65 @@ export class ClientTools {
       return { servers: [], key: null }
     }
     const key = (threadId && this.keys.get(threadId)) || randomUUID()
-    this.bridges.set(key, { threadId, specs, instructions })
+    // agy 同进程的多个 litch 服务会被自动改名，主动使用会话专属名字才能准确认领审批。
+    const name = agyManager
+      ? `${MCP_SERVER_NAME}_${key.replaceAll('-', '').slice(0, 12)}`
+      : MCP_SERVER_NAME
+    this.bridges.set(key, {
+      threadId,
+      name,
+      specs: agyManager
+        ? specs.map((spec) => ({
+            ...spec,
+            inputSchema: compactSchema(spec.inputSchema) as Record<string, unknown>,
+          }))
+        : specs,
+      instructions,
+      listed: false,
+    })
     if (threadId) this.keys.set(threadId, key)
     return {
       key,
       servers: [
         {
-          name: MCP_SERVER_NAME,
+          name,
           command: process.execPath,
           args: [BRIDGE_SCRIPT, path, key],
           env: [{ name: BRIDGE_TOKEN_ENV, value: this.secret }],
         },
       ],
+    }
+  }
+
+  /** agy 可以在 MCP 进程启动失败时仍返回会话号；等它实际读取工具清单才算接通。 */
+  async confirmManagerBridge(key: string | null): Promise<void> {
+    const bridge = key ? this.bridges.get(key) : undefined
+    if (
+      this.host.agentId !== 'agy' ||
+      !key ||
+      !bridge?.specs.some((spec) => spec.namespace === CLIENT_TOOL_NAMESPACE.manager) ||
+      bridge.listed
+    )
+      return
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(
+          () =>
+            reject(
+              new ProtocolError(
+                -32603,
+                'Antigravity manager tools are unavailable: Antigravity did not read the Litch MCP tool list.',
+              ),
+            ),
+          5000,
+        )
+        this.listings.set(key, () => {
+          clearTimeout(timer)
+          resolve()
+        })
+      })
+    } finally {
+      this.listings.delete(key)
     }
   }
 
@@ -392,6 +482,7 @@ export class ClientTools {
     const bridge = this.bridges.get(key)
     if (!bridge) return
     if (!threadId) {
+      if (bridge.threadId) this.keys.delete(bridge.threadId)
       this.bridges.delete(key)
       return
     }
@@ -450,6 +541,7 @@ export class ClientTools {
     // 这条桥上还没答完的 tools/call：请求号 → 取消
     const calls = new Map<string, AbortController>()
     let bridge: Bridge | null = null
+    let key = ''
     const send = (message: unknown) => {
       if (!socket.destroyed) socket.write(`${JSON.stringify(message)}\n`)
     }
@@ -471,18 +563,20 @@ export class ClientTools {
         return
       }
       if (!bridge) {
-        const found = this.bridges.get(String(message?.key ?? ''))
+        key = String(message?.key ?? '')
+        const found = this.bridges.get(key)
         if (message?.token !== this.secret || !found) socket.destroy()
         else bridge = found
         return
       }
       for (const one of Array.isArray(message) ? message : [message])
-        this.handle(bridge, one, send, calls)
+        this.handle(bridge, key, one, send, calls)
     })
   }
 
   private handle(
     bridge: Bridge,
+    key: string,
     message: any,
     send: (message: unknown) => void,
     calls: Map<string, AbortController>,
@@ -499,7 +593,7 @@ export class ClientTools {
         ok({
           protocolVersion: message.params?.protocolVersion ?? '2025-06-18',
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: MCP_SERVER_NAME, title: 'Litch', version: '1.0.0' },
+          serverInfo: { name: bridge.name, title: 'Litch', version: '1.0.0' },
           ...(bridge.instructions ? { instructions: bridge.instructions } : {}),
         })
         return
@@ -507,6 +601,8 @@ export class ClientTools {
         ok({})
         return
       case 'tools/list':
+        bridge.listed = true
+        if (this.bridges.get(key) === bridge) this.listings.get(key)?.()
         ok({
           tools: bridge.specs.map((spec) => ({
             name: spec.mcpName,
@@ -622,6 +718,11 @@ export class ClientTools {
     turnId: string,
     signal: AbortSignal,
   ): Promise<ClientToolCallResponse> {
+    if (this.host.agentId === 'agy' && spec.tool === 'start' && !live.agyFullAccess)
+      return clientToolFailure(
+        'permission',
+        'Starting a Litch background command in Antigravity requires Full access.',
+      )
     const shells = this.host.shells as BackgroundShells
     const { thread } = live.projection
     const result = await runShellTool(

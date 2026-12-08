@@ -1,0 +1,114 @@
+// 真实 agy 接假 Gemini：记录模型能看到的角色与工具，按明确的探针标记调用工具。
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+
+export const originalRule = 'AGY_MANAGER_ORIGINAL_ROLE_493'
+export const editedRule = 'AGY_MANAGER_EDITED_ROLE_548'
+export const background =
+  'This is an isolated manager acceptance check. Only run the fixture task and return its marker.'
+export const sameTask = 'AGY_SAME_WORKLINE_119'
+export const crossTask = 'AGY_CODEX_WORKLINE_291'
+export const sameResult = 'AGY_SAME_RESULT_837'
+export const crossResult = 'AGY_CROSS_RESULT_629'
+
+export async function agyModel(log) {
+  const requests = []
+  const errors = []
+  const gates = new Map()
+  const commands = new Map()
+  const server = createServer(async (req, res) => {
+    try {
+      const data = []
+      for await (const chunk of req) data.push(chunk)
+      const body = JSON.parse(Buffer.concat(data).toString())
+      const names = (body.tools ?? []).flatMap((tool) =>
+        (tool.functionDeclarations ?? []).map((decl) => decl.name),
+      )
+      const system = JSON.stringify(body.systemInstruction ?? '')
+      const user = (body.contents ?? [])
+        .filter((entry) => entry.role === 'user')
+        .map((entry) => (entry.parts ?? []).map((part) => part.text ?? '').join('\n'))
+      // agy 在恢复后可能在真实提示词之后另放一条系统消息。
+      const prompt = user.findLast((entry) => entry.includes('<USER_REQUEST>')) ?? user.at(-1) ?? ''
+      const contents = JSON.stringify(body.contents ?? [])
+      let part = { text: 'Litch fixture title' }
+      if (names.includes('run_command')) {
+        const record = { names, system, prompt, contents }
+        requests.push(record)
+        const command = [...commands.entries()].find(([marker]) => prompt.includes(marker))
+        log({
+          prompt: prompt.slice(0, 280),
+          isManager: names.some((name) => name.endsWith('_manager_summary')),
+          originalRule: system.includes(originalRule),
+          editedRule: system.includes(editedRule),
+          toolResults: body.contents
+            ?.at(-1)
+            ?.parts?.flatMap((item) => (item.functionResponse ? [item.functionResponse] : [])),
+        })
+        if (command) {
+          const position = command[1].next++
+          const action = command[1].steps[position]
+          if (action?.native) {
+            assert.ok(names.includes(action.native))
+            part = { functionCall: { name: action.native, args: action.args } }
+          } else if (action?.call) {
+            const name = names.find(
+              (name) => name.startsWith('mcp_litch_') && name.endsWith(`_${action.call}`),
+            )
+            assert.ok(
+              name,
+              `缺少模型工具：${action.call}；${names.filter((name) => name.includes('litch')).join(' ')}`,
+            )
+            part = {
+              functionCall: { name, args: { toolSummary: 'Run fixture step', ...action.args } },
+            }
+          } else part = { text: action?.text ?? 'Fixture completed.' }
+        } else if (prompt.includes(sameTask)) {
+          part = { text: sameResult }
+        } else {
+          part = { text: 'Fixture received.' }
+        }
+        const gate = [...gates.entries()].find(([marker]) => prompt.includes(marker))
+        if (gate) await gate[1]
+      }
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.end(
+        `data: ${JSON.stringify({
+          candidates: [
+            { content: { role: 'model', parts: [part] }, index: 0, finishReason: 'STOP' },
+          ],
+        })}\n\n`,
+      )
+    } catch (error) {
+      errors.push(error)
+      res.writeHead(500).end(String(error))
+    }
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    requests,
+    errors,
+    script(marker, steps) {
+      assert.ok(!commands.has(marker))
+      commands.set(marker, { steps, next: 0 })
+    },
+    hold(marker) {
+      let release
+      gates.set(
+        marker,
+        new Promise((resolve) => {
+          release = resolve
+        }),
+      )
+      return () => {
+        gates.delete(marker)
+        release()
+      }
+    },
+    async close() {
+      server.closeAllConnections()
+      await new Promise((resolve) => server.close(resolve))
+    },
+  }
+}

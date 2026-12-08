@@ -582,3 +582,45 @@ test('read 最近回答上限 32000，较早回答 4000，均使用回报截断�
     await env.close()
   }
 })
+
+test('设备重启保留停止屏障；恢复输入时只取一次待交回报', async () => {
+  const env = treeRig()
+  let again: DeviceServer | undefined
+  try {
+    const { client, threadId, childId } = await family(env)
+    const parentTurn = env.pi.current(threadId)
+    assert.ok(parentTurn)
+    await client.call('turn/interrupt', { threadId, turnId: parentTurn.id })
+    await until(() => !env.device.sessionTree.isActive(threadId), '父会话已停止')
+    env.claude.end(childId, 'completed', '停止之后的结果')
+    await until(() => env.device.sessionTree.store.notes(threadId).length === 1, '回报进队列')
+
+    await env.device.close()
+    again = new DeviceServer({
+      stateDir: env.stateDir,
+      importExisting: false,
+      version: '9.9.9',
+      upstreams: [
+        { id: 'pi', connect: env.pi.connector },
+        { id: 'claude-code', connect: env.claude.connector },
+      ],
+    })
+    const reconnected = new TestClient(again)
+    await reconnected.initialize(['harness', 'sessionTree'])
+    again.sessionTree.check(threadId)
+    await again.sessionTree.settleManagerQueue(threadId)
+    assert.equal(again.sessionTree.store.notes(threadId).length, 1)
+    assert.equal(env.pi.running(threadId), false)
+
+    await reconnected.call('turn/start', {
+      threadId,
+      input: [{ type: 'text', text: '恢复处理' }],
+    })
+    assert.equal(again.sessionTree.store.notes(threadId).length, 0)
+    assert.match(JSON.stringify(env.pi.current(threadId)?.items), /停止之后的结果/)
+    assert.deepEqual(again.sessionTree.store.cutShortThreads(), [])
+  } finally {
+    await again?.close()
+    await env.close()
+  }
+})

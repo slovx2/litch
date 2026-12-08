@@ -250,6 +250,12 @@ export function ManagerForm({
           managerId: manager.id,
           patch: managerEditPatch(manager, form, compactCheck?.changed ? compactCheck.value : null),
         })
+        if (manager.harness === 'agy' && form.rules !== manager.rules)
+          showToast({
+            id: 'manager-rules-need-session',
+            text: (t) => t('manager.agyRulesNeedSession'),
+            lifeMs: 8000,
+          })
         onCreated({ deviceId, sessionId: manager.threadId, managerId: manager.id })
         return
       }
@@ -349,6 +355,7 @@ export function ManagerForm({
               {...fieldProps('rules')}
               value={form.rules}
               placeholder={t('manager.promptPlaceholder')}
+              title={manager?.harness === 'agy' ? t('manager.agyRulesNeedSession') : undefined}
               onChange={(event) => change({ rules: event.target.value })}
             />
           </label>

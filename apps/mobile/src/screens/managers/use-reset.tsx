@@ -110,7 +110,13 @@ export function useManagerReset(manager: ManagerView, online: boolean, resetTarg
     }
   }
   const action: SheetAction = {
-    label: t(manager.reset?.outdated ? 'manager.resetOutdated' : 'manager.reset'),
+    label: t(
+      manager.reset?.outdated
+        ? manager.harness === 'agy'
+          ? 'manager.agyRulesNeedSession'
+          : 'manager.resetOutdated'
+        : 'manager.reset',
+    ),
     testID: 'manager:reset',
     ...(targetFlow ? { afterDismiss: true } : {}),
     ...(state.disabled ? { disabled: t(state.disabled) } : {}),

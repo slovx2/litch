@@ -42,7 +42,9 @@ function agy(isolated: Isolated, caps: string): Scene {
     CHA_ACP_AGENT: 'agy',
     CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
     CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+    CHA_BACKGROUND_SHELL: '0',
     FAKE_ACP_CAPS: caps,
+    ...(isolated.env.FAKE_ACP_SKIP_MCP === '1' ? { FAKE_ACP_SKIP_MCP: '1' } : {}),
   }
   const server = new AcpServer(isolated.home, env)
   return { ...isolated, env, server, desktop: client(server) }
@@ -99,7 +101,7 @@ test('agy 声明了追加系统提示：经理会话的规矩随 session/new 交
     // 工具照挂，规矩不再放在 MCP 服务里
     const mounted = (await mounts(s)).filter((entry) => entry.sessionId === thread.id)
     assert.deepEqual(mounted.at(-1).servers, [
-      { name: 'litch', instructions: null, tools: ['manager_summary'] },
+      { name: created.params.mcpServers[0].name, instructions: null, tools: ['manager_summary'] },
     ])
     // 只有规矩、没有工具的会话：不挂 MCP 服务，规矩照交
     await s.desktop.call('thread/start', { cwd: s.cwd, dynamicTools: [PRESENTATION_SPEC] })
@@ -122,7 +124,7 @@ test('agy 声明了追加系统提示：经理会话的规矩随 session/new 交
     const resumed = (await sent(s, 'session/resume')).at(-1)
     assert.equal(resumed.params.sessionId, thread.id)
     assert.equal(resumed.params._meta, undefined)
-    assert.equal(resumed.params.mcpServers[0]?.name, 'litch')
+    assert.match(resumed.params.mcpServers[0]?.name, /^litch_[0-9a-f]{12}$/)
     assert.deepEqual([...violations], [])
   } finally {
     await s.server.close()
@@ -143,7 +145,7 @@ test('旧版 agy 没声明：规矩照旧放在 MCP 服务的 instructions 里�
     assert.equal(created.params._meta, undefined)
     const mounted = (await mounts(s)).filter((entry) => entry.sessionId === thread.id)
     assert.deepEqual(mounted.at(-1).servers, [
-      { name: 'litch', instructions: RULES, tools: ['manager_summary'] },
+      { name: created.params.mcpServers[0].name, instructions: RULES, tools: ['manager_summary'] },
     ])
     assert.equal((await turn(s, thread.id, text('hello'))).status, 'completed')
     await s.server.close()
@@ -167,5 +169,40 @@ test('旧版 agy 没声明：规矩照旧放在 MCP 服务的 instructions 里�
   } finally {
     await s.server.close()
     await isolated.restore()
+  }
+})
+
+test('Antigravity 经理在桥未绑定或 agent 不读取工具清单时拒绝创建', async () => {
+  const work = await isolate()
+  const originalTmp = process.env.TMPDIR
+  const first = agy(work, APPEND_CAPS)
+  try {
+    await open(first)
+    process.env.TMPDIR = join(work.root, 'missing')
+    await assert.rejects(
+      first.desktop.call('thread/start', { cwd: work.cwd, dynamicTools: [MANAGER] }),
+      /could not start its MCP bridge/,
+    )
+    assert.equal((await sent(first, 'session/new')).length, 0)
+  } finally {
+    if (originalTmp === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = originalTmp
+    await first.server.close()
+  }
+  work.env.FAKE_ACP_SKIP_MCP = '1'
+  const second = agy(work, APPEND_CAPS)
+  try {
+    await open(second)
+    await assert.rejects(
+      second.desktop.call('thread/start', { cwd: work.cwd, dynamicTools: [MANAGER] }),
+      /did not read the Litch MCP tool list/,
+    )
+    assert.equal((await sent(second, 'session/new')).length, 1)
+    const list = await second.desktop.call('thread/list', { cwd: work.cwd })
+    // 假 agent 的原生历史可以留有未完成建连的记录；Litch 没有保存会话或报告工具装好。
+    assert.ok(!second.server.clientTools.raw(list.data[0]?.id ?? ''))
+  } finally {
+    await second.server.close()
+    await work.restore()
   }
 })
