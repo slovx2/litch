@@ -1,4 +1,6 @@
+import { AGY_ACCOUNT_HANDOVER } from '../../protocol/src/agy-accounts.mjs'
 import { isQuestionSourceId } from '../../protocol/src/pending-asks.mjs'
+import { agyAccountHandover } from './agy-account-handover.mjs'
 // 会话树里客户端发起的方法（litch/session/*、litch/sessionProposal/*，参数和应答见
 // packages/protocol/src/session-tree.mts）。只有聚合面有，由设备进程自己答，不转给引擎；
 // 设置里“会话编排”关着时一律回“不支持”（设备信息里这时也不列 sessionTree）。
@@ -49,6 +51,7 @@ function overridesOf(value: unknown): ProposalOverrides {
     'projectId',
     'background',
     'permission',
+    'litchAgyAccountId',
   ] as const) {
     const given = value[name]
     if (given == null) continue
@@ -129,6 +132,8 @@ export async function sessionTreeCall(
         fields.sourceIds as string[],
       )
     }
+    case AGY_ACCOUNT_HANDOVER:
+      return agyAccountHandover(tree, fields)
     case SESSION_TREE_METHOD.start: {
       const wakeParent = fields.wakeParent
       if (typeof wakeParent !== 'boolean')
@@ -139,6 +144,7 @@ export async function sessionTreeCall(
           requiredString(fields.parentThreadId, 'parentThreadId'),
           {
             harness: optional(fields.harness, 'harness') ?? null,
+            litchAgyAccountId: optional(fields.litchAgyAccountId, 'litchAgyAccountId') ?? null,
             model: optional(fields.model, 'model') ?? null,
             effort: optional(fields.effort, 'effort') ?? null,
             cwd: optional(fields.cwd, 'cwd') ?? null,

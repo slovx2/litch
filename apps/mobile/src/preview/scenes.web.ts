@@ -186,6 +186,13 @@ export const SCENES: Scene[] = [
     ],
   },
   {
+    id: 'agy-accounts',
+    group: '设备',
+    name: 'Antigravity 订阅账号',
+    note: '账号选择、登录与退出、各账户额度，使用模拟的设备状态',
+    steps: [],
+  },
+  {
     id: 'antigravity-quota',
     group: '会话',
     name: 'Antigravity 订阅额度',

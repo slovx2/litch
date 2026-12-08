@@ -9,7 +9,7 @@ import { useT } from '../../../ui/i18n'
 import { Button, Chip } from '../../../ui/kit/controls'
 import { KeyboardFormScrollView } from '../../../ui/kit/KeyboardForm'
 import { useTheme } from '../../../ui/theme'
-import { AcpAccounts } from './AcpAccounts'
+import { AgyAccounts } from './AgyAccounts'
 import { CustomForm } from './CustomForm'
 import { splitProviders } from './logic'
 import { ProviderCard } from './ProviderCard'
@@ -35,7 +35,7 @@ export function AccountsTab({
   const slot = view.providers
   const data = slot.data
   if (harnessId === 'agy' && view.config.data?.values.authenticationMode === 'subscription')
-    return <AcpAccounts deviceId={deviceId} harness={harnessId} />
+    return <AgyAccounts deviceId={deviceId} />
   if (!data) {
     return (
       <SlotState

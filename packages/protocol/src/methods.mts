@@ -1,4 +1,5 @@
 import type { AcpControlsRequests } from './acp-controls.mjs'
+import type { AgyAccountHandover, AgyAccountSelection } from './agy-accounts.mjs'
 import type { ModelRankingSnapshot, ModelRankingWrite } from './model-ranking.mjs'
 import type { SessionPendingChanged } from './session-pending.mjs'
 // 客户端实际会调用的方法、会处理的通知，各自的参数和应答类型。
@@ -313,6 +314,7 @@ type CutBeforeItem<T> = T & { beforeItemId?: string }
 import type { DevicePowerStatus } from './device-power.mjs'
 
 export interface ClientRequests extends AcpControlsRequests {
+  'litch/session/agyAccountHandover': { params: AgyAccountHandover; result: { threadId: string } }
   'litch/thread/readState/list': {
     params: { threadIds: string[] }
     result: { states: import('./thread-read-state.mjs').ThreadReadState[] }
@@ -379,7 +381,7 @@ export interface ClientRequests extends AcpControlsRequests {
   }
   'thread/unsubscribe': { params: ThreadUnsubscribeParams; result: ThreadUnsubscribeResponse }
   'thread/start': {
-    params: ToHarness<ThreadStartParams & WorktreeStartFields>
+    params: ToHarness<ThreadStartParams & WorktreeStartFields & AgyAccountSelection>
     result: ThreadStartResponse
   }
   'thread/name/set': { params: ThreadSetNameParams; result: Record<string, never> }
@@ -416,20 +418,26 @@ export interface ClientRequests extends AcpControlsRequests {
   'turn/interrupt': { params: TurnInterruptParams; result: Record<string, never> }
   /** 往正在进行的回合里插一句话 */
   'turn/steer': { params: TurnSteerParams; result: TurnSteerResponse }
-  'model/list': { params: ToHarness<ModelListParams>; result: ModelListResponse }
+  'model/list': {
+    params: ToHarness<ModelListParams & AgyAccountSelection>
+    result: ModelListResponse
+  }
   /**
    * 账号的用量额度（Codex 的 ChatGPT 登录、Claude Code 的订阅登录才有）：主额度的 5 小时、每周两个窗口，
    * 按模型分的等别的额度在 rateLimitsByLimitId 里。聚合面上要带 `harness`
    */
   'account/rateLimits/read': {
-    params: ToHarness<GetAccountRateLimitsParams>
+    params: ToHarness<GetAccountRateLimitsParams & AgyAccountSelection>
     result: GetAccountRateLimitsResponse
   }
   /**
    * 对面现在的配置（合上各层之后的）。客户端只用它算不带设置新建会话时对面会用什么（新建页的默认显示）。
    * cwd 给了就按那个目录看（项目里的配置层也算上）。聚合面上要带 `harness`
    */
-  'config/read': { params: ToHarness<ConfigReadParams>; result: ConfigReadResponse }
+  'config/read': {
+    params: ToHarness<ConfigReadParams & AgyAccountSelection>
+    result: ConfigReadResponse
+  }
   /** 管理方下发的约束（允许的权限档、新会话的默认权限档和模型）。没有约束时 requirements 是 null */
   'configRequirements/read': {
     params: ToHarness<object>
@@ -897,7 +905,8 @@ export interface ServerNotifications {
    * 账号额度变了，只带变了的那一份额度（按 limitId），要并进最近读到的那一份。
    * 不带会话标识：聚合面转发时加上 `harness` 说是哪个 harness 的
    */
-  'account/rateLimits/updated': AccountRateLimitsUpdatedNotification & { harness?: string }
+  'account/rateLimits/updated': AccountRateLimitsUpdatedNotification &
+    AgyAccountSelection & { harness?: string }
   error: ErrorNotification
   /** 一个待答复的请求有了结果：自己答的、别的客户端答的、或者回合结束作废了 */
   'serverRequest/resolved': ServerRequestResolvedNotification

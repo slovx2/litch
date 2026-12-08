@@ -8,14 +8,23 @@ import { useServices } from '../app/services.tsx'
 import { resetsIn, windowLabel } from './limits.ts'
 
 /** 订阅一个 harness 的账号额度。harness 不知道时不订，回空的 */
-export function useAccountLimits(deviceId: string, harness: string | undefined): AccountLimitRow[] {
+export function useAccountLimits(
+  deviceId: string,
+  harness: string | undefined,
+  account?: string,
+): AccountLimitRow[] {
   const { channel } = useServices()
   const [rows, setRows] = useState<AccountLimitRow[]>([])
   useEffect(() => {
     setRows([])
     if (!harness) return
     return channel.subscribe(
-      { kind: 'accountLimits', deviceId, harness },
+      {
+        kind: 'accountLimits',
+        deviceId,
+        harness,
+        ...(account ? { litchAgyAccountId: account } : {}),
+      },
       {
         snapshot: (data) => setRows(data.rows),
         delta: (ops: AccountLimitsOp[]) => {
@@ -26,7 +35,7 @@ export function useAccountLimits(deviceId: string, harness: string | undefined):
         error: () => setRows([]),
       },
     )
-  }, [channel, deviceId, harness])
+  }, [channel, deviceId, harness, account])
   return rows
 }
 

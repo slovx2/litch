@@ -13,18 +13,20 @@ import {
 } from '@litch/core'
 import { useState } from 'react'
 import { StyleSheet, Switch, Text, View } from 'react-native'
+import { useAgyAccounts } from '../../../../../packages/ui/src/devices/hconfig/useAgyAccounts.ts'
 import type { TaskForm } from '../../../../../packages/ui/src/tasks/form.ts'
 import { sessionTargetOptions } from '../../../../../packages/ui/src/tasks/session-options.ts'
 import { useComposeOptions, useNewSessionDefaults } from '../../detail/composer/options'
 import { PickerSheet } from '../../detail/composer/PickerSheet'
 import { SettingsBar } from '../../detail/composer/SettingsBar'
-import { useKey } from '../../shell/services'
+import { useChannel, useKey } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { Chip, Row } from '../../ui/kit/controls'
 import { InfoTip } from '../../ui/kit/InfoTip'
 import { Prompt } from '../../ui/kit/overlays'
 import { PathPicker } from '../../ui/PathPicker'
 import { useTheme } from '../../ui/theme'
+import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect'
 import { useBranches } from '../new-session/useBranches'
 
 export interface TargetModel {
@@ -36,6 +38,7 @@ export interface TargetModel {
   /** 设置条上显示的（没选的显示对面的默认） */
   shown: SessionSettings
   options: ReturnType<typeof useComposeOptions>
+  roster: ReturnType<typeof useAgyAccounts>['roster']
 }
 
 export function useTargetModel(deviceId: string, form: TaskForm): TargetModel {
@@ -56,8 +59,15 @@ export function useTargetModel(deviceId: string, form: TaskForm): TargetModel {
       ? { workspaceId: form.workspaceId, cwd: chosen?.roots[0] ?? form.cwd }
       : { workspaceId: first?.id ?? null, cwd: first?.roots[0] ?? '' }
   const live = form.target === 'newThread' ? (harness ?? undefined) : undefined
-  const options = useComposeOptions(deviceId, live)
-  const defaults = useNewSessionDefaults(deviceId, live, place.cwd || null)
+  const { roster } = useAgyAccounts(
+    useChannel(),
+    deviceId,
+    live === 'agy' && device?.connection === 'online',
+  )
+  const account =
+    live === 'agy' && roster?.subscription ? (form.litchAgyAccountId ?? 'default') : undefined
+  const options = useComposeOptions(deviceId, live, undefined, account)
+  const defaults = useNewSessionDefaults(deviceId, live, place.cwd || null, account)
   const picks = Object.fromEntries(
     Object.entries(form.settings).filter(([, value]) => value !== null),
   ) as Partial<SessionSettings>
@@ -73,6 +83,7 @@ export function useTargetModel(deviceId: string, form: TaskForm): TargetModel {
       mode: null,
     },
     options,
+    roster,
   }
 }
 
@@ -170,6 +181,7 @@ export function TargetFields({
                         ? () =>
                             onChange({
                               harness: entry.id,
+                              litchAgyAccountId: undefined,
                               settings: { model: null, effort: null, permission: null },
                             })
                         : undefined
@@ -178,6 +190,18 @@ export function TargetFields({
                 ),
               )}
             </>
+          ) : null}
+          {model.harness === 'agy' && !locked ? (
+            <AgyAccountSelect
+              roster={model.roster}
+              value={form.litchAgyAccountId}
+              onChange={(id) =>
+                onChange({
+                  litchAgyAccountId: id,
+                  settings: { ...form.settings, model: null, effort: null },
+                })
+              }
+            />
           ) : null}
           <Text style={[styles.label, { color: c.ink2 }]}>{t('tasks.form.workspace')}</Text>
           {workspaces.map((entry) => (

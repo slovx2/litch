@@ -296,6 +296,9 @@ export async function dispatch(s: AcpServer, peer: RpcPeer, method: string, p: a
 
 // 会话、回合、技能这些
 async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Promise<any> {
+  const localOnly = s.agentId === 'agy' && p.litchLocalAccountHistory === true
+  if (localOnly && typeof p.threadId === 'string' && !s.record(p.threadId))
+    throw new ProtocolError(-32602, '本机没有这条会话的历史')
   switch (method) {
     case RESUME_TOOLS_READ:
       return s.managerTakeoverSnapshot(requiredString(p.threadId, 'threadId'))
@@ -344,7 +347,12 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
       return resolved
     }
     case 'thread/list': {
-      const rows = (await s.sessions(p.archived === true))
+      const rows = (
+        await s.sessions(
+          p.archived === true,
+          s.agentId === 'agy' && p.litchLocalAccountHistory === true,
+        )
+      )
         .sort((a, b) => a.updatedAt - b.updatedAt || a.id.localeCompare(b.id))
         .filter((thread) => {
           const metadata = s.store.getMeta('thread', thread.id) ?? {}
@@ -487,8 +495,8 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
       const live = await s.load(requiredString(p.threadId, 'threadId'))
       const archived = method === 'thread/archive'
       if (archived) await s.interrupt(p.threadId)
-      const agent = await s.runtime.agent()
-      if (agent.caps.archive)
+      const agent = localOnly ? null : await s.runtime.agent()
+      if (agent?.caps.archive)
         await s.ask(agent, archived ? 'session/archive' : 'session/unarchive', {
           sessionId: p.threadId,
         })

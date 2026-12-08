@@ -18,13 +18,16 @@ import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalSt
 import { StyleSheet, Text, type TextInput, useWindowDimensions, View } from 'react-native'
 import { KeyboardStickyView, useKeyboardState } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { agyAccountOf } from '../../../../packages/protocol/src/agy-accounts.mjs'
 import { whyNot } from '../../../../packages/ui/src/app/errors.ts'
 import { readWhileOpen } from '../../../../packages/ui/src/app/read.ts'
 import { onCommentFocus } from '../../../../packages/ui/src/composer/comment-focus'
+import { useAgyAccounts } from '../../../../packages/ui/src/devices/hconfig/useAgyAccounts.ts'
 import { acquireStore, releaseStore } from '../core/store-cache'
 import { experiment } from '../experiment'
 import { usePane } from '../nav/pane'
 import type { RootStackParamList } from '../nav/routes'
+import { AgyHandoverSheet } from '../screens/devices/hconfig/AgyHandoverSheet'
 import { useManagerOrigin } from '../screens/managers/use-origin'
 import { ProposalsStrip } from '../screens/proposals/ProposalsStrip'
 import { sessionReportMenu } from '../screens/sessions/menus'
@@ -135,12 +138,20 @@ export function useSessionPage({
   const meta = useSyncExternalStore(store.subscribeMeta, store.getMeta)
   const marks = useChatMarks(store, chatMarks, snapshot)
   const device = useKey<DeviceView>(keys.device(deviceId))
+  const account = agyAccountOf(sessionId)
+  const { roster: accountRoster } = useAgyAccounts(
+    channel,
+    deviceId,
+    !!account && device?.connection === 'online',
+  )
+  const slot = accountRoster?.accounts.find((row) => row.id === account)
   const summary = useKey<SessionSummary>(keys.summary(deviceId, sessionId))
   const workspaces = useKey<WorkspaceView[]>(keys.workspaces(deviceId))
   const harness = device?.harnesses.find((entry) => entry.id === meta?.harness)
   const abilities = harness?.abilities
   const tasksAvailable = useKey<boolean | null>(keys.tasksAvailable(deviceId))
 
+  const [accountHandover, setAccountHandover] = useState(false)
   const [menu, setMenu] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [archiving, setArchiving] = useState(false)
@@ -239,6 +250,18 @@ export function useSessionPage({
   const report = sessionReportMenu(summary, device, t)
   const actions: SheetAction[] = [
     ...extra,
+    ...(!manager && device?.sessionTree && agyAccountOf(sessionId) && !meta?.running
+      ? [
+          {
+            label: t('agy.handover'),
+            testID: 'detail:menu:agy-handover',
+            onPress: () => {
+              setMenu(false)
+              setAccountHandover(true)
+            },
+          },
+        ]
+      : []),
     ...(report
       ? [
           {
@@ -360,7 +383,10 @@ export function useSessionPage({
         readingMemory={reading}
       />
     ) : null
-  const error = snapshot.error ?? failure
+  const error =
+    snapshot.error ??
+    failure ??
+    (slot && slot.state !== 'ready' ? t(`agy.state.${slot.state}`) : null)
   return {
     title: shownTitle,
     subtitle,
@@ -461,11 +487,20 @@ export function useSessionPage({
     overlays: (
       <>
         <CommentOverlays hub={comments} />
+        {accountHandover ? (
+          <AgyHandoverSheet
+            deviceId={deviceId}
+            sessionId={sessionId}
+            onClose={() => setAccountHandover(false)}
+            onStarted={(id) => navigation.navigate('Detail', { deviceId, sessionId: id })}
+          />
+        ) : null}
         <Sheet visible={menu} title={shownTitle} actions={actions} onClose={() => setMenu(false)} />
         <UsageSheet
           visible={usageOpen}
           deviceId={deviceId}
-          harness={meta?.harness}
+          harness={sessionId.startsWith('agy:sdk:') ? undefined : meta?.harness}
+          account={agyAccountOf(sessionId)}
           usage={meta?.usage}
           compact={
             compact.shown

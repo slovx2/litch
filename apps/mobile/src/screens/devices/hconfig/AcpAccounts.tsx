@@ -11,10 +11,20 @@ import { InfoText, SetupSheet } from '../../../ui/kit/InfoTip'
 import { useTheme } from '../../../ui/theme'
 import { Note } from './parts'
 
-export function AcpAccounts({ deviceId, harness }: { deviceId: string; harness: string }) {
+export function AcpAccounts({
+  deviceId,
+  harness,
+  account,
+  nested,
+}: {
+  deviceId: string
+  harness: string
+  account?: string
+  nested?: boolean
+}) {
   const t = useT()
   const channel = useChannel()
-  const { data, busy, error, methods, login, run } = useAcpAuth(channel, deviceId, harness)
+  const { data, busy, error, methods, login, run } = useAcpAuth(channel, deviceId, harness, account)
   const [code, setCode] = useState('')
   /** 开着登录步骤的框：新的一次登录自己打开 */
   const [open, setOpen] = useState(false)
@@ -27,8 +37,9 @@ export function AcpAccounts({ deviceId, harness }: { deviceId: string; harness: 
     data?.issue?.kind === 'verificationRequired'
       ? 'verificationRequired'
       : (data?.status ?? 'unknown')
+  const Container = nested ? View : ScrollView
   return (
-    <ScrollView testID="hc:acp:accounts">
+    <Container testID="hc:acp:accounts">
       <Note text={t('hc.acp.title')} />
       <Note testID="hc:acp:status" text={t(busy ? `hc.acp.${busy}` : `hc.acp.${status}`)} />
       {data?.issue ? (
@@ -51,6 +62,7 @@ export function AcpAccounts({ deviceId, harness }: { deviceId: string; harness: 
           <TextInput
             style={[styles.input, { borderColor: c.line2, color: c.ink }]}
             placeholderTextColor={c.ink3}
+            testID="hc:acp:code"
             value={code}
             placeholder={t('hc.acp.code')}
             onChangeText={setCode}
@@ -58,6 +70,7 @@ export function AcpAccounts({ deviceId, harness }: { deviceId: string; harness: 
           />
           <Button
             disabled={busy !== null || !code.trim()}
+            testID="hc:acp:submit"
             label={t('hc.acp.submit')}
             onPress={() => {
               void run('continue', code)
@@ -94,7 +107,7 @@ export function AcpAccounts({ deviceId, harness }: { deviceId: string; harness: 
             kind="plain"
             disabled={busy !== null || Boolean(login) || data.status === 'signedOut'}
             testID="hc:acp:logout"
-            label={t('hc.acp.signOut')}
+            label={t(account ? 'agy.localSignOut' : 'hc.acp.signOut')}
             onPress={() => void run('logout')}
           />
         ) : null}
@@ -106,7 +119,7 @@ export function AcpAccounts({ deviceId, harness }: { deviceId: string; harness: 
           onPress={() => void run('read')}
         />
       </View>
-    </ScrollView>
+    </Container>
   )
 }
 const styles = StyleSheet.create({

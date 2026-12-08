@@ -8,10 +8,18 @@ import { DiagnosticText } from '../../transcript/DiagnosticText.tsx'
 import { openOutside } from './parts.tsx'
 import { useAcpAuth } from './useAcpAuth.ts'
 
-export function AcpAccounts({ deviceId, harness }: { deviceId: string; harness: string }) {
+export function AcpAccounts({
+  deviceId,
+  harness,
+  account,
+}: {
+  deviceId: string
+  harness: string
+  account?: string
+}) {
   const t = useT()
   const { channel } = useServices()
-  const { data, busy, error, methods, login, run } = useAcpAuth(channel, deviceId, harness)
+  const { data, busy, error, methods, login, run } = useAcpAuth(channel, deviceId, harness, account)
   const [code, setCode] = useState('')
   const status =
     data?.issue?.kind === 'verificationRequired'
@@ -117,7 +125,7 @@ export function AcpAccounts({ deviceId, harness }: { deviceId: string; harness: 
               data-acp-logout
               onClick={() => void run('logout')}
             >
-              {t('hc.acp.signOut')}
+              {t(account ? 'agy.localSignOut' : 'hc.acp.signOut')}
             </button>
           ) : null}
           <button

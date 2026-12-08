@@ -1,4 +1,10 @@
 import { accessSync, constants, realpathSync } from 'node:fs'
+import {
+  AGY_ACCOUNT_FIELD,
+  agyAccountOf,
+  isAgyAccountId,
+  isAgyMode,
+} from '../../protocol/src/agy-accounts.mjs'
 import { EXTENSION } from '../../protocol/src/device.mjs'
 import type {
   Manager,
@@ -26,14 +32,24 @@ export async function validateManagerRuntime(
   tree: SessionTree,
   params: ManagerCreateParams,
 ): Promise<void> {
-  const same = !params.dispatch.harness || params.dispatch.harness === params.harness
+  const same =
+    (!params.dispatch.harness || params.dispatch.harness === params.harness) &&
+    (!params.dispatch.litchAgyAccountId ||
+      params.dispatch.litchAgyAccountId === params.litchAgyAccountId)
   const targets = [
-    { prefix: '', harness: params.harness, model: params.model, effort: params.effort },
+    {
+      prefix: '',
+      harness: params.harness,
+      model: params.model,
+      effort: params.effort,
+      account: params.litchAgyAccountId,
+    },
     {
       prefix: 'dispatch.',
       harness: params.dispatch.harness ?? params.harness,
       model: params.dispatch.model ?? (same ? params.model : null),
       effort: params.dispatch.effort,
+      account: params.dispatch.litchAgyAccountId ?? (same ? params.litchAgyAccountId : undefined),
     },
   ]
   for (const target of targets) {
@@ -47,10 +63,16 @@ export async function validateManagerRuntime(
         message: String(error),
       })
     }
-    if (!target.model && !target.effort) continue
+    if (!target.model && !target.effort && !target.account) continue
     let catalog: CatalogModel[]
     try {
-      catalog = (await modelCatalog(link)).filter((entry) => !entry.hidden)
+      catalog = (
+        await modelCatalog(
+          link,
+          undefined,
+          target.account ? { litchAgyAccountId: target.account } : {},
+        )
+      ).filter((entry) => !entry.hidden)
     } catch (error) {
       invalidSetting({
         field: `${target.prefix}model`,
@@ -73,7 +95,7 @@ export interface ManagerResetPlan extends ManagerResetPreview {
 export const transfersManagerTasks = (source: string, target: string) =>
   source === 'agy' || target === 'agy'
 
-export const agyMode = (value: string | null) => /^acp:mode:[a-zA-Z0-9_-]+$/.test(value ?? '')
+export const agyMode = isAgyMode
 
 export function managerResetScheduleIssues(
   tree: SessionTree,
@@ -101,7 +123,16 @@ export function managerResetScheduleIssues(
 
 export function resetTarget(value: unknown): ManagerResetTarget {
   const target = fields(value)
-  keys(target, ['harness', 'model', 'effort', 'permission', 'dispatch'])
+  keys(target, ['harness', 'model', 'effort', 'permission', 'dispatch', AGY_ACCOUNT_FIELD])
+  if (
+    target[AGY_ACCOUNT_FIELD] !== undefined &&
+    (target.harness !== 'agy' || !isAgyAccountId(target[AGY_ACCOUNT_FIELD]))
+  )
+    invalidSetting({
+      field: AGY_ACCOUNT_FIELD,
+      reason: 'choice',
+      message: 'Choose an Antigravity subscription account.',
+    })
   text(target.harness, 'target.harness')
   text(target.permission, 'target.permission')
   for (const key of ['model', 'effort'])
@@ -174,6 +205,7 @@ async function resetCandidate(
   harness: string,
   permission: string | null,
   sourceHarness: string,
+  account?: string,
 ) {
   const candidate: ManagerResetCandidate = {
     harness,
@@ -206,7 +238,9 @@ async function resetCandidate(
         message:
           'The target does not support the current built-in permission; permission changes require a separate action.',
       })
-    catalog = (await modelCatalog(link)).filter((entry) => !entry.hidden)
+    catalog = (
+      await modelCatalog(link, undefined, account ? { litchAgyAccountId: account } : {})
+    ).filter((entry) => !entry.hidden)
     candidate.models = catalog.map(({ id, name, efforts, defaultEffort }) => ({
       id,
       name,
@@ -261,8 +295,10 @@ export async function managerResetPlan(
   const sourceLink = await tree.link(manager.harness)
   const config = await tree.managers?.resets.readSettings(manager)
   if (!config) throw new Error('The source manager settings are unavailable.')
+  const sourceAccount = agyAccountOf(manager.threadId)
   const source = {
     harness: manager.harness,
+    ...(sourceAccount ? { litchAgyAccountId: sourceAccount } : {}),
     model:
       typeof config.model === 'string'
         ? config.model
@@ -280,16 +316,35 @@ export async function managerResetPlan(
   const results = await Promise.all(
     tree.host
       .harnesses()
-      .map(({ id }) => resetCandidate(tree, id, source.permission, source.harness)),
+      .map(({ id }) =>
+        resetCandidate(
+          tree,
+          id,
+          source.permission,
+          source.harness,
+          id === 'agy' ? (requested?.litchAgyAccountId ?? sourceAccount) : undefined,
+        ),
+      ),
   )
   const sourceCatalog =
-    results.find(({ candidate }) => candidate.harness === source.harness)?.catalog ?? []
+    sourceAccount && requested?.litchAgyAccountId && requested.litchAgyAccountId !== sourceAccount
+      ? await modelCatalog(sourceLink, undefined, { litchAgyAccountId: sourceAccount }).catch(
+          () => [],
+        )
+      : (results.find(({ candidate }) => candidate.harness === source.harness)?.catalog ?? [])
   const sourceRow = source.model
     ? sourceCatalog.find((entry) => entry.id === source.model || entry.alias === source.model)
     : (sourceCatalog.find((entry) => entry.isDefault) ?? sourceCatalog[0])
   source.model = sourceRow?.id ?? source.model
   source.effort ??= sourceRow?.defaultEffort ?? null
-  const target = requested ?? { ...source, permission: source.permission ?? '' }
+  const target = requested
+    ? {
+        ...requested,
+        ...(requested.harness === 'agy' && !requested.litchAgyAccountId && sourceAccount
+          ? { litchAgyAccountId: sourceAccount }
+          : {}),
+      }
+    : { ...source, permission: source.permission ?? '' }
   const selected = results.find(({ candidate }) => candidate.harness === target.harness)
   const catalog = selected?.catalog ?? []
   const row = target.model
@@ -384,8 +439,34 @@ export async function managerResetPlan(
   }
   const dispatch = target.dispatch ?? manager.dispatch
   const dispatchHarness = dispatch.harness ?? target.harness
-  if (dispatch.model || dispatch.effort) {
-    const options = results.find(({ candidate }) => candidate.harness === dispatchHarness)
+  if (dispatch.litchAgyAccountId && dispatchHarness !== 'agy')
+    reasons.push({
+      code: 'dispatchConflict',
+      field: 'dispatch.harness',
+      message: 'Choose Antigravity for the selected workline account, or clear the account.',
+    })
+  if (dispatch.model || dispatch.effort || dispatch.litchAgyAccountId) {
+    const options =
+      dispatchHarness === 'agy' &&
+      dispatch.litchAgyAccountId &&
+      dispatch.litchAgyAccountId !== resolved.litchAgyAccountId
+        ? await resetCandidate(
+            tree,
+            'agy',
+            source.permission,
+            source.harness,
+            dispatch.litchAgyAccountId,
+          )
+        : results.find(({ candidate }) => candidate.harness === dispatchHarness)
+    if (
+      dispatch.litchAgyAccountId &&
+      options?.candidate.reasons.some((reason) => reason.code === 'catalogUnavailable')
+    )
+      reasons.push({
+        code: 'dispatchConflict',
+        field: 'dispatch.harness',
+        message: 'The selected workline account is unavailable.',
+      })
     const issue = managerSelectionIssue(
       options?.catalog ?? [],
       dispatch.model ?? (dispatchHarness === target.harness ? resolved.model : null),
@@ -395,7 +476,10 @@ export async function managerResetPlan(
     if (issue)
       reasons.push({ code: 'dispatchConflict', field: issue.field, message: issue.message })
   }
-  const effective = (settings: typeof source, defaults: Manager['dispatch']) => ({
+  const effective = (
+    settings: Omit<typeof source, 'litchAgyAccountId'> & { litchAgyAccountId?: string | undefined },
+    defaults: Manager['dispatch'],
+  ) => ({
     harness: defaults.harness ?? settings.harness,
     model:
       defaults.model ??

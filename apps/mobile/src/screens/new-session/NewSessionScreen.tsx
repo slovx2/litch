@@ -21,6 +21,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native'
 import { KeyboardStickyView, useKeyboardState } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { fitFrom } from '../../../../../packages/ui/src/composer/worktree-from.ts'
+import { useAgyAccounts } from '../../../../../packages/ui/src/devices/hconfig/useAgyAccounts.ts'
 import { acquireStore, releaseStore } from '../../core/store-cache'
 import { ComposeBox, useDraft } from '../../detail/composer/ComposeBox'
 import { draftKey, moveDraft } from '../../detail/composer/drafts'
@@ -38,6 +39,7 @@ import { useKeyboardAccessoryHeight } from '../../ui/kit/KeyboardForm'
 import { Prompt } from '../../ui/kit/overlays'
 import { Screen } from '../../ui/kit/Screen'
 import { useTheme } from '../../ui/theme'
+import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect'
 import {
   lastPlace,
   pickHarness,
@@ -91,8 +93,23 @@ export function NewSessionScreen({ navigation, route }: Props) {
   const offered = device?.harnesses.filter((entry) => entry.state !== 'disabled') ?? []
   const harness = pickHarness(ready, deviceId, workspaceId, chosenHarness)
   const harnessId = harness?.id ?? ''
-  const options = useComposeOptions(deviceId, harness?.id)
-  const defaults = useNewSessionDefaults(deviceId, harness?.id, cwd)
+  const { roster } = useAgyAccounts(
+    channel,
+    deviceId,
+    harnessId === 'agy' && device?.connection === 'online',
+  )
+  const [pickedAccount, setPickedAccount] = useState<{
+    deviceId: string
+    account?: string | undefined
+  }>()
+  const account =
+    harnessId === 'agy' && roster?.subscription
+      ? ((pickedAccount?.deviceId === deviceId ? pickedAccount.account : undefined) ?? 'default')
+      : undefined
+  const accountBlocked =
+    !!account && roster?.accounts.find((row) => row.id === account)?.state !== 'ready'
+  const options = useComposeOptions(deviceId, harness?.id, undefined, account)
+  const defaults = useNewSessionDefaults(deviceId, harness?.id, cwd, account)
   const project = useProjectPermission(useServices(), deviceId, cwd, harnessId, options)
   /** 工作区根的分支：不是 git 仓库、设备建不了工作树时是 null，不出“位置” */
   const branches = useBranches(device, workspace ? cwd : null)
@@ -112,7 +129,7 @@ export function NewSessionScreen({ navigation, route }: Props) {
     setPlaceChosen({ spot: placeSpot, choice: { ...place, ...patch } })
 
   // 选过的设置只在同一台设备的同一个 harness 上作数
-  const slot = `${deviceId}/${harnessId}`
+  const slot = `${deviceId}/${harnessId}/${account ?? ''}`
   const mine = own.slot === slot ? own.picks : {}
   const picks = { ...(options ? recallPicks(deviceId, harnessId, options) : {}), ...mine }
   delete picks.permission
@@ -146,9 +163,11 @@ export function NewSessionScreen({ navigation, route }: Props) {
         ? t('newSession.deviceOffline', { name: t.text(device.name) })
         : !harness
           ? t('newSession.noHarness')
-          : missing
-            ? t('newSession.workspaceGone')
-            : null
+          : accountBlocked
+            ? t('agy.noAccount')
+            : missing
+              ? t('newSession.workspaceGone')
+              : null
   const imagesOff =
     harness?.abilities?.images === false
       ? t('composer.image.harness')
@@ -168,6 +187,7 @@ export function NewSessionScreen({ navigation, route }: Props) {
     const { sessionId } = await channel.command('session.create', {
       deviceId,
       ...(harness ? { harness: harness.id } : {}),
+      ...(account ? { litchAgyAccountId: account } : {}),
       // 归在哪个工作区明说：只按工作目录去认的话，目录在两个工作区里都算得上时会认错
       ...(workspaceId ? { workspaceId } : {}),
       cwd,
@@ -291,6 +311,13 @@ export function NewSessionScreen({ navigation, route }: Props) {
                   </Text>
                 ) : null}
               </>
+            ) : null}
+            {harnessId === 'agy' ? (
+              <AgyAccountSelect
+                roster={roster}
+                value={account}
+                onChange={(account) => setPickedAccount({ deviceId, account })}
+              />
             ) : null}
             <SectionLabel>{t('compose.new.where')}</SectionLabel>
             <ValueRow

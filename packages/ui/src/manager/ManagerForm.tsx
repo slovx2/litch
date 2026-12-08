@@ -10,6 +10,7 @@ import {
 } from '@litch/core'
 import { useEffect, useRef, useState } from 'react'
 import type { ManagerDraft, ManagerView } from '../../../core/src/model-manager.mts'
+import { agyAccountOf } from '../../../protocol/src/agy-accounts.mjs'
 import {
   MANAGER_DEFAULT_CONTACT,
   MANAGER_DEFAULT_DISPATCH,
@@ -30,6 +31,8 @@ import {
   useComposeOptionsQuery,
   useNewSessionDefaults,
 } from '../composer/SettingsBar.tsx'
+import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect.tsx'
+import { useAgyAccounts } from '../devices/hconfig/useAgyAccounts.ts'
 import { ManagerGithub } from '../external/Assignments.tsx'
 import { PathPicker } from '../path-picker/PathPicker.tsx'
 import {
@@ -136,11 +139,28 @@ export function ManagerForm({
     'aria-describedby': error && errorField === field ? 'manager-form-error' : undefined,
   })
   const environment = manager ? draft : fitManagerHarness(draft, device)
-  const ownQuery = useComposeOptionsQuery(deviceId, environment.harness || undefined)
-  const lineQuery = useComposeOptionsQuery(
+  const lineHarness = environment.dispatch.harness ?? environment.harness
+  const { roster } = useAgyAccounts(
+    channel,
     deviceId,
-    environment.dispatch.harness ?? environment.harness,
+    (environment.harness === 'agy' || lineHarness === 'agy') && device?.connection === 'online',
   )
+  const ownAccount = manager
+    ? agyAccountOf(manager.threadId)
+    : environment.harness === 'agy' && roster?.subscription
+      ? (environment.litchAgyAccountId ?? 'default')
+      : undefined
+  const lineAccount =
+    lineHarness === 'agy' && roster?.subscription
+      ? (environment.dispatch.litchAgyAccountId ?? ownAccount ?? 'default')
+      : undefined
+  const ownQuery = useComposeOptionsQuery(
+    deviceId,
+    environment.harness || undefined,
+    undefined,
+    ownAccount,
+  )
+  const lineQuery = useComposeOptionsQuery(deviceId, lineHarness, undefined, lineAccount)
   const options = ownQuery.options
   const lineOptions = lineQuery.options
   const form = manager ? draft : fitManagerModels(environment, options, lineOptions)
@@ -160,7 +180,8 @@ export function ManagerForm({
     : optionsBlocked
       ? t('manager.optionsLoading')
       : undefined
-  const sameHarness = !form.dispatch.harness || form.dispatch.harness === form.harness
+  const sameHarness =
+    (!form.dispatch.harness || form.dispatch.harness === form.harness) && ownAccount === lineAccount
   const lineModel = lineOptions?.models.find((entry) =>
     form.dispatch.model
       ? entry.id === form.dispatch.model
@@ -175,7 +196,7 @@ export function ManagerForm({
   )
   const cwd = workspace?.roots[0] ?? form.cwd
   const project = useProjectPermission(useServices(), deviceId, cwd.trim(), form.harness, options)
-  const defaults = useNewSessionDefaults(deviceId, form.harness, cwd || null)
+  const defaults = useNewSessionDefaults(deviceId, form.harness, cwd || null, ownAccount)
   const { permission: rememberedPermission, fallback: permissionFallback } =
     projectPermissionChoice(project.permission, options)
   const permission = rememberedPermission ?? defaults?.permission ?? null
@@ -269,7 +290,14 @@ export function ManagerForm({
       if (notice) showToast({ id: 'permission-memory', text: () => notice, lifeMs: 8000 })
       const result = await channel.command('managers.create', {
         deviceId,
-        manager: { ...form, permission, template: 'blank', scope: '', cwd: cwd.trim() },
+        manager: {
+          ...form,
+          ...(ownAccount ? { litchAgyAccountId: ownAccount } : {}),
+          permission,
+          template: 'blank',
+          scope: '',
+          cwd: cwd.trim(),
+        },
       })
       rememberManager(deviceId, workspace?.id ?? '', { ...form, cwd: cwd.trim() })
       onCreated({ deviceId, sessionId: result.threadId, managerId: result.manager.id })
@@ -512,7 +540,13 @@ export function ManagerForm({
                   {...fieldProps('harness')}
                   value={form.harness}
                   onChange={(event) =>
-                    change({ harness: event.target.value, model: null, effort: null })
+                    change({
+                      harness: event.target.value,
+                      model: null,
+                      effort: null,
+                      litchAgyAccountId: undefined,
+                      dispatch: { ...form.dispatch, litchAgyAccountId: undefined },
+                    })
                   }
                 >
                   {device?.harnesses
@@ -524,6 +558,13 @@ export function ManagerForm({
                     ))}
                 </select>
               </label>
+              {form.harness === 'agy' ? (
+                <AgyAccountSelect
+                  roster={roster}
+                  value={ownAccount}
+                  onChange={(id) => change({ litchAgyAccountId: id, model: null, effort: null })}
+                />
+              ) : null}
               <label className="form-field">
                 {t('manager.model')}
                 <select
@@ -599,6 +640,7 @@ export function ManagerForm({
                     dispatch: {
                       ...form.dispatch,
                       harness: event.target.value || null,
+                      litchAgyAccountId: undefined,
                       model: null,
                       effort: null,
                     },
@@ -615,6 +657,23 @@ export function ManagerForm({
                   ))}
               </select>
             </label>
+            {lineHarness === 'agy' ? (
+              <AgyAccountSelect
+                roster={roster}
+                inherit
+                value={form.dispatch.litchAgyAccountId}
+                onChange={(id) =>
+                  change({
+                    dispatch: {
+                      ...form.dispatch,
+                      litchAgyAccountId: id,
+                      model: null,
+                      effort: null,
+                    },
+                  })
+                }
+              />
+            ) : null}
             <label className="form-field">
               {t('manager.lineModel')}
               <select

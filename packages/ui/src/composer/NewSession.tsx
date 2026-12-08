@@ -22,6 +22,8 @@ import { middlePath } from '../app/path-display.ts'
 import { useKey, useServices } from '../app/services.tsx'
 import { showToast } from '../app/toasts.tsx'
 import { useAssistant, warmManualDir } from '../assist/useAssistant.ts'
+import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect.tsx'
+import { useAgyAccounts } from '../devices/hconfig/useAgyAccounts.ts'
 import { FailureNote, shownState, useReconnect } from '../devices/status.tsx'
 import { parseGoalCommand } from '../goal/logic.ts'
 import { InstallRow } from '../install/InstallRow.tsx'
@@ -327,7 +329,22 @@ export function NewSession({ draft, onPlace, onCreated, onDevices, assist }: New
   /** 建在哪个 harness 上。设备上只有一个可用的就是它；一个可用的都没有就是 undefined */
   const harness = useNewHarness(device, workspaceId)
   const harnessId = harness?.id ?? ''
-  const options = useComposeOptions(deviceId, harness?.id)
+  const { roster } = useAgyAccounts(
+    channel,
+    deviceId,
+    harnessId === 'agy' && device?.connection === 'online',
+  )
+  const [pickedAccount, setPickedAccount] = useState<{
+    deviceId: string
+    account?: string | undefined
+  }>()
+  const account =
+    harnessId === 'agy' && roster?.subscription
+      ? ((pickedAccount?.deviceId === deviceId ? pickedAccount.account : undefined) ?? 'default')
+      : undefined
+  const accountBlocked =
+    !!account && roster?.accounts.find((row) => row.id === account)?.state !== 'ready'
+  const options = useComposeOptions(deviceId, harness?.id, undefined, account)
   /**
    * 用户这次在页上自己选的，连同是在哪个 harness 上选的：模型这些是 harness 自己的，换了 harness 就不作数了
    * （换回来又算）。换设备、换项目不丢，那边的清单上不成立的那几项才不算（fitPicks）。
@@ -358,12 +375,13 @@ export function NewSession({ draft, onPlace, onCreated, onDevices, assist }: New
   useAssistant(assist, { device, harness, cwd }, 'new')
   useEffect(warmManualDir, [])
   /** 对面不带设置新建会话时会用的。还在问是 undefined，问不到是 null */
-  const defaults = useNewSessionDefaults(deviceId, harness?.id, cwd)
+  const defaults = useNewSessionDefaults(deviceId, harness?.id, cwd, account)
   // 还在问的时候底栏先不出选择器：先按清单猜一个、问回来再换掉的话，底栏会跳一下，
   // 正点开的选项（比如那个模型才有的强度）会在手底下没了
   const holding = defaults === undefined
 
-  const mine = chosen.harness === harnessId ? chosen.picks : {}
+  const pickKey = account ? `${deviceId}:${harnessId}:${account}` : harnessId
+  const mine = chosen.harness === pickKey ? chosen.picks : {}
   const own = options ? fitPicks(mine, options) : mine
   const picks = { ...(options ? recallPicks(deviceId, harnessId, options) : {}), ...own }
   delete picks.permission
@@ -413,6 +431,7 @@ export function NewSession({ draft, onPlace, onCreated, onDevices, assist }: New
       const { sessionId } = await channel.command('session.create', {
         deviceId,
         ...(harness ? { harness: harness.id } : {}),
+        ...(account ? { litchAgyAccountId: account } : {}),
         // 归在哪个工作区明说：只按工作目录去认的话，目录在两个工作区里都算得上时会认错
         ...(workspaceId ? { workspaceId } : {}),
         cwd,
@@ -521,6 +540,8 @@ export function NewSession({ draft, onPlace, onCreated, onDevices, assist }: New
   } else if (!harness) {
     blocked = t('newSession.noHarness')
     down = 'harness'
+  } else if (accountBlocked) {
+    blocked = t('agy.noAccount')
   } else if (missing) {
     blocked = t('newSession.workspaceGone')
     down = 'workspace'
@@ -572,11 +593,19 @@ export function NewSession({ draft, onPlace, onCreated, onDevices, assist }: New
       <div className="dock-wrap">
         <div className="dock" style={wireStyle(device?.wire)}>
           <div className="dock-in">
+            {harnessId === 'agy' ? (
+              <AgyAccountSelect
+                roster={roster}
+                value={account}
+                onChange={(account) => setPickedAccount({ deviceId, account })}
+              />
+            ) : null}
             {permissionFallback ? <p role="status">{t('permission.project.fallback')}</p> : null}
             <Composer
               projectPermission={project}
               deviceId={deviceId}
               harness={harness?.id}
+              agyAccount={account}
               // 整个新建对话页只有一份草稿：在页上换设备、换工作区，写了一半的字不动
               draftKey="new"
               cwd={cwd}
@@ -607,7 +636,7 @@ export function NewSession({ draft, onPlace, onCreated, onDevices, assist }: New
               onSettings={(patch) => {
                 const picks = { ...mine, ...patch }
                 delete picks.permission
-                setChosen({ harness: harnessId, picks })
+                setChosen({ harness: pickKey, picks })
               }}
               onSend={create}
               failure={(reason) => t('newSession.failed', { reason })}

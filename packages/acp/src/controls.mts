@@ -3,48 +3,77 @@
 import type { AcpAuthView } from '../../protocol/src/acp-controls.mjs'
 import { ProtocolError, requiredString } from '../../shared/src/protocol-contract.mjs'
 import { agyRpcFailure } from './agy-failure.mjs'
+import { agyIdentity } from './agy-identity.mjs'
 import { choices } from './catalog.mjs'
 import { AcpError } from './connection.mjs'
 import { settings } from './envelope.mjs'
+import type { AgentHandle } from './runtime.mjs'
 import type { AcpServer } from './server.mjs'
 
-export async function control(s: AcpServer, method: string, params: any): Promise<unknown> {
+export async function readAuth(s: AcpServer): Promise<{ view: AcpAuthView; identity: unknown }> {
   const agent = await s.runtime.agent()
-  if (method === 'litch/acp/auth/read') {
-    let status: AcpAuthView['status'] = 'unknown'
-    let issue: AcpAuthView['issue']
-    // agy 没有 auth/status；只读 list 在未登录时返回标准 Authentication required。
-    // 不创建会话、不取令牌；网络或其他故障不能冒充未登录。
-    if (s.agentId === 'agy' && agent.caps.list) {
-      try {
-        await agent.connection.request('session/list', {}, 10000)
+  const result = await readAgentAuth(s, agent)
+  if (s.agentId === 'agy' && !s.runtime.isCurrentAccount(agent)) {
+    // 首次读取可能让 CLI 落下鉴权方式缓存。闲置进程退休后再核对一次，不采信旧进程。
+    const current = await s.runtime.agent()
+    if (current !== agent) return readAgentAuth(s, current)
+  }
+  return result
+}
+
+async function readAgentAuth(s: AcpServer, agent: AgentHandle) {
+  let status: AcpAuthView['status'] = 'unknown'
+  let issue: AcpAuthView['issue']
+  let identity = agent.accountIdentity
+  let conflict = false
+  // 列表只读。运行时换代后，旧进程的结果不能代表新登录。
+  if (s.agentId === 'agy' && agent.caps.list) {
+    try {
+      const page = await agent.connection.request('session/list', {}, 10000)
+      if (s.runtime.isCurrentAccount(agent)) {
+        const observed = agyIdentity(page)
+        const existing = identity
+        conflict = (['subject', 'id', 'email'] as const).some(
+          (field) => existing?.[field] && observed[field] && existing[field] !== observed[field],
+        )
+        identity = { ...identity, ...observed }
         status = 'signedIn'
         const verification = s.verificationFor(agent)
         if (verification) issue = { kind: 'verificationRequired', text: verification }
-      } catch (error) {
-        if (!(error instanceof AcpError)) throw error
-        const failure = agyRpcFailure(error)
-        if (failure.kind === 'verification') {
-          if (s.runtime.isCurrentAccount(agent))
-            issue = { kind: 'verificationRequired', text: failure.text }
-        } else if (failure.kind === 'authentication') {
+      }
+    } catch (error) {
+      if (!(error instanceof AcpError)) throw error
+      const failure = agyRpcFailure(error)
+      if (failure.kind === 'verification') {
+        if (s.runtime.isCurrentAccount(agent))
+          issue = { kind: 'verificationRequired', text: failure.text }
+      } else if (failure.kind === 'authentication') {
+        if (s.runtime.isCurrentAccount(agent)) {
           status = 'signedOut'
           issue = { kind: 'authenticationRequired', text: failure.text }
-        } else throw new ProtocolError(-32603, failure.text)
-      }
+        }
+      } else throw new ProtocolError(-32603, failure.text)
     }
-    return {
+  }
+  return {
+    view: {
       status,
       ...(issue ? { issue } : {}),
-      // --login 是 Google 账号的终端授权；不再提供会在设备上打开浏览器的 ACP 登录入口。
       methods:
         s.agentId === 'agy'
           ? agent.caps.authMethods.filter((entry) => entry.id === 'oauth-personal')
           : agent.caps.authMethods,
       logout: agent.caps.logout,
       instruction: s.agentId === 'agy' ? 'agy acp --login' : null,
-    }
+    },
+    identity:
+      status === 'signedIn' ? { ...identity, ...(conflict ? { conflict: true } : {}) } : null,
   }
+}
+
+export async function control(s: AcpServer, method: string, params: any): Promise<unknown> {
+  if (method === 'litch/acp/auth/read') return (await readAuth(s)).view
+  const agent = await s.runtime.agent()
   if (method === 'litch/acp/auth/authenticate') {
     const id = requiredString(params.methodId, 'methodId')
     const choice = agent.caps.authMethods.find((entry) => entry.id === id)

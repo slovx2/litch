@@ -1,3 +1,4 @@
+import { isAgyMode } from '../../protocol/src/agy-accounts.mjs'
 // 只比较三档访问权限，实际工具和沙箱语义由目标引擎负责。未知权限不能当作默认放行。
 import {
   PERMISSION_LEVELS,
@@ -59,8 +60,21 @@ export function childPermissions(
     approvalPolicy?: unknown
   },
   link: Pick<EngineLink, 'native' | 'runtime'>,
+  sameAgyAcp = false,
 ): { permissions: string; approvalPolicy?: unknown } {
   const inherited = currentPermission(parent)
+  if (sameAgyAcp && isAgyMode(inherited)) {
+    if (
+      requested.sandbox != null ||
+      (requested.permission != null && requested.permission !== inherited) ||
+      (requested.approvalPolicy != null && requested.approvalPolicy !== parent?.approvalPolicy)
+    )
+      throw new ProtocolError(
+        -32602,
+        'Antigravity ACP worklines must inherit the parent approval mode.',
+      )
+    return { permissions: inherited }
+  }
   const parentRank = permissionRank(inherited)
   if (parentRank === null)
     throw new ProtocolError(

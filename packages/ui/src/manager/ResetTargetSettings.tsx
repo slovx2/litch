@@ -5,7 +5,10 @@ import type {
 } from '../../../core/src/model-manager.mts'
 import { useT } from '../app/appearance.ts'
 import { InfoTip } from '../app/InfoTip.tsx'
+import { useServices } from '../app/services.tsx'
 import { useComposeOptions } from '../composer/SettingsBar.tsx'
+import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect.tsx'
+import { useAgyAccounts } from '../devices/hconfig/useAgyAccounts.ts'
 import type { MessageKey } from '../i18n/index.ts'
 import {
   RESET_CAPABILITY_KEYS,
@@ -19,17 +22,25 @@ import {
 /** 候选、默认值与变更结果均由设备预检返回；界面只发用户选择。 */
 export function ResetTargetSettings({
   preview,
+  deviceId,
   dispatch,
   onChange,
   disabled,
 }: {
   preview: ManagerResetPreview
+  deviceId: string
   dispatch: ManagerDispatchSettings
   onChange(target: ManagerResetTarget): void
   disabled: boolean
 }) {
   const t = useT()
   const target = preview.target
+  const { channel } = useServices()
+  const { roster } = useAgyAccounts(
+    channel,
+    deviceId,
+    preview.candidates.some((entry) => entry.harness === 'agy'),
+  )
   const candidate = preview.candidates.find((one) => one.harness === target.harness)
   const model = candidate?.models.find((one) => one.id === target.model)
   const line = target.dispatch ?? dispatch
@@ -53,7 +64,13 @@ export function ResetTargetSettings({
             data-reset-field="harness"
             value={target.harness}
             onChange={(event) =>
-              onChange({ ...target, harness: event.target.value, model: null, effort: null })
+              onChange({
+                ...target,
+                harness: event.target.value,
+                litchAgyAccountId: undefined,
+                model: null,
+                effort: null,
+              })
             }
           >
             {preview.candidates.map((one) => {
@@ -70,6 +87,15 @@ export function ResetTargetSettings({
             })}
           </select>
         </label>
+        {target.harness === 'agy' ? (
+          <AgyAccountSelect
+            roster={roster}
+            value={target.litchAgyAccountId}
+            onChange={(id) =>
+              onChange({ ...target, litchAgyAccountId: id, model: null, effort: null })
+            }
+          />
+        ) : null}
         <label>
           {t('manager.model')}
           <select
@@ -115,7 +141,9 @@ export function ResetTargetSettings({
           <select
             data-reset-field="dispatch-harness"
             value={line.harness ?? ''}
-            onChange={(event) => changeLine({ harness: event.target.value || null })}
+            onChange={(event) =>
+              changeLine({ harness: event.target.value || null, litchAgyAccountId: undefined })
+            }
           >
             <option value="">{t('manager.same')}</option>
             {preview.candidates.map((one) => (
@@ -128,6 +156,14 @@ export function ResetTargetSettings({
             ))}
           </select>
         </label>
+        {(line.harness ?? target.harness) === 'agy' ? (
+          <AgyAccountSelect
+            roster={roster}
+            value={line.litchAgyAccountId}
+            inherit
+            onChange={(id) => changeLine({ litchAgyAccountId: id, model: null, effort: null })}
+          />
+        ) : null}
         <label>
           {t('manager.model')}
           <select
@@ -213,15 +249,34 @@ export function ResetTargetPreview({
   deviceId: string
 }) {
   const t = useT()
+  const { channel } = useServices()
+  const { roster } = useAgyAccounts(
+    channel,
+    deviceId,
+    preview.source.harness === 'agy' || preview.target.harness === 'agy',
+  )
+  const accountLabel = (id?: string) =>
+    id
+      ? (roster?.accounts.find((row) => row.id === id)?.label ??
+        (id === 'default' ? t('agy.default') : ''))
+      : ''
   const capabilityChanges = preview.capabilityChanges.filter(
     (change) => change.before !== change.after,
   )
   return (
     <div className="reset-target-preview">
       <b>{t('manager.resetSource')}</b>
-      <span>{resetSettingsText(preview.source, t)}</span>
+      <span>
+        {[resetSettingsText(preview.source, t), accountLabel(preview.source.litchAgyAccountId)]
+          .filter(Boolean)
+          .join(' · ')}
+      </span>
       <b>→ {t('manager.resetTarget')}</b>
-      <span>{resetSettingsText(preview.target, t)}</span>
+      <span>
+        {[resetSettingsText(preview.target, t), accountLabel(preview.target.litchAgyAccountId)]
+          .filter(Boolean)
+          .join(' · ')}
+      </span>
       <span>
         {t('manager.device')}: {deviceId}
       </span>

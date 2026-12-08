@@ -1,3 +1,4 @@
+import type { AgyAccountSelection } from './agy-accounts.mjs'
 import type { ExternalAnswerSource } from './external-sources.mjs'
 import { MANAGER_POST_METHOD } from './manager-posts.mjs'
 // 经理（litchManager）：设备持久化看板，客户端只经协议读写。定义见 protocol/extensions/manager.json。
@@ -54,7 +55,7 @@ export type ManagerObjectId =
   | import('./manager-posts.mjs').ManagerPostId
 
 /** null 表示跟经理相同；换 harness 而未指定型号、强度时用目标 harness 默认值。 */
-export interface ManagerDispatchSettings {
+export interface ManagerDispatchSettings extends AgyAccountSelection {
   harness: string | null
   model: string | null
   effort: string | null
@@ -323,7 +324,7 @@ export interface ManagerResetParams {
   requestId?: string
 }
 export const MANAGER_RESET_TARGET_EXTENSION = 'litchManagerResetTarget' as const
-export interface ManagerResetTarget {
+export interface ManagerResetTarget extends AgyAccountSelection {
   harness: string
   /** null 请求目标默认；预览会解析为具体型号与强度。 */
   model: string | null
@@ -331,7 +332,7 @@ export interface ManagerResetTarget {
   permission: string
   dispatch?: ManagerDispatchSettings
 }
-export interface ManagerResetSettings {
+export interface ManagerResetSettings extends AgyAccountSelection {
   harness: string
   model: string | null
   effort: string | null
@@ -450,7 +451,7 @@ export type ManagerListParams = Record<string, never>
 export interface ManagerListResponse {
   managers: Manager[]
 }
-export interface ManagerCreateParams {
+export interface ManagerCreateParams extends AgyAccountSelection {
   permission?: string | null
   cwd: string
   harness: string

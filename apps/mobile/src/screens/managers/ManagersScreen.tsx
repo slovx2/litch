@@ -16,6 +16,7 @@ import { Screen } from '../../ui/kit/Screen'
 import { plainLine } from '../../ui/plain-text'
 import { useTheme } from '../../ui/theme'
 import { useReadMenu } from '../sessions/read-menu'
+import { AgyManagerForm } from './AgyManagerForms'
 import { managerRowState } from './presentation'
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Managers'>
@@ -115,13 +116,34 @@ function DeviceManagers({
 }) {
   const t = useT()
   const device = useKey<DeviceView>(keys.device(deviceId))
+  const [creating, setCreating] = useState(false)
+  const canCreate =
+    !ended &&
+    device?.sessionTree &&
+    device.connection === 'online' &&
+    device.harnesses.some((harness) => harness.id === 'agy' && harness.state === 'ready')
   const all = useKey<string[]>(keys.managerIds(deviceId)) ?? []
   const endedIds = useKey<string[]>(keys.managerEndedIds(deviceId)) ?? []
   const ids = ended ? endedIds : all.filter((id) => !endedIds.includes(id))
-  if (!ids.length) return null
+  if (!ids.length && !canCreate) return null
   return (
     <View testID={`managers:${ended ? 'ended-device' : 'device'}:${deviceId}`}>
       {showDevice ? <SectionLabel>{device ? t.text(device.name) : deviceId}</SectionLabel> : null}
+      {canCreate ? (
+        <Row
+          title={t('manager.new')}
+          detail="Antigravity"
+          testID="managers:agy:create"
+          onPress={() => setCreating(true)}
+        />
+      ) : null}
+      {creating ? (
+        <AgyManagerForm
+          deviceId={deviceId}
+          onClose={() => setCreating(false)}
+          onStarted={(managerId) => navigation.navigate('ManagerConsole', { deviceId, managerId })}
+        />
+      ) : null}
       {ids.map((id) => (
         <ManagerKey key={id} deviceId={deviceId} id={id} navigation={navigation} />
       ))}

@@ -1,3 +1,4 @@
+import { AGY_ACCOUNTS } from '../../protocol/src/agy-accounts.mjs'
 // 上游来的帧怎么转给客户端，以及服务端发起的请求（审批、提问）怎么原路送回。
 // 每帧只解析一次，只看方法名、会话标识和请求号；不需要改的帧把收到的原文原样发出去，不重新序列化：路由层给每条消息加的开销要压到最低。
 //
@@ -438,6 +439,14 @@ export class Relay {
       changed = true
     // harness 详情设置的通知（引擎发的配置变了、登录有进展）只给声明过这项扩展的连接
     if (isHarnessConfigNotification(method) && !this.host.declares(EXTENSION.harnessConfig)) return
+    if (
+      method === 'account/rateLimits/updated' &&
+      !this.host.declares(AGY_ACCOUNTS) &&
+      isObject(frame.params) &&
+      'litchAgyAccountId' in frame.params
+    )
+      return
+
     if (this.host.optedOut(method)) return
     // 带会话标识的通知原样转发；不带的（账号变化、MCP 状态、技能变化、限额等）加上是哪个 harness 发的
     if (threadId === null) {

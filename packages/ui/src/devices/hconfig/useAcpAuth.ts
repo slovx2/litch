@@ -1,10 +1,16 @@
 import type { AcpAuthLogin, AcpAuthView, CoreChannel } from '@litch/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { changedAgyAccounts } from './useAgyAccounts.ts'
 
 type Action = 'read' | 'login' | 'continue' | 'cancel' | 'logout'
 
 /** 两端共用；登录结果不改变挂载回调，切设备或离页时撤销未完成的登录。 */
-export function useAcpAuth(channel: CoreChannel, deviceId: string, harness: string) {
+export function useAcpAuth(
+  channel: CoreChannel,
+  deviceId: string,
+  harness: string,
+  account?: string,
+) {
   const [data, setData] = useState<AcpAuthView | null>(null)
   const [busy, setBusy] = useState<Action | null>('read')
   const [error, setError] = useState<unknown>(null)
@@ -28,7 +34,7 @@ export function useAcpAuth(channel: CoreChannel, deviceId: string, harness: stri
       setBusy(action)
       setError(null)
       try {
-        const params = { deviceId, harness }
+        const params = { deviceId, harness, ...(account ? { litchAgyAccountId: account } : {}) }
         if (action === 'login' && value) {
           const result = await channel.command('acp.auth.authenticate', {
             ...params,
@@ -60,6 +66,7 @@ export function useAcpAuth(channel: CoreChannel, deviceId: string, harness: stri
         if (action === 'continue' || action === 'cancel') clearLogin()
         const next = await channel.command('acp.auth.read', params)
         if (current()) setData(next)
+        if (account) changedAgyAccounts(channel, deviceId)
       } catch (failure) {
         // 校验失败或连接超时也不能遗留仍在等输入的 CLI。
         if (action === 'continue' && attempt)
@@ -67,6 +74,7 @@ export function useAcpAuth(channel: CoreChannel, deviceId: string, harness: stri
             .command('acp.auth.cancel', {
               deviceId,
               harness,
+              ...(account ? { litchAgyAccountId: account } : {}),
               attemptId: attempt.attemptId,
             })
             .catch(() => {})
@@ -74,6 +82,7 @@ export function useAcpAuth(channel: CoreChannel, deviceId: string, harness: stri
           if (action === 'continue' || action === 'cancel') clearLogin()
           setData(null)
           setError(failure)
+          if (account && action !== 'read') changedAgyAccounts(channel, deviceId)
         }
       } finally {
         if (current()) {
@@ -82,7 +91,7 @@ export function useAcpAuth(channel: CoreChannel, deviceId: string, harness: stri
         }
       }
     },
-    [channel, deviceId, harness],
+    [channel, deviceId, harness, account],
   )
   useEffect(() => {
     generation.current++
@@ -100,11 +109,12 @@ export function useAcpAuth(channel: CoreChannel, deviceId: string, harness: stri
           .command('acp.auth.cancel', {
             deviceId,
             harness,
+            ...(account ? { litchAgyAccountId: account } : {}),
             attemptId: attempt.attemptId,
           })
           .catch(() => {})
     }
-  }, [run, channel, deviceId, harness])
+  }, [run, channel, deviceId, harness, account])
   // 官方 --login 只提供 Google 账号授权；不把 Enterprise 按个人账号偷偷登录。
   const methods =
     data?.methods.filter((method) => method.type === 'agent' && method.id === 'oauth-personal') ??

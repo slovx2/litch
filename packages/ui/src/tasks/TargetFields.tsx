@@ -5,10 +5,12 @@ import { type DeviceView, keys, LOOSE, type SessionCatalog, type WorkspaceView }
 import { useT } from '../app/appearance.ts'
 import { nameOf, wireStyle } from '../app/device.ts'
 import { InfoTip } from '../app/InfoTip.tsx'
-import { useKey } from '../app/services.tsx'
+import { useKey, useServices } from '../app/services.tsx'
 import { Picker, type PickerOption } from '../composer/Picker.tsx'
 import { SettingsBar, useComposeOptions } from '../composer/SettingsBar.tsx'
 import { useBranches } from '../composer/useBranches.ts'
+import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect.tsx'
+import { useAgyAccounts } from '../devices/hconfig/useAgyAccounts.ts'
 import { PathPicker } from '../path-picker/PathPicker.tsx'
 import type { FormProblems, TaskForm } from './form.ts'
 import { sessionTargetOptions } from './session-options.ts'
@@ -30,6 +32,7 @@ export function placeOn(device: DeviceView | undefined): Partial<TaskForm> {
   return {
     deviceId: device?.id ?? '',
     harness: harness?.id ?? '',
+    litchAgyAccountId: undefined,
     workspaceId: null,
     cwd: '',
     threadId: null,
@@ -55,7 +58,16 @@ export function TargetFields({
   )
   const workspaces = useKey<WorkspaceView[]>(keys.workspaces(form.deviceId)) ?? []
   const sessions = useKey<SessionCatalog>(keys.sessionCatalog(form.deviceId)) ?? []
-  const options = useComposeOptions(form.deviceId, form.harness || undefined)
+  const { roster } = useAgyAccounts(
+    useServices().channel,
+    form.deviceId,
+    form.harness === 'agy' && form.target === 'newThread' && device?.connection === 'online',
+  )
+  const account =
+    form.harness === 'agy' && roster?.subscription
+      ? (form.litchAgyAccountId ?? 'default')
+      : undefined
+  const options = useComposeOptions(form.deviceId, form.harness || undefined, undefined, account)
   const fixed = editing ? <span className="form-note">{t('tasks.form.fixed')}</span> : null
 
   const deviceOptions: PickerOption[] = devices.map((entry) => ({
@@ -143,7 +155,11 @@ export function TargetFields({
                 value={form.harness || null}
                 options={harnessOptions}
                 onPick={(harness) =>
-                  onChange({ harness, settings: { model: null, effort: null, permission: null } })
+                  onChange({
+                    harness,
+                    litchAgyAccountId: undefined,
+                    settings: { model: null, effort: null, permission: null },
+                  })
                 }
               />
             ) : (
@@ -214,6 +230,19 @@ export function TargetFields({
                 <span className="form-note err">{t('tasks.form.worktreeNoRepo')}</span>
               ) : null}
             </div>
+          ) : null}
+          {form.harness === 'agy' ? (
+            <AgyAccountSelect
+              roster={roster}
+              value={account}
+              disabled={editing}
+              onChange={(id) =>
+                onChange({
+                  litchAgyAccountId: id,
+                  settings: { ...form.settings, model: null, effort: null },
+                })
+              }
+            />
           ) : null}
           {options ? (
             <div className="form-field">

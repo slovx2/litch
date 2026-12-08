@@ -20,6 +20,7 @@ export function useComposeOptions(
   deviceId: string,
   harness?: string,
   sessionId?: string,
+  account?: string,
 ): ComposeOptions | null {
   const channel = useChannel()
   const device = useKey<DeviceView>(keys.device(deviceId))
@@ -28,8 +29,8 @@ export function useComposeOptions(
   const meta = useKey<SessionMeta>(sessionId ? keys.session(deviceId, sessionId) : '')
   const settings = useKey<SessionSettings>(sessionId ? keys.settings(deviceId, sessionId) : '')
   const revision = JSON.stringify([settings, meta?.can])
-  const key = `${deviceId}\n${harness ?? ''}\n${sessionId ?? ''}\n${revision}`
-  const source = `${deviceId}\n${harness ?? ''}\n${sessionId ?? ''}`
+  const key = `${deviceId}\n${harness ?? ''}\n${sessionId ?? ''}\n${account ?? ''}\n${revision}`
+  const source = `${deviceId}\n${harness ?? ''}\n${sessionId ?? ''}\n${account ?? ''}`
   const [asked, setAsked] = useState<{ key: string; value: ComposeOptions } | null>(null)
   useEffect(() => {
     if (!reachable) return
@@ -39,6 +40,7 @@ export function useComposeOptions(
         deviceId,
         ...(harness ? { harness } : {}),
         ...(sessionId ? { sessionId } : {}),
+        ...(account ? { litchAgyAccountId: account } : {}),
       })
       .then((value) => {
         if (!freshAgy) {
@@ -54,7 +56,7 @@ export function useComposeOptions(
     return () => {
       live = false
     }
-  }, [channel, deviceId, harness, sessionId, key, source, reachable, freshAgy])
+  }, [channel, deviceId, harness, sessionId, account, key, source, reachable, freshAgy])
   // 刚换了 harness、新的那份还没问回来：不拿上一个 harness 的清单顶着
   return asked?.key === key
     ? asked.value
@@ -68,17 +70,23 @@ export function useNewSessionDefaults(
   deviceId: string,
   harness: string | undefined,
   cwd: string | null,
+  account?: string,
 ): SessionDefaults | null {
   const channel = useChannel()
   const device = useKey<DeviceView>(keys.device(deviceId))
   const reachable = device?.connection === 'online' && !downHarness(device, harness)
-  const key = `${deviceId}\n${harness ?? ''}\n${cwd ?? ''}`
+  const key = `${deviceId}\n${harness ?? ''}\n${cwd ?? ''}\n${account ?? ''}`
   const [asked, setAsked] = useState<{ key: string; value: SessionDefaults } | null>(null)
   useEffect(() => {
     if (!reachable) return
     let live = true
     channel
-      .command('device.newSessionDefaults', { deviceId, ...(harness ? { harness } : {}), cwd })
+      .command('device.newSessionDefaults', {
+        deviceId,
+        ...(harness ? { harness } : {}),
+        cwd,
+        ...(account ? { litchAgyAccountId: account } : {}),
+      })
       .then((value) => {
         if (live) setAsked({ key, value })
       })
@@ -86,6 +94,6 @@ export function useNewSessionDefaults(
     return () => {
       live = false
     }
-  }, [channel, deviceId, harness, cwd, key, reachable])
+  }, [channel, deviceId, harness, cwd, account, key, reachable])
   return asked?.key === key ? asked.value : null
 }

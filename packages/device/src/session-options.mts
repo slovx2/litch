@@ -7,6 +7,7 @@
 // 认的是：型号选单里有的（不分大小写，换成清单里的写法）；和父会话现在用的一样的（同 harness，老会话的裸型号也算）；
 // 不带 `/` 的、清单里恰好一个 `…/<它>`（换成那一个）。别的回 invalid，带上能选的型号。列不出清单（连不上、没有 model/list、
 // 清单是空的）时不拦，照原样交给引擎。
+import { type AgyAccountSelection, agyAccountOf } from '../../protocol/src/agy-accounts.mjs'
 import {
   SESSION_TOOL_LIMITS,
   type SessionHarnessOptions,
@@ -75,11 +76,16 @@ function catalogRow(entry: Record<string, unknown>): CatalogModel | null {
 }
 
 /** 一个 harness 的型号清单（含隐藏的，按它报的顺序）。连不上、不支持 model/list 的抛出去 */
-export async function modelCatalog(link: EngineLink, pages = PAGES): Promise<CatalogModel[]> {
+export async function modelCatalog(
+  link: EngineLink,
+  pages = PAGES,
+  account: AgyAccountSelection = {},
+): Promise<CatalogModel[]> {
   const rows: CatalogModel[] = []
   let cursor: string | null = null
   for (let page = 0; page < pages; page++) {
     const result = await link.request('model/list', {
+      ...account,
       includeHidden: false,
       limit: 200,
       ...(cursor ? { cursor } : {}),
@@ -110,10 +116,29 @@ function option(row: CatalogModel): SessionModelOption {
   }
 }
 
-async function harnessOptions(tree: SessionTree, harness: string): Promise<SessionHarnessOptions> {
+function accountFor(tree: SessionTree, call: DeviceToolCall, target: string): AgyAccountSelection {
+  if (target !== 'agy') return {}
+  const manager = tree.managers?.lines.managerFor(call.threadId)
+  const account =
+    manager?.dispatch.litchAgyAccountId ??
+    (manager?.harness === 'agy'
+      ? agyAccountOf(manager.threadId)
+      : call.harness === 'agy'
+        ? agyAccountOf(call.threadId)
+        : undefined)
+  return account ? { litchAgyAccountId: account } : {}
+}
+
+async function harnessOptions(
+  tree: SessionTree,
+  harness: string,
+  call: DeviceToolCall,
+): Promise<SessionHarnessOptions> {
   let rows: CatalogModel[]
   try {
-    rows = visible(await modelCatalog(await tree.link(harness)))
+    rows = visible(
+      await modelCatalog(await tree.link(harness), undefined, accountFor(tree, call, harness)),
+    )
   } catch (error) {
     return { harness, unavailable: messageOf(error), default_model: null, models: [] }
   }
@@ -156,7 +181,9 @@ export async function sessionOptions(
   if (only) checkHarness(tree, only)
   const [current, harnesses] = await Promise.all([
     currentOf(tree, call),
-    Promise.all(ids.filter((id) => !only || id === only).map((id) => harnessOptions(tree, id))),
+    Promise.all(
+      ids.filter((id) => !only || id === only).map((id) => harnessOptions(tree, id, call)),
+    ),
   ])
   return { current: { harness: call.harness, ...current }, harnesses }
 }
@@ -194,7 +221,9 @@ export async function modelFor(
   const target = harness ?? call.harness
   let rows: CatalogModel[]
   try {
-    rows = visible(await modelCatalog(await tree.link(target)))
+    rows = visible(
+      await modelCatalog(await tree.link(target), undefined, accountFor(tree, call, target)),
+    )
   } catch {
     return model
   }

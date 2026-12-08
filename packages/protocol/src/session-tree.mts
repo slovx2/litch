@@ -1,3 +1,4 @@
+import type { AgyAccountSelection } from './agy-accounts.mjs'
 import { EXTERNAL_ISSUE_WORKFLOW_RULES } from './external-sources.mjs'
 import type { ManagerEventData } from './manager.mjs'
 import type { ManagerChatMessageRef } from './manager-issue-v2.mjs'
@@ -224,7 +225,7 @@ export interface SessionReportSetParams {
 export type SessionReportSetResponse = SessionReportSetParams
 
 /** `litch/session/start` 的参数 */
-export interface SessionStartParams {
+export interface SessionStartParams extends AgyAccountSelection {
   parentThreadId: string
   /** 不给是父会话的 harness。kind 为 fork 时必须和父会话相同 */
   harness?: string
@@ -278,7 +279,7 @@ export interface SessionProposalIdParams {
 }
 
 /** 用户从卡片开始时改的东西。不给的照提案里的；和 litch/session/start 一样，访问权限不得宽于父会话，超限时拒绝 */
-export interface SessionProposalOverrides {
+export interface SessionProposalOverrides extends AgyAccountSelection {
   /** 用户实际选择了具体型号；预填不算。仅用户 RPC 入口采用。 */
   modelSelected?: boolean
   harness?: string

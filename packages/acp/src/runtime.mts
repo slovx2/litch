@@ -4,6 +4,7 @@ import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { takeLogDir } from '../../shared/src/log-file.mjs'
 import { type ResolvedAgent, resolveAgent } from './agent.mjs'
+import { agyIdentity } from './agy-identity.mjs'
 import {
   AcpConnection,
   AcpError,
@@ -18,6 +19,7 @@ export interface AgentHandle {
   connection: AcpConnection
   caps: AgentCapabilities
   resolved: ResolvedAgent
+  accountIdentity?: ReturnType<typeof agyIdentity>
   /** 第几个 agent 进程。会话在哪个进程里打开过按它认（进程换了，会话要重新接上） */
   generation: number
   child: ChildProcess
@@ -242,7 +244,14 @@ export class AcpRuntime {
       )
     }
     this.known = caps
-    handle = { connection, caps, resolved, generation, child }
+    handle = {
+      connection,
+      caps,
+      resolved,
+      generation,
+      child,
+      ...(resolved.spec.id === 'agy' ? { accountIdentity: agyIdentity(response) } : {}),
+    }
     this.running = handle
     return handle
   }
