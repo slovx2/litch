@@ -31,6 +31,10 @@ Desktop session menus expand to the available window height and scroll only when
 
 Archived conversations leave the active conversation tree and the manager's workline list on desktop and mobile. Open them from Archived to read their history. If the conversation is already open when it is archived, it becomes read-only; choose Restore to send messages again. This works the same on local and remote devices.
 
+Claude Code 正在回退或改写当前会话时，桌面和手机会短暂重试打开会话和明确未受理的发送。如果仍未完成，会提示稍后重试；未收到发送应答时不会自动重发。
+
+When Claude Code is reverting or updating a conversation, desktop and mobile briefly retry opening it and sending messages that Claude Code explicitly rejected before accepting input. If the update is still in progress, Litch asks you to try again shortly. It does not resend a message when the reply was lost.
+
 桌面侧栏的小时钟可点击或用键盘聚焦后按 Enter/Space，直接查看对应定时任务，不打开会话。带设备色条的会话行不重复显示设备名；桌面悬停色条或会话行查看设备信息，手机保留离线提示与读屏设备信息，打开会话后仍可确认所属设备。
 On desktop, click the sidebar clock or focus it and press Enter/Space to view its scheduled task without opening the conversation. Session rows with device color strips omit repeated device names. Hover the strip or row on desktop to identify the device; phones retain offline status and screen-reader device hints, and the conversation still identifies its device.
 

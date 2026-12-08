@@ -2096,6 +2096,7 @@ export const en: Record<MessageKey, Entry> = {
     'session not found. It may be in {names}, which is unavailable. Try again once it’s back',
   'fault.noHarness': 'no harness is available on this device',
   'fault.sessionArchived': 'This session is archived. Restore it from Archived, then try again.',
+  'fault.sessionChanging': 'Claude Code is still updating this session. Try again in a moment.',
   'session.archiveChildrenRunning': 'Stop sub-sessions before archiving. Still active: {sessions}',
   'fault.heldElsewhere':
     'this session is in use by Codex elsewhere (another terminal or client). Finish there, then try again',

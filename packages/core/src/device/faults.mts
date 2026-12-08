@@ -5,6 +5,7 @@ import { type DeviceErrorData, RPC_ERROR } from '../../../protocol/src/index.mjs
 import { archiveChildrenFailure } from '../archive.mjs'
 import { ChannelError } from '../channel/protocol.mjs'
 import { RpcAbortError, RpcError } from '../connection/rpc.mjs'
+import { isNativeSessionChanging } from '../connection/session-changing.mjs'
 import type { HarnessId } from '../model.mjs'
 import { isModelLimitFailure, modelLimitView } from '../model-limit.mjs'
 import { phrase } from '../phrase.mjs'
@@ -145,6 +146,8 @@ export function channelFailure(error: unknown, nameOf: HarnessNamer = (id) => id
     // 原生 Codex 的归档拒绝含 CLI 恢复命令；客户端给出对应的界面操作。
     if (/\b(?:session|thread)\b[^\n]*\bis archived\b/i.test(error.message))
       return new ChannelError('rejected', 'Session is archived', phrase('fault.sessionArchived'))
+    if (isNativeSessionChanging(error))
+      return new ChannelError('busy', error.message, phrase('fault.sessionChanging'))
     if (isManagerResetWaiting(error))
       return new ChannelError('busy', error.message, phrase('manager.resetWaiting'))
     // 被别处的 codex 用着：现在做不了，不是出了故障

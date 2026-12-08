@@ -92,6 +92,23 @@ test('新建会话：收到回答，回合结束后是用户消息、回答、�
   assert.ok(store.stats.publishes > 1, '流式时交了不止一次')
 })
 
+test('会话载入错误保留核心给的本地化文案', () => {
+  const text = { key: 'fault.sessionChanging' }
+  const store = new SessionStore(
+    {
+      subscribe(_topic, sink) {
+        sink.error({ message: '原生会话正在变更，请稍后重试', text })
+        return () => {}
+      },
+    },
+    'local',
+    'changing',
+  )
+  cleanup.push(() => store.stop())
+  store.start()
+  assert.deepEqual(store.getSnapshot().error, text)
+})
+
 test('复制从消息条目取全文，长回答多个块只在末块显示操作', async () => {
   const { store } = await open('长报告', { chunkMs: 1 })
   store.start()

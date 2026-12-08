@@ -89,6 +89,140 @@ function linkSetup(handlers: Parameters<typeof fakeOpener>[0] = {}) {
   return { link, peer, time, states, phases, current, notes }
 }
 
+const NATIVE_CHANGE = '原生会话正在变更，请稍后重试'
+
+test('重连后恢复会话、发消息遇到原生变更：短暂退避，原消息只受理一次', async () => {
+  let changing = false
+  let accepted = 0
+  const check = () => {
+    if (changing) throw new RpcFailure(-32009, NATIVE_CHANGE)
+  }
+  const { link, peer, time, current } = linkSetup({
+    'thread/resume': () => {
+      check()
+      return { thread: { id: 't' } }
+    },
+    'turn/start': () => {
+      check()
+      accepted++
+      return { turn: { id: 'turn' } }
+    },
+  })
+  link.start()
+  await settle()
+  await link.request('thread/resume', { threadId: 't' })
+  peer.last().drop()
+  await settle()
+  time.advance(100)
+  await settle()
+  assert.equal(current().phase, 'connected')
+  changing = true
+  const read = link.request('thread/resume', { threadId: 't' })
+  const input = {
+    threadId: 't',
+    clientUserMessageId: 'm',
+    input: [{ type: 'text' as const, text: '一次', text_elements: [] }],
+  }
+  const send = link.request('turn/start', input)
+  const both = Promise.all([read, send])
+  void both.catch(() => {})
+  await settle()
+  time.advance(99)
+  await settle()
+  assert.equal(peer.last().seen.filter(({ method }) => method === 'turn/start').length, 1)
+  time.advance(1)
+  await settle()
+  assert.equal(accepted, 0)
+  changing = false
+  time.advance(200)
+  assert.deepEqual(await both, [{ thread: { id: 't' } }, { turn: { id: 'turn' } }])
+  assert.equal(accepted, 1)
+  assert.deepEqual(
+    peer
+      .last()
+      .seen.filter(({ method }) => method === 'turn/start')
+      .map(({ params }) => params),
+    [input, input, input],
+  )
+  link.stop()
+})
+
+test('原生变更的重发有时限，其他 -32009 或没有应答的发送不重发', async () => {
+  let lifts = 0
+  let sends = 0
+  const { link, time } = linkSetup({
+    'thread/resume': () => {
+      lifts++
+      throw new RpcFailure(-32009, NATIVE_CHANGE)
+    },
+    'turn/steer': () => {
+      sends++
+      throw new RpcFailure(-32009, '指定回合与当前活动回合不一致')
+    },
+    'turn/start': () => {
+      sends++
+      return undefined
+    },
+  })
+  link.start()
+  await settle()
+  const stillBusy = assert.rejects(
+    link.request('thread/resume', { threadId: 't' }, { timeoutMs: 250 }),
+    { code: -32009, message: NATIVE_CHANGE },
+  )
+  await settle()
+  time.advance(100)
+  await stillBusy
+  assert.equal(lifts, 2, '下一次退避会超过原请求预算')
+  await assert.rejects(
+    link.request('turn/steer', { threadId: 't', expectedTurnId: 'old', input: [] }),
+    {
+      code: -32009,
+      message: '指定回合与当前活动回合不一致',
+    },
+  )
+  const lostReply = assert.rejects(
+    link.request(
+      'turn/start',
+      { threadId: 't', input: [] },
+      {
+        timeoutMs: 100,
+      },
+    ),
+    { reason: 'timeout' },
+  )
+  await settle()
+  time.advance(100)
+  await lostReply
+  assert.equal(sends, 2)
+  link.stop()
+})
+
+test('等原生变更时旧连接断开，不在新连接上补发', async () => {
+  const { link, peer, time, current } = linkSetup({
+    'turn/start': () => {
+      throw new RpcFailure(-32009, NATIVE_CHANGE)
+    },
+  })
+  link.start()
+  await settle()
+  const send = assert.rejects(link.request('turn/start', { threadId: 't', input: [] }), {
+    reason: 'closed',
+  })
+  await settle()
+  peer.last().drop()
+  await settle()
+  time.advance(100)
+  await send
+  await settle()
+  assert.equal(current().phase, 'connected')
+  assert.equal(
+    peer.last().seen.some(({ method }) => method === 'turn/start'),
+    false,
+  )
+  link.stop()
+})
+
 test('连接：使用传输的 25 秒握手预算，超时后自动重试，EOF 不等预算用完', async () => {
   const { clock, advance } = fakeClock()
   const peer = fakeOpener({ initialize: () => undefined })

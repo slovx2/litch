@@ -384,7 +384,7 @@ export function useSessionPage({
       />
     ) : null
   const error =
-    snapshot.error ??
+    (snapshot.error ? t.text(snapshot.error) : null) ??
     failure ??
     (slot && slot.state !== 'ready' ? t(`agy.state.${slot.state}`) : null)
   return {

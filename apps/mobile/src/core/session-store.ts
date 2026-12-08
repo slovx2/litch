@@ -18,6 +18,7 @@ import type {
   SessionOp,
   SessionProposalView,
   SessionView,
+  Text,
   TurnStatus,
   UserMessageItem,
 } from '@litch/core'
@@ -43,7 +44,7 @@ export interface SessionSnapshot {
   /** 新的在前。splitTail 时不含尾巴 */
   rows: Row[]
   running: boolean
-  error: string | null
+  error: Text | null
   /**
    * 行是从上次留下的视图建的（core/view-cache.ts），核心的快照还没到：只读地摆着，快照到了整份换掉。
    * 这时 meta 还是 null（请求、设置都可能过时，不拿来用）
@@ -225,7 +226,11 @@ export class SessionStore {
           this.schedule()
         },
         error: (error) => {
-          this.snapshot = { ...this.snapshot, error: error.message, publishedAt: performance.now() }
+          this.snapshot = {
+            ...this.snapshot,
+            error: error.text ?? error.message,
+            publishedAt: performance.now(),
+          }
           this.emit()
         },
       },
