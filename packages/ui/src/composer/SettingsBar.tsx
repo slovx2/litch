@@ -23,14 +23,21 @@ import { type ProjectPermissionController, useProjectPermission } from './projec
 const known = new Map<string, ComposeOptions>()
 const lastKnown = new Map<string, ComposeOptions>()
 
-function composeOptionsKey(
+function composeOptionsSource(
   deviceId: string,
   harness: string | undefined,
   sessionId: string | undefined,
+  account?: string,
+): string {
+  return `${deviceId}\n${harness ?? ''}\n${sessionId ?? ''}\n${account ?? ''}`
+}
+
+function composeOptionsKey(
+  source: string,
   settings: SessionSettings | undefined,
   meta: SessionMeta | undefined,
 ): string {
-  return `${deviceId}\n${harness ?? ''}\n${sessionId ?? ''}\n${JSON.stringify([settings, meta?.can])}`
+  return `${source}\n${JSON.stringify([settings, meta?.can])}`
 }
 
 /** 新会话内容已订阅后，切页前取好它自己的选择器；失败不影响已经建成的会话。 */
@@ -43,8 +50,8 @@ export async function prepareSessionComposeOptions(
   const meta = replica.store.get<SessionMeta>(keys.session(deviceId, sessionId))
   if (!meta) return
   const settings = replica.store.get<SessionSettings>(keys.settings(deviceId, sessionId))
-  const key = composeOptionsKey(deviceId, meta.harness, sessionId, settings, meta)
-  const source = `${deviceId}\n${meta.harness}\n${sessionId}`
+  const source = composeOptionsSource(deviceId, meta.harness, sessionId)
+  const key = composeOptionsKey(source, settings, meta)
   try {
     const value = await channel.command(
       'device.composeOptions',
@@ -86,8 +93,8 @@ export function useComposeOptionsQuery(
   const freshAgy = harness === 'agy' && !sessionId
   const meta = useKey<SessionMeta>(sessionId ? keys.session(deviceId, sessionId) : '')
   const settings = useKey<SessionSettings>(sessionId ? keys.settings(deviceId, sessionId) : '')
-  const key = `${composeOptionsKey(deviceId, harness, sessionId, settings, meta)}\n${account ?? ''}`
-  const source = `${deviceId}\n${harness ?? ''}\n${sessionId ?? ''}\n${account ?? ''}`
+  const source = composeOptionsSource(deviceId, harness, sessionId, account)
+  const key = composeOptionsKey(source, settings, meta)
   const [asked, setAsked] = useState<{ key: string; value: ComposeOptions } | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [failure, setFailure] = useState<{ key: string; cause: unknown; attempt: number } | null>(

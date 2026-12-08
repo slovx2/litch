@@ -112,6 +112,7 @@ for (const platform of ['desktop', 'mobile']) {
       useProjectPermission: () => project,
       useNewHarness: () => harness,
       pickHarness: () => harness,
+      useAgyAccounts: () => ({ roster: null }),
       useComposeOptions: () => options,
       useNewSessionDefaults: () => ({
         model: null,

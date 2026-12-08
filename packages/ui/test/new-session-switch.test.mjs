@@ -136,6 +136,7 @@ for (const platform of ['desktop', 'mobile']) {
       }),
       useNewHarness: () => harness,
       pickHarness: () => harness,
+      useAgyAccounts: () => ({ roster: null }),
       useComposeOptions: () => options,
       useNewSessionDefaults: () => ({ model: null, effort: null, speed: null, permission: null }),
       useBranches: () => ({ current: 'main', branches: ['main'] }),
