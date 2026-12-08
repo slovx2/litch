@@ -10,6 +10,7 @@ export const zhHconfig = {
   'hc.acp.logout': '正在退出…',
   'hc.acp.signedIn': '已登录',
   'hc.acp.signedOut': '未登录',
+  'hc.acp.verificationRequired': '需要验证',
   'hc.acp.unknown': '登录状态未知',
   'hc.acp.instruction':
     '登录链接由所选设备生成。复制链接或在当前客户端打开浏览器，完成授权后粘贴授权码或回调地址。',

@@ -34,11 +34,16 @@ test('Antigravity 汇总保留后端命名空间，显式 agy 路由原样交给
 
 test('ACP 账号控制要求最终客户端声明，设备上游握手也声明扩展', async () => {
   const agy = new FakeUpstream('agy')
+  const issue = {
+    kind: 'verificationRequired',
+    text: 'Verify your account to continue.\nLearn more: https://support.google.com/accounts?p=al_alert',
+  }
   agy.handlers['litch/acp/auth/read'] = () => ({
     methods: [],
     logout: true,
     instruction: 'agy acp --login',
-    status: 'signedOut',
+    status: 'signedIn',
+    issue,
   })
   agy.handlers['litch/acp/auth/authenticate'] = () => ({})
   agy.handlers['litch/acp/auth/logout'] = () => ({})
@@ -50,7 +55,9 @@ test('ACP 账号控制要求最终客户端声明，设备上游握手也声明�
     assert.match(failure.message, /acpControls/)
     const client = env.connect()
     await client.initialize(['harness', 'acpControls'])
-    assert.equal((await client.call('litch/acp/auth/read', { harness: 'agy' })).status, 'signedOut')
+    const account = await client.call('litch/acp/auth/read', { harness: 'agy' })
+    assert.equal(account.status, 'signedIn')
+    assert.deepEqual(account.issue, issue)
     await client.call('litch/acp/auth/authenticate', { harness: 'agy', methodId: 'oauth-personal' })
     await client.call('litch/acp/auth/logout', { harness: 'agy' })
     assert.ok(

@@ -51,6 +51,7 @@ import {
   hasCompactCommand,
   readContextUsage,
 } from './agy-compact.mjs'
+import { type AgyFailure, agyRpcFailure, agyTerminalFailure } from './agy-failure.mjs'
 import { AGY_WAIT_RULE } from './agy-shell.mjs'
 import { AGY_AUTO_MODE, allowOnce, reportedMcpTool, requestPermission } from './approvals.mjs'
 import {
@@ -165,7 +166,7 @@ interface Running {
   prompt: Promise<any> | null
   /** 交出提示词后 agent 有过动静（更新、反向请求）：agy 的静默看门狗据此不再追究 */
   heard: boolean
-  agyModelError?: string | undefined
+  agyModelError?: AgyFailure | undefined
   agyContext?: AgyContextUsage | undefined
 }
 
@@ -204,6 +205,7 @@ export class AcpServer {
   readonly ephemeral = new Map<string, LiveThread>()
   readonly runtime: AcpRuntime
   private readonly agyCatalog: AgyCatalog | null
+  private agyVerification?: { generation: number; text: string }
   /** 会话自己的 agent 进程（只用于 Gemini：新会话的第一回合和已注入的会话，见 session-agents.mts） */
   readonly agents: SessionAgents
   readonly terminals: Terminals
@@ -676,6 +678,11 @@ export class AcpServer {
     const name = agent.resolved.spec.displayName
     if (!(error instanceof AcpError))
       return new ProtocolError(-32603, error instanceof Error ? error.message : String(error))
+    const issue = this.agentId === 'agy' ? agyRpcFailure(error) : null
+    if (issue?.kind === 'verification') {
+      this.noteAgyVerification(agent, issue.text)
+      return new ProtocolError(-32603, `${name}：${issue.text}`)
+    }
     // ACP 的 -32000 是“要先登录”：适配器不代为登录（会弹浏览器、要用户的账号），请用户在终端里登一次
     if (error.code === -32000) {
       const methods = (agent.caps.authMethods ?? [])
@@ -686,7 +693,7 @@ export class AcpServer {
       if (this.agentId === 'agy')
         return new ProtocolError(
           -32600,
-          `${name} 未登录或登录已失效：请在 ${name} 设置的“账号”页登录，或在终端运行 agy acp --login。原话：${error.message}`,
+          `${name} 未登录或登录已失效：请在 ${name} 设置的“账号”页登录，或在终端运行 agy acp --login。原话：${issue?.text ?? error.message}`,
         )
       return new ProtocolError(
         -32600,
@@ -694,7 +701,7 @@ export class AcpServer {
       )
     }
     const code = error.code === -32602 || error.code === -32601 ? error.code : -32603
-    return new ProtocolError(code, `${name}：${error.message}`)
+    return new ProtocolError(code, `${name}：${issue?.text ?? error.message}`)
   }
 
   // ---------- agent 那边来的 ----------
@@ -708,15 +715,31 @@ export class AcpServer {
     if (running && running.agent === agent) running.heard = true
   }
 
+  private agyFailureUpdate(patch: any): AgyFailure | undefined {
+    if (
+      this.agentId === 'agy' &&
+      patch?.sessionUpdate === 'agent_message_chunk' &&
+      patch.content?.type === 'text' &&
+      typeof patch.content.text === 'string'
+    )
+      return agyTerminalFailure(patch.content.text, patch._meta, patch.content._meta)
+  }
+
   private agentNotification(method: string, params: any, agent: AgentHandle): void {
     if (method !== 'session/update') return
     const sessionId = typeof params?.sessionId === 'string' ? params.sessionId : null
     if (!sessionId) return
     if (PROGRESS_UPDATES.has(params.update?.sessionUpdate)) this.heardFrom(sessionId, agent)
+    const patch = params.update
+    const issue = this.agyFailureUpdate(patch)
+    // 历史回放没有实时 prompt 应答；保留说明，但仍不能把原始诊断带进正文。
+    const safeUpdate = issue
+      ? { sessionUpdate: patch.sessionUpdate, content: { type: 'text', text: issue.text } }
+      : patch
     const capture = this.backgroundReplays.get(sessionId)
     if (capture) {
-      capture.bytes += Buffer.byteLength(JSON.stringify(params.update))
-      if (capture.bytes <= AGY_MAX_REPLAY_BYTES) capture.updates.push(params.update)
+      capture.bytes += Buffer.byteLength(JSON.stringify(safeUpdate))
+      if (capture.bytes <= AGY_MAX_REPLAY_BYTES) capture.updates.push(safeUpdate)
       else {
         capture.overflow = true
         capture.updates.length = 0
@@ -725,17 +748,21 @@ export class AcpServer {
     }
     const scratch = this.replays.get(sessionId)
     if (scratch) {
-      scratch.update(params.update, () => {})
+      scratch.update(safeUpdate, () => {})
       return
     }
     const live = this.live.get(sessionId)
     if (!live || live.generation !== agent.generation) {
       const queued = this.early.get(sessionId) ?? []
-      if (queued.length < 50) queued.push(params.update)
+      if (queued.length < 50) queued.push(safeUpdate)
       this.early.set(sessionId, queued)
       return
     }
-    this.apply(live, params.update)
+    if (issue && live.running?.sent) {
+      // 失败原因由回合收尾广播和保存；原始帧可能含凭据。
+      live.running.timing.update(patch)
+      live.running.agyModelError = issue
+    } else this.apply(live, safeUpdate)
   }
 
   private apply(live: LiveThread, update: unknown): void {
@@ -758,18 +785,8 @@ export class AcpServer {
       typeof patch.content.text === 'string' &&
       patch.content.text.trim()
     ) {
-      // agy 1.5.25 把模型服务的终止错误作为独立正文更新，再回 end_turn。只识别这两种帧，
-      // 不据此改变账号状态；有后续正文时继续按 ACP 结果收尾。
-      const code =
-        /^\n⚠ agent executor error: generating and executing: Error (401|429), Message: [^\r\n]*, Status: (UNAUTHENTICATED|RESOURCE_EXHAUSTED), Details: \[[^\r\n]*\]\n$/.exec(
-          patch.content.text,
-        )
-      live.running.agyModelError =
-        code?.[1] === '401' && code[2] === 'UNAUTHENTICATED'
-          ? 'Antigravity：模型服务拒绝鉴权（401 UNAUTHENTICATED）。'
-          : code?.[1] === '429' && code[2] === 'RESOURCE_EXHAUSTED'
-            ? 'Antigravity：模型服务额度已耗尽或请求受限（429 RESOURCE_EXHAUSTED）。'
-            : undefined
+      // 同一回合继续给出正文时，说明 agent 已自己恢复。
+      live.running.agyModelError = undefined
     }
     if (live.running) this.agyBackground?.observe(id, patch)
     // v1 没有自发回合的结束帧：仅对收到的正文/新工具建立回合，静默后收尾。
@@ -995,8 +1012,20 @@ export class AcpServer {
    * 不换的话目录（新进程探测）给的是新账号的模型，会话（旧进程）却只认旧账号的，新建会话报“没有模型”
    */
   accountChanged(): void {
+    delete this.agyVerification
     this.agyCatalog?.invalidate()
     this.runtime.retire()
+  }
+
+  private noteAgyVerification(agent: AgentHandle, text: string): void {
+    if (this.runtime.isCurrentAccount(agent))
+      this.agyVerification = { generation: agent.generation, text }
+  }
+
+  verificationFor(agent: AgentHandle): string | undefined {
+    const issue = this.agyVerification
+    if (issue?.generation === agent.generation && this.runtime.isCurrentAccount(agent))
+      return issue.text
   }
 
   /** 这个 agent 进程里没有在跑的回合、没有看着的后台任务：换掉它不影响谁 */
@@ -1826,6 +1855,7 @@ export class AcpServer {
   ): void {
     const { projection } = live
     const threadId = projection.thread.id
+    const seenVerification = this.agyVerification
     const notify = (method: string, value: any) => this.notify(threadId, method, value)
     const timing = new TurnTiming(this.timingLog, {
       harness: this.agentId,
@@ -1892,11 +1922,12 @@ export class AcpServer {
             (!endedNormally || turn.items.some((item) => item.type === 'agentMessage'))
               ? 'Antigravity 未正常完成 /compact。'
               : undefined
-          const error = running.agyModelError ?? compactError
+          const issue = running.agyModelError
+          const error = issue ? `${this.agentName()}：${issue.text}` : compactError
           projection.finish(
             running.stopped
               ? { interrupted: true }
-              : error && (announce || endedNormally)
+              : error && response?.stopReason !== 'cancelled'
                 ? { error }
                 : {
                     stopReason: String(response?.stopReason ?? 'end_turn'),
@@ -1904,6 +1935,15 @@ export class AcpServer {
                   },
             notify,
           )
+          if (turn.status === 'failed' && issue?.kind === 'verification')
+            this.noteAgyVerification(agent, issue.text)
+          else if (
+            endedNormally &&
+            turn.status === 'completed' &&
+            seenVerification === this.agyVerification &&
+            seenVerification?.generation === agent.generation
+          )
+            delete this.agyVerification
         }
       } catch (error) {
         if (projection.active === turn)

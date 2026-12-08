@@ -13,6 +13,7 @@ export const enHconfig: Record<keyof typeof zhHconfig, Entry> = {
   'hc.acp.logout': 'Signing out…',
   'hc.acp.signedIn': 'Signed in',
   'hc.acp.signedOut': 'Not signed in',
+  'hc.acp.verificationRequired': 'Verification required',
   'hc.acp.unknown': 'Sign-in status unknown',
   'hc.acp.instruction':
     'The selected device generates a sign-in link. Copy it or open it in a browser on this client, then paste the authorization code or callback URL.',

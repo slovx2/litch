@@ -13,10 +13,12 @@ export interface RpcFailure {
 export class AcpError extends Error {
   readonly code: number
   readonly data: unknown
-  constructor(code: number, message: string, data?: unknown) {
+  readonly meta: unknown
+  constructor(code: number, message: string, data?: unknown, meta?: unknown) {
     super(message)
     this.code = code
     this.data = data
+    this.meta = meta
   }
 }
 
@@ -198,6 +200,7 @@ export class AcpConnection {
           Number(message.error.code ?? -32603),
           String(message.error.message ?? `${entry.method} 失败`),
           message.error.data,
+          message.error._meta ?? message._meta,
         ),
       )
     else entry.resolve(message.result ?? null)

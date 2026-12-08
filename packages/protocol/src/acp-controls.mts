@@ -13,6 +13,8 @@ export interface AcpAuthView {
   instruction: string | null
   /** agy 的只读会话查询验证鉴权；其他 agent 没有状态接口时保持 unknown。 */
   status?: 'signedIn' | 'signedOut' | 'unknown'
+  /** agent 给出的可操作提示；只有经筛选的说明和网页链接。 */
+  issue?: { kind: 'verificationRequired' | 'authenticationRequired'; text: string }
 }
 
 /** agy 无浏览器登录的第一步：设备侧进程已等待用户粘贴回调 URL 或授权码。 */

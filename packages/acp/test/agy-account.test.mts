@@ -250,3 +250,103 @@ test('模拟令牌过期与额度耗尽：账号状态、失败回合和恢复�
     await dispose(s)
   }
 })
+
+test('验证标题、正文和 ACP 详情统一进失败回合与账号页，凭据不进入历史', async () => {
+  const s = await agyScene()
+  try {
+    const payload = {
+      code: -32603,
+      message: 'Permission denied: Bearer fake_bearer_original',
+      data: {
+        error: {
+          status: 'PERMISSION_DENIED',
+          details: [
+            {
+              reason: 'VALIDATION_REQUIRED',
+              metadata: {
+                validation_error_message: 'Verify this Google account on your current device.',
+                validation_url: 'https://accounts.google.com/example?plt=fake_one_time_proof',
+                validation_learn_more_url: 'https://support.google.com/example',
+                validation_learn_more_link_text: 'Learn more',
+                access_token: 'fake_field_original',
+              },
+            },
+          ],
+        },
+      },
+      _meta: {
+        instructions: 'Choose the same account. refresh_token="fake_text_original"',
+        links: [
+          { description: 'More help', url: 'https://support.google.com/other' },
+          { description: 'Hidden', url: 'https://username:fake_password@example.com/' },
+        ],
+      },
+    }
+    s.env.FAKE_ACP_RPC_FAILURES = JSON.stringify({
+      title: { code: -32000, message: 'Verification Required' },
+      linked: {
+        code: -32603,
+        message: 'Verification Required: Open https://accounts.google.com/example to continue.',
+      },
+      structured: payload,
+    })
+    const { thread } = await s.desktop.call('thread/start', { cwd: s.cwd })
+    const auth = () => s.desktop.call('litch/acp/auth/read', {})
+    const run = async (input: string) => {
+      const { turn } = await s.desktop.call('turn/start', {
+        threadId: thread.id,
+        input: text(input),
+      })
+      return (await s.desktop.until('turn/completed', (p) => p.turn.id === turn.id)).turn
+    }
+    const blocked = async (input: string) => {
+      const turn = await run(input)
+      assert.equal(turn.status, 'failed')
+      const { status, issue } = await auth()
+      assert.equal(status, 'signedIn', '身份验证和登录状态是两个不同的事实')
+      assert.equal(issue.kind, 'verificationRequired')
+      assert.equal(turn.error.message, `Antigravity：${issue.text}`)
+      return turn
+    }
+
+    const chunk = await blocked('fixture-verification-chunk')
+    assert.match(chunk.error.message, /Verification Required/)
+    assert.match(chunk.error.message, /support\.google\.com\/accounts\?p=al_alert/)
+    assert.ok(chunk.items.every((item: any) => item.type !== 'agentMessage'))
+
+    const title = await blocked('fixture-rpc title')
+    assert.match(title.error.message, /Follow the verification prompt/)
+    assert.doesNotMatch(title.error.message, /登录已失效/)
+    const linked = await blocked('fixture-rpc linked')
+    assert.match(linked.error.message, /https:\/\/accounts\.google\.com\/example/)
+    const structured = await blocked('fixture-rpc structured')
+    const faultText = structured.error.message
+    assert.match(faultText, /Verify this Google account/)
+    assert.match(faultText, /Learn more: https:\/\/support\.google\.com\/example/)
+    assert.match(faultText, /Choose the same account/)
+    assert.match(faultText, /More help: https:\/\/support\.google\.com\/other/)
+    assert.doesNotMatch(faultText, /fake_(?:bearer|one_time|field|text|password)/)
+    assert.doesNotMatch(JSON.stringify((await auth()).issue), /fake_/)
+    const saved = await s.desktop.call('thread/read', { threadId: thread.id, includeTurns: true })
+    const savedFailure = saved.thread.turns.find((turn: any) => turn.id === structured.id)?.error
+    assert.equal(savedFailure?.message, faultText)
+    assert.doesNotMatch(JSON.stringify(saved), /fake_(?:bearer|one_time|field|text|password)/)
+
+    assert.equal((await run('healthy again')).status, 'completed')
+    assert.equal((await auth()).issue, undefined)
+    await blocked('fixture-rpc title')
+    // 在另一个终端换号时，不能把上一账号的验证要求显示在新账号上。
+    await writeFile(s.auth, '{"methodId":"oauth-business"}')
+    assert.equal((await auth()).issue, undefined)
+
+    s.env.FAKE_ACP_LIST_FAILURE = JSON.stringify(payload)
+    s.server.accountChanged()
+    const account = await auth()
+    assert.equal(account.status, 'unknown')
+    assert.equal(account.issue.kind, 'verificationRequired')
+    assert.match(account.issue.text, /Verify this Google account/)
+    assert.doesNotMatch(account.issue.text, /fake_/)
+  } finally {
+    await dispose(s)
+  }
+})

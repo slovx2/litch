@@ -66,6 +66,7 @@ import { ChatMarksScope } from './ChatMarks.tsx'
 import { locateChatMessage, onChatReveal } from './chat-reveal.ts'
 import { CiteScope } from './comments/Cite.tsx'
 import { CommentLayer } from './comments/Layer.tsx'
+import { DiagnosticText } from './DiagnosticText.tsx'
 import { FileLinksProvider, useSessionFileLinks } from './FileLinks.tsx'
 import { ManagerReferencesScope } from './ManagerReferences.tsx'
 import { AgentAnswer, AnswerCopy, PlanCard, UserMessage } from './messages.tsx'
@@ -475,7 +476,7 @@ const Turn = memo(function Turn({
         {turn.status === 'failed' && turn.error ? (
           <div className="errbox" data-search-item={`search-error:${turnId}`}>
             {isClaudeRefusalError(turn.error) ? <strong>{t('turn.claudeRefusal')}</strong> : null}
-            <span>{claudeRefusalDetail(turn.error)}</span>
+            <DiagnosticText text={claudeRefusalDetail(turn.error)} />
           </div>
         ) : null}
         {running && turn.recovery ? <Recovery {...ref} turn={turn} /> : null}
