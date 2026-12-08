@@ -29,7 +29,7 @@ function usage(sample: IdleCompactSnapshot): number | null {
 }
 
 // 引擎支持范围见 idleCompactSupports：Codex 的压缩不能按快照核对、也不交回回合号；
-// OpenCode 的压缩是不等结果的 summarize 请求，服务还开放给别的客户端；DSH、ACP 没有压缩入口。
+// OpenCode 的压缩是不等结果的 summarize 请求，服务还开放给别的客户端；DSH、通用 ACP 没有压缩入口。
 
 /** 同时进行的子会话压缩上限：每个都要载入一个会话并请模型写摘要，经理本身不受此限。 */
 const LINE_RUNNING_LIMIT = 2
@@ -43,7 +43,7 @@ interface Target {
 }
 
 /**
- * 经理（harness 支持时）及其各层 Claude Code、Pi 子会话的空闲压缩。子会话沿用所属经理的开关和阈值，
+ * 经理及其各层支持压缩的子会话。子会话沿用所属经理的开关和阈值，
  * 所属关系按会话树的祖先判断（ManagerLines.managerFor）。
  */
 export class ManagerIdleCompact {

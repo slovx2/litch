@@ -1,3 +1,4 @@
+import { MANAGER_IDLE_COMPACT_EXTENSION } from '../../protocol/src/manager-idle-compact.mjs'
 import { AGY_MANAGER_TAKEOVER } from '../../protocol/src/resume-tools.mjs'
 import { CODEX_PROTOCOL_VERSION } from '../../shared/src/runtime-version.mjs'
 import pkg from '../package.json' with { type: 'json' }
@@ -40,6 +41,9 @@ export function runtimeInfo(
     ],
     releaseReady: false,
     ...declaration,
+    ...(id === 'agy'
+      ? { extensions: [...(declaration.extensions ?? []), MANAGER_IDLE_COMPACT_EXTENSION] }
+      : {}),
     ...(backgroundShell ? { features: { ...declaration.features, stopBackground: true } } : {}),
   }
 }

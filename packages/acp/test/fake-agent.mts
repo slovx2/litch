@@ -322,12 +322,17 @@ async function prompt(params: any): Promise<object> {
     case '/compact': {
       await Promise.race([stopped, sleep(Number(process.env.FAKE_ACP_COMPACT_MS ?? 0))])
       if (cancelled) break
+      if (process.env.FAKE_ACP_COMPACT_RESULT === 'error') {
+        say('\n⚠ Could not compact the conversation.\n')
+        break
+      }
       log({ compacted: sessionId })
       current.history = [{ role: 'agent', text: '摘要' }]
       current.updatedAt = new Date().toISOString()
       persist()
       cancels.delete(sessionId)
-      notify(sessionId, { sessionUpdate: 'usage_update', used: 300, size: 200000 })
+      if (process.env.FAKE_ACP_COMPACT_RESULT !== 'no-usage')
+        notify(sessionId, { sessionUpdate: 'usage_update', used: 300, size: 200000 })
       return {
         stopReason: 'end_turn',
         usage: { totalTokens: 9000, inputTokens: 8800, outputTokens: 200 },
@@ -417,6 +422,10 @@ async function prompt(params: any): Promise<object> {
       say('，世界')
       notify(sessionId, { sessionUpdate: 'usage_update', used: 1200, size: 200000 })
       usage = { totalTokens: 1500, inputTokens: 1000, outputTokens: 500, thoughtTokens: 20 }
+      break
+    case 'request-usage-only':
+      say('Only the request cost is known.')
+      usage = { totalTokens: 180000, inputTokens: 179000, outputTokens: 1000 }
       break
     case 'run': {
       const toolCall = {

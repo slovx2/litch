@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path'
 import { EXTENSION } from '../../protocol/src/device.mjs'
+import { IDLE_COMPACT_READ } from '../../protocol/src/manager-idle-compact.mjs'
 import { RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
 import { backgroundTerminalsPage, withBackground } from '../../shared/src/background-report.mjs'
 import { gitDiffToRemote } from '../../shared/src/git-diff-remote.mjs'
@@ -12,6 +13,7 @@ import {
   pageRecords,
   pageThreadItems,
   requiredString,
+  ThreadNotFound,
 } from '../../shared/src/protocol-contract.mjs'
 import { codexUserAgent, platformFamily, platformOs } from '../../shared/src/runtime-version.mjs'
 import { PINNED_SECTION, PINNED_SECTION_ID } from '../../shared/src/thread-sections.mjs'
@@ -425,10 +427,17 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
       return {}
     case 'turn/steer':
       return s.steer(await s.load(requiredString(p.threadId, 'threadId')), p)
+    case IDLE_COMPACT_READ:
+      return s.idleCompactSnapshot(peer, requiredString(p.threadId, 'threadId'))
     // 只有 agy 的会话报了 compact 命令时有（agy-compact.mts），别的答 -32601
-    case 'thread/compact/start':
-      s.compact(peer, await s.load(requiredString(p.threadId, 'threadId')))
-      return {}
+    case 'thread/compact/start': {
+      const id = requiredString(p.threadId, 'threadId')
+      if (p.litchIdleCompact !== undefined) {
+        s.requireIdleCompact(peer)
+        if (!s.record(id)) throw new ThreadNotFound(id)
+      }
+      return s.compact(peer, await s.load(id), p.litchIdleCompact)
+    }
     case 'thread/name/set': {
       const live = await s.load(requiredString(p.threadId, 'threadId'))
       const name = requiredString(p.name, 'name')

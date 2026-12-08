@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
+import {
+  IDLE_COMPACT_READ,
+  MANAGER_IDLE_COMPACT_EXTENSION,
+} from '../../protocol/src/manager-idle-compact.mjs'
 import { declarationFor } from '../src/declaration.mjs'
 import { AcpServer } from '../src/server.mjs'
 import { client, dispose, isolate, scene, text, turn, violations } from './client.mjs'
@@ -27,6 +32,124 @@ async function setup(extra: Record<string, string> = {}) {
 }
 
 const compactable = (thread: any): boolean => thread.litchCapabilities.features.compact
+
+async function device(server: AcpServer) {
+  const peer = client(server)
+  await peer.call('initialize', {
+    capabilities: { litchExtensions: [MANAGER_IDLE_COMPACT_EXTENSION] },
+  })
+  return peer
+}
+
+test('agy 自动压缩：独立授权握手、只读探测、原子核对、回合号与最新用量归属', async () => {
+  const s = await setup({ FAKE_ACP_COMPACT_MS: '100' })
+  try {
+    const dev = await device(s.server)
+    assert.ok((await dev.call('runtime/info')).extensions.includes(MANAGER_IDLE_COMPACT_EXTENSION))
+    const { thread } = await s.desktop.call('thread/start', { cwd: s.cwd })
+    const threadId = thread.id
+    const read = () => dev.call(IDLE_COMPACT_READ, { threadId })
+    await assert.rejects(s.desktop.call(IDLE_COMPACT_READ, { threadId }), /未声明/)
+    const seed = await turn(s, threadId, text('hello'))
+    const before = await read()
+    assert.deepEqual(before, {
+      idle: true,
+      lastTurnId: seed.id,
+      lastTurnActivityAt: seed.completedAt * 1000,
+      usageTurnId: seed.id,
+      usedTokens: 1200,
+      windowTokens: 200000,
+    })
+    const params = { threadId, litchIdleCompact: before }
+    await assert.rejects(s.desktop.call('thread/compact/start', params), /未声明/)
+    const noSample = await turn(s, threadId, text('request-usage-only'))
+    assert.equal((await read()).usageTurnId, null)
+    assert.equal((await read()).lastTurnId, noSample.id)
+    await assert.rejects(dev.call('thread/compact/start', params), /状态已改变/)
+
+    const latest = await turn(s, threadId, text('hello'))
+    const snapshot = await read()
+    assert.equal(snapshot.usageTurnId, latest.id)
+    const { turnId } = await dev.call('thread/compact/start', {
+      threadId,
+      litchIdleCompact: snapshot,
+    })
+    assert.ok(turnId)
+    assert.ok(
+      !dev.notifications.some(
+        (row) => row.method === 'turn/started' && row.params.turn.id === turnId,
+      ),
+    )
+    assert.equal((await read()).idle, false)
+    const done = await dev.until('turn/completed', (p) => p.turn.id === turnId)
+    assert.equal(done.turn.status, 'completed')
+    assert.deepEqual(await read(), { ...snapshot, usageTurnId: turnId, usedTokens: 300 })
+    assert.equal(
+      (await s.received()).filter(
+        (m) => m.method === 'session/prompt' && m.params.prompt[0].text === '/compact',
+      ).length,
+      1,
+    )
+  } finally {
+    await dispose(s)
+  }
+})
+
+test('agy 自动压缩：后台任务在跑和结果待投都不压；压后没有新快照就没有用量', async () => {
+  const s = await setup({ FAKE_ACP_COMPACT_RESULT: 'no-usage' })
+  try {
+    const dev = await device(s.server)
+    const { thread } = await s.desktop.call('thread/start', { cwd: s.cwd })
+    const threadId = thread.id
+    await turn(s, threadId, text('hello'))
+    const read = () => dev.call(IDLE_COMPACT_READ, { threadId })
+    const before = await read()
+    const shell = s.server.shells?.start(threadId, { command: 'sleep 0.4' }, s.cwd)
+    assert.ok(shell)
+    assert.equal((await read()).idle, false)
+    await assert.rejects(
+      dev.call('thread/compact/start', { threadId, litchIdleCompact: before }),
+      /状态已改变/,
+    )
+    for (let i = 0; i < 100 && shell.status === 'running'; i++) await sleep(10)
+    assert.equal(shell.status, 'completed')
+    assert.equal((await read()).idle, false, '完成还未交付')
+    assert.equal(s.server.shells?.cancelWake(threadId, shell.id), true)
+    const { turnId } = await dev.call('thread/compact/start', {
+      threadId,
+      litchIdleCompact: before,
+    })
+    const done = await dev.until('turn/completed', (p) => p.turn.id === turnId)
+    assert.equal(done.turn.status, 'completed')
+    assert.deepEqual(await read(), {
+      ...before,
+      usageTurnId: null,
+      usedTokens: null,
+      windowTokens: null,
+    })
+  } finally {
+    await dispose(s)
+  }
+})
+
+test('agy 自动压缩：普通正文和 end_turn 不能冒充压缩完成', async () => {
+  const s = await setup({ FAKE_ACP_COMPACT_RESULT: 'error' })
+  try {
+    const dev = await device(s.server)
+    const { thread } = await s.desktop.call('thread/start', { cwd: s.cwd })
+    await turn(s, thread.id, text('hello'))
+    const litchIdleCompact = await dev.call(IDLE_COMPACT_READ, { threadId: thread.id })
+    const { turnId } = await dev.call('thread/compact/start', {
+      threadId: thread.id,
+      litchIdleCompact,
+    })
+    const done = await dev.until('turn/completed', (p) => p.turn.id === turnId)
+    assert.equal(done.turn.status, 'failed')
+    assert.equal((await turn(s, thread.id, text('hello'))).status, 'completed')
+  } finally {
+    await dispose(s)
+  }
+})
 
 test('只有 agy 且命令清单里有 compact 时声明压缩；别的 ACP agent 不声明', () => {
   const commands = JSON.parse(AGY_COMMANDS)
@@ -152,6 +275,8 @@ test('旧版 agy（命令清单里没有 compact）与别的 ACP agent：不声�
       assert.equal(done.status, 'completed')
       const read = await s.desktop.call('thread/read', { threadId: thread.id })
       assert.equal(read.thread.litchCapabilities?.features.compact ?? false, false)
+      const dev = await device(s.server)
+      await assert.rejects(dev.call(IDLE_COMPACT_READ, { threadId: thread.id }), /未声明/)
       await assert.rejects(
         s.desktop.call('thread/compact/start', { threadId: thread.id }),
         (error: any) => error.code === -32601,
