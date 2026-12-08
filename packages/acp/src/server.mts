@@ -71,6 +71,7 @@ import {
 import { readTextFile, Terminals, writeTextFile } from './client-side.mjs'
 import { AGY_MANAGER_BRIDGE, ClientTools, toolInstructions } from './client-tools.mjs'
 import { AcpError, HandlerError, type RequestTiming } from './connection.mjs'
+import { readAuth } from './controls.mjs'
 import { present } from './declaration.mjs'
 import { elicit } from './elicitation.mjs'
 import { settings } from './envelope.mjs'
@@ -995,6 +996,19 @@ export class AcpServer {
     }
   }
 
+  probeAccount() {
+    return readAuth(this)
+  }
+
+  accountBusy(): boolean {
+    return [...this.live.values()].some(
+      (live) =>
+        !!live.running ||
+        !!live.projection.active ||
+        !!this.agyBackground?.tasks(live.projection.thread.id).length,
+    )
+  }
+
   /** 本机和远程统一使用 agy acp --login，不调用 ACP authenticate。 */
   async startTerminalLogin(methodId: string) {
     if (this.agentId !== 'agy' || methodId !== 'oauth-personal')
@@ -1391,10 +1405,11 @@ export class AcpServer {
    * 线程列表：agent 的会话清单（有 session/list 才问，翻完所有页）并上适配器库里记的。
    * 经这里建了、一句话都没说过的会话不列（和上游一样，没有内容的会话不进列表）。
    */
-  async sessions(archived = false): Promise<AcpThread[]> {
+  async sessions(archived = false, localOnly = false): Promise<AcpThread[]> {
     // 握过手、知道它不能列会话的，不为列清单去起它
     const known = this.runtime.known
-    const agent = known && !known.list ? null : await this.runtime.agent().catch(() => null)
+    const agent =
+      localOnly || (known && !known.list) ? null : await this.runtime.agent().catch(() => null)
     if (agent?.caps.list) {
       const known = new Map<string, AcpThread>()
       let cursor: string | null = null

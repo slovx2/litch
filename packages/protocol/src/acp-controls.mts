@@ -1,3 +1,5 @@
+import type { AgyAccount, AgyAccountSelection } from './agy-accounts.mjs'
+
 /** ACP 专用控制，不携带登录凭据。只能在声明 acpControls 的连接上使用。 */
 export interface AcpAuthMethod {
   id: string
@@ -25,24 +27,40 @@ export interface AcpAuthLogin {
 }
 
 export interface AcpControlsRequests {
+  'litch/acp/accounts/list': {
+    params: { harness: 'agy' }
+    result: { accounts: AgyAccount[]; subscription: boolean }
+  }
+  'litch/acp/accounts/add': {
+    params: { harness: 'agy'; label: string }
+    result: { account: AgyAccount }
+  }
+  'litch/acp/accounts/rename': {
+    params: { harness: 'agy'; litchAgyAccountId: string; label: string }
+    result: { account: AgyAccount }
+  }
+  'litch/acp/accounts/delete': {
+    params: { harness: 'agy'; litchAgyAccountId: string }
+    result: { account: AgyAccount }
+  }
   'litch/acp/auth/read': {
-    params: { harness?: string }
+    params: AgyAccountSelection & { harness?: string }
     result: AcpAuthView
   }
   'litch/acp/auth/authenticate': {
-    params: { harness?: string; methodId: string }
+    params: AgyAccountSelection & { harness?: string; methodId: string }
     result: { login?: AcpAuthLogin }
   }
   'litch/acp/auth/continue': {
-    params: { harness?: string; attemptId: string; authorizationCode: string }
+    params: AgyAccountSelection & { harness?: string; attemptId: string; authorizationCode: string }
     result: Record<string, never>
   }
   'litch/acp/auth/cancel': {
-    params: { harness?: string; attemptId: string }
+    params: AgyAccountSelection & { harness?: string; attemptId: string }
     result: Record<string, never>
   }
   'litch/acp/auth/logout': {
-    params: { harness?: string }
+    params: AgyAccountSelection & { harness?: string }
     result: Record<string, never>
   }
   'litch/acp/config/read': {

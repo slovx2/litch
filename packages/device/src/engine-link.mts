@@ -1,3 +1,4 @@
+import { AGY_ACCOUNTS } from '../../protocol/src/agy-accounts.mjs'
 import {
   idleCompactSupports,
   MANAGER_IDLE_COMPACT_EXTENSION,
@@ -374,6 +375,7 @@ export async function connectEngineLink(options: EngineLinkOptions): Promise<Eng
               ...(options.modelRankingEnabled ? [EXTENSION.modelRanking] : []),
               EXTENSION.threadCapabilities,
               EXTENSION.acpControls,
+              AGY_ACCOUNTS,
               EXTENSION.peerMessages,
               // 无人值守时这条连接替人拒绝审批，附一句话给模型（unattended.mts）；平时拒绝都不带说明
               EXTENSION.declineWithNote,

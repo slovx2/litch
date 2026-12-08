@@ -1,3 +1,8 @@
+import {
+  AGY_ACCOUNT_HANDOVER,
+  type AgyAccountHandover,
+  agyAccountOf,
+} from '../../../protocol/src/agy-accounts.mjs'
 import { clientToolFailure } from '../../../protocol/src/client-tools.mjs'
 import { sessionClientTools } from '../../../protocol/src/client-tools-session.mjs'
 import {
@@ -407,6 +412,7 @@ export interface Device {
     asGoal?: boolean,
     /** 在新工作树里建（worktrees 扩展） */
     worktree?: { from?: WorktreeFrom },
+    account?: string,
   ): Promise<string>
   /** 整理侧栏：工作区的增删改和排序、把会话移到别的工作区、置顶 */
   readonly organize: Organizer
@@ -429,12 +435,16 @@ export interface Device {
    * 发消息时能选的模型和权限预设。一次连接只问一遍；
    * 完整模式下每个 harness 各问一遍、各记各的，harness 说要哪一份，不给就是第一个可用的
    */
-  composeOptions(harness?: HarnessId, sessionId?: string): Promise<ComposeOptions>
+  composeOptions(harness?: HarnessId, sessionId?: string, account?: string): Promise<ComposeOptions>
   /**
    * 在这个 harness 上不带设置新建会话（在 cwd 下）时对面会用的模型、强度、权限档。不记着，每次现问：
    * 别处改了配置、dsh 在别的会话里选了模型，都会让它变
    */
-  newSessionDefaults(harness: HarnessId | undefined, cwd: string | null): Promise<SessionDefaults>
+  newSessionDefaults(
+    harness: HarnessId | undefined,
+    cwd: string | null,
+    account?: string,
+  ): Promise<SessionDefaults>
   /** 这个 harness 在 cwd 这个工作目录下能用的技能。它带不了技能、对面不认识这个方法时抛 unsupported */
   skills(harness: HarnessId | undefined, cwd: string | null): Promise<SkillCatalog>
   /** now：有回合在进行时直接插进去，插不进去就照常排队 */
@@ -523,6 +533,10 @@ export interface Device {
   readonly worktrees: Worktrees
   /** 这台设备上各 harness 的详情设置：配置项、账号与 provider、MCP、指令文件（harness-config.mts） */
   readonly acpAuth: ReturnType<typeof createAcpAuth>
+  agyAccountQuota(
+    accountId: string,
+  ): Promise<import('../../../protocol/src/codex.mjs').GetAccountRateLimitsResponse>
+  agyAccountHandover(request: AgyAccountHandover): Promise<string>
   readonly harnessConfig: HarnessConfig
   /** 这台设备上各 harness 的账号额度（account-limits.mts） */
   readonly accountLimits: AccountLimits
@@ -569,6 +583,7 @@ export interface Device {
 
 /** 用户在界面上派子会话时选的（channel 上 session.spawn 的参数去掉设备） */
 export interface SpawnRequest {
+  litchAgyAccountId?: string | undefined
   parentId: string
   harness?: string
   model?: string
@@ -3333,12 +3348,13 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
    * 模型清单。对面没有这个方法就当没有可选的模型，界面不显示选择器。
    * harness 只在完整模式下给：聚合面上这是“针对某个 harness”的请求，要指明问谁
    */
-  const listModels = async (harness: HarnessId | null): Promise<Model[]> => {
+  const listModels = async (harness: HarnessId | null, account?: string): Promise<Model[]> => {
     const models: Model[] = []
     let cursor: string | null = null
     try {
       for (let page = 0; page < MAX_PAGES; page++) {
         const result: ModelListResponse = await link.request('model/list', {
+          ...(account ? { litchAgyAccountId: account } : {}),
           cursor,
           limit: PAGE,
           ...(harness === null ? {} : { harness }),
@@ -3421,6 +3437,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
         wakeParent: request.wakeParent,
         ...(request.background ? { background: request.background } : {}),
         ...(request.harness ? { harness: request.harness } : {}),
+        ...(request.litchAgyAccountId ? { litchAgyAccountId: request.litchAgyAccountId } : {}),
         ...(request.model ? { model: request.model } : {}),
         ...(request.effort ? { effort: request.effort } : {}),
         ...(request.cwd ? { cwd: request.cwd } : {}),
@@ -3526,7 +3543,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
         }
       }
     },
-    async create(cwd, message, settings, harness, workspaceId, asGoal, worktree) {
+    async create(cwd, message, settings, harness, workspaceId, asGoal, worktree, account) {
       if (worktree && !worktreesOn)
         throw new ChannelError('unsupported', '此设备的服务不支持工作树')
       if (worktree && cwd === null) throw new ChannelError('rejected', '没有工作区，建不了工作树')
@@ -3548,7 +3565,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       const said = mentionsSessions(message)
         ? await withMentionRefs(message, readable, mentionHost)
         : message
-      return live.create(cwd, said, settings, target, home, asGoal === true, worktree)
+      return live.create(cwd, said, settings, target, home, asGoal === true, worktree, account)
     },
     organize,
     rootCandidates: () =>
@@ -3626,19 +3643,20 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       if (!online) throw new ChannelError('offline', '设备未连接')
       await guarded(loadArchived)
     },
-    async composeOptions(harness, sessionId) {
+    async composeOptions(harness, sessionId, account) {
+      const accountId = account ?? (sessionId ? agyAccountOf(sessionId) : undefined)
       const caps = capabilitiesFor(sessionId)
       if (caps) {
         const target = mode === 'full' ? pickHarness(harness) : null
         return composeOptions(
-          caps.models ?? (await listModels(target)),
+          caps.models ?? (await listModels(target, accountId)),
           termsOf(caps)?.presets ?? null,
           caps.planMode ?? (await aids.plan(target ?? undefined)),
         )
       }
       if (!online) throw new ChannelError('offline', '设备未连接')
       const target = mode === 'full' ? pickHarness(harness) : null
-      const key = target ?? ''
+      const key = accountId ? `${target ?? ''}:${accountId}` : (target ?? '')
       const owner = target ?? harnesses[0]?.id ?? ''
       // 换了一次连接就重新问：对面可能升级过，或者刚登录完。某个 harness 掉线再回来也一样（见 recover）
       const cached = composeCache.get(key)
@@ -3646,7 +3664,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       // 权限预设：这个 harness 声明了就用它的，没有声明用内置的三档
       const presets = terms.get(owner)?.presets ?? null
       const value = Promise.all([
-        guarded(() => listModels(target)),
+        guarded(() => listModels(target, accountId)),
         aids.plan(target ?? undefined),
       ]).then(([models, plan]) => composeOptions(models, presets, plan))
       // 没问成的不留着，下次再问。一个模型都没报的也不留：ACP 这类引擎要建过会话才知道有哪些模型，
@@ -3661,7 +3679,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       composeCache.set(key, { session, value })
       return value
     },
-    async newSessionDefaults(harness, cwd) {
+    async newSessionDefaults(harness, cwd, account) {
       if (!online) throw new ChannelError('offline', '设备未连接')
       const target = mode === 'full' ? pickHarness(harness) : null
       const routed = target === null ? {} : { harness: target }
@@ -3676,7 +3694,11 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
             .request('configRequirements/read', routed)
             .then((result) => result.requirements, unknown),
           link
-            .request('config/read', { ...routed, ...(cwd ? { cwd } : {}) })
+            .request('config/read', {
+              ...routed,
+              ...(cwd ? { cwd } : {}),
+              ...(account ? { litchAgyAccountId: account } : {}),
+            })
             .then((result) => result.config, unknown),
         ]),
       )
@@ -3852,6 +3874,13 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     }),
     harnessConfig,
     accountLimits,
+    agyAccountQuota: (litchAgyAccountId) =>
+      guarded(() => link.request('account/rateLimits/read', { harness: 'agy', litchAgyAccountId })),
+    async agyAccountHandover(request) {
+      const { threadId } = await guarded(() => link.request(AGY_ACCOUNT_HANDOVER, request))
+      await adoptChild(threadId)
+      return threadId
+    },
     machineLink,
     machineFacts,
     stopMachine: (response) => toolCalls.stopMachine(response),

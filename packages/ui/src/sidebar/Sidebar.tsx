@@ -28,6 +28,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import type { ManagerView } from '../../../core/src/model-manager.mts'
+import { agyAccountOf } from '../../../protocol/src/agy-accounts.mjs'
 import type { Draft, Page, Selection } from '../app/App.tsx'
 import { requestDevice, requestManagers, requestTasks } from '../app/actions.ts'
 import { useT } from '../app/appearance.ts'
@@ -49,6 +50,7 @@ import { useKey, useKeys, useServices } from '../app/services.tsx'
 import { showToast } from '../app/toasts.tsx'
 import { mentionInComposer } from '../composer/drafts.ts'
 import type { PlaceWish } from '../composer/new-place.ts'
+import { AgyHandoverDialog } from '../devices/hconfig/AgyHandoverDialog.tsx'
 import { PairDialog } from '../devices/PairDialog.tsx'
 import { useRestart } from '../devices/RestartService.tsx'
 import { restartItemOf, restarting, serviceFlagOf } from '../devices/service.ts'
@@ -216,6 +218,7 @@ const SessionRow = memo(function SessionRow({
   const [failure, setFailure] = useState<string | null>(null)
   /** 开着“派一个子会话”的对话框 */
   const [spawning, setSpawning] = useState(false)
+  const [handover, setHandover] = useState(false)
   /** 开着“新建组”的对话框：建好之后把这个会话放进去 */
   const [grouping, setGrouping] = useState(false)
   /** 开着“新建本地分组”的对话框：建好时这个会话已经在里面 */
@@ -397,6 +400,8 @@ const SessionRow = memo(function SessionRow({
   // 派子会话要读父会话（带上下文时还要分叉它），它的 harness 得可用
   if (device?.connection === 'online' && device.sessionTree) {
     if (online) actions.push({ id: 'spawn', title: t('tree.spawnMenu') })
+    if (online && !manager && agyAccountOf(sessionId) && summary.status !== 'running')
+      actions.push({ id: 'agy-handover', title: t('agy.handover') })
     if (summary.lineage)
       actions.push({
         id: 'detach',
@@ -453,6 +458,7 @@ const SessionRow = memo(function SessionRow({
       }
     } else if (id === 'schedule') requestTasks({ view: 'new', deviceId, threadId: sessionId })
     else if (id === 'spawn') setSpawning(true)
+    else if (id === 'agy-handover') setHandover(true)
     else if (id === 'report') {
       setFailure(null)
       channel
@@ -720,6 +726,14 @@ const SessionRow = memo(function SessionRow({
               })
           }}
           onClose={() => setLocalGrouping(false)}
+        />
+      ) : null}
+      {handover ? (
+        <AgyHandoverDialog
+          deviceId={deviceId}
+          sessionId={sessionId}
+          onStarted={(id) => onSelect({ deviceId, sessionId: id })}
+          onClose={() => setHandover(false)}
         />
       ) : null}
       {spawning ? (

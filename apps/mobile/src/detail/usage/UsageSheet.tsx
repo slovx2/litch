@@ -17,16 +17,22 @@ import { contextLine, limitLines, type UsageLine, usageLevel } from './logic'
 const READ_WAIT_MS = 25_000
 
 /** 订阅一个 harness 的账号额度；reading 是还在等第一次读的结果 */
-function useLimits(deviceId: string, harness: string | undefined, open: boolean) {
+function useLimits(deviceId: string, harness: string | undefined, open: boolean, account?: string) {
   const channel = useChannel()
   const [rows, setRows] = useState<AccountLimitRow[]>([])
   const [waiting, setWaiting] = useState(false)
   useEffect(() => {
     if (!open || !harness) return
+    setRows([])
     setWaiting(true)
     const timer = setTimeout(() => setWaiting(false), READ_WAIT_MS)
     const stop = channel.subscribe(
-      { kind: 'accountLimits', deviceId, harness },
+      {
+        kind: 'accountLimits',
+        deviceId,
+        harness,
+        ...(account ? { litchAgyAccountId: account } : {}),
+      },
       {
         // 上次读到的先给出来：有就不用说在读
         snapshot: (data) => {
@@ -50,7 +56,7 @@ function useLimits(deviceId: string, harness: string | undefined, open: boolean)
       clearTimeout(timer)
       stop()
     }
-  }, [channel, deviceId, harness, open])
+  }, [channel, deviceId, harness, open, account])
   return { rows, reading: waiting && rows.length === 0 }
 }
 
@@ -64,6 +70,7 @@ export function UsageSheet({
   visible,
   deviceId,
   harness,
+  account,
   usage,
   compact,
   onClose,
@@ -71,6 +78,7 @@ export function UsageSheet({
   visible: boolean
   deviceId: string
   harness: string | undefined
+  account?: string | undefined
   usage: ContextUsage | null | undefined
   /** harness 不会压缩时不给，按钮不出 */
   compact: CompactEntry | null
@@ -81,7 +89,7 @@ export function UsageSheet({
   const { c } = theme
   const t = useT()
   const now = useNow()
-  const { rows, reading } = useLimits(deviceId, harness, visible)
+  const { rows, reading } = useLimits(deviceId, harness, visible, account)
   const limits = limitLines(rows, now, t)
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>

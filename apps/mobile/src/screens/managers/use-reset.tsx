@@ -2,6 +2,7 @@ import type { ManagerResetPreview, ManagerResetTarget, ManagerView } from '@litc
 import { useEffect, useRef, useState } from 'react'
 import { Platform, Text } from 'react-native'
 import { whyNot } from '../../../../../packages/ui/src/app/errors.ts'
+import { useAgyAccounts } from '../../../../../packages/ui/src/devices/hconfig/useAgyAccounts.ts'
 import { useChannel } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { Confirm, type SheetAction } from '../../ui/kit/overlays'
@@ -50,6 +51,16 @@ export function useManagerReset(manager: ManagerView, online: boolean, resetTarg
   )
   const state = managerResetState(manager, online, sending)
   const operation = resetTarget ? manager.reset?.operation : undefined
+  const { roster } = useAgyAccounts(
+    channel,
+    manager.deviceId,
+    Boolean(preview?.target.litchAgyAccountId || operation?.target.litchAgyAccountId),
+  )
+  const accountLabel = (id?: string) =>
+    id
+      ? (roster?.accounts.find((row) => row.id === id)?.label ??
+        (id === 'default' ? t('agy.default') : ''))
+      : ''
   const locked = state.boardOnly && !!operation
   // 其他客户端发起的普通重置可能没有目标记录，摘要失败仍按原流程再次确认。
   const targetFlow = resetTarget && (!state.boardOnly || !!operation)
@@ -168,7 +179,14 @@ export function useManagerReset(manager: ManagerView, online: boolean, resetTarg
                 t('manager.resetBoardOnlyReplace'),
               ].join('\n\n')
             : preview
-              ? resetPreviewDetail(preview, t, manager.dispatch)
+              ? [
+                  resetPreviewDetail(preview, t, manager.dispatch),
+                  preview.target.litchAgyAccountId
+                    ? `${t('agy.account')}: ${accountLabel(preview.target.litchAgyAccountId)}`
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join('\n')
               : '',
           error || manager.reset?.error || '',
         ]

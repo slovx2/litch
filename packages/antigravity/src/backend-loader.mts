@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import type { AcpAuthView } from '../../protocol/src/acp-controls.mjs'
 import type { JsonlLog } from '../../shared/src/log-file.mjs'
 import type { RpcPeer, WireMessage } from '../../shared/src/types.mjs'
 
@@ -6,6 +7,9 @@ export interface Backend {
   handle(peer: RpcPeer, message: WireMessage): void | Promise<void>
   closePeer(peer: RpcPeer): void
   close(): Promise<void>
+  probeAccount?(): Promise<{ view: AcpAuthView; identity: unknown }>
+  accountBusy?(): boolean
+  cancelTerminalLogin?(id: string): void
 }
 // dist/antigravity/src → packages → acp/dist/acp/src。开发构建与安装包保留同一布局。
 export const acpModuleUrl = (moduleUrl = import.meta.url): URL =>

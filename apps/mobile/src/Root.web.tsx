@@ -3,6 +3,7 @@
 import { MODEL_RANKING_ENABLED } from '@litch/core'
 import { useEffect } from 'react'
 import App from './App'
+import { AgyAccountsPreview } from './preview/AgyAccounts.web.tsx'
 import { AntigravityQuotaPreview } from './preview/AntigravityQuota.web.tsx'
 import { BoardActionsPreview } from './preview/BoardActions.web.tsx'
 import { BoardMermaidPreview } from './preview/BoardMermaid.web.tsx'
@@ -64,6 +65,8 @@ export default function Root() {
   if (inFrame && params.get('scene') === 'suggestion-detail') return <SuggestionDetailPreview />
   if (inFrame && params.get('scene') === 'board-mermaid') return <BoardMermaidPreview />
   if (inFrame && params.get('scene') === 'compose-state') return <ComposeStatePreview />
+  if (inFrame && params.get('scene') === 'agy-accounts')
+    return <AgyAccountsPreview params={params} />
   if (inFrame && params.get('scene') === 'antigravity-quota')
     return <AntigravityQuotaPreview params={params} />
   if (inFrame && params.get('scene') === 'cjk-emphasis') return <CjkEmphasisPreview />

@@ -26,6 +26,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { agyAccountOf } from '../../../protocol/src/agy-accounts.mjs'
 import { requestNewSession } from '../app/actions.ts'
 import { useT } from '../app/appearance.ts'
 import { nameOf } from '../app/device.ts'
@@ -34,6 +35,7 @@ import { ImageViewer } from '../app/ImageViewer.tsx'
 import { Clip, Close, Icon, Send, Stop } from '../app/icons.tsx'
 import { currentPlatform } from '../app/platform.ts'
 import { useKey, useServices } from '../app/services.tsx'
+import { useAgyAccounts } from '../devices/hconfig/useAgyAccounts.ts'
 import {
   clearNotes,
   notesKey,
@@ -115,6 +117,7 @@ import { useSuggest } from './useSuggest.tsx'
 type SessionExtra = Extract<MessageExtra, { kind: 'session' }>
 
 interface ComposerProps {
+  agyAccount?: string | undefined
   projectPermission?: ProjectPermissionController | undefined
   deviceId: string
   /** 已有的会话才给：评论的片能直接发出去、能定位原文 */
@@ -176,11 +179,26 @@ interface ComposerProps {
 
 /** 输入区：多行输入、图片、附带项、草稿、发送／排队／停止、排队托盘、底栏。往哪发由用它的一方决定 */
 export function Composer(props: ComposerProps) {
-  const { deviceId, sessionId, draftKey, blocked, running, queued, onSend, onStop, onUnqueue } =
-    props
+  const {
+    deviceId,
+    sessionId,
+    draftKey,
+    blocked: hostBlocked,
+    running,
+    queued,
+    onSend,
+    onStop,
+    onUnqueue,
+  } = props
   const { failure, onSteer } = props
   const t = useT()
   const { channel, replica } = useServices()
+  const accountId = agyAccountOf(sessionId ?? '')
+  const { roster } = useAgyAccounts(channel, deviceId, !!accountId && !hostBlocked)
+  const slot = roster?.accounts.find((row) => row.id === accountId)
+  const blocked =
+    hostBlocked ?? (slot && slot.state !== 'ready' ? t(`agy.state.${slot.state}`) : null)
+
   /** 选中回答加的评论：按会话存在 drafts.ts 里，对话区也在看（原文上的标记） */
   const comments = useDraftComments(draftKey)
   const labelOf = useExtraLabel()
@@ -1153,7 +1171,15 @@ export function Composer(props: ComposerProps) {
             <ContextMeter
               usage={props.usage ?? null}
               compact={props.compact}
-              limits={props.harness ? { deviceId, harness: props.harness } : undefined}
+              limits={
+                props.harness && !props.sessionId?.startsWith('agy:sdk:')
+                  ? {
+                      deviceId,
+                      harness: props.harness,
+                      account: props.agyAccount ?? agyAccountOf(props.sessionId ?? ''),
+                    }
+                  : undefined
+              }
             />
             {heldCount > 0 && props.pendingSend && filled ? (
               // 紧挨发送键（上下文圆环不挪）。开着：这条连同待发的一起发（默认）；关着：只发这条，待发的留着

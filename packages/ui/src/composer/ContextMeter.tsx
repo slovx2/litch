@@ -28,8 +28,16 @@ export interface Compaction {
 const QUOTA_HARNESSES = new Set(['claude-code', 'codex', 'agy'])
 
 /** 弹层里的账号额度：弹层开着才订阅 */
-function OpenLimits({ deviceId, harness }: { deviceId: string; harness: string }) {
-  return <AccountLimits rows={useAccountLimits(deviceId, harness)} />
+function OpenLimits({
+  deviceId,
+  harness,
+  account,
+}: {
+  deviceId: string
+  harness: string
+  account?: string | undefined
+}) {
+  return <AccountLimits rows={useAccountLimits(deviceId, harness, account)} />
 }
 
 function Ring({ percent, text }: { percent: number | null; text: string | null }) {
@@ -66,7 +74,7 @@ export function ContextMeter({
 }: {
   usage: ContextUsage | null
   compact?: Compaction | undefined
-  limits?: { deviceId: string; harness: string } | undefined
+  limits?: { deviceId: string; harness: string; account?: string | undefined } | undefined
 }) {
   const t = useT()
   const { open, setOpen, close, root, trigger, pop, onKeyDown } = usePopover()
@@ -146,7 +154,13 @@ export function ContextMeter({
                   : null
             }
           />
-          {limits ? <OpenLimits deviceId={limits.deviceId} harness={limits.harness} /> : null}
+          {limits ? (
+            <OpenLimits
+              deviceId={limits.deviceId}
+              harness={limits.harness}
+              account={limits.account}
+            />
+          ) : null}
           {/* 压不了的时候不用 disabled：还能聚焦、悬停，下面写着为什么 */}
           {compact ? (
             <button

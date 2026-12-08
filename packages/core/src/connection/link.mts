@@ -1,6 +1,7 @@
 // 连接层的中间一层：一台设备的一条连接。
 // 负责开传输、握手、断了之后按退避重连，并把状态变化报出去。连上之后的事（问设备信息、取目录）不归它管。
 
+import { AGY_ACCOUNTS } from '../../../protocol/src/agy-accounts.mjs'
 import { DEVICE_AUTOSTART_EXTENSION } from '../../../protocol/src/device-autostart.mjs'
 import { EXTERNAL_SOURCES_EXTENSION } from '../../../protocol/src/external-sources.mjs'
 import { FEISHU_EXTENSION, type FeishuRequests } from '../../../protocol/src/feishu.mjs'
@@ -261,6 +262,7 @@ export function createLink(options: LinkOptions): Link {
                 EXTENSION.threadCapabilities,
                 ...(MODEL_RANKING_ENABLED ? [EXTENSION.modelRanking] : []),
                 EXTENSION.acpControls,
+                AGY_ACCOUNTS,
                 EXTENSION.filePreview,
                 EXTENSION.fileBrowser,
                 EXTENSION.shortMedia,

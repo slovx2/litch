@@ -29,7 +29,7 @@ export interface AccountLimitsHost {
 
 export interface AccountLimits {
   /** 订阅一个 harness 的额度。先给快照，之后给增量；返回退订函数 */
-  open(harness: string, sink: HostSink): () => void
+  open(harness: string, sink: HostSink, account?: string): () => void
   /** 连上并认出对面是谁了 */
   resync(): void
   /** 连接断了：在途的结果都不算数了 */
@@ -50,6 +50,8 @@ interface Known {
 }
 
 interface Entry {
+  harness: string
+  account: string | undefined
   sinks: Set<HostSink>
   known: Known | null
   /** 上次开始读的时刻 */
@@ -112,11 +114,12 @@ export function createAccountLimits(host: AccountLimitsHost): AccountLimits {
   /** 每次连上、断开换一个代号：回来的结果不是这一轮的就作废 */
   let epoch = 0
 
-  const entryOf = (harness: string): Entry => {
-    let entry = entries.get(harness)
+  const entryOf = (harness: string, account?: string): Entry => {
+    const key = account ? `${harness}:${account}` : harness
+    let entry = entries.get(key)
     if (!entry) {
-      entry = { sinks: new Set(), known: null, readAt: null, reading: false }
-      entries.set(harness, entry)
+      entry = { harness, account, sinks: new Set(), known: null, readAt: null, reading: false }
+      entries.set(key, entry)
     }
     return entry
   }
@@ -139,9 +142,16 @@ export function createAccountLimits(host: AccountLimitsHost): AccountLimits {
     entry.reading = true
     entry.readAt = host.now()
     host
-      .request('account/rateLimits/read', host.aggregated() ? { harness } : {}, {
-        timeoutMs: READ_TIMEOUT_MS,
-      })
+      .request(
+        'account/rateLimits/read',
+        {
+          ...(host.aggregated() ? { harness } : {}),
+          ...(entry.account ? { litchAgyAccountId: entry.account } : {}),
+        },
+        {
+          timeoutMs: READ_TIMEOUT_MS,
+        },
+      )
       .then(
         (response) => {
           if (mine !== epoch) return
@@ -149,7 +159,14 @@ export function createAccountLimits(host: AccountLimitsHost): AccountLimits {
           emit(harness, entry)
         },
         // 不认识这个方法（Pi、OpenCode……）、超时：留着上次读到的，从没读到过就是没有额度
-        (error: unknown) => host.log(`读 ${harness} 的账号额度失败：${String(error)}`),
+        (error: unknown) => {
+          if (mine !== epoch) return
+          if (entry.account) {
+            entry.known = null
+            emit(harness, entry)
+          }
+          host.log(`读 ${harness} 的账号额度失败：${String(error)}`)
+        },
       )
       .finally(() => {
         if (mine === epoch) entry.reading = false
@@ -157,8 +174,8 @@ export function createAccountLimits(host: AccountLimitsHost): AccountLimits {
   }
 
   return {
-    open(harness, sink) {
-      const entry = entryOf(harness)
+    open(harness, sink, account) {
+      const entry = entryOf(harness, account)
       entry.sinks.add(sink)
       sink.snapshot(view(harness, entry))
       read(harness, entry)
@@ -170,7 +187,8 @@ export function createAccountLimits(host: AccountLimitsHost): AccountLimits {
     resync() {
       epoch++
       // 上次连接读到的先留着显示，开着的重新读一遍
-      for (const [harness, entry] of entries) {
+      for (const entry of entries.values()) {
+        const { harness } = entry
         entry.reading = false
         entry.readAt = null
         if (entry.sinks.size > 0) read(harness, entry)
@@ -184,13 +202,19 @@ export function createAccountLimits(host: AccountLimitsHost): AccountLimits {
 
     notification(method, params) {
       if (method !== 'account/rateLimits/updated') return false
-      const fields = params as { rateLimits?: RateLimitSnapshot; harness?: unknown } | null
+      const fields = params as {
+        rateLimits?: RateLimitSnapshot
+        harness?: unknown
+        litchAgyAccountId?: string
+      } | null
       const snapshot = fields?.rateLimits
       if (!snapshot || typeof snapshot !== 'object') return true
       const from = typeof fields.harness === 'string' ? fields.harness : null
-      for (const [harness, entry] of entries) {
+      for (const entry of entries.values()) {
+        const { harness } = entry
         // 聚合面上只并进发通知的那个 harness；单 harness 的连接只有一个
-        if (host.aggregated() && from !== harness) continue
+        if ((host.aggregated() && from !== harness) || entry.account !== fields.litchAgyAccountId)
+          continue
         // 还没读到过的不并：只有一份稀疏的更新，等读
         if (!entry.known) continue
         const id = snapshot.limitId

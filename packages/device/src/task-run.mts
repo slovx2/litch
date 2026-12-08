@@ -271,6 +271,7 @@ export async function executeRun(
       try {
         started = await link.request('thread/start', {
           cwd: made ? worktreeCwd(made) : target.cwd,
+          ...(target.litchAgyAccountId ? { litchAgyAccountId: target.litchAgyAccountId } : {}),
           ...(target.settings.model ? { model: target.settings.model } : {}),
           ...permissionParams(target.settings.permission, link),
           // 任务自己的回合里模型也能管任务；常驻客户端工具随后由设备的新建入口按设置统一补齐。

@@ -1,3 +1,5 @@
+import type { AgyAccountSelection } from './agy-accounts.mjs'
+
 // 定时任务（扩展名 deviceTasks）：任务存在设备上、由设备服务按时执行，客户端断开也照样跑。
 // 这里的东西都不是 codex 原有的。定义的原文在仓库根目录 protocol/extensions/device-tasks.json。
 // 规矩：扩展只增不改，扩展内容只发给声明过的连接，没改过的官方桌面端要始终能连。
@@ -47,7 +49,7 @@ export interface TaskSessionSettings {
  * 任务建好之后 kind 不能改，harness、threadId 也不能改；newThread 的 cwd、workspaceId、settings、worktree 能改。
  */
 export type TaskTarget =
-  | {
+  | (AgyAccountSelection & {
       kind: 'newThread'
       harness: string
       /** 设备上的绝对路径 */
@@ -60,7 +62,7 @@ export type TaskTarget =
        * 会话是工作树的主人。只有设备列了 worktrees、cwd 在 git 仓库里才能设；不在的不带（等于 false）
        */
       worktree?: boolean
-    }
+    })
   | { kind: 'thread'; harness: string; threadId: string }
 
 export type TaskTargetKind = TaskTarget['kind']

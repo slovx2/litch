@@ -1,3 +1,4 @@
+import { agyAccountOf } from '../../protocol/src/agy-accounts.mjs'
 import { CLIENT_TOOL_NAMESPACE } from '../../protocol/src/client-tools.mjs'
 import {
   ATTACHMENT_STATUS_METHOD,
@@ -10,6 +11,7 @@ import type {
 } from '../../protocol/src/manager.mjs'
 import { questionsOfHistory } from '../../protocol/src/pending-history.mjs'
 import { RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
+import { createAgySuccessor } from './agy-account-handover.mjs'
 import type { DeviceManagers } from './manager.mjs'
 import {
   agyMode,
@@ -714,7 +716,10 @@ export class ManagerResets {
     if (!record.candidate) {
       record.candidateStarting = true
       this.owner.store.saveReset(record)
-      const created = await targetLink.request('thread/start', {
+      const account =
+        record.plan?.target.litchAgyAccountId ??
+        (targetHarness === manager.harness ? agyAccountOf(manager.threadId) : undefined)
+      const start = {
         cwd: manager.cwd,
         dynamicTools: tools,
         ...(model ? { model } : {}),
@@ -730,7 +735,10 @@ export class ManagerResets {
                 ? { serviceTier: config.serviceTier }
                 : {}),
             }),
-      })
+      }
+      const created = account
+        ? await createAgySuccessor(targetLink, account, start)
+        : await targetLink.request('thread/start', start)
       if (typeof created?.thread?.id !== 'string' || created.thread.id === manager.threadId)
         throw new Error('The harness did not return a new manager thread.')
       record.candidate = { thread: created.thread }

@@ -67,12 +67,18 @@ export function useComposeOptions(
   deviceId: string,
   harness?: string,
   sessionId?: string,
+  account?: string,
 ): ComposeOptions | null {
-  return useComposeOptionsQuery(deviceId, harness, sessionId).options
+  return useComposeOptionsQuery(deviceId, harness, sessionId, account).options
 }
 
 /** 经理向导必须等清单；区分仍在查询和查询失败，失败后可重查。 */
-export function useComposeOptionsQuery(deviceId: string, harness?: string, sessionId?: string) {
+export function useComposeOptionsQuery(
+  deviceId: string,
+  harness?: string,
+  sessionId?: string,
+  account?: string,
+) {
   const { channel } = useServices()
   const device = useKey<DeviceView>(keys.device(deviceId))
   // 能问的时候才问：设备连着，要问的那个 harness 也没有掉线
@@ -80,8 +86,8 @@ export function useComposeOptionsQuery(deviceId: string, harness?: string, sessi
   const freshAgy = harness === 'agy' && !sessionId
   const meta = useKey<SessionMeta>(sessionId ? keys.session(deviceId, sessionId) : '')
   const settings = useKey<SessionSettings>(sessionId ? keys.settings(deviceId, sessionId) : '')
-  const key = composeOptionsKey(deviceId, harness, sessionId, settings, meta)
-  const source = `${deviceId}\n${harness ?? ''}\n${sessionId ?? ''}`
+  const key = `${composeOptionsKey(deviceId, harness, sessionId, settings, meta)}\n${account ?? ''}`
+  const source = `${deviceId}\n${harness ?? ''}\n${sessionId ?? ''}\n${account ?? ''}`
   const [asked, setAsked] = useState<{ key: string; value: ComposeOptions } | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [failure, setFailure] = useState<{ key: string; cause: unknown; attempt: number } | null>(
@@ -94,7 +100,12 @@ export function useComposeOptionsQuery(deviceId: string, harness?: string, sessi
     channel
       .command(
         'device.composeOptions',
-        { deviceId, ...(harness ? { harness } : {}), ...(sessionId ? { sessionId } : {}) },
+        {
+          deviceId,
+          ...(harness ? { harness } : {}),
+          ...(sessionId ? { sessionId } : {}),
+          ...(account ? { litchAgyAccountId: account } : {}),
+        },
         { signal: controller.signal },
       )
       .then((value) => {
@@ -111,7 +122,7 @@ export function useComposeOptionsQuery(deviceId: string, harness?: string, sessi
         setFailure({ key, cause, attempt })
       })
     return () => controller.abort()
-  }, [channel, deviceId, harness, sessionId, key, source, reachable, freshAgy, attempt])
+  }, [channel, deviceId, harness, sessionId, account, key, source, reachable, freshAgy, attempt])
   // 刚换了 harness、新的那份还没问回来：不拿上一个 harness 的清单顶着
   const options =
     asked?.key === key
@@ -136,11 +147,12 @@ export function useNewSessionDefaults(
   deviceId: string,
   harness: string | undefined,
   cwd: string | null,
+  account?: string,
 ): SessionDefaults | null | undefined {
   const { channel } = useServices()
   const device = useKey<DeviceView>(keys.device(deviceId))
   const reachable = device?.connection === 'online' && !downHarness(device, harness)
-  const key = `${deviceId}\n${harness ?? ''}\n${cwd ?? ''}`
+  const key = `${deviceId}\n${harness ?? ''}\n${cwd ?? ''}\n${account ?? ''}`
   const [asked, setAsked] = useState<{ key: string; value: SessionDefaults | null } | null>(null)
   useEffect(() => {
     if (!reachable) return
@@ -148,7 +160,12 @@ export function useNewSessionDefaults(
     channel
       .command(
         'device.newSessionDefaults',
-        { deviceId, ...(harness ? { harness } : {}), cwd },
+        {
+          deviceId,
+          ...(harness ? { harness } : {}),
+          cwd,
+          ...(account ? { litchAgyAccountId: account } : {}),
+        },
         { signal: controller.signal },
       )
       .then((value) => setAsked({ key, value }))
@@ -157,7 +174,7 @@ export function useNewSessionDefaults(
         if (!controller.signal.aborted) setAsked({ key, value: null })
       })
     return () => controller.abort()
-  }, [channel, deviceId, harness, cwd, key, reachable])
+  }, [channel, deviceId, harness, cwd, account, key, reachable])
   if (asked?.key === key) return asked.value
   return reachable ? undefined : null
 }

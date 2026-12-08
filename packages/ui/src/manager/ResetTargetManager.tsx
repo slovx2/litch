@@ -286,6 +286,7 @@ export function ResetTargetManager({
               <>
                 <ResetTargetSettings
                   preview={preview}
+                  deviceId={manager.deviceId}
                   dispatch={manager.dispatch}
                   onChange={change}
                   disabled={sending || disabled || loading}

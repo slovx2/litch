@@ -1,8 +1,13 @@
-import type { AcpAuthView } from '../../../protocol/src/acp-controls.mjs'
+import type { AcpAuthView, AcpControlsRequests } from '../../../protocol/src/acp-controls.mjs'
+import type {
+  AgyAccountHandover,
+  AgyAccountSelection,
+} from '../../../protocol/src/agy-accounts.mjs'
 import type {
   ChromeSettingsRequest,
   ChromeSettingsState,
 } from '../../../protocol/src/chrome-browser.mjs'
+import type { GetAccountRateLimitsResponse } from '../../../protocol/src/codex.mjs'
 import type {
   ProjectPermission,
   ProjectPermissionSet,
@@ -262,7 +267,7 @@ export type Topic =
    * 之后跟着 account/rateLimits/updated。没有额度、harness 不认识这个方法时 rows 是空的，照样成立；
    * 没连上时给上次知道的，连上、重连之后再读一遍
    */
-  | { kind: 'accountLimits'; deviceId: string; harness: string }
+  | ({ kind: 'accountLimits'; deviceId: string; harness: string } & AgyAccountSelection)
   /**
    * 配置 Litch（litch_config 执行器）要界面做的事和挂着的确认卡。要做的事只发给一个窗口（最近订阅的那个），
    * 确认卡每个窗口都有。应用的外框一直订阅着
@@ -768,7 +773,7 @@ export interface Commands
    * workspaceId：建在哪个工作区里。给了，会话从一开始就归在那里；不给就按工作目录去认。
    */
   'session.create': {
-    params: {
+    params: AgyAccountSelection & {
       deviceId: string
       harness?: string
       workspaceId?: string
@@ -791,6 +796,10 @@ export interface Commands
     result: { sessionId: string }
   }
   /** 改这个会话的模型、强度、权限预设。从下一个回合起生效 */
+  'session.agyAccountHandover': {
+    params: AgyAccountHandover & { deviceId: string }
+    result: { sessionId: string }
+  }
   'session.configure': {
     params: { deviceId: string; sessionId: string; settings: Partial<SessionSettings> }
     result: Record<string, never>
@@ -974,7 +983,7 @@ export interface Commands
    * 设备上不止一个 harness 时各是各的一份：harness 给的是会话所属的那个（新建时是选中的那个）
    */
   'device.composeOptions': {
-    params: { deviceId: string; harness?: string; sessionId?: string }
+    params: AgyAccountSelection & { deviceId: string; harness?: string; sessionId?: string }
     result: ComposeOptions
   }
   /**
@@ -982,7 +991,7 @@ export interface Commands
    * harness 同上；cwd 是要建在哪个工作目录下（项目里的配置也算），不知道给 null。不缓存，每次现问
    */
   'device.newSessionDefaults': {
-    params: { deviceId: string; harness?: string; cwd: string | null }
+    params: AgyAccountSelection & { deviceId: string; harness?: string; cwd: string | null }
     result: SessionDefaults
   }
   /**
@@ -1498,7 +1507,7 @@ export interface Commands
    * 应答时子会话已经建好、第一段话已经发给它；侧栏里它嵌在父会话下面
    */
   'session.spawn': {
-    params: {
+    params: AgyAccountSelection & {
       deviceId: string
       parentId: string
       harness?: string
@@ -1650,24 +1659,61 @@ export interface Commands
     result: Record<string, never>
   }
   /** 手动重读。part 不给是全部 */
+  'agy.accounts.list': {
+    params: { deviceId: string } & Omit<
+      AcpControlsRequests['litch/acp/accounts/list']['params'],
+      'harness'
+    >
+    result: AcpControlsRequests['litch/acp/accounts/list']['result']
+  }
+  'agy.accounts.add': {
+    params: { deviceId: string } & Omit<
+      AcpControlsRequests['litch/acp/accounts/add']['params'],
+      'harness'
+    >
+    result: AcpControlsRequests['litch/acp/accounts/add']['result']
+  }
+  'agy.accounts.rename': {
+    params: { deviceId: string } & Omit<
+      AcpControlsRequests['litch/acp/accounts/rename']['params'],
+      'harness'
+    >
+    result: AcpControlsRequests['litch/acp/accounts/rename']['result']
+  }
+  'agy.accounts.delete': {
+    params: { deviceId: string } & Omit<
+      AcpControlsRequests['litch/acp/accounts/delete']['params'],
+      'harness'
+    >
+    result: AcpControlsRequests['litch/acp/accounts/delete']['result']
+  }
+  'agy.accounts.quota': {
+    params: { deviceId: string; litchAgyAccountId: string }
+    result: GetAccountRateLimitsResponse
+  }
   'acp.auth.read': {
-    params: { deviceId: string; harness: string }
+    params: AgyAccountSelection & { deviceId: string; harness: string }
     result: AcpAuthView
   }
   'acp.auth.authenticate': {
-    params: { deviceId: string; harness: string; methodId: string }
+    params: AgyAccountSelection & { deviceId: string; harness: string; methodId: string }
     result: import('../../../protocol/src/acp-controls.mjs').AcpControlsRequests['litch/acp/auth/authenticate']['result']
   }
   'acp.auth.continue': {
-    params: { deviceId: string; harness: string; attemptId: string; authorizationCode: string }
+    params: AgyAccountSelection & {
+      deviceId: string
+      harness: string
+      attemptId: string
+      authorizationCode: string
+    }
     result: Record<string, never>
   }
   'acp.auth.cancel': {
-    params: { deviceId: string; harness: string; attemptId: string }
+    params: AgyAccountSelection & { deviceId: string; harness: string; attemptId: string }
     result: Record<string, never>
   }
   'acp.auth.logout': {
-    params: { deviceId: string; harness: string }
+    params: AgyAccountSelection & { deviceId: string; harness: string }
     result: Record<string, never>
   }
   'harnessConfig.reload': {

@@ -684,6 +684,7 @@ export function createCore(options: CoreOptions): Core {
             settings,
             goal,
             worktree,
+            litchAgyAccountId,
           } = params as Commands['session.create']['params']
           try {
             const message = outgoing(text, images, extras)
@@ -697,11 +698,17 @@ export function createCore(options: CoreOptions): Core {
                 workspaceId,
                 goal === true,
                 worktree,
+                litchAgyAccountId,
               ),
             }
           } catch (error) {
             throw toChannelFailure(error)
           }
+        }
+        case 'session.agyAccountHandover': {
+          const { deviceId, ...request } =
+            params as Commands['session.agyAccountHandover']['params']
+          return { sessionId: await deviceOf(deviceId).agyAccountHandover(request) }
         }
         case 'session.configure': {
           const { deviceId, sessionId, settings } =
@@ -861,19 +868,19 @@ export function createCore(options: CoreOptions): Core {
           return {}
         }
         case 'device.composeOptions': {
-          const { deviceId, harness, sessionId } =
+          const { deviceId, harness, sessionId, litchAgyAccountId } =
             params as Commands['device.composeOptions']['params']
           try {
-            return await deviceOf(deviceId).composeOptions(harness, sessionId)
+            return await deviceOf(deviceId).composeOptions(harness, sessionId, litchAgyAccountId)
           } catch (error) {
             throw toChannelFailure(error)
           }
         }
         case 'device.newSessionDefaults': {
-          const { deviceId, harness, cwd } =
+          const { deviceId, harness, cwd, litchAgyAccountId } =
             params as Commands['device.newSessionDefaults']['params']
           try {
-            return await deviceOf(deviceId).newSessionDefaults(harness, cwd)
+            return await deviceOf(deviceId).newSessionDefaults(harness, cwd, litchAgyAccountId)
           } catch (error) {
             throw toChannelFailure(error)
           }
@@ -2006,13 +2013,40 @@ export function createCore(options: CoreOptions): Core {
           )
           return {}
         }
+        case 'agy.accounts.list': {
+          const p = params as Commands['agy.accounts.list']['params']
+          return deviceOf(p.deviceId).acpAuth.accounts()
+        }
+        case 'agy.accounts.add': {
+          const p = params as Commands['agy.accounts.add']['params']
+          return deviceOf(p.deviceId).acpAuth.add(p.label)
+        }
+        case 'agy.accounts.rename': {
+          const p = params as Commands['agy.accounts.rename']['params']
+          return deviceOf(p.deviceId).acpAuth.rename(p.litchAgyAccountId, p.label)
+        }
+        case 'agy.accounts.delete': {
+          const p = params as Commands['agy.accounts.delete']['params']
+          return deviceOf(p.deviceId).acpAuth.delete(p.litchAgyAccountId)
+        }
+        case 'agy.accounts.quota': {
+          const p = params as Commands['agy.accounts.quota']['params']
+          return deviceOf(p.deviceId).agyAccountQuota(p.litchAgyAccountId)
+        }
         case 'acp.auth.read': {
           const p = params as Commands['acp.auth.read']['params']
-          return deviceOf(p.deviceId).acpAuth.read(String(p.harness))
+          return deviceOf(p.deviceId).acpAuth.read(
+            String(p.harness),
+            agyAccountParam(p.litchAgyAccountId),
+          )
         }
         case 'acp.auth.authenticate': {
           const p = params as Commands['acp.auth.authenticate']['params']
-          return deviceOf(p.deviceId).acpAuth.authenticate(String(p.harness), String(p.methodId))
+          return deviceOf(p.deviceId).acpAuth.authenticate(
+            String(p.harness),
+            String(p.methodId),
+            agyAccountParam(p.litchAgyAccountId),
+          )
         }
         case 'acp.auth.continue': {
           const p = params as Commands['acp.auth.continue']['params']
@@ -2020,15 +2054,23 @@ export function createCore(options: CoreOptions): Core {
             String(p.harness),
             String(p.attemptId),
             String(p.authorizationCode),
+            agyAccountParam(p.litchAgyAccountId),
           )
         }
         case 'acp.auth.cancel': {
           const p = params as Commands['acp.auth.cancel']['params']
-          return deviceOf(p.deviceId).acpAuth.cancel(String(p.harness), String(p.attemptId))
+          return deviceOf(p.deviceId).acpAuth.cancel(
+            String(p.harness),
+            String(p.attemptId),
+            agyAccountParam(p.litchAgyAccountId),
+          )
         }
         case 'acp.auth.logout': {
           const p = params as Commands['acp.auth.logout']['params']
-          return deviceOf(p.deviceId).acpAuth.logout(String(p.harness))
+          return deviceOf(p.deviceId).acpAuth.logout(
+            String(p.harness),
+            agyAccountParam(p.litchAgyAccountId),
+          )
         }
         case 'harnessConfig.reload': {
           const p = params as Commands['harnessConfig.reload']['params']
@@ -2296,10 +2338,13 @@ export function createCore(options: CoreOptions): Core {
       // harness 详情设置：设备不支持时 supported 是 false，照样成立
       if (topic.kind === 'harnessConfig') return device.harnessConfig.open(topic.harness, sink)
       // 账号额度：没有额度、对面不认识时 rows 是空的，照样成立
-      if (topic.kind === 'accountLimits') return device.accountLimits.open(topic.harness, sink)
+      if (topic.kind === 'accountLimits')
+        return device.accountLimits.open(topic.harness, sink, topic.litchAgyAccountId)
       // 设备还没连上时订阅照样成立，连上之后才有快照
       return device.openSession(topic.sessionId, sink)
     },
   }
   return host
 }
+
+const agyAccountParam = (id?: string) => (id === undefined ? {} : { litchAgyAccountId: id })

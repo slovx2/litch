@@ -756,6 +756,15 @@ export class DeviceManagers {
             message: 'The default line harness is not configured.',
           })
         const before = this.store.manager(id) as Manager
+        if (
+          patch.dispatch?.litchAgyAccountId &&
+          (patch.dispatch.harness ?? before.harness) !== 'agy'
+        )
+          invalidSetting({
+            field: 'dispatch.litchAgyAccountId',
+            reason: 'choice',
+            message: 'The default line account requires the Antigravity harness.',
+          })
         const after = { ...before, ...patch, updatedAt: managerNow() }
         this.store.transaction(() => {
           this.store.saveManager(after)
@@ -889,7 +898,7 @@ export class DeviceManagers {
           reason: 'unavailableHarness',
           message: `Harness ${harness} is not configured.`,
         })
-    const { firstTask, ...settings } = params
+    const { firstTask, litchAgyAccountId: _account, ...settings } = params
     await validateManagerRuntime(this.tree, params)
     const manager: Manager = {
       ...settings,
@@ -926,6 +935,7 @@ export class DeviceManagers {
     const tools = this.bundle(manager, link.native)
     const created = await link.request('thread/start', {
       cwd: params.cwd,
+      ...(params.litchAgyAccountId ? { litchAgyAccountId: params.litchAgyAccountId } : {}),
       ...(permission ? { permissions: permission } : {}),
       ...(params.model ? { model: params.model } : {}),
       ...(params.effort ? { config: { model_reasoning_effort: params.effort } } : {}),

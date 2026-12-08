@@ -1,3 +1,4 @@
+import { agyAccountOf } from '../../protocol/src/agy-accounts.mjs'
 // litch_tasks 工具（client-tools-tasks.mts）的执行方：设备进程自己。注册进设备工具的注册表（device-tools.mts），
 // 调用从哪来、同一次调用的几份只答一份，都由注册表管；这里只管一次调用怎么做。
 // 结果是一段 JSON 文本；出错是 [litch:<kind>] 开头的一句英文说明（同 clientTools 扩展的失败答复）。
@@ -132,9 +133,11 @@ export class TasksTool {
         'The working directory of this thread is unknown, so new_thread cannot be used',
         { field: 'target' },
       )
+    const account = harness === 'agy' ? agyAccountOf(threadId) : undefined
     return {
       kind: 'newThread',
       harness,
+      ...(account ? { litchAgyAccountId: account } : {}),
       cwd,
       workspaceId: this.options.workspaces.projectOf(threadId),
       settings,

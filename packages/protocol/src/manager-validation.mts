@@ -1,3 +1,4 @@
+import { AGY_ACCOUNT_FIELD, isAgyAccountId } from './agy-accounts.mjs'
 import { type DirectoryValidationReason, deviceDirectoryPath } from './directory-validation.mjs'
 import {
   IDLE_COMPACT_MINUTES,
@@ -41,8 +42,17 @@ const CREATE = [
   'permission',
   'template',
   'firstTask',
+  AGY_ACCOUNT_FIELD,
 ]
-const DISPATCH = ['harness', 'model', 'effort', 'worktree', 'merge', 'maxRunningLines']
+const DISPATCH = [
+  'harness',
+  'model',
+  'effort',
+  'worktree',
+  'merge',
+  'maxRunningLines',
+  AGY_ACCOUNT_FIELD,
+]
 const CONTACT = ['desktopNotification', 'unanswered']
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -120,6 +130,11 @@ export function managerInputIssue(
       error = text(value[field], field, true)
       if (error) return error
     }
+    if (
+      value[AGY_ACCOUNT_FIELD] !== undefined &&
+      (value.harness !== 'agy' || !isAgyAccountId(value[AGY_ACCOUNT_FIELD]))
+    )
+      return issue(AGY_ACCOUNT_FIELD, 'choice', 'Choose an Antigravity subscription account.')
     if (!['release', 'investigation', 'research', 'blank'].includes(value.template as string))
       return issue('template', 'choice', 'Unknown manager template.')
     if (!deviceDirectoryPath(value.cwd as string))
@@ -138,6 +153,16 @@ export function managerInputIssue(
       error = text(dispatch[field], `dispatch.${field}`, true)
       if (error) return error
     }
+    if (
+      dispatch[AGY_ACCOUNT_FIELD] !== undefined &&
+      ((dispatch.harness ?? value.harness ?? 'agy') !== 'agy' ||
+        !isAgyAccountId(dispatch[AGY_ACCOUNT_FIELD]))
+    )
+      return issue(
+        `dispatch.${AGY_ACCOUNT_FIELD}`,
+        'choice',
+        'Choose an Antigravity subscription account.',
+      )
     if (typeof dispatch.worktree !== 'boolean')
       return issue('dispatch.worktree', 'boolean', 'dispatch.worktree must be boolean.')
     if (!['manager', 'user'].includes(dispatch.merge as string))

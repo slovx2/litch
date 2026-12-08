@@ -14,11 +14,14 @@ import {
   type WorkspaceView,
 } from '@litch/core'
 import { useEffect, useRef, useState } from 'react'
+import { agyAccountOf, isAgyMode } from '../../../protocol/src/agy-accounts.mjs'
 import { useT } from '../app/appearance.ts'
 import { reasonOf } from '../app/errors.ts'
 import { useKey, useServices } from '../app/services.tsx'
 import { EFFORT_TEXT } from '../composer/efforts.ts'
 import { useComposeOptions } from '../composer/SettingsBar.tsx'
+import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect.tsx'
+import { useAgyAccounts } from '../devices/hconfig/useAgyAccounts.ts'
 import { useBoardFormKeys } from '../manager/form-submit-keys.ts'
 import { submitQuestionOnEnter } from '../manager/post-presentation.ts'
 import { PathPicker } from '../path-picker/PathPicker.tsx'
@@ -79,7 +82,14 @@ export function SpawnDialog({
     device?.worktrees === true && fields.worktree,
     fields.cwd.trim(),
   )
-  const options = useComposeOptions(deviceId, fields.harness)
+  const { roster } = useAgyAccounts(
+    channel,
+    deviceId,
+    fields.harness === 'agy' && device?.connection === 'online',
+  )
+  const parentAccount = agyAccountOf(parent.id)
+  const account = fields.harness === 'agy' ? (fields.account ?? parentAccount) : undefined
+  const options = useComposeOptions(deviceId, fields.harness, undefined, account)
   const models = options?.models ?? []
   const model = models.find((entry) => entry.id === fields.model)
   // 目标 harness 不支持父权限（比如只有完全访问的 Pi）时禁止开始，并说明原因
@@ -97,11 +107,17 @@ export function SpawnDialog({
     : parentSettings?.permission
   const parentRank = permissionRank(parentSettings?.permission)
   const requestedRank = permissionRank(requestedPermission)
+  const inheritsAgyMode =
+    !!parentAccount &&
+    fields.harness === 'agy' &&
+    isAgyMode(parentSettings?.permission) &&
+    !fields.sandbox
   const permissionBlocked =
-    parentRank === null ||
-    requestedRank === null ||
-    requestedRank > parentRank ||
-    !options?.permissions.some((entry) => entry.id === requestedPermission)
+    !inheritsAgyMode &&
+    (parentRank === null ||
+      requestedRank === null ||
+      requestedRank > parentRank ||
+      !options?.permissions.some((entry) => entry.id === requestedPermission))
   const sameHarness = fields.harness === parent.harness
   const shownKind = kindOf(fields, parent)
   const harnessName = (id: string) => ready.find((entry) => entry.id === id)?.name ?? id
@@ -202,7 +218,13 @@ export function SpawnDialog({
               className="req-input modal-select"
               value={fields.harness}
               onChange={(event) =>
-                set({ harness: event.target.value, model: '', effort: '', modelSelected: false })
+                set({
+                  harness: event.target.value,
+                  account: undefined,
+                  model: '',
+                  effort: '',
+                  modelSelected: false,
+                })
               }
             >
               {/* 提案里写的 harness 现在不可用：照样列出来，选着它开始由设备进程说行不行 */}
@@ -226,6 +248,16 @@ export function SpawnDialog({
                 level: t(SANDBOX_LEVEL[wider]),
               })}
             </p>
+          ) : null}
+          {fields.harness === 'agy' && shownKind === 'fresh' ? (
+            <AgyAccountSelect
+              roster={roster}
+              value={fields.account}
+              inherit
+              onChange={(id) =>
+                set({ account: id, model: '', effort: '', modelSelected: false, kind: 'fresh' })
+              }
+            />
           ) : null}
           <div className="spawn-pair">
             <div className="form-field spawn-row">

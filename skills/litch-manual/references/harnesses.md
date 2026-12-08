@@ -238,12 +238,41 @@ ACP（含 agy 订阅后端）回合慢时，设备日志目录的 `<harness>/rpc
 
 Antigravity 的订阅入口运行用户安装的官方 `agy acp`。在详情设置的“账号”页点击“登录 Google 账号”，本机和远程设备均运行 `agy acp --login`，不检测或打开目标设备的浏览器；可在同页查看状态、退出登录。
 账号页始终提供登录链接。在桌面或手机复制链接，或点击“打开浏览器”在当前客户端打开；完成授权后粘贴授权码或完整回调 URL 并提交。支持取消，成功后自动刷新状态。此入口只提供官方终端登录支持的 Google 账号授权，不再提供 ACP 的 Gemini Enterprise 浏览器登录分支。
+桌面和手机在设备的 Antigravity「账号」页管理订阅账号：添加、登录、重命名、查看各自额度、退出或删除。
+升级后的原有登录、会话和历史仍在「默认账号」。新账号的运行环境与会话目录分开，本机与远程设备的账号列表彼此独立。
+「从此设备退出」停止 Litch 使用该槽；「删除账号」移除槽并保留只读历史。两者都不会清除操作系统钥匙串里的其他 Google 登录。
+如果相关会话正有回合、审批或后台任务，先等它空闲。退出后重新登录原账号即可恢复；删除后的槽不能复用。
+
+新建会话或经理时选择账号。经理派出 Antigravity 工作线时默认继承，也可以在派线设置指定另一账号。
+定时任务继续原会话时使用原账号，每次新建时固定使用保存的账号。选定账号失效、退出或额度耗尽时，不会自动换号或重发消息。
+普通会话用菜单中的「用另一账号继续」创建新会话，只发送你确认的交接摘要。经理从设置里的接班预检选择目标账号并确认，保留看板和工作线。
+检测到身份冲突时该槽不可用。CLI 未报告身份时会明确显示；独立槽没有自己的本地登录记录、也没有可核验身份时不可用。
+独立目录不能隔离操作系统钥匙串。需要确认 OAuth 身份完全隔离时，请使用分开的执行设备或操作系统用户。
+
 打开新建页时，设备向官方 ACP 查询当前账号的模型和思考强度。设备可在一分钟内复用查询结果；更新 agy 或在 Litch 中登录、退出会清除缓存。查询不会发送模型消息，也不会在会话历史中留下空会话。
 
 Accounts always uses `agy acp --login` for both local and remote devices, without checking for a browser
 on the target device. Copy the link or open it in a browser on the current desktop or phone, then paste
 the authorization code or callback URL and submit. You can cancel; success refreshes the status automatically.
 This entry supports Google account terminal authorization, not ACP's Gemini Enterprise browser sign-in.
+In the Antigravity Accounts tab on desktop or phone, add an account, sign in, rename it, view
+its limits, sign out, or remove it. Your existing sign-in and conversations stay under **Default account**.
+Added accounts have separate launch environments and conversation stores. Each local or remote device has its own list.
+**Sign out of this device** stops Litch from using the slot. Removing a slot keeps its history readable and
+prevents further use. These actions do not clear other Google sign-ins from the operating system keyring.
+Wait for running turns, approvals, and background tasks to finish before signing out or removing a slot.
+
+Select an account when starting a conversation or creating a manager. New Antigravity worklines
+inherit the manager account unless the user selects another. Scheduled tasks keep their original
+conversation account or the account saved for each new conversation. Litch does not switch accounts
+or replay a message after a session expires, signs out, or reaches a limit.
+For an ordinary conversation, choose **Continue with another account** and confirm the summary sent
+to the new conversation. For a manager, choose the target account in the handover review: the manager
+keeps its board and worklines. A detected identity conflict blocks the slot. When the CLI does not
+report an identity, Litch shows that status and only enables an added slot if it has its own local sign-in record.
+Separate directories cannot isolate a shared operating system keyring. Use separate devices or operating system
+users when you need independently verified OAuth isolation.
+
 The new conversation page queries the device's official ACP agent for the current account's models
 and reasoning options. The device can reuse the result for up to a minute. Updating agy or signing
 in or out in Litch clears that cache. The lookup neither sends a model message nor leaves an empty
@@ -259,7 +288,7 @@ of a message, the device checks the sign-in state: when signed out or expired it
 points you to the Accounts tab; otherwise the turn keeps running with a notice that agy has not
 responded yet (the model may still be thinking or waiting on a tool). You can stop it yourself; once the
 turn ends the device switches to a fresh agy process.
-订阅额度显示在桌面输入区的用量圆环弹层、手机的“用量与额度”页：按模型组列出 5 小时／每周
+订阅额度跟随会话所属账号，显示在桌面输入区的用量圆环弹层、手机的“用量与额度”页：按模型组列出 5 小时／每周
 已用百分比和重置时间（剩余量为 100% 减去已用量）。数据来自官方 `agy -p /usage --output-format json`，
 不会启动模型回合或消耗额度。查看时才查询，30 秒内复用缓存；已查到额度后在回合结束时按相同间隔刷新。
 未登录、查询失败或该账号没有提供额度时不显示额度条；API key 模式不查询订阅额度。

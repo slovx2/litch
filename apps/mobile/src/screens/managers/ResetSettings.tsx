@@ -1,10 +1,13 @@
 import type { ManagerResetPreview, ManagerResetTarget, ManagerView } from '@litch/core'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { useAgyAccounts } from '../../../../../packages/ui/src/devices/hconfig/useAgyAccounts.ts'
+import { useChannel } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { Button } from '../../ui/kit/controls'
 import { ChoiceMark } from '../../ui/kit/marks'
 import { Dialog } from '../../ui/kit/overlays'
 import { useTheme } from '../../ui/theme'
+import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect'
 import {
   resetDispatchOptions,
   resetEffortLabel,
@@ -40,6 +43,11 @@ export function ResetSettings({
   const t = useT()
   const { c, font, hit, radius } = useTheme()
   const target = preview?.target
+  const { roster } = useAgyAccounts(
+    useChannel(),
+    manager.deviceId,
+    visible && preview?.candidates.some((entry) => entry.harness === 'agy') === true,
+  )
   const candidate = preview?.candidates.find((one) => one.harness === target?.harness)
   const model = candidate?.models.find((one) => one.id === target?.model)
   const change = (patch: Partial<ManagerResetTarget>) => {
@@ -133,6 +141,14 @@ export function ResetSettings({
                   : '',
               ),
             )}
+            {target?.harness === 'agy' ? (
+              <AgyAccountSelect
+                roster={roster}
+                value={target.litchAgyAccountId}
+                inline
+                onChange={(id) => change({ litchAgyAccountId: id, model: null, effort: null })}
+              />
+            ) : null}
             {title(t('manager.model'))}
             {candidate?.models.map((one) =>
               option(`manager-reset-model:${one.id}`, one.name, one.id === target?.model, () =>

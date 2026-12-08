@@ -103,6 +103,7 @@ export function resetNextTarget(
   if (patch.harness && patch.harness !== preview.target.harness) {
     target.model = null
     target.effort = null
+    delete target.litchAgyAccountId
   } else if ('model' in patch && patch.model !== preview.target.model) target.effort = null
   target.permission = preview.target.permission
   return target

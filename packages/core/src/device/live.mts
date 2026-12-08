@@ -227,6 +227,7 @@ export interface LiveSessions {
     asGoal?: boolean,
     /** 在新工作树里建：设备先建工作树再起会话（worktrees 扩展），会话的目录是工作树里对应的子目录 */
     worktree?: { from?: WorktreeFrom },
+    account?: string,
   ): Promise<string>
   /** 在 harness 上新建会话时会带上的客户端工具定义（create 用的同一份）；不带是空的 */
   toolsFor(harness: HarnessId | null): unknown[]
@@ -2615,7 +2616,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
 
     toolsFor: (harness) => host.dynamicTools?.(harness) ?? [],
 
-    async create(cwd, message, settings, harness, workspaceId, asGoal = false, worktree) {
+    async create(cwd, message, settings, harness, workspaceId, asGoal = false, worktree, account) {
       if (!host.online()) throw new ChannelError('offline', '设备未连接')
       let started: Awaited<ReturnType<typeof host.request<'thread/start'>>>
       // 还没有会话对象：它算在谁头上，聚合面上就是指定的那个，单个入口上只有那一个
@@ -2644,6 +2645,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
             ...atStart,
             // 聚合面上这是“针对某个 harness”的请求，要指明建在哪个上；别的对面不认识这个参数，不带
             ...(harness === null ? {} : { harness }),
+            ...(account ? { litchAgyAccountId: account } : {}),
             // 归到哪个工作区。这是协议里原有的参数；对面没有工作区这回事时调用方给的是 null
             ...(workspaceId === null ? {} : { projectId: workspaceId }),
             ...(tools && tools.length > 0 ? { dynamicTools: tools as never } : {}),

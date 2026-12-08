@@ -1,3 +1,4 @@
+import { agyAccountOf, isAgyAccountId, isAgyMode } from '../../protocol/src/agy-accounts.mjs'
 import { checkChildModel } from './model-ranking.mjs'
 // 派一个子会话（模型的 litch_sessions.start、用户的 litch/session/start、开始提案（acceptProposal）都走这里）。
 // fresh：在目标 harness 上 thread/start（目录缺省是父会话的），再 turn/start 发简报；fork：同 harness 的 thread/fork
@@ -60,6 +61,7 @@ export interface ChildSpec {
   suggestionSource?: { threadId: string; title: string }
   /** 不给是父会话的 harness */
   harness?: string | null
+  litchAgyAccountId?: string | null
   model?: string | null
   effort?: string | null
   /** 不给是父会话的目录 */
@@ -241,10 +243,14 @@ async function fitEffort(
   link: EngineLink,
   model: string | null,
   effort: string | null,
+  account?: string,
 ): Promise<string | null> {
   if (!effort) return null
   try {
-    const result = await link.request('model/list', { includeHidden: true })
+    const result = await link.request('model/list', {
+      includeHidden: true,
+      ...(account ? { litchAgyAccountId: account } : {}),
+    })
     const data = isObject(result) && Array.isArray(result.data) ? result.data.filter(isObject) : []
     const entry = model
       ? data.find((one) => one.model === model || one.id === model)
@@ -438,6 +444,17 @@ async function createChild(
       'invalid',
       `fork only works within the same harness (${parentHarness}); use kind "fresh" with a full prompt for ${harness}.`,
     )
+  const parentAccount = parentHarness === 'agy' ? agyAccountOf(parentId) : undefined
+  if (spec.litchAgyAccountId && (harness !== 'agy' || !isAgyAccountId(spec.litchAgyAccountId)))
+    throw new StartRefused('invalid', 'Choose a valid Antigravity subscription account.')
+  const account =
+    harness === 'agy'
+      ? (spec.litchAgyAccountId ??
+        (spec.kind === 'fresh' ? manager?.dispatch.litchAgyAccountId : undefined) ??
+        (manager?.harness === 'agy' ? agyAccountOf(manager.threadId) : parentAccount))
+      : undefined
+  if (spec.kind === 'fork' && account !== parentAccount)
+    throw new StartRefused('invalid', 'Start a fresh workline to use another Antigravity account.')
   if (spec.projectId) tree.host.workspaces.requireProject(spec.projectId)
   const { link: parentLink, config: parentConfig } = await parentSettings(
     tree,
@@ -448,7 +465,7 @@ async function createChild(
   const parentThread = isObject(parentConfig?.thread) ? parentConfig.thread : null
   const link = harness === parentHarness ? parentLink : await tree.link(harness)
   mark('targetHarness')
-  const permissions = childPermissions(parentConfig, spec, link)
+  const permissions = childPermissions(parentConfig, spec, link, !!parentAccount && !!account)
   const managerFork = spec.kind === 'fork' && Boolean(tree.managers?.store.forThread(parentId))
   // Claude 的 thread/fork 经 saveRuntimeSettings 替换动态工具；其余现有引擎会原样继承，不能假装已经隔离。
   if (managerFork && (link.native || link.runtime?.engine !== 'claude-code'))
@@ -461,12 +478,14 @@ async function createChild(
       ? childTools(tree, parentId, harness, link)
       : null
   // 模型、强度没给的取父会话现在的；harness 不同时不带，用那边的默认。父会话自己那一对不用再问
-  const same = harness === parentHarness
+  const same = harness === parentHarness && account === parentAccount
   const parentModel = same ? textOf(parentConfig?.model) : null
   const parentEffort = same ? textOf(parentConfig?.reasoningEffort) : null
   // 孙线默认仍取经理当前的型号和强度，不能误取直接父线的覆盖值。
   const managerConfig =
-    manager && harness === manager.harness
+    manager &&
+    harness === manager.harness &&
+    (!account || account === agyAccountOf(manager.threadId))
       ? parentId === manager.threadId
         ? parentConfig
         : (await parentSettings(tree, manager.threadId, manager.harness)).config
@@ -486,7 +505,8 @@ async function createChild(
       ? null
       : manager
         ? harness === manager.harness
-          ? (textOf(managerConfig?.model) ?? manager.model)
+          ? (textOf(managerConfig?.model) ??
+            (account && account !== agyAccountOf(manager.threadId) ? null : manager.model))
           : tree.host.modelRanking
             ? parentModel
             : null
@@ -505,12 +525,13 @@ async function createChild(
     manager?.dispatch.effort ||
     (manager
       ? harness === manager.harness
-        ? (textOf(managerConfig?.reasoningEffort) ?? manager.effort)
+        ? (textOf(managerConfig?.reasoningEffort) ??
+          (account && account !== agyAccountOf(manager.threadId) ? null : manager.effort))
         : null
       : parentEffort)
   const effort =
     wanted && (wanted !== parentEffort || model !== parentModel)
-      ? await fitEffort(link, model, wanted)
+      ? await fitEffort(link, model, wanted, account)
       : wanted
   const cwd =
     spec.cwd ||
@@ -551,6 +572,12 @@ async function createChild(
           })
         : await link.request('thread/start', {
             ...(where ? { cwd: where } : {}),
+            ...(account
+              ? {
+                  litchAgyAccountId: account,
+                  ...(effort ? { config: { model_reasoning_effort: effort } } : {}),
+                }
+              : {}),
             ...(model ? { model } : {}),
             ...permissions,
             ...(tools?.length ? { dynamicTools: tools } : {}),
@@ -566,6 +593,17 @@ async function createChild(
     throw new Error(`${harness} 没有给回新会话`)
   }
   const threadId = thread.id
+  if (
+    account &&
+    isAgyMode(permissions.permissions) &&
+    currentPermission(isObject(created) ? created : null) !== permissions.permissions
+  ) {
+    await link.request('thread/archive', { threadId }).catch(() => {})
+    throw new StartRefused(
+      'forbidden',
+      'The new Antigravity workline did not retain the parent approval mode.',
+    )
+  }
   tree.host.inheritClientTools?.(parentId, threadId)
   registered(threadId)
   // 分叉时不是每个引擎都认 cwd（Pi、OpenCode、通用 ACP 照源会话的目录）：没换过去的，刚建的工作树删掉、共用父会话的目录
@@ -712,6 +750,7 @@ export interface ProposalOverrides {
   modelSelected?: boolean
 
   harness?: string
+  litchAgyAccountId?: string
   model?: string
   effort?: string
   cwd?: string
@@ -816,6 +855,7 @@ export async function acceptProposal(
         actor === 'user' &&
         (archivedSource || (overrides.modelSelected === true && Boolean(overrides.model))),
       harness: pick(overrides.harness, proposal.harness),
+      litchAgyAccountId: actor === 'user' ? (overrides.litchAgyAccountId ?? null) : null,
       model: pick(overrides.model, proposal.model),
       effort: pick(overrides.effort, proposal.effort ?? null),
       cwd: pick(overrides.cwd, proposal.cwd),

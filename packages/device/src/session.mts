@@ -1,6 +1,7 @@
 // 聚合面上的一条客户端连接：握手、路由、它专属的那一组上游连接。
 
 import { randomUUID } from 'node:crypto'
+import { AGY_ACCOUNT_FIELD, AGY_ACCOUNTS } from '../../protocol/src/agy-accounts.mjs'
 import { BACKGROUND_TASKS_NOTIFICATION } from '../../protocol/src/background-tasks.mjs'
 import { APPROVAL_PREFIX } from '../../protocol/src/client-approvals.mjs'
 import {
@@ -755,6 +756,12 @@ export class ClientSession implements ClientToolPeer {
       throw new ProtocolError(-32600, `请求号不能以 ${INTERNAL_ID_PREFIX} 开头`)
     if (method.startsWith('litch/acp/') && !this.declared.has(EXTENSION.acpControls))
       throw new DeviceError('extensionRequired', `${method} requires acpControls`)
+    if (
+      (method.startsWith('litch/acp/accounts/') ||
+        (isObject(frame.params) && AGY_ACCOUNT_FIELD in frame.params)) &&
+      !this.declared.has(AGY_ACCOUNTS)
+    )
+      throw new DeviceError('extensionRequired', `${method} requires ${AGY_ACCOUNTS}`)
     const route = classify(method, frame.params)
     switch (route.kind) {
       case 'device':

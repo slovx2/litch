@@ -1,9 +1,14 @@
 import type { AcpControlsRequests } from '../../../protocol/src/acp-controls.mjs'
+import type { AgyAccountSelection } from '../../../protocol/src/agy-accounts.mjs'
 import { ChannelError } from '../channel/protocol.mjs'
 import type { RpcRequestOptions } from '../connection/rpc.mjs'
 
 type Method = keyof Pick<
   AcpControlsRequests,
+  | 'litch/acp/accounts/list'
+  | 'litch/acp/accounts/add'
+  | 'litch/acp/accounts/rename'
+  | 'litch/acp/accounts/delete'
   | 'litch/acp/auth/read'
   | 'litch/acp/auth/authenticate'
   | 'litch/acp/auth/continue'
@@ -38,13 +43,25 @@ export function createAcpAuth(host: {
     }
   }
   return {
-    read: (harness: string) => call('litch/acp/auth/read', { harness }),
-    authenticate: (harness: string, methodId: string) =>
-      call('litch/acp/auth/authenticate', { harness, methodId }),
-    continue: (harness: string, attemptId: string, authorizationCode: string) =>
-      call('litch/acp/auth/continue', { harness, attemptId, authorizationCode }),
-    cancel: (harness: string, attemptId: string) =>
-      call('litch/acp/auth/cancel', { harness, attemptId }),
-    logout: (harness: string) => call('litch/acp/auth/logout', { harness }),
+    accounts: () => call('litch/acp/accounts/list', { harness: 'agy' }),
+    add: (label: string) => call('litch/acp/accounts/add', { harness: 'agy', label }),
+    rename: (litchAgyAccountId: string, label: string) =>
+      call('litch/acp/accounts/rename', { harness: 'agy', litchAgyAccountId, label }),
+    delete: (litchAgyAccountId: string) =>
+      call('litch/acp/accounts/delete', { harness: 'agy', litchAgyAccountId }),
+    read: (harness: string, account: AgyAccountSelection = {}) =>
+      call('litch/acp/auth/read', { harness, ...account }),
+    authenticate: (harness: string, methodId: string, account: AgyAccountSelection = {}) =>
+      call('litch/acp/auth/authenticate', { harness, methodId, ...account }),
+    continue: (
+      harness: string,
+      attemptId: string,
+      authorizationCode: string,
+      account: AgyAccountSelection = {},
+    ) => call('litch/acp/auth/continue', { harness, attemptId, authorizationCode, ...account }),
+    cancel: (harness: string, attemptId: string, account: AgyAccountSelection = {}) =>
+      call('litch/acp/auth/cancel', { harness, attemptId, ...account }),
+    logout: (harness: string, account: AgyAccountSelection = {}) =>
+      call('litch/acp/auth/logout', { harness, ...account }),
   }
 }

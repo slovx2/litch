@@ -6,6 +6,33 @@ const plural = (n: string | number | undefined, one: string, many: string) =>
   `${n} ${Number(n) === 1 ? one : many}`
 
 export const enHconfig: Record<keyof typeof zhHconfig, Entry> = {
+  'agy.account': 'Antigravity account',
+  'agy.accounts': 'Subscription accounts',
+  'agy.default': 'Default account',
+  'agy.inherit': 'Inherit account',
+  'agy.state.ready': 'Available',
+  'agy.state.signedOut': 'Sign-in required',
+  'agy.state.mismatch': 'Account identity conflict',
+  'agy.state.deleted': 'Account removed',
+  'agy.identityUnknown': 'Identity not reported by the CLI',
+  'agy.add': 'Add account',
+  'agy.rename': 'Rename account',
+  'agy.delete': 'Remove account',
+  'agy.deleteHint':
+    'History stays readable. Sessions and scheduled tasks using this account can no longer run.',
+  'agy.label': 'Account name',
+  'agy.save': 'Save',
+  'agy.quota': 'View limits',
+  'agy.quotaUsed': '{percent}% used',
+  'agy.quotaHours': '{hours}h window',
+  'agy.quotaUnavailable': 'Subscription limits are unavailable for this account',
+  'agy.noAccount': 'The selected Antigravity account is unavailable',
+  'agy.handover': 'Continue with another account',
+  'agy.summary': 'Handover summary',
+  'agy.handoverHint':
+    'Only the summary you approve is sent to the new session. The original session is kept.',
+  'agy.localSignOut': 'Sign out of this device',
+  'agy.slotDifference': 'Switching accounts starts a new session',
   'hc.acp.title': 'Google subscription',
   'hc.acp.read': 'Checking sign-in status…',
   'hc.acp.login': 'Waiting for agy to finish signing in…',

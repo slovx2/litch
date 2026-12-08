@@ -13,6 +13,7 @@ import { levelOf } from './sandbox.ts'
 /** 弹窗里填的东西。空串是“不改、照默认” */
 export interface SpawnFields {
   harness: HarnessId
+  account?: string | undefined
   model: string
   modelSelected?: boolean
   effort: string
@@ -84,6 +85,9 @@ export function spawnParams(fields: SpawnFields, parent: SpawnParent, worktrees 
     prompt: fields.prompt.trim(),
     ...(background ? { background } : {}),
     wakeParent: fields.wake,
+    ...(fields.harness === 'agy' && fields.account && kind === 'fresh'
+      ? { litchAgyAccountId: fields.account }
+      : {}),
     ...(fields.harness !== parent.harness ? { harness: fields.harness } : {}),
     ...(fields.model ? { model: fields.model } : {}),
     ...(fields.effort ? { effort: fields.effort } : {}),
@@ -110,9 +114,12 @@ export function overridesOf(
   }
   const harnessChanged = fields.harness !== (proposal.harness ?? parent.harness)
   if (harnessChanged) overrides.harness = fields.harness
+  if (fields.harness === 'agy' && fields.account && fields.kind === 'fresh')
+    overrides.litchAgyAccountId = fields.account
   if (fields.model && fields.model !== proposal.model) overrides.model = fields.model
   // 换了 harness 又没另选模型：提案原来的模型多半是别家的，空字符串让设备进程清掉、用缺省
-  else if (!fields.model && harnessChanged && proposal.model) overrides.model = ''
+  else if (!fields.model && (harnessChanged || fields.account) && proposal.model)
+    overrides.model = ''
   if (fields.effort && fields.effort !== proposal.effort) overrides.effort = fields.effort
   if (fields.workspaceId && fields.workspaceId !== (parent.workspaceId ?? '')) {
     overrides.workspaceId = fields.workspaceId

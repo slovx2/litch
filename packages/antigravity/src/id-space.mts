@@ -1,13 +1,29 @@
+import {
+  AGY_DEFAULT_ACCOUNT,
+  type AgyAcpBackend,
+  agyAccountOf,
+} from '../../protocol/src/agy-accounts.mjs'
 import type { HarnessDeclaration } from '../../protocol/src/harness-capabilities.mjs'
 import { ProtocolError } from '../../shared/src/protocol-contract.mjs'
 
-export type BackendId = 'sdk' | 'acp'
+export type BackendId = 'sdk' | AgyAcpBackend
+export function backendFor(account: string): AgyAcpBackend {
+  return account === AGY_DEFAULT_ACCOUNT ? 'acp' : `acp:@${account}`
+}
+export function accountFor(backend: AgyAcpBackend): string {
+  return backend === 'acp' ? AGY_DEFAULT_ACCOUNT : backend.slice('acp:@'.length)
+}
 export const encodeThread = (backend: BackendId, id: string): string => `agy:${backend}:${id}`
 export function decodeThread(id: unknown): { backend: BackendId; id: string } {
   if (typeof id !== 'string') throw new ProtocolError(-32602, '缺少 Antigravity 会话标识')
-  const match = /^agy:(sdk|acp):(.+)$/.exec(id)
-  if (!match) throw new ProtocolError(-32602, 'Antigravity 会话必须带 agy:sdk: 或 agy:acp: 前缀')
-  return { backend: match[1] as BackendId, id: match[2] as string }
+  const account = agyAccountOf(id)
+  if (account) {
+    const backend = backendFor(account)
+    const native = id.slice(`agy:${backend}:`.length)
+    if (native) return { backend, id: native }
+  }
+  if (id.startsWith('agy:sdk:') && id.length > 8) return { backend: 'sdk', id: id.slice(8) }
+  throw new ProtocolError(-32602, 'Antigravity 会话必须带有效的 agy:sdk: 或 agy:acp: 前缀')
 }
 const single = new Set([
   'threadId',

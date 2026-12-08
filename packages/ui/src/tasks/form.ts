@@ -47,6 +47,7 @@ export interface TaskForm {
   target: 'newThread' | 'thread'
   deviceId: string
   harness: string
+  litchAgyAccountId?: string | undefined
   workspaceId: string | null
   /** 不属于工作区时自己填的目录；属于工作区时是工作区的根 */
   cwd: string
@@ -142,6 +143,9 @@ export function formOf(task: TaskView): TaskForm {
     repeat: schedule.type,
     timezone: task.timezone,
     target: task.target.kind,
+    ...(task.target.kind === 'newThread' && task.target.litchAgyAccountId
+      ? { litchAgyAccountId: task.target.litchAgyAccountId }
+      : {}),
     settings: task.target.kind === 'newThread' ? { ...task.target.settings } : form.settings,
     worktree: task.target.kind === 'newThread' && task.target.worktree === true,
   }
@@ -255,6 +259,9 @@ export function targetOf(form: TaskForm): TaskTarget {
     : {
         kind: 'newThread',
         harness: form.harness,
+        ...(form.harness === 'agy' && form.litchAgyAccountId
+          ? { litchAgyAccountId: form.litchAgyAccountId }
+          : {}),
         cwd: form.cwd.trim(),
         workspaceId: form.workspaceId,
         settings: { ...form.settings },

@@ -47,6 +47,8 @@ class FakeBackend implements Backend {
     if (message.method === 'thread/loaded/list') result = { data: ['same'], nextCursor: null }
     if (message.method === 'model/list')
       result = { data: [{ id: this.backendId }], nextCursor: null }
+    if (message.method === 'litch/acp/auth/authenticate')
+      result = { login: { attemptId: 'test-attempt', url: 'https://accounts.google.com/test' } }
     if (message.method === 'litch/harness/config/read')
       result = { groups: [], settings: [], values: {}, files: [], actions: [], version: '1' }
     peer.send({ jsonrpc: '2.0', id: message.id, result })
@@ -78,7 +80,9 @@ async function setup(declare = true, env: NodeJS.ProcessEnv = {}) {
     return result.result
   }
   await call('initialize', {
-    capabilities: { litchExtensions: declare ? ['threadCapabilities'] : [] },
+    capabilities: {
+      litchExtensions: declare ? ['acpControls', 'threadCapabilities'] : ['acpControls'],
+    },
   })
   return {
     home,
@@ -220,16 +224,15 @@ test('ACP 账号请求始终走订阅后端，默认 API key 时不落入 SDK', 
   try {
     f.router.settings.write('apiKey')
     assert.ok((await f.call('runtime/info')).extensions.includes('acpControls'))
-    for (const method of ['read', 'authenticate', 'logout'])
-      await f.call(
-        `litch/acp/auth/${method}`,
-        method === 'authenticate' ? { methodId: 'oauth-personal' } : {},
-      )
+    await f.call('litch/acp/auth/read')
+    const { login } = await f.call('litch/acp/auth/authenticate', { methodId: 'oauth-personal' })
+    await f.call('litch/acp/auth/cancel', { attemptId: login.attemptId })
+    await f.call('litch/acp/auth/logout')
     assert.equal(
       f.sdk.calls.some((c) => c.method.startsWith('litch/acp/auth/')),
       false,
     )
-    assert.equal(f.acp.calls.filter((c) => c.method.startsWith('litch/acp/auth/')).length, 3)
+    assert.equal(f.acp.calls.filter((c) => c.method.startsWith('litch/acp/auth/')).length, 4)
   } finally {
     await f.close()
   }

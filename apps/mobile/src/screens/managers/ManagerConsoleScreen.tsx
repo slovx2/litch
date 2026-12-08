@@ -61,6 +61,7 @@ import { Sheet } from '../../ui/kit/overlays'
 import { Screen } from '../../ui/kit/Screen'
 import { useTheme } from '../../ui/theme'
 import { useManagerFeishuApp } from '../devices/feishu/use-feishu'
+import { AgyManagerForm } from './AgyManagerForms'
 import { BoardError } from './BoardError'
 import { rememberBoardScroll } from './board-return'
 import { BoardActionScrollView } from './CardActions'
@@ -183,6 +184,7 @@ export function ManagerConsoleScreen({ route, navigation }: Props) {
 function Workbench({ manager, route, navigation }: Props & { manager: ManagerView }) {
   const channel = useChannel()
   const [idleSettings, setIdleSettings] = useState(false)
+  const [dispatchAgy, setDispatchAgy] = useState(false)
   const { deviceId, id: managerId } = manager
   const device = useKey<DeviceView>(keys.device(deviceId))
   const github = device?.externalSources === true
@@ -709,6 +711,16 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
       wire={page.wire}
       actions={[
         ...reset.cancelActions,
+        ...(manager.status === 'active' && manager.harness === 'agy' && device?.sessionTree
+          ? [
+              {
+                label: t('tree.spawnMenu'),
+                icon: 'plus' as const,
+                testID: 'manager-spawn-agy',
+                onPress: () => setDispatchAgy(true),
+              },
+            ]
+          : []),
         ...(manager.idleCompact && manager.status === 'active'
           ? [
               {
@@ -1198,6 +1210,14 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
         </KeyboardArea>
       </View>
       {page.overlays}
+      {dispatchAgy ? (
+        <AgyManagerForm
+          deviceId={deviceId}
+          manager={manager}
+          onClose={() => setDispatchAgy(false)}
+          onStarted={(sessionId) => navigation.navigate('Detail', { deviceId, sessionId })}
+        />
+      ) : null}
       {idleSettings && manager.idleCompact ? (
         <IdleCompactSettings
           manager={manager}
