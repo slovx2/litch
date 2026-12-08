@@ -8,6 +8,7 @@ import type { LitchTurnOrigin } from '../../protocol/src/background-tasks.mjs'
 import { isShellEventText } from '../../shared/src/background-shell.mjs'
 import { canonical, type DynamicToolSpec } from './client-tools.mjs'
 import {
+  agyMcpCall,
   blockText,
   contentText,
   diffChanges,
@@ -60,6 +61,12 @@ interface ToolState {
   writes: Map<string, any>
   /** 动态工具的条目已经对上了一次 MCP 调用（client-tools.mts），不再给别的调用认领 */
   claimed: boolean
+}
+
+/** 工具条目上的参数：agy 的 call_mcp_tool 只取 Arguments，外层的服务名、工具名不算参数 */
+function toolArguments(update: any): unknown {
+  const lazy = agyMcpCall(update)
+  return lazy ? lazy.arguments : update.rawInput
 }
 
 /** 动态工具的条目，照上游的 dynamicToolCall（和别的入口一样） */
@@ -507,7 +514,7 @@ export class Projection {
       const itemId = `${turn.id}:tool:${id}`
       const spec = this.dynamicTool(update)
       const item = spec
-        ? dynamicItem(itemId, spec, update.rawInput)
+        ? dynamicItem(itemId, spec, toolArguments(update))
         : toolItem(itemId, update, this.thread.cwd, this.server)
       // 历史可能只回放一帧 completed；仍先登记调用，再由 mergeTool 提取这帧的结果。
       if (item.type === 'mcpToolCall') item.status = 'inProgress'
@@ -543,11 +550,17 @@ export class Projection {
     // ACP 的更新可以只含 status，不能用末帧的缺省 content 擦掉先前收到的图片。
     if (item.type === 'mcpToolCall' && Array.isArray(update.content))
       item.result = mcpResult(update)
-    if (typeof update.title === 'string' && item.type === 'mcpToolCall') item.tool = update.title
+    // agy 的 call_mcp_tool 标题是“MCP Tool <工具名>”，条目上的工具名已取自 rawInput，不拿标题覆盖。
+    if (
+      typeof update.title === 'string' &&
+      item.type === 'mcpToolCall' &&
+      update.title !== `MCP Tool ${item.tool}`
+    )
+      item.tool = update.title
     if (update.rawInput !== undefined && item.type === 'mcpToolCall')
-      item.arguments = update.rawInput
+      item.arguments = toolArguments(update)
     if (update.rawInput !== undefined && item.type === 'dynamicToolCall' && !state.claimed)
-      item.arguments = update.rawInput
+      item.arguments = toolArguments(update)
     if (item.type === 'commandExecution') {
       if (typeof update.rawInput?.command === 'string') item.command = update.rawInput.command
       this.linkTerminals(state, update.content, notify)
@@ -676,6 +689,8 @@ export class Projection {
       open.find(
         ({ item }) =>
           item.type === 'mcpToolCall' &&
+          // 报出了真实服务名的（agy 的 call_mcp_tool）是别的服务的调用，不按参数认领
+          item.server === this.server &&
           ((wanted !== '{}' && canonical(item.arguments) === wanted) ||
             (typeof command === 'string' && command !== '' && item.tool === command)),
       )

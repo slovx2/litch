@@ -5,6 +5,7 @@
 import { resolve } from 'node:path'
 import { ACP_MCP_APPROVAL_DECISIONS } from '../../protocol/src/timed-approvals.mjs'
 import type { LiveThread } from './server.mjs'
+import { agyMcpCall } from './tools.mjs'
 
 const CANCELLED = { outcome: { outcome: 'cancelled' } }
 
@@ -49,6 +50,9 @@ interface McpToolRef {
 
 /** 只做显示分类。单下划线拼接的名字不能确定服务边界，显示全名且不给服务级限时授权。 */
 export function reportedMcpTool(call: any, agy: boolean): McpToolRef | null {
+  // agy 1.5.26 起的 call_mcp_tool 报 execute，服务名和工具名在 rawInput 里
+  const lazy = agy ? agyMcpCall(call) : null
+  if (lazy) return { server: lazy.server, tool: lazy.tool }
   if (call?.kind != null && call.kind !== 'other') return null
   const title = typeof call?.title === 'string' ? call.title : ''
   const named = /^([\w.-]+) \(([\w.-]+) MCP Server\)$/.exec(title)

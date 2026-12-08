@@ -227,8 +227,92 @@ test('agy 的 Run mcp_litch_sessions_wrap_up 在各权限档只交给 Litch 执�
   }
 })
 
-const reportPermission = (title: string, kind = 'other', once = true) =>
-  text(`permission-title ${JSON.stringify({ title, kind, once })}`)
+test('agy 1.5.26 的 call_mcp_tool 在各权限档只交给 Litch 执行，只显示一条动态工具', async () => {
+  const s = await setup({ FAKE_ACP_MODES: AUTO_MODES })
+  const { desktop } = s
+  try {
+    desktop.onRequest((request) =>
+      request.method === 'item/tool/call'
+        ? { success: true, contentItems: [{ type: 'inputText', text: '已收尾' }] }
+        : { decision: 'accept' },
+    )
+    for (const permissions of [
+      ':danger-full-access',
+      'acp:mode:default',
+      'acp:mode:accept-edits',
+      'acp:mode:plan',
+    ]) {
+      const started = await desktop.call('thread/start', {
+        cwd: s.cwd,
+        permissions,
+        dynamicTools: [SESSION_TOOLS],
+      })
+      const before = desktop.requests.length
+      const done = await turn(
+        s,
+        started.thread.id,
+        text('tool agy-lazy sessions_wrap_up {"suggestions":[]}'),
+      )
+      assert.deepEqual(
+        desktop.requests.slice(before).map((request) => request.method),
+        ['item/tool/call'],
+        permissions,
+      )
+      const tools = done.items.filter((item: any) =>
+        ['dynamicToolCall', 'commandExecution', 'mcpToolCall'].includes(item.type),
+      )
+      assert.equal(tools.length, 1, permissions)
+      assert.equal(tools[0].type, 'dynamicToolCall')
+      assert.equal(tools[0].tool, 'wrap_up')
+      assert.deepEqual(tools[0].arguments, { suggestions: [] })
+      assert.equal(tools[0].status, 'completed')
+    }
+    assert.deepEqual([...violations], [])
+  } finally {
+    await dispose(s)
+  }
+})
+
+const reportPermission = (title: string, kind = 'other', once = true, rawInput?: object) =>
+  text(`permission-title ${JSON.stringify({ title, kind, once, rawInput })}`)
+
+test('agy 1.5.26 的 MCP Tool 标题：没有对上的 rawInput 按命令审批，第三方服务按 MCP 工具审批', async () => {
+  const s = await setup()
+  const { desktop } = s
+  try {
+    const { thread } = await desktop.call('thread/start', {
+      cwd: s.cwd,
+      dynamicTools: [SESSION_TOOLS],
+    })
+    desktop.onRequest((request) =>
+      request.method === 'mcpServer/elicitation/request'
+        ? { action: 'decline' }
+        : { decision: 'decline' },
+    )
+    const title = 'MCP Tool sessions_wrap_up'
+    for (const rawInput of [undefined, { command: 'echo hi' }]) {
+      assert.equal(
+        lastText(await turn(s, thread.id, reportPermission(title, 'execute', true, rawInput))),
+        'reject_once',
+      )
+      assert.equal(desktop.requests.at(-1)?.method, 'item/commandExecution/requestApproval')
+    }
+    const vendor = { ServerName: 'vendor', ToolName: 'docs_search', Arguments: {} }
+    assert.equal(
+      lastText(
+        await turn(s, thread.id, reportPermission('MCP Tool docs_search', 'execute', true, vendor)),
+      ),
+      'reject_once',
+    )
+    const request = desktop.requests.at(-1)
+    assert.equal(request?.method, 'mcpServer/elicitation/request')
+    assert.equal(request.params.serverName, 'vendor')
+    assert.equal(request.params._meta.codex_approval_kind, 'mcp_tool_call')
+    assert.deepEqual([...violations], [])
+  } finally {
+    await dispose(s)
+  }
+})
 const lastText = (done: any) =>
   done.items.filter((item: any) => item.type === 'agentMessage').at(-1)?.text
 

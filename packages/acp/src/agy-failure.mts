@@ -142,6 +142,12 @@ export function agyRpcFailure(error: AcpError): AgyFailure {
   return failure(error.message, [error.data, error.meta], error.code)
 }
 
+// agy 报模型服务错误的两种独立帧：API key 走的接口报 Error <码>、Message、Status、Details；
+// Google 账号走的服务报 `<STATUS> (code <码>): <说明>`。
+const EXECUTOR_ERROR =
+  /^⚠ agent executor error: generating and executing: Error ([45]\d\d), Message: (.*), Status: ([A-Z][A-Z_]*), Details: (\[[\s\S]*\])$/
+const SERVICE_ERROR = /^⚠ ([A-Z][A-Z_]*) \(code ([45]\d\d)\): (.+)$/
+
 /** 原生模型服务可能发一整条错误正文，然后以 end_turn 结束。只认 agy 的独立错误帧。 */
 export function agyTerminalFailure(text: string, ...payloads: unknown[]): AgyFailure | undefined {
   if (!/^\r?\n⚠ /.test(text)) return undefined
@@ -149,12 +155,12 @@ export function agyTerminalFailure(text: string, ...payloads: unknown[]): AgyFai
   const verification =
     /^⚠\s+((?:Verification Required|Verify your account to continue)\b[\s\S]*)$/i.exec(warning)
   if (verification?.[1]) return failure(verification[1], payloads)
-  const match =
-    /^⚠ agent executor error: generating and executing: Error (401|403|429), Message: (.*), Status: (UNAUTHENTICATED|PERMISSION_DENIED|RESOURCE_EXHAUSTED), Details: (\[[\s\S]*\])$/.exec(
-      warning,
-    )
-  if (!match) return undefined
-  const [, code, message, status, details] = match
+  const executor = EXECUTOR_ERROR.exec(warning)
+  const service = executor ? null : SERVICE_ERROR.exec(warning)
+  if (!executor && !service) return undefined
+  const [code, message, status, details] = executor
+    ? [executor[1], executor[2], executor[3], executor[4]]
+    : [service?.[2], service?.[3], service?.[1], undefined]
   if (
     (code === '401' && status !== 'UNAUTHENTICATED') ||
     (code === '429' && status !== 'RESOURCE_EXHAUSTED')

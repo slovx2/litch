@@ -3,6 +3,7 @@
 //   execute                → commandExecution（命令）
 //   edit、delete、move     → fileChange（改文件；内容里的 diff 就是改动）
 //   别的（read、search、fetch、think、switch_mode、other）→ mcpToolCall，server 记成 harness 的标识，tool 是标题
+//   例外：agy 的 call_mcp_tool 虽报 execute，仍是 mcpToolCall，server、tool、参数取自 rawInput（见 agyMcpCall）
 // 条目一旦开始，种类就不再变（后来的更新改了 kind 也不换种类，只更新内容）。
 import { createTwoFilesPatch } from 'diff'
 
@@ -45,9 +46,37 @@ function commandOf(update: any): string {
   return String(update.title ?? '')
 }
 
+/**
+ * agy 1.5.26 起 MCP 工具改由通用的 call_mcp_tool 按需调用：上报为 execute，标题 `MCP Tool <工具名>`，
+ * rawInput 是 {ServerName, ToolName, Arguments}。标题和 ToolName 对得上才算，普通命令借不了这个形状。
+ */
+export function agyMcpCall(
+  update: any,
+): { server: string; tool: string; arguments: unknown } | null {
+  const input = update?.rawInput
+  if (!input || typeof input !== 'object') return null
+  const { ServerName: server, ToolName: tool } = input
+  if (typeof server !== 'string' || !server || typeof tool !== 'string' || !tool) return null
+  if (update.title !== `MCP Tool ${tool}`) return null
+  return { server, tool, arguments: input.Arguments ?? {} }
+}
+
 export function toolItem(id: string, update: any, cwd: string, server: string): any {
   const kind = String(update.kind ?? 'other')
   const status = itemStatus(update.status)
+  const lazy = agyMcpCall(update)
+  if (lazy)
+    return {
+      type: 'mcpToolCall',
+      id,
+      server: lazy.server,
+      tool: lazy.tool,
+      status,
+      arguments: lazy.arguments,
+      result: null,
+      error: null,
+      durationMs: null,
+    }
   if (kind === 'execute')
     return {
       type: 'commandExecution',

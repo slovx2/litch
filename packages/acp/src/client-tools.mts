@@ -52,6 +52,7 @@ import { ProtocolError, requiredString } from '../../shared/src/protocol-contrac
 import type { RpcPeer } from '../../shared/src/types.mjs'
 import { approveAgyShell } from './agy-shell.mjs'
 import type { LiveThread } from './server.mjs'
+import { agyMcpCall } from './tools.mjs'
 
 /** 一个动态工具：MCP 里叫 mcpName，agent 多半再拼上服务名（Gemini、OpenCode 给模型的是 litch_<mcpName>） */
 export interface DynamicToolSpec {
@@ -153,7 +154,15 @@ export function matchDynamicTool(
   agy = false,
   serverName = MCP_SERVER_NAME,
 ): DynamicToolSpec | null {
-  // Litch MCP 工具都以 other 上报。命令和改文件即使标题碰巧同名，也不能借此免审批。
+  // agy 1.5.26 起经 call_mcp_tool 调，报 execute；服务名、工具名和标题三者都对上本会话的桥才算。
+  if (agy) {
+    const lazy = agyMcpCall(toolCall)
+    if (lazy)
+      return lazy.server === serverName
+        ? (specs.find((spec) => spec.mcpName === lazy.tool) ?? null)
+        : null
+  }
+  // 其余 Litch MCP 工具都以 other 上报。命令和改文件即使标题碰巧同名，也不能借此免审批。
   if (toolCall?.kind != null && toolCall.kind !== 'other') return null
   const callId = typeof toolCall?.toolCallId === 'string' ? toolCall.toolCallId : ''
   const identity = /^([A-Za-z0-9_-]+?)__(.+)$/s.exec(callId)
