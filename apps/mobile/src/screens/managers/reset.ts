@@ -162,9 +162,11 @@ export function resetPreviewDetail(
     `${t('manager.resetSource')}: ${resetSettingsLabel(preview.source, t)} →\n${t('manager.resetTarget')}: ${resetSettingsLabel(preview.target, t)}`,
     `${t('manager.resetPermission')}: ${resetPermissionLabel(preview.target.permission, t)}`,
     t(
-      preview.target.harness === 'claude-code'
-        ? 'manager.resetPermissionClaude'
-        : 'manager.resetPermissionCodex',
+      preview.target.harness === 'agy'
+        ? 'manager.resetPermissionAgy'
+        : preview.target.harness === 'claude-code'
+          ? 'manager.resetPermissionClaude'
+          : 'manager.resetPermissionCodex',
     ),
     t('manager.resetFixed'),
     t(preview.mode === 'replace' ? 'manager.resetTargetReplace' : 'manager.resetRefresh'),

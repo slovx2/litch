@@ -18,6 +18,7 @@ import (
 const agentCommandSlots = 8
 const agentCommandTimeout = 5 * time.Minute
 const githubHarnessEnvironment = "LITCH_DEVICE_GITHUB_HARNESS"
+const agyAcpShellEnvironment = "LITCH_AGY_ACP_SHELL"
 const githubGuardEnvironment = "LITCH_DEVICE_GITHUB_GUARD"
 
 func acquireAgentCommandSlot(directory string) (*os.File, error) {
@@ -160,6 +161,10 @@ func runAgentCommand(ctx context.Context, args []string) error {
 	// 注入的会话里 gh 一律用设备给的版本和身份，gh --version 也不例外，以免报出宿主 gh 的版本。
 	// lark-cli 同样一律问设备：经理绑了飞书应用的会话用设备给的版本和代理，没绑的再交回宿主。
 	local := mode == "git" && localGitCommand(argv)
+	if !local && os.Getenv(agyAcpShellEnvironment) == "1" {
+		return errors.New(tr("Antigravity ACP 的外部命令已拦截。请使用 external_* 或 litch_feishu 工具。",
+			"External commands from Antigravity ACP are blocked. Use external_* or litch_feishu tools."))
+	}
 	hasContext := agentHasGithubContext()
 	if !hasContext && !local && mode != "lark-cli" && os.Getenv(githubGuardEnvironment) == "1" {
 		return errors.New(tr("GitHub 命令已拦截：找不到 Litch 会话身份，请从受管会话重试",

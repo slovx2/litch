@@ -195,9 +195,11 @@ function ResetPermissionDetail({
       {resetHarnessName(harness, t)}:{' '}
       {note ??
         t(
-          harness === 'claude-code'
-            ? 'manager.resetPermissionClaude'
-            : 'manager.resetPermissionCodex',
+          harness === 'agy'
+            ? 'manager.resetPermissionAgy'
+            : harness === 'claude-code'
+              ? 'manager.resetPermissionClaude'
+              : 'manager.resetPermissionCodex',
         )}
     </span>
   )

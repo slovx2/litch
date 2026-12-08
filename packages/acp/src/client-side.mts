@@ -80,7 +80,7 @@ export class Terminals {
     return this.terminals.get(terminalId)?.output ?? ''
   }
 
-  create(params: any): { terminalId: string } {
+  create(params: any, agyShell = false): { terminalId: string } {
     if (typeof params?.command !== 'string' || !params.command)
       throw new HandlerError(-32602, 'command 必须是非空字符串')
     const args: string[] = Array.isArray(params.args) ? params.args.map(String) : []
@@ -94,6 +94,7 @@ export class Terminals {
     // 会话号交给命令（litch-machine 按它把确认卡片放进这个会话）：这里的会话号就是 ACP 的 sessionId。
     // 只有经客户端终端跑的命令有；agent 自己起的 shell 不经这里，给不了
     const sessionId = typeof params.sessionId === 'string' ? params.sessionId : ''
+    if (agyShell) env.LITCH_AGY_ACP_SHELL = '1'
     if (sessionId) env.LITCH_THREAD_ID = sessionId
     else delete env.LITCH_THREAD_ID
     const cwd = typeof params.cwd === 'string' && isAbsolute(params.cwd) ? params.cwd : undefined

@@ -1309,6 +1309,13 @@ export class DeviceManagers {
     let suggestionsVisited = false
     for (const [index, event] of deliveries.entries()) {
       if (this.closed || this.resets.held(manager.threadId)) return
+      const reset = this.store.reset(id)
+      if (
+        reset?.operation?.target.harness === 'agy' &&
+        reset.handoverEventId !== event.id &&
+        this.resets.handoverPending(manager.threadId)
+      )
+        return
       if (this.external?.store.queue.deliveryGroupForDelivery(event.id)) continue
       const parsed = parseSessionEvent(event.text)
       if (parsed.event?.kind === 'manager-issue' && manager.status !== 'active') continue
@@ -1444,6 +1451,8 @@ export class DeviceManagers {
             parsed.event?.kind === 'manager-end'
               ? { startOnly: true, onStarted: (turnId) => this.endings.started(id, turnId) }
               : {
+                  // ACP 插话的应答早于 agy 实际收到输入；看板事件等空闲另开一轮。
+                  startOnly: manager.harness === 'agy',
                   withTurnEndChecks: this.store.reset(id)?.handoverEventId !== event.id,
                   onStarted: (turnId) => this.resets.handoverStarted(id, event.id, turnId),
                 },

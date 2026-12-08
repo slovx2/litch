@@ -169,6 +169,17 @@ export class DeviceAgentLaunch {
       this.feishu?.release(raw.lease)
       return {}
     }
+    // ACP shell 没有可验证的设备会话身份；不发 GitHub 或飞书租约，也不回落宿主命令。
+    if (
+      raw.harness === 'agy' &&
+      typeof raw.threadId === 'string' &&
+      !raw.threadId.startsWith('agy:sdk:')
+    ) {
+      if (raw.action === 'start') return { error: 'github_agent_unsupported_acp', protected: true }
+      if (raw.action === 'feishu')
+        return { error: 'Antigravity ACP cannot use a Feishu CLI lease; use litch_feishu.' }
+      if (raw.action === 'probe') return { injected: false }
+    }
     // lark-cli：经理绑了飞书应用的会话拿设备代理的租约；没绑的回空，命令入口交给宿主的 lark-cli
     if (
       raw.action === 'feishu' &&

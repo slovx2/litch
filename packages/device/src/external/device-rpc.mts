@@ -176,6 +176,7 @@ export class DeviceExternalRpc {
                 .assignments()
                 .filter((entry) => entry.repoIds.includes(repo.repoId))
                 .slice(0, 4)) {
+                if (store.manager.manager(managerId)?.threadId.startsWith('agy:acp:')) continue
                 const { identity, ...found } = await service.agent.probe(
                   managerId,
                   repo.localRoot,
@@ -365,7 +366,11 @@ export class DeviceExternalRpc {
             ? area(...blocks)
             : area(diagnostic('managerTools', 'ok', 'manager_tools_ready')),
       dispatch: area(
-        diagnostic('executionIsolation', 'unverified', 'agent_uses_device_credentials'),
+        ...(assigned.some(({ managerId }) =>
+          store.manager.manager(managerId)?.threadId.startsWith('agy:acp:'),
+        )
+          ? [diagnostic('executionIsolation', 'unverified', 'agy_acp_external_tools_only')]
+          : [diagnostic('executionIsolation', 'unverified', 'agent_uses_device_credentials')]),
       ),
       write: area(
         diagnostic(

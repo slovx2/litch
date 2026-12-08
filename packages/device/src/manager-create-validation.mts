@@ -11,9 +11,10 @@ import type {
 import { managerSelectionIssue } from '../../protocol/src/manager-validation.mjs'
 import { supportsNativeBackground } from '../../protocol/src/native-background-wake.mjs'
 import { permissionLevel } from '../../protocol/src/project-permissions.mjs'
+import { AGY_MANAGER_TAKEOVER } from '../../protocol/src/resume-tools.mjs'
 import { requireDeviceDirectory } from './directory-validation.mjs'
 import type { EngineLink } from './engine-link.mjs'
-import { managerBundle, managerFingerprint } from './manager-rules.mjs'
+import { managerFingerprint } from './manager-rules.mjs'
 import { fields, invalidSetting, keys, text, validatePatch } from './manager-validate.mjs'
 import { type CatalogModel, modelCatalog } from './session-options.mjs'
 import { currentPermission } from './session-permissions.mjs'
@@ -68,15 +69,24 @@ export interface ManagerResetPlan extends ManagerResetPreview {
   managerSnapshot: Manager
   targetConfig: { modelProvider?: string; serviceTier?: string }
 }
+/** 通过接班意图向前恢复日程绑定；其他引擎现有的接班门槛保持不变。 */
+export const transfersManagerTasks = (source: string, target: string) =>
+  source === 'agy' || target === 'agy'
+
+export const agyMode = (value: string | null) => /^acp:mode:[a-zA-Z0-9_-]+$/.test(value ?? '')
+
 export function managerResetScheduleIssues(
   tree: SessionTree,
   threadId: string,
+  transfer = false,
 ): ManagerResetIssue[] {
   try {
-    return (tree.host.managerResetTasks?.(threadId) ?? []).map((task) => ({
+    return (tree.host.managerResetTasks?.(threadId, transfer) ?? []).map((task) => ({
       code: 'scheduledTasks',
       field: 'tasks',
-      message: `Scheduled task “${task.name}” (${task.id}) still targets this manager or has an unfinished run. End or remove it in task management before switching.`,
+      message: transfer
+        ? `Wait for the running scheduled task “${task.name}” (${task.id}) before switching.`
+        : `Scheduled task “${task.name}” (${task.id}) still targets this manager or has an unfinished run. End or remove it in task management before switching.`,
     }))
   } catch (error) {
     return [
@@ -111,6 +121,19 @@ function capabilityReasons(link: EngineLink): ManagerResetCandidate['reasons'] {
           'This harness does not provide the required scoped questions and verified persistent manager handover. It is disabled as a takeover target.',
       },
     ]
+  if (link.harness === 'agy') {
+    const capabilities = link.runtime?.capabilities
+    return Array.isArray(capabilities) && capabilities.includes(AGY_MANAGER_TAKEOVER)
+      ? []
+      : [
+          {
+            code: 'unsupportedBackend',
+            field: 'harness',
+            message:
+              'Antigravity handover requires the subscription ACP backend with persisted system instructions and session resume.',
+          },
+        ]
+  }
   if (link.harness !== 'codex' && link.harness !== 'claude-code')
     return [
       {
@@ -146,7 +169,12 @@ function capabilityReasons(link: EngineLink): ManagerResetCandidate['reasons'] {
   return []
 }
 
-async function resetCandidate(tree: SessionTree, harness: string, permission: string | null) {
+async function resetCandidate(
+  tree: SessionTree,
+  harness: string,
+  permission: string | null,
+  sourceHarness: string,
+) {
   const candidate: ManagerResetCandidate = {
     harness,
     enabled: false,
@@ -167,7 +195,11 @@ async function resetCandidate(tree: SessionTree, harness: string, permission: st
           isObject(preset) && typeof preset.id === 'string' ? [preset.id] : [],
         )
       : []
-    if (!permission || !candidate.permissions.includes(permission))
+    if (
+      !permission ||
+      !candidate.permissions.includes(permission) ||
+      (agyMode(permission) && (sourceHarness !== 'agy' || harness !== 'agy'))
+    )
       candidate.reasons.push({
         code: 'unsupportedPermission',
         field: 'permission',
@@ -246,7 +278,9 @@ export async function managerResetPlan(
     permission: currentPermission(config),
   }
   const results = await Promise.all(
-    tree.host.harnesses().map(({ id }) => resetCandidate(tree, id, source.permission)),
+    tree.host
+      .harnesses()
+      .map(({ id }) => resetCandidate(tree, id, source.permission, source.harness)),
   )
   const sourceCatalog =
     results.find(({ candidate }) => candidate.harness === source.harness)?.catalog ?? []
@@ -300,7 +334,11 @@ export async function managerResetPlan(
       field: 'managerId',
       message: 'Only an active manager can be reset.',
     })
-  if (source.permission !== target.permission || !permissionLevel(source.permission))
+  if (
+    source.permission !== target.permission ||
+    (!permissionLevel(source.permission) &&
+      !(source.harness === 'agy' && resolved.harness === 'agy' && agyMode(source.permission)))
+  )
     reasons.push({
       code: 'permissionMismatch',
       field: 'permission',
@@ -397,15 +435,24 @@ export async function managerResetPlan(
           },
         ],
   )
-  if (mode === 'replace') reasons.push(...managerResetScheduleIssues(tree, manager.threadId))
+  if (resolved.harness === 'agy' && source.harness !== 'agy' && config.approvalPolicy !== 'never')
+    reasons.push({
+      code: 'unsupportedPermission',
+      field: 'permission',
+      message: 'Antigravity Full access would skip the current approval policy.',
+    })
+  if (mode === 'replace')
+    reasons.push(
+      ...managerResetScheduleIssues(
+        tree,
+        manager.threadId,
+        transfersManagerTasks(source.harness, resolved.harness),
+      ),
+    )
   const targetManager = { ...manager, ...resolved, dispatch }
   const tools = tree.host.refreshClientTools(
     target.harness,
-    managerBundle(
-      targetManager,
-      selected?.link?.native ?? false,
-      tree.host.taskCards(target.harness),
-    ),
+    tree.managers?.bundle(targetManager, selected?.link?.native ?? false) ?? [],
   )
   const expectedSettingsHash = managerFingerprint({
     manager,

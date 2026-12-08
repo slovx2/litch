@@ -238,6 +238,7 @@ export function ManagerPage({
   const issueMode = issues.supported === true
   const [issueTarget, setIssueTarget] = useState<string | null>(null)
   const issueLocated = useCallback(() => setIssueTarget(null), [])
+  const [takeoverRequested, setTakeoverRequested] = useState(false)
   const [issuePreset, setIssuePreset] = useState<IssuePreset | null>(null)
   /** 类别分段右端的位置：issue 页签的“新建 issue”放进来，和筛选分开 */
   const [issueAction, setIssueAction] = useState<HTMLDivElement | null>(null)
@@ -684,6 +685,9 @@ export function ManagerPage({
             disabled={disabled}
             onCancel={() => setSettings(false)}
             onCreated={() => setSettings(false)}
+            {...(view?.features.resetTarget
+              ? { onOpenTakeover: () => setTakeoverRequested(true) }
+              : {})}
           />
         </div>
       </section>
@@ -738,7 +742,12 @@ export function ManagerPage({
           </button>
           {manager.status === 'active' ? (
             <>
-              <ResetManager manager={manager} disabled={disabled} />
+              <ResetManager
+                manager={manager}
+                disabled={disabled}
+                takeoverRequested={takeoverRequested}
+                setTakeoverRequested={setTakeoverRequested}
+              />
               <button
                 type="button"
                 className="btn ghost"

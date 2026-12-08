@@ -81,7 +81,9 @@ export interface SessionTreeHost {
   refreshClientTools(harness: string, tools: unknown[]): unknown[]
   /** 重置确认包含设备开关；远端设备自行给出，客户端不能代填。 */
   managerResetEnvironment?(): unknown
-  managerResetTasks?(threadId: string): { id: string; name: string }[]
+  managerResetTasks?(threadId: string, transfer: boolean): { id: string; name: string }[]
+  rebindManagerTasks?(from: string, to: string, harness: string): void
+  resumeManagerTasks?(): void
   /** 发给全部声明了 extension 的客户端连接 */
   announce(method: string, params: unknown, extension: string): void
   pendingChanged?(threadId: string): void

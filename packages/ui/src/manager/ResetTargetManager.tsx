@@ -21,10 +21,14 @@ export function ResetTargetManager({
   manager,
   disabled,
   autoOpenFailure = true,
+  takeoverRequested,
+  setTakeoverRequested,
 }: {
   manager: ManagerView
   disabled: boolean
   autoOpenFailure?: boolean
+  takeoverRequested?: boolean
+  setTakeoverRequested?: (value: boolean) => void
 }) {
   const t = useT()
   const { channel } = useServices()
@@ -56,6 +60,17 @@ export function ResetTargetManager({
       setOpen(true)
     previousPhase.current = state?.phase
   }, [autoOpenFailure, state?.phase, summaryFailed, handoverFailed])
+  useEffect(() => {
+    if (!takeoverRequested) return
+    setTakeoverRequested?.(false)
+    if (disabled || busy) return
+    setDraft(undefined)
+    setPreview(undefined)
+    setVerified(false)
+    setError('')
+    plan.current = null
+    setOpen(true)
+  }, [takeoverRequested, setTakeoverRequested, disabled, busy])
   useEffect(() => {
     if (open && !dialog.current?.open) dialog.current?.showModal()
   }, [open])

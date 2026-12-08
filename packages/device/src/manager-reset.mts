@@ -12,10 +12,12 @@ import { questionsOfHistory } from '../../protocol/src/pending-history.mjs'
 import { RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
 import type { DeviceManagers } from './manager.mjs'
 import {
+  agyMode,
   type ManagerResetPlan,
   managerResetPlan,
   managerResetScheduleIssues,
   resetTarget,
+  transfersManagerTasks,
 } from './manager-create-validation.mjs'
 import { issueSummary } from './manager-issue-tools.mjs'
 import {
@@ -29,7 +31,7 @@ import {
 import type { ResetRecord } from './manager-store.mjs'
 import { managerNow } from './manager-store.mjs'
 import { ManagerError, text } from './manager-validate.mjs'
-import { childPermissions } from './session-permissions.mjs'
+import { childPermissions, currentPermission } from './session-permissions.mjs'
 import { parentSettings } from './session-start.mjs'
 import { lastAnswer } from './session-tree.mjs'
 import { isObject } from './wire.mjs'
@@ -97,6 +99,23 @@ export class ManagerResets {
     const record = manager ? this.owner.store.reset(manager.id) : null
     return record?.operation?.committed === true && record.operation.handover === 'pending'
   }
+  holdsTaskTarget(threadId: string): boolean {
+    const manager = this.owner.store.forThread(threadId)
+    if (!manager) {
+      // 跨库提交可能已改了任务目标而尚未换绑经理。恢复前不能启动候选线程上的任务。
+      return this.owner.store.managers().some(({ id }) => {
+        const record = this.owner.store.reset(id)
+        return record?.phase === 'applying' && record.committed?.manager.threadId === threadId
+      })
+    }
+    const plan = this.owner.store.reset(manager.id)?.plan
+    return (
+      !!plan &&
+      plan.mode === 'replace' &&
+      transfersManagerTasks(plan.source.harness, plan.target.harness) &&
+      (this.held(threadId) || this.handoverPending(threadId))
+    )
+  }
   /** 等待阶段用户输入优先；使已经在读引擎状态的旧任务失效，不能随后覆盖取消。 */
   cancel(id: string): void {
     const record = this.owner.store.reset(id)
@@ -111,6 +130,7 @@ export class ManagerResets {
     this.owner.changed(id)
     this.owner.kick(id)
     this.owner.tree.check(record.oldThreadId)
+    this.owner.tree.host.resumeManagerTasks?.()
   }
   /** 所有引擎的等待阶段都可取消；摘要和提交开始后仍保留写入边界。 */
   beforeInput(threadId: string): void {
@@ -319,12 +339,27 @@ export class ManagerResets {
   }
   request(id: string, boardOnly: boolean, plan?: ManagerResetPlan, intent?: ResetRecord): void {
     const manager = this.owner.store.manager(id)
-    if (!manager || manager.status !== 'active')
+    if (manager?.status !== 'active')
       throw new ManagerError('managerEnded', 'Only an active manager can be reset.')
     if (this.held(manager.threadId)) return
+    if (!plan && manager.harness === 'agy')
+      throw new ManagerError(
+        'managerResetUnavailable',
+        'Preview and confirm a new Antigravity manager session.',
+      )
     if ((plan?.mode ?? (manager.harness === 'claude-code' ? 'refresh' : 'replace')) === 'replace')
-      this.checkSchedule(manager)
+      this.checkSchedule(manager, plan?.target.harness)
     const previous = this.owner.store.reset(id)
+    if (
+      previous?.committed &&
+      previous.plan &&
+      transfersManagerTasks(previous.plan.source.harness, previous.plan.target.harness) &&
+      (!previous.sourceArchived || this.handoverPending(manager.threadId))
+    )
+      throw new ManagerError(
+        'managerResetBusy',
+        'The previous manager handover is still finishing.',
+      )
     if (!plan && previous?.operation && ['summaryFailed', 'failed'].includes(previous.phase))
       throw new ManagerError(
         'managerResetConflict',
@@ -378,7 +413,10 @@ export class ManagerResets {
     if (record?.phase === 'ready' && (record.operation || record.cleanup?.length)) {
       const job = this.afterCommit(record)
         .catch((error) => this.owner.tree.host.log(`经理接班恢复待重试：${String(error)}`))
-        .finally(() => this.jobs.delete(id))
+        .finally(() => {
+          this.jobs.delete(id)
+          if (!this.closed) this.owner.tree.host.resumeManagerTasks?.()
+        })
       this.jobs.set(id, job)
       return
     }
@@ -409,13 +447,21 @@ export class ManagerResets {
         if (record.candidate && record.plan) {
           try {
             const target = await this.owner.tree.link(record.plan.target.harness)
+            if (
+              transfersManagerTasks(record.plan.source.harness, record.plan.target.harness) &&
+              record.candidate.thread.id !== record.oldThreadId
+            )
+              await target.request('thread/archive', { threadId: record.candidate.thread.id })
             await target.request('thread/unsubscribe', { threadId: record.candidate.thread.id })
           } catch (cleanupError) {
             this.owner.tree.host.log(`未提交候选退订待人工核对：${String(cleanupError)}`)
           }
         }
       })
-      .finally(() => this.jobs.delete(id))
+      .finally(() => {
+        this.jobs.delete(id)
+        if (!this.closed) this.owner.tree.host.resumeManagerTasks?.()
+      })
     this.jobs.set(id, job)
   }
   private async safe(manager: Manager, record?: ResetRecord): Promise<boolean> {
@@ -426,7 +472,7 @@ export class ManagerResets {
       'refresh'
     )
       return this.turnSettled(manager)
-    this.checkSchedule(manager)
+    this.checkSchedule(manager, record?.plan?.target.harness)
     const link = await tree.link(manager.harness)
     const features = isObject(link.runtime?.features) ? link.runtime.features : {}
     if (features.goals === true) {
@@ -471,7 +517,7 @@ export class ManagerResets {
       return
     }
     const manager = this.owner.store.manager(record.managerId)
-    if (!manager || manager.status !== 'active') throw new Error('Manager is no longer active.')
+    if (manager?.status !== 'active') throw new Error('Manager is no longer active.')
     const tree = this.owner.tree
     await this.owner.settleDeliveries(manager.id)
     await tree.settleManagerQueue(manager.threadId)
@@ -644,11 +690,14 @@ export class ManagerResets {
     const { config } = record.plan
       ? { config: record.plan.sourceConfig }
       : await parentSettings(tree, manager.threadId, manager.harness)
-    const permissions = childPermissions(
-      config,
-      record.plan ? { permission: record.plan.target.permission } : {},
-      targetLink,
-    )
+    const selectedPermission = record.plan?.target.permission
+    const permissions: ReturnType<typeof childPermissions> =
+      manager.harness === 'agy' &&
+      targetHarness === 'agy' &&
+      selectedPermission &&
+      agyMode(selectedPermission)
+        ? { permissions: selectedPermission }
+        : childPermissions(config, { permission: selectedPermission }, targetLink)
     if (record.plan && manager.harness !== targetHarness) delete permissions.approvalPolicy
     const model =
       record.plan?.target.model ??
@@ -682,7 +731,7 @@ export class ManagerResets {
                 : {}),
             }),
       })
-      if (typeof created?.thread?.id !== 'string')
+      if (typeof created?.thread?.id !== 'string' || created.thread.id === manager.threadId)
         throw new Error('The harness did not return a new manager thread.')
       record.candidate = { thread: created.thread }
       record.candidateStarting = false
@@ -694,6 +743,18 @@ export class ManagerResets {
     const newId = String(thread.id)
     await targetLink.request('thread/name/set', { threadId: newId, name: manager.name })
     const index = record.plan ? await this.index(record, manager, newId) : () => ''
+    let installed = tree.store.tools(newId)
+    if (targetHarness === 'agy') {
+      const snapshot: unknown = await targetLink.request(RESUME_TOOLS_READ, { threadId: newId })
+      if (
+        !isObject(snapshot) ||
+        currentPermission(snapshot) !== permissions.permissions ||
+        snapshot.approvalPolicy !==
+          (permissions.permissions === ':danger-full-access' ? 'never' : 'on-request')
+      )
+        throw new Error('The Antigravity session did not confirm the selected permission.')
+      installed = Array.isArray(snapshot.dynamicTools) ? snapshot.dynamicTools : null
+    }
     if (this.closed || !(await this.safe(manager, record)))
       throw new Error('Manager became busy before reset commit.')
     if (record.plan) await this.revalidate(manager, record)
@@ -711,14 +772,17 @@ export class ManagerResets {
     tree.host.index.see({ ...thread, id: newId }, targetHarness)
     tree.noteSubscribed(targetHarness, newId)
     // 跨重启复用候选时，不能拿本次的期望值替早先建好的会话声明已安装。
-    record.applied = confirmedFingerprint(tree.store.tools(newId))
+    if (managerFingerprint(this.owner.bundle(targetManager, targetLink.native)) !== expected)
+      throw new Error('The manager tools changed before reset commit; preview again.')
+    record.applied = confirmedFingerprint(installed)
+    if (installed) tree.store.setTools(newId, installed)
     record.cleanup = this.owner.questions.retirement(manager.id, manager.harness)
     record.handoverEventId ??= `litch-manager-handover-${record.operation?.requestId ?? newId}`
     record.committed = {
       manager: after,
-      input: `${MANAGER_HANDOVER_PROMPT}\n\n[litch-manager-handover:${record.handoverEventId}]\n${index()}\n\nPrevious manager summary (reference only):\n${summary || 'No handover summary; use the manager board.'}`,
+      input: `${MANAGER_HANDOVER_PROMPT}\n\n[litch-manager-handover:${record.handoverEventId}]\n${index()}\n\nPrevious manager summary (reference only):\n${Array.from(summary).slice(0, 6000).join('') || 'No handover summary; use the manager board.'}`,
     }
-    this.checkSchedule(manager)
+    this.checkSchedule(manager, targetHarness)
     // 唯一提交点。此前任何失败都不改变经理绑定、看板、工作线与队列。
     this.owner.store.saveReset(record)
     this.finish(record)
@@ -731,11 +795,13 @@ export class ManagerResets {
   }
   private finish(record: ResetRecord): void {
     const after = record.committed?.manager
-    if (!after) return
+    if (!after || this.owner.store.forThread(after.threadId)?.id === after.id) return
     this.owner.tree.host.index.see(
       { ...record.candidate?.thread, id: after.threadId, updatedAt: after.updatedAt },
       after.harness,
     )
+    if (record.plan && transfersManagerTasks(record.plan.source.harness, after.harness))
+      this.owner.tree.host.rebindManagerTasks?.(record.oldThreadId, after.threadId, after.harness)
     this.owner.tree.store.rebindManager(record.oldThreadId, after.threadId)
     this.owner.store.finishRebind(record)
   }
@@ -749,8 +815,12 @@ export class ManagerResets {
         { reasons: plan.reasons },
       )
   }
-  private checkSchedule(manager: Manager): void {
-    const reasons = managerResetScheduleIssues(this.owner.tree, manager.threadId)
+  private checkSchedule(manager: Manager, target = manager.harness): void {
+    const reasons = managerResetScheduleIssues(
+      this.owner.tree,
+      manager.threadId,
+      transfersManagerTasks(manager.harness, target),
+    )
     if (reasons.length)
       throw new ManagerError(
         'managerResetUnavailable',
@@ -914,6 +984,23 @@ export class ManagerResets {
     }
   }
   private async afterCommit(record: ResetRecord): Promise<void> {
+    if (
+      record.committed &&
+      record.plan &&
+      !record.sourceArchived &&
+      transfersManagerTasks(record.plan.source.harness, record.plan.target.harness)
+    ) {
+      try {
+        const source = await this.owner.tree.link(record.plan.source.harness)
+        await source.request('thread/archive', { threadId: record.oldThreadId })
+        const latest = this.owner.store.reset(record.managerId)
+        if (!latest || latest.operation?.requestId !== record.operation?.requestId) return
+        latest.sourceArchived = true
+        this.owner.store.saveReset(latest)
+      } catch (error) {
+        this.owner.tree.host.log(`旧经理归档待重试：${String(error)}`)
+      }
+    }
     for (const group of record.cleanup ?? []) {
       try {
         await this.owner.questions.retireOwned(group.harness, group.threadIds)
@@ -949,6 +1036,7 @@ export class ManagerResets {
       else delete latest.error
       this.owner.store.saveReset(latest)
       this.owner.changed(record.managerId)
+      this.owner.kick(record.managerId)
     }
   }
   handoverStarted(managerId: string, eventId: string, turnId: string): void {
@@ -964,6 +1052,7 @@ export class ManagerResets {
     record.error = `The manager binding changed, but handover delivery failed: ${String(error)}`
     this.owner.store.saveReset(record)
     this.owner.changed(managerId)
+    this.owner.tree.host.resumeManagerTasks?.()
   }
   /** 应答可能丢失；先核对稳定输入身份，不能把超时等同于未执行。 */
   async reconcileHandover(manager: Manager, eventId: string, text: string): Promise<boolean> {

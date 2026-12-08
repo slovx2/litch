@@ -210,7 +210,7 @@ export async function startResponsesModel(decide) {
     if (request.method !== 'POST' || !(request.url ?? '').endsWith('/responses'))
       return notFound(response)
     const serial = ++count
-    const reply = decide(parse(Buffer.concat(chunks)), serial)
+    const reply = await decide(parse(Buffer.concat(chunks)), serial)
     if (reply.status) {
       response.writeHead(reply.status, { 'content-type': 'application/json' })
       response.end('{"error":{"message":"fixture rejected the request"}}')

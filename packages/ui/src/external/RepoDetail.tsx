@@ -38,6 +38,7 @@ const KNOWN_CODES = new Set([
   'manager_tools_outdated',
   'manager_inactive',
   'manager_unassigned',
+  'agy_acp_external_tools_only',
   'agent_uses_device_credentials',
   'device_autostart_ready',
   'device_autostart_unverified',

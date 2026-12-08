@@ -155,6 +155,8 @@ export class AcpRuntime {
     // 和适配器同一个进程组：适配器被强杀时，命令行给整组发的信号也送到 agent
     // Gemini、Qwen 的工具前钩子：已注入的会话的 shell 命令带上会话号（thread-hook-settings.mts）
     const env = { ...this.env, ...threadHookEnv(resolved.spec.id, this.env, this.home) }
+    // 官方 agy 可自行启动 shell，设备不能给它绑定某一条会话的外部身份。
+    if (resolved.spec.id === 'agy') env.LITCH_AGY_ACP_SHELL = '1'
     const child = spawn(command, args, {
       cwd: this.home,
       env,

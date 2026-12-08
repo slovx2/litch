@@ -60,6 +60,7 @@ export interface DynamicToolSpec {
 export const MCP_SERVER_NAME = 'litch'
 /** 交给桥的口令放在这个环境变量里 */
 export const BRIDGE_TOKEN_ENV = 'LITCH_ACP_MCP_TOKEN'
+export const AGY_MANAGER_BRIDGE = 'agyManagerBridge'
 
 // 工具名只用字母数字下划线连字符（MCP 和各家模型接口都认的）；最长 40 个字，服务名拼上之后也在 64 以内。
 // 超了或者撞了就用摘要。和 OpenCode 入口一样：命名空间去掉 litch_ 前缀，再接工具名。
@@ -232,13 +233,36 @@ interface Bridge {
   specs: DynamicToolSpec[]
   instructions: string
   listed: boolean
+  generation: number
 }
 
-// agy 在工具清单过大时会丢工具。保留完整参数形状和工具说明，缩减重复的参数说明。
+// agy 在工具清单过大时会丢工具；参数形状和判别条件留下，细项限额仍由工具执行方校验。
+function compactDescription(value: string): string {
+  const about = value.indexOf('\n\n')
+  if (about >= 0) value = value.slice(0, value.indexOf('] ') + 2) + value.slice(about + 2)
+  if (value.length <= 160) return value
+  const first = /^.*?[.!?](?=\s|$)/.exec(value)?.[0]
+  return first && first.length <= 160 ? first : `${value.slice(0, 157).trimEnd()}…`
+}
 function compactSchema(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(compactSchema)
   if (!value || typeof value !== 'object') return value
-  const { description: _description, properties, items, ...rest } = value as Record<string, unknown>
+  const {
+    description: _description,
+    title: _title,
+    examples: _examples,
+    default: _default,
+    minLength: _minLength,
+    maxLength: _maxLength,
+    minItems: _minItems,
+    maxItems: _maxItems,
+    minimum: _minimum,
+    maximum: _maximum,
+    pattern: _pattern,
+    properties,
+    items,
+    ...rest
+  } = value as Record<string, unknown>
   const schema = { ...rest }
   if (properties && typeof properties === 'object')
     schema.properties = Object.fromEntries(
@@ -251,6 +275,38 @@ function compactSchema(value: unknown): unknown {
     if (Array.isArray(variants)) schema[keyword] = variants.map(compactSchema)
   }
   return schema
+}
+
+/** GitHub 写入的三个 intent 复用一份字段表；设备仍按 action 校验各自的必填参数。 */
+function compactManagerSchema(spec: DynamicToolSpec): Record<string, unknown> {
+  const basic = compactSchema(spec.inputSchema) as Record<string, unknown>
+  if (spec.namespace !== CLIENT_TOOL_NAMESPACE.manager || spec.tool !== 'external_write')
+    return basic
+  const properties = basic.properties as Record<string, unknown> | undefined
+  const intent = properties?.intent as
+    | { oneOf?: Array<{ properties?: Record<string, unknown> }> }
+    | undefined
+  if (!properties || !Array.isArray(intent?.oneOf)) return basic
+  const fields = Object.fromEntries(
+    intent.oneOf.flatMap((variant) => Object.entries(variant?.properties ?? {})),
+  )
+  const actions = intent.oneOf.flatMap((variant) => {
+    const action = variant?.properties?.action as { const?: unknown } | undefined
+    return typeof action?.const === 'string' ? [action.const] : []
+  })
+  if (actions.length !== intent.oneOf.length) return basic
+  return {
+    ...basic,
+    properties: {
+      ...properties,
+      intent: {
+        type: 'object',
+        properties: { ...fields, action: { type: 'string', enum: actions } },
+        required: ['action'],
+        additionalProperties: false,
+      },
+    },
+  }
 }
 
 /** AcpServer 给这里用的那几样 */
@@ -370,6 +426,14 @@ export class ClientTools {
     return matchDynamicTool(bridge.specs, toolCall, this.host.agentId === 'agy', bridge.name)
   }
 
+  managerToolsListed(threadId: string): boolean {
+    const bridge = this.bridge(threadId)
+    return (
+      !!bridge?.listed &&
+      bridge.specs.some((spec) => spec.namespace === CLIENT_TOOL_NAMESPACE.manager)
+    )
+  }
+
   private bridge(threadId: string): Bridge | undefined {
     const key = this.keys.get(threadId)
     return key ? this.bridges.get(key) : undefined
@@ -390,6 +454,7 @@ export class ClientTools {
     threadId: string | null,
     raw: unknown,
     withInstructions = true,
+    generation = 0,
   ): Promise<{ servers: StdioMcpServer[]; key: string | null }> {
     const specs = [...dynamicToolSpecs(raw), ...this.builtIn]
     const agyManager =
@@ -413,24 +478,36 @@ export class ClientTools {
       )
       return { servers: [], key: null }
     }
-    const key = (threadId && this.keys.get(threadId)) || randomUUID()
+    const stored =
+      agyManager && threadId ? this.host.store.getMeta(AGY_MANAGER_BRIDGE, threadId) : null
+    const key =
+      (threadId && this.keys.get(threadId)) ||
+      (typeof stored === 'string' && /^[\da-f-]{36}$/.test(stored) ? stored : randomUUID())
     // agy 同进程的多个 litch 服务会被自动改名，主动使用会话专属名字才能准确认领审批。
     const name = agyManager
       ? `${MCP_SERVER_NAME}_${key.replaceAll('-', '').slice(0, 12)}`
       : MCP_SERVER_NAME
-    this.bridges.set(key, {
-      threadId,
-      name,
-      specs: agyManager
-        ? specs.map((spec) => ({
-            ...spec,
-            inputSchema: compactSchema(spec.inputSchema) as Record<string, unknown>,
-          }))
-        : specs,
-      instructions,
-      listed: false,
-    })
-    if (threadId) this.keys.set(threadId, key)
+    const existing = this.bridges.get(key)
+    // 同一个官方进程可能缓存清单，重新接回时沿用已经确认的同一份桥。
+    if (!agyManager || existing?.generation !== generation || existing.threadId !== threadId)
+      this.bridges.set(key, {
+        threadId,
+        name,
+        specs: agyManager
+          ? specs.map((spec) => ({
+              ...spec,
+              description: compactDescription(spec.description),
+              inputSchema: compactManagerSchema(spec),
+            }))
+          : specs,
+        instructions,
+        listed: false,
+        generation,
+      })
+    if (threadId) {
+      this.keys.set(threadId, key)
+      if (agyManager && !stored) this.host.store.setMeta(AGY_MANAGER_BRIDGE, threadId, key)
+    }
     return {
       key,
       servers: [
@@ -488,14 +565,17 @@ export class ClientTools {
     }
     bridge.threadId = threadId
     this.keys.set(threadId, key)
+    if (this.host.agentId === 'agy' && bridge.name !== MCP_SERVER_NAME)
+      this.host.store.setMeta(AGY_MANAGER_BRIDGE, threadId, key)
   }
 
   /** 关闭或删除会话后撤销旧桥；动态工具定义仍由持久化记录决定是否恢复。 */
-  release(threadId: string): void {
+  release(threadId: string, keepAgyManager = false): void {
+    this.cache.delete(threadId)
+    if (keepAgyManager && this.bridge(threadId)?.name.startsWith(`${MCP_SERVER_NAME}_`)) return
     const key = this.keys.get(threadId)
     if (key) this.bridges.delete(key)
     this.keys.delete(threadId)
-    this.cache.delete(threadId)
   }
 
   // 第一次要挂桥时才开监听。套接字放在临时目录下新建的、只有自己能进的目录里（macOS 的套接字路径
@@ -568,6 +648,15 @@ export class ClientTools {
         if (message?.token !== this.secret || !found) socket.destroy()
         else bridge = found
         return
+      }
+      // agy 可重用此前的 MCP 子进程；持久会话身份不变，但旧桥的权限快照停止使用。
+      const mounted = this.bridges.get(key)
+      if (this.host.agentId === 'agy' && bridge.name !== MCP_SERVER_NAME && mounted !== bridge) {
+        if (!mounted || !bridge.threadId || bridge.threadId !== mounted.threadId) {
+          socket.destroy()
+          return
+        }
+        bridge = mounted
       }
       for (const one of Array.isArray(message) ? message : [message])
         this.handle(bridge, key, one, send, calls)

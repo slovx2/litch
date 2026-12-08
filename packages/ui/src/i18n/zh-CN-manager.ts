@@ -76,6 +76,8 @@ export const zhManager = {
   'manager.resetNotValidated': '未完成此运行方式的经理验收',
   'manager.resetPermissionUnknown': '无法确认当前权限，暂时不能切换。',
   'manager.resetPermissionMismatch': '不支持当前权限',
+  'manager.resetPermissionAgy': '保留 Antigravity 当前的权限档和审批行为。',
+  'manager.agyOpenTakeover': '预览接班',
   'manager.resetPermissionClaude': '按 Claude Code 的权限与审批规则执行。',
   'manager.resetPermissionCodex': '按 Codex 的沙箱与审批规则执行。',
   'manager.resetCapability.nativeBackground': '原生后台任务',

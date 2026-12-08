@@ -173,3 +173,30 @@ func TestRuntimeProbeKillsChildProcessGroup(t *testing.T) {
 		t.Fatalf("子进程还持有输出管道: %v", err)
 	}
 }
+
+func TestAgyAcpAgentCommandNeverFallsBackToHostIdentity(t *testing.T) {
+	dir := t.TempDir()
+	shims := filepath.Join(dir, "shims")
+	if err := os.Mkdir(shims, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"git", "gh", "lark-cli"} {
+		if err := os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\nprintf 'host command\\n'\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry := filepath.Join(dir, "unused")
+	env := []string{"HOME=" + dir, "PATH=" + shims + ":" + dir, agyAcpShellEnvironment + "=1"}
+	run := func(args ...string) cliResult {
+		return runCLI(t, "", env, append([]string{"agent-command", shims, entry, entry}, args...)...)
+	}
+	for _, args := range [][]string{{"gh", "--version"}, {"lark-cli", "--version"}, {"git", "fetch"}} {
+		got := run(args...)
+		if got.code == 0 || got.stdout != "" || !strings.Contains(got.stderr, "litch_feishu") {
+			t.Fatalf("ACP 外部命令未被拦截 %v: %+v", args, got)
+		}
+	}
+	if got := run("git", "status"); got.code != 0 || got.stdout != "host command\n" {
+		t.Fatalf("ACP 本地 Git 不应被拦截: %+v", got)
+	}
+}

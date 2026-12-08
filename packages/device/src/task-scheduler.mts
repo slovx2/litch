@@ -79,6 +79,7 @@ export interface SchedulerHost {
   /** 后台任务跑完了引擎会不会自己接着做（background.mts 的 wakes） */
   backgroundWakes(threadId: string): boolean
   continuationPending?(threadId: string): boolean
+  heldTarget?(threadId: string): boolean
   log(line: string): void
   /** 任务的字段变了（下一次运行时间、最近一次运行、未读数……） */
   taskChanged(taskId: string): void
@@ -143,6 +144,14 @@ export class TaskScheduler {
     if (reopened) this.skipMissed()
     this.arm()
     this.pump()
+  }
+
+  isExecuting(runId: string): boolean {
+    return this.executing.has(runId)
+  }
+
+  resumeTargets(): void {
+    if (this.started) this.pump()
   }
 
   /** 任务建了、改了、删了：重新定时 */
@@ -216,7 +225,9 @@ export class TaskScheduler {
       // 任务删了、运行已经不在排着的，清出去
       for (const id of [...this.queue])
         if (!waiting.some((run) => run.id === id)) this.queue.delete(id)
-      const next = waiting.sort((a, b) => a.scheduledFor - b.scheduledFor || a.seq - b.seq)[0]
+      const next = waiting
+        .sort((a, b) => a.scheduledFor - b.scheduledFor || a.seq - b.seq)
+        .find((run) => !run.threadId || !this.host.heldTarget?.(run.threadId))
       if (!next) return
       this.queue.delete(next.id)
       this.begin(next)
