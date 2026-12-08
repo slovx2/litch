@@ -13,6 +13,7 @@ import * as compose from './messages/compose'
 import * as connection from './messages/connection'
 import * as detail from './messages/detail'
 import * as devices from './messages/devices'
+import * as diagnostics from './messages/diagnostics'
 import * as external from './messages/external'
 import * as feishu from './messages/feishu'
 import * as filePreview from './messages/file-preview'
@@ -39,6 +40,7 @@ const zhCN = {
   ...tailscale.zhCN,
   ...app.zhCN,
   ...devices.zhCN,
+  ...diagnostics.zhCN,
   ...hconfig.zhCN,
   ...pairing.zhCN,
   ...proposals.zhCN,
@@ -66,6 +68,7 @@ const en: Record<MobileKey, Entry> = {
   ...tailscale.en,
   ...app.en,
   ...devices.en,
+  ...diagnostics.en,
   ...hconfig.en,
   ...pairing.en,
   ...proposals.en,

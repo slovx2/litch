@@ -1,0 +1,26 @@
+appId: dev.litch.app
+name: mock-经理渲染故障可恢复
+tags: [mock]
+---
+- runFlow:
+    file: ../_shared/fresh.yaml
+    env:
+      MODE: mock
+      READY: device:local
+- openLink: 'litch://test-diagnostics?kind=render'
+- extendedWaitUntil:
+    visible:
+      id: diagnostics:render-error
+    timeout: 20000
+- assertVisible:
+    id: diagnostics:copy
+- tapOn:
+    id: diagnostics:copy
+- tapOn:
+    id: diagnostics:retry
+- extendedWaitUntil:
+    visible:
+      id: manager-issue
+    timeout: 15000
+- assertNotVisible:
+    id: diagnostics:render-error

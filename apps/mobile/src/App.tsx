@@ -13,6 +13,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { keepAllViews, setViewCache } from './core/store-cache'
 import { createViewCache } from './core/view-cache'
 import { MermaidHost } from './detail/mermaid/MermaidHost'
+import { diagnostics } from './diagnostics'
+import { CrashNotice } from './diagnostics/DiagnosticsUI'
 import { Navigator } from './nav/Navigator'
 import { setBackgroundMinutes } from './platform/background'
 import { fileDeviceStore } from './platform/device-store'
@@ -154,7 +156,12 @@ export default function App() {
         setPrefs={setPrefs}
         onReady={(value) => (services.current = value)}
       >
-        <NavigationContainer ref={navigationRef} theme={navTheme}>
+        <NavigationContainer
+          ref={navigationRef}
+          theme={navTheme}
+          onReady={markRoute}
+          onStateChange={markRoute}
+        >
           <Navigator />
         </NavigationContainer>
       </ServicesProvider>
@@ -167,12 +174,26 @@ export default function App() {
           <I18nContext.Provider value={t}>
             <StatusBar style={isDark ? 'light' : 'dark'} />
             <ConsentPresentation>{body}</ConsentPresentation>
+            {booted ? <CrashNotice /> : null}
             <MermaidHost />
           </I18nContext.Provider>
         </ThemeContext.Provider>
       </KeyboardProvider>
     </SafeAreaProvider>
   )
+}
+
+function markRoute() {
+  const current = navigationRef.getCurrentRoute()
+  if (current) diagnostics.mark('navigation', current.name)
+  if (
+    current?.name === 'ManagerIssue' &&
+    current.params &&
+    'id' in current.params &&
+    typeof current.params.id === 'string'
+  ) {
+    diagnostics.mark('manager-open', current.params.id)
+  }
 }
 
 const styles = StyleSheet.create({

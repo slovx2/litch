@@ -17,6 +17,7 @@ import type {
   ManagerIssueWriteResult,
 } from '../../../../../../packages/protocol/src/manager-issue-v2.mts'
 import type { ManagerPostId } from '../../../../../../packages/protocol/src/manager-posts.mts'
+import { diagnostics } from '../../../diagnostics'
 import { useChannel } from '../../../shell/services'
 
 /** 设备声明了 issue 第二版：经理页换成 issue 列表与条目页分组；没有时照旧显示第一版 */
@@ -69,11 +70,16 @@ export function useIssueV2Commands(manager: Pick<ManagerView, 'deviceId' | 'id'>
     const base = { deviceId, managerId }
     return {
       query: async (filter, manual) => {
-        await channel.command('managers.issues.query', {
-          ...base,
-          ...(filter ? { filter } : {}),
-          ...(manual ? { manual: true } : {}),
-        })
+        await channel
+          .command('managers.issues.query', {
+            ...base,
+            ...(filter ? { filter } : {}),
+            ...(manual ? { manual: true } : {}),
+          })
+          .catch((error: unknown) => {
+            diagnostics.mark('request-failed', 'issue-list')
+            throw error
+          })
       },
       more: async (group) => {
         await channel.command('managers.issues.more', { ...base, group })
@@ -88,12 +94,17 @@ export function useIssueV2Commands(manager: Pick<ManagerView, 'deviceId' | 'id'>
         await channel.command('managers.issue.watch', { ...base, watcher, ids })
       },
       timeline: async (id, filter, more) => {
-        await channel.command('managers.issue.timeline', {
-          ...base,
-          id,
-          filter,
-          ...(more ? { more: true } : {}),
-        })
+        await channel
+          .command('managers.issue.timeline', {
+            ...base,
+            id,
+            filter,
+            ...(more ? { more: true } : {}),
+          })
+          .catch((error: unknown) => {
+            diagnostics.mark('request-failed', 'issue-read', id)
+            throw error
+          })
       },
       capture: (text, from, key) =>
         channel.command('managers.issue.capture', {

@@ -93,6 +93,18 @@ gh workflow run promote.yml --ref <已推送验证分支> \
 
 ## 5. 实施验收
 
+### 手机崩溃诊断产物
+
+Android 和 iOS 发版作业分别上传 `android-diagnostics-<attempt>` 和 `ios-diagnostics-<attempt>`，保留公开仓库允许的最长 90 天。CI 诊断产物独立于候选封存和公开 Release。两端都保存同一构建的 Hermes 组合源映射和清单；iOS 另保存应用 dSYM，上传前核对与导出二进制的 UUID。
+
+发版后，从实际构建该版本的 Prepare 作业下载上述产物，按平台分目录长期保存到 `.local/release-<版本>/symbols/`。内测包单独归档其实际构建号。用「应用诊断」复制的 JSON 作为 `report.json`：
+
+```sh
+node apps/mobile/scripts/symbolicate-diagnostics.mjs report.json ./symbols/ios
+```
+
+脚本核对平台、版本、构建号和源映射摘要，再在本机还原 Hermes 栈。
+
 本地 Node 24 跑 `node --test scripts/ci/*.test.mjs` 及根目录影响范围、Full/Release 策略/来源、公证专项。用 actionlint 检查工作流，人工确认 Release→Gate→Full→CI 的 `contents:read`/`actions:read` 权限继承。
 
 GitHub 先在实施分支 ref 跑 Prepare 和 Promote `verify`，再在 fork/授权测试草稿范围演练 `draft`。核对：错误 SHA/run/attempt、损坏或过期 artifact、临时签名、产品与基础设施混合失败、重复请求、旧版本、标签移动都失败；晋级过程中没有测试、打包、签名、公证 job。确认原始首败仍可见且成功包 hash 不变。未经授权不演练公开。

@@ -101,6 +101,7 @@ function buildArchive(env, signingProfile) {
   const output = resolve(env.LITCH_IOS_OUTPUT ?? join(mobile, '.release-ios'))
   mkdirSync(output, { recursive: true })
   const archivePath = join(output, 'Litch.xcarchive')
+  const sourceMap = join(output, 'hermes-release.map')
   const exportPath = join(output, 'export')
   const exportOptions = join(output, 'ExportOptions.plist')
   const version = JSON.parse(readFileSync(join(root, 'package.json'))).version
@@ -131,6 +132,7 @@ function buildArchive(env, signingProfile) {
     '-derivedDataPath',
     join(output, 'DerivedData'),
     'archive',
+    `SOURCEMAP_FILE=${sourceMap}`,
   ])
   writeFileSync(
     exportOptions,
@@ -185,7 +187,13 @@ function buildArchive(env, signingProfile) {
   }
   writeFileSync(join(output, 'ios-build.json'), `${JSON.stringify(proof, null, 2)}\n`)
   console.log(`IOS_ARCHIVE_VERIFIED ${JSON.stringify(proof)}`)
-  return { ipa, proof }
+  return {
+    ipa,
+    proof,
+    sourceMap,
+    nativeSymbols: join(archivePath, 'dSYMs/Litch.app.dSYM'),
+    binary: join(app, info.CFBundleExecutable),
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) archive()

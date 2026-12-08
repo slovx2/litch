@@ -15,6 +15,7 @@ import {
   type ManagerIssueFilter,
   managerIssueQuery,
 } from '../../../../../../packages/core/src/projection/manager-issue-list.mts'
+import { diagnostics } from '../../../diagnostics'
 import { useChannel } from '../../../shell/services'
 
 export interface ManagerIssuesState extends ManagerIssuesView {
@@ -99,21 +100,31 @@ export function useIssueCommands(
     return {
       canOpenDiscussion: discussions,
       list: async (filter, options = {}) => {
-        await channel.command('managers.issues.list', {
-          deviceId,
-          ...managerIssueQuery(managerId, filter, options.limit),
-          ...options.scope,
-          ...(options.cursor ? { cursor: options.cursor } : {}),
-          ...(options.manual ? { manual: true } : {}),
-        })
+        await channel
+          .command('managers.issues.list', {
+            deviceId,
+            ...managerIssueQuery(managerId, filter, options.limit),
+            ...options.scope,
+            ...(options.cursor ? { cursor: options.cursor } : {}),
+            ...(options.manual ? { manual: true } : {}),
+          })
+          .catch((error: unknown) => {
+            diagnostics.mark('request-failed', 'issue-list')
+            throw error
+          })
       },
       read: (id, options) =>
-        channel.command('managers.issue.read', {
-          deviceId,
-          managerId,
-          id: ref(id),
-          ...(options?.manual ? { manual: true } : {}),
-        }),
+        channel
+          .command('managers.issue.read', {
+            deviceId,
+            managerId,
+            id: ref(id),
+            ...(options?.manual ? { manual: true } : {}),
+          })
+          .catch((error: unknown) => {
+            diagnostics.mark('request-failed', 'issue-read', id)
+            throw error
+          }),
       create: (params) =>
         channel.command('managers.issue.create', {
           deviceId,

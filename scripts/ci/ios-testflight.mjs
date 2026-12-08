@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { archive } from '../../apps/mobile/scripts/archive-ios.mjs'
+import { stageDiagnostics } from './mobile-diagnostics-artifact.mjs'
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true', '此包装器只允许隔离 GitHub runner')
 assert.equal(process.platform, 'darwin')
@@ -86,6 +87,16 @@ try {
   ])
   rmSync(p12Path)
   const result = archive({ ...process.env, LITCH_IOS_INTERNAL_ONLY: '1' })
+  stageDiagnostics({
+    directory: join(process.env.RUNNER_TEMP, 'ios-diagnostics'),
+    platform: 'ios',
+    sourceMap: result.sourceMap,
+    nativeSymbols: result.nativeSymbols,
+    binary: result.binary,
+    sha,
+    version: result.proof.version,
+    build: result.proof.build,
+  })
   // 上传刚验证并计算摘要的同一个 IPA，不重新构建或重新导出。
   execFileSync(
     'xcrun',
