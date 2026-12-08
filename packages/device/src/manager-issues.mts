@@ -25,6 +25,7 @@ import {
   type ManagerIssueAuthorKind,
   type ManagerIssueChangedNotification,
   type ManagerIssueComment,
+  type ManagerIssueHead,
   type ManagerIssueId,
   type ManagerIssuePage,
   type ManagerIssueQuery,
@@ -56,11 +57,24 @@ interface Meta {
 const fail = (reason: string, message: string): never => {
   throw new ManagerError(reason, message)
 }
-const pending = (issue: ManagerIssue) =>
+const pending = (issue: Pick<ManagerIssue, 'kind' | 'status'>) =>
   issue.kind !== 'report' &&
   ['open', 'pending', 'endorsed', 'in_progress', 'blocked'].includes(issue.status)
-/** 第一版 issues/list 的 X-n 顺序参照：未结束在前（pending 排序用）。 */
-const ordinaryOpen = (issue: ManagerIssue) => issue.kind === 'ordinary' && !issue.outcome
+const legacyHead = (i: ManagerIssue): ManagerIssueHead => ({
+  id: i.id,
+  kind: i.kind,
+  title: i.title,
+  preview: i.body.slice(0, 300),
+  status: i.status,
+  ...(i.waiting ? { waiting: i.waiting } : {}),
+  stateGroup: i.stateGroup,
+  author: i.author.kind,
+  followUp: i.followUp.state,
+  unread: i.unread,
+  revision: i.revision,
+  createdAt: i.createdAt,
+  updatedAt: i.updatedAt,
+})
 /** 用户在这上面的动作要送给经理：未结束的 X-n，或按类型推导跟进开着的 D/R/P/S（开关已去掉，推导照旧）。 */
 const reachesManager = (issue: ManagerIssue) =>
   issue.kind === 'ordinary' ? !issue.outcome : issue.followUp.state === 'on'
@@ -258,14 +272,22 @@ export class ManagerIssues {
       },
     }
   }
+  private ordinaryHead(
+    managerId: string,
+    id: ManagerIssueNumber,
+    now = managerNow(),
+  ): ManagerIssueHeadV2 {
+    const [head] = this.owner.issueIndex.heads(managerId, [id], now)
+    if (head) return head
+    this.owner.issueIndex.touch(managerId, [id])
+    const [updated] = this.owner.issueIndex.heads(managerId, [id], now)
+    if (!updated) throw new Error('Missing issue state')
+    return updated
+  }
   /** X-n：正文加索引里的推导结果；第一版字段由四态映射。 */
   private ordinary(managerId: string, id: ManagerIssueNumber): ManagerIssue {
     const raw = this.store.issue(managerId, id) as ManagerIssue & IssueBodyV2
-    let head = this.owner.issueIndex.heads(managerId, [id])[0]
-    if (!head) {
-      this.owner.issueIndex.touch(managerId, [id])
-      head = this.owner.issueIndex.heads(managerId, [id])[0] as ManagerIssueHeadV2
-    }
+    const head = this.ordinaryHead(managerId, id)
     const {
       outcome: _o,
       endedAt: _e,
@@ -303,18 +325,16 @@ export class ManagerIssues {
     else delete issue.waiting
     return issue
   }
-  get(managerId: string, ref: string, detail = true): ManagerIssue {
-    const id = this.resolve(managerId, ref)
-    const issue = isManagerIssueNumber(id)
-      ? this.ordinary(managerId, id)
-      : this.special(managerId, this.owner.posts.current(managerId, id), id)
+  private applyLegacyListFields(managerId: string, issue: ManagerIssue, discussion = true) {
+    const id = issue.id
     const meta = this.store.issueMeta(managerId, id) as Meta | null
     issue.revision += meta?.revision ?? 0
     issue.updatedAt = Math.max(issue.updatedAt, meta?.updatedAt ?? 0)
-    issue.discussion.opened =
-      meta?.discussionOpened === true ||
-      issue.discussion.questions.length > 0 ||
-      this.store.issueHasComments(managerId, id)
+    if (discussion)
+      issue.discussion.opened =
+        meta?.discussionOpened === true ||
+        issue.discussion.questions.length > 0 ||
+        this.store.issueHasComments(managerId, id)
     issue.stateGroup =
       issue.kind === 'report'
         ? (issue.status as 'read' | 'unread')
@@ -324,6 +344,13 @@ export class ManagerIssues {
             : 'pending'
           : 'closed'
     issue.unread ||= this.store.issueUnread(managerId, id, 'user')
+  }
+  get(managerId: string, ref: string, detail = true): ManagerIssue {
+    const id = this.resolve(managerId, ref)
+    const issue = isManagerIssueNumber(id)
+      ? this.ordinary(managerId, id)
+      : this.special(managerId, this.owner.posts.current(managerId, id), id)
+    this.applyLegacyListFields(managerId, issue)
     // 列表只取头字段；不能为了分页遍历所有议题的评论和整份审计。
     if (!detail) return issue
     issue.discussion.comments = this.store.issueComments(managerId, id) as ManagerIssueComment[]
@@ -416,37 +443,102 @@ export class ManagerIssues {
     issue.timeline.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
     return issue
   }
-  list(managerId: string, query: ManagerIssueQuery): ManagerIssuePage {
-    const kinds = query.kinds ?? ['ordinary']
+  private legacyOrdinaryHeads(managerId: string, now: number): ManagerIssueHead[] {
+    const states = this.owner.issueIndex.legacyListStates(managerId, now)
+    return this.store.db
+      .prepare(`SELECT i.id, i.body, m.body AS meta,
+      EXISTS(SELECT 1 FROM issue_notifications n WHERE n.manager_id=i.manager_id
+        AND n.issue_id=i.id AND n.recipient='user' AND n.seen_at IS NULL) AS unread
+      FROM issues i LEFT JOIN issue_meta m ON m.manager_id=i.manager_id AND m.issue_id=i.id
+      WHERE i.manager_id=?`)
+      .all(managerId)
+      .map((row) => {
+        const raw = JSON.parse(String(row.body)) as ManagerIssue
+        const state =
+          states.get(String(row.id)) ??
+          this.ordinaryHead(managerId, raw.id as ManagerIssueNumber, now)
+        const meta = row.meta === null ? null : (JSON.parse(String(row.meta)) as Meta)
+        const waiting = legacyIssueWaiting(state)
+        return {
+          id: raw.id,
+          kind: 'ordinary',
+          title: raw.title,
+          preview: raw.body.slice(0, 300),
+          status: legacyIssueStatus(state.state, state.outcome),
+          ...(waiting ? { waiting: { ...waiting, stale: false } as never } : {}),
+          stateGroup: state.state === 'ended' ? 'closed' : 'open',
+          author: raw.author.kind,
+          followUp: 'on',
+          unread: raw.unread || !!row.unread,
+          revision: raw.revision + (meta?.revision ?? 0),
+          createdAt: raw.createdAt,
+          updatedAt: Math.max(raw.updatedAt, meta?.updatedAt ?? 0),
+        }
+      })
+  }
+  private legacySpecialHeads(
+    managerId: string,
+    query: ManagerIssueQuery,
+    kinds: NonNullable<ManagerIssueQuery['kinds']>,
+  ) {
+    const decisions = kinds.includes('decision')
+    const requests = kinds.includes('request')
     const ids = [
-      ...this.store.issues(managerId).map((i) => (i as ManagerIssue).id),
-      ...this.store
-        .objects(managerId)
-        .filter((o) => !o.id.startsWith('I-'))
-        .map((o) => o.id),
-      ...this.store.publishedReports(managerId).map((r) => r.id),
-      ...this.owner.paging.suggestions(managerId).map((p) => p.id),
+      ...(decisions || requests
+        ? this.store
+            .objects(managerId)
+            .filter(
+              (o) => (decisions && o.id.startsWith('D-')) || (requests && o.id.startsWith('R-')),
+            )
+            .map((o) => o.id)
+        : []),
+      ...(kinds.includes('report') ? this.store.publishedReports(managerId).map((r) => r.id) : []),
+      ...(kinds.includes('suggestion')
+        ? this.owner.paging.suggestions(managerId).map((p) => p.id)
+        : []),
     ]
+    return [...new Set(ids)].flatMap((id) => {
+      const issue = this.special(
+        managerId,
+        this.owner.posts.current(managerId, id),
+        id as ManagerIssueId,
+      )
+      this.applyLegacyListFields(managerId, issue, query.discussionsOnly === true)
+      return query.discussionsOnly && issue.discussion.opened !== true ? [] : [legacyHead(issue)]
+    })
+  }
+  list(managerId: string, query: ManagerIssueQuery): ManagerIssuePage {
+    const offset = query.cursor ? Number(query.cursor) : 0
+    const limit = query.limit ?? 30
+    if (
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > 100
+    )
+      invalid('Invalid issue page cursor or limit.')
+    const now = managerNow()
+    const kinds = query.kinds ?? ['ordinary']
     // waiting 只管 X-n：有它时 X-n 按“未结束且下一步在其中”过滤，不看 statuses
     const waitingFilter = query.waiting?.length ? query.waiting : null
-    let issues = [...new Set(ids)]
-      .map((id) => this.get(managerId, id, false))
-      .filter(
-        (i) =>
-          kinds.includes(i.kind) &&
-          (!query.discussionsOnly || i.kind === 'ordinary' || i.discussion.opened === true) &&
-          (waitingFilter && i.kind === 'ordinary'
-            ? !!i.waiting && waitingFilter.includes(i.waiting.on)
-            : !query.statuses?.length || query.statuses.includes(i.status)) &&
-          (!query.authors?.length || query.authors.includes(i.author.kind)) &&
-          (!query.followUp || query.followUp === 'all' || query.followUp === i.followUp.state) &&
-          (query.unread === undefined || query.unread === i.unread),
-      )
+    const issues = [
+      ...(kinds.includes('ordinary') && query.issue !== 'none'
+        ? this.legacyOrdinaryHeads(managerId, now)
+        : []),
+      ...this.legacySpecialHeads(managerId, query, kinds),
+    ].filter(
+      (i) =>
+        (waitingFilter && i.kind === 'ordinary'
+          ? !!i.waiting && waitingFilter.includes(i.waiting.on)
+          : !query.statuses?.length || query.statuses.includes(i.status)) &&
+        (!query.authors?.length || query.authors.includes(i.author)) &&
+        (!query.followUp || query.followUp === 'all' || query.followUp === i.followUp) &&
+        (query.unread === undefined || query.unread === i.unread),
+    )
     issues.sort(
       (a, b) =>
-        (query.order === 'pending'
-          ? Number(pending(b) || ordinaryOpen(b)) - Number(pending(a) || ordinaryOpen(a))
-          : 0) ||
+        (query.order === 'pending' ? Number(pending(b)) - Number(pending(a)) : 0) ||
         (query.order === 'oldest'
           ? a.createdAt - b.createdAt
           : query.order === 'updated'
@@ -454,10 +546,13 @@ export class ManagerIssues {
             : b.createdAt - a.createdAt) ||
         b.id.localeCompare(a.id, 'en', { numeric: true }),
     )
-    // 第二版：条目带归属；按 issue 筛选拿全集，分组在分页前排好，跨页一致
+    // 只有按 issue 筛选或分组需要全集的归属，普通翻页只给回包里的行补归属。
     const ctx = this.owner.issueIndex.context(managerId)
-    let decorated = this.owner.issueReads.decorate(ctx, issues)
-    if (query.issue !== undefined) {
+    let decorated =
+      query.issue !== undefined || query.groupBy === 'issue'
+        ? this.owner.issueReads.decorate(ctx, issues)
+        : null
+    if (decorated && query.issue !== undefined) {
       const wanted = query.issue
       decorated = decorated.filter((entry) =>
         wanted === 'none'
@@ -465,8 +560,8 @@ export class ManagerIssues {
           : entry.issue === wanted || entry.relatedIssues.includes(wanted) || entry.id === wanted,
       )
     }
-    if (query.groupBy === 'issue') {
-      const key = (entry: (typeof decorated)[number]) =>
+    if (decorated && query.groupBy === 'issue') {
+      const key = (entry: NonNullable<typeof decorated>[number]) =>
         entry.kind === 'ordinary'
           ? entry.id
           : entry.issue && entry.issue !== 'none'
@@ -484,41 +579,29 @@ export class ManagerIssues {
         )
         .map(({ entry }) => entry)
     }
-    issues = decorated
-    const offset = query.cursor ? Number(query.cursor) : 0
-    const limit = query.limit ?? 30
-    if (
-      !Number.isSafeInteger(offset) ||
-      offset < 0 ||
-      !Number.isInteger(limit) ||
-      limit < 1 ||
-      limit > 100
+    const total = decorated?.length ?? issues.length
+    const page =
+      decorated?.slice(offset, offset + limit) ??
+      this.owner.issueReads.decorate(ctx, issues.slice(offset, offset + limit))
+    const ordinary = new Map(
+      this.owner.issueIndex
+        .heads(
+          managerId,
+          page.filter((i) => i.kind === 'ordinary').map((i) => i.id),
+          now,
+        )
+        .map((head) => [head.id, head]),
     )
-      invalid('Invalid issue page cursor or limit.')
-    const total = issues.length
-    const page = decorated.slice(offset, offset + limit)
     return {
       query,
       total,
       nextCursor: offset + limit < total ? String(offset + limit) : null,
-      entries: page.map((i) => ({
+      entries: page.map(({ issue, relatedIssues, issueTitle, ...i }) => ({
         // 第二版列表头（X-n 的四态等、条目的归属）在前；与第一版同名的字段以第一版为准
         ...(i.kind === 'ordinary'
-          ? this.owner.issueIndex.heads(managerId, [i.id])[0]
-          : { issue: i.issue, relatedIssues: i.relatedIssues, issueTitle: i.issueTitle }),
-        id: i.id,
-        kind: i.kind,
-        title: i.title,
-        preview: i.body.slice(0, 300),
-        status: i.status,
-        ...(i.waiting ? { waiting: i.waiting } : {}),
-        stateGroup: i.stateGroup,
-        author: i.author.kind,
-        followUp: i.followUp.state,
-        unread: i.unread,
-        revision: i.revision,
-        createdAt: i.createdAt,
-        updatedAt: i.updatedAt,
+          ? ordinary.get(i.id as ManagerIssueNumber)
+          : { issue, relatedIssues, issueTitle }),
+        ...i,
         ...(() => {
           const missingResultReply = this.owner.external?.store.resultReplies.missing(
             managerId,

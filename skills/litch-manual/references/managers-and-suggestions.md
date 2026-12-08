@@ -45,6 +45,10 @@ On desktop, Enlarge opens the same viewer as in conversations: fit the whole dia
 - **快速记录**：看板顶栏的“新建 issue”或 Cmd+I（Windows/Linux 为 Ctrl+I）打开弹窗，只新建，不挑已有 issue；Enter 或 Cmd+Enter 提交，Shift+Enter 换行，输入法选词时的回车不提交，Esc 关闭。草稿保存在本机，提交成功才清空；失败时弹窗里显示原因，内容保留。新建的 issue 在列表里短暂高亮。
 - **发成 issue**：经理对话的输入框里，“发成 issue”（Cmd+Enter，Windows/Linux 为 Ctrl+Enter）把输入的文字建成 issue，不发给经理；带图片或附件时不能用。
 
+桌面和手机都优先刷新列表首页。看板短时间内连续变化时，已加载的后页会稍后补齐。手动刷新不受自动刷新间隔限制。
+
+On desktop and mobile, the first page refreshes first. During a burst of board changes, additional pages you've loaded update shortly afterward. Manual refreshes don't wait for the automatic refresh interval.
+
 旧版看板导出包仍可导入。导入时原事项转成经理待办，原议题状态和条目关系一同迁移。
 
 经理工具 `litch_manager.summary` 是看板首页：保留全部未结束的 issue，待答决策、待处理的请你做、未读报告、待开始的建议等每类最多列 20 条，并给出未列条数。已处理的历史条目只计数。用 `board_list` 按类型、状态和所属 issue 翻页；传 `issue: "none"` 可列出未归类的条目和待办。用 `issue_get`、`get` 或 `post_get` 读详情。
