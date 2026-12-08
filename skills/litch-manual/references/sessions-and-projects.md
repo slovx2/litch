@@ -192,6 +192,8 @@ Command rows use icons for running, completed, failed and declined states, with 
 
 桌面和手机只把 harness 原生标明为过程说明（commentary）的文字随过程收起，Codex 保持这一行为。
 Claude、Pi、OpenCode、ACP、DSH 等入口推断的阶段不用于隐藏文字；未标明阶段的文字始终按原序显示，中间的工具步骤组各自收起。
+Antigravity（agy）的思考作为过程说明显示全文。回合结束收起过程时，说明仍按原顺序显示，工具步骤可单独展开。
+Antigravity (agy) shows its thoughts as full progress notes. These notes stay in order when the completed turn's activity folds, and tool groups can be expanded separately.
 回合结束仍可显示“已处理”的用时与步数摘要。桌面详细视图仍默认展开过程和工具详情。
 
 桌面对话展开或收起过程、步骤组和命令时，保持被点击行的位置；滚到顶部收起时也保持该位置。

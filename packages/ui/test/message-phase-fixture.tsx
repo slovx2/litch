@@ -11,6 +11,7 @@ import {
   serveChannel,
 } from '@litch/core'
 import { createRoot } from 'react-dom/client'
+import { agyThoughtThread } from '../../core/test/agy-thought-fixture.mts'
 import type { Thread, ThreadItem } from '../../protocol/src/index.mts'
 import { ServicesProvider } from '../src/app/services.tsx'
 import { Transcript } from '../src/transcript/Transcript.tsx'
@@ -57,23 +58,26 @@ const items = [
   tool('two'),
   message('end', `检查完成。${scroll ? '\n\n后续回答。'.repeat(40) : ''}`, 'final_answer'),
 ] as ThreadItem[]
-const source = {
-  id: `message-phase-${scenario}`,
-  cwd: '/',
-  turns: [
-    ...(scroll
-      ? [
-          {
-            id: 'history',
-            status: 'completed',
-            items: [message('history', '前面的对话。\n\n'.repeat(30), 'final_answer')],
-          },
-        ]
-      : []),
-    { id: 't', status: 'inProgress', error: null, durationMs: 9000, items },
-  ],
-} as unknown as Thread
-const scope = { deviceId: 'local', harness: scenario === 'claude' ? 'claude' : 'codex' }
+const source =
+  scenario === 'agy'
+    ? structuredClone(agyThoughtThread)
+    : ({
+        id: `message-phase-${scenario}`,
+        cwd: '/',
+        turns: [
+          ...(scroll
+            ? [
+                {
+                  id: 'history',
+                  status: 'completed',
+                  items: [message('history', '前面的对话。\n\n'.repeat(30), 'final_answer')],
+                },
+              ]
+            : []),
+          { id: 't', status: 'inProgress', error: null, durationMs: 9000, items },
+        ],
+      } as unknown as Thread)
+const scope = { deviceId: 'local', harness: scenario === 'mixed' ? 'codex' : scenario }
 let view = projectThread(source, scope)
 view.live = true
 const mock = createMockCore({ clock })

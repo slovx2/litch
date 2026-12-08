@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  answerOf,
   type BlockInput,
   blockInput,
   bucketItems,
   processSegments,
+  processTally,
   projectItem,
   projectThread,
   visibleProcessParts,
 } from '../src/index.mjs'
+import { agyThoughtThread } from './agy-thought-fixture.mjs'
 import { agentText, thread, turn } from './fixtures.mjs'
 
 const text = (id: string, phase?: BlockInput['phase']): BlockInput => ({
@@ -78,6 +81,41 @@ test('插话切段：未知阶段正文不改变其他段的原生 commentary �
   )
 })
 
+test('agy 思考按过程说明保留在两组工具间，实时和历史都不当作最终回答', () => {
+  const expected = [
+    'tools:t:cmd-0',
+    't:thought-0',
+    'tools:t:cmd-1',
+    't:thought-1',
+    'tools:t:cmd-2',
+    't:a',
+  ]
+  const raw = agyThoughtThread.turns[0]?.items.find((item) => item.type === 'reasoning')
+  assert.ok(raw)
+  for (const harness of ['agy', 'acp', 'antigravity', 'opencode', 'codex', 'claude']) {
+    const view = projectThread(agyThoughtThread, { deviceId: 'local', harness })
+    const displayed = view.turns[0]
+    assert.ok(displayed)
+    const ordered = displayed.itemIds.map((id) => {
+      const item = view.items[id]
+      assert.ok(item)
+      return item
+    })
+    const inputs = ordered.map((item) => blockInput(item.id, item))
+    assert.deepEqual(visible(inputs), harness === 'agy' ? expected : ['t:a'], harness)
+    assert.equal(answerOf(inputs.slice(0, -1)), undefined, `只有思考的回合没有最终回答：${harness}`)
+    assert.equal(answerOf(inputs), 't:a')
+    const tally = processTally(ordered.slice(1, -1))
+    assert.equal(tally.notes, harness === 'agy' ? 2 : 0, harness)
+    assert.equal(tally.steps, 3)
+    const live = projectItem(raw, true, harness)
+    assert.deepEqual(blockInput(live.id, live), {
+      ...inputs.find((item) => item.id === 't:thought-0'),
+      id: live.id,
+    })
+  }
+})
+
 for (const harness of [
   'codex',
   'claude',
@@ -104,7 +142,7 @@ for (const harness of [
     assert.equal(view.items['t:f']?.kind === 'agentMessage' && view.items['t:f'].phase, 'final')
     assert.equal(message.type === 'agentMessage' && message.phase, 'commentary')
     // 条目增量与历史投影采用相同的来源判断。
-    assert.deepEqual(projectItem(message, false, harness === 'codex'), { ...projected, id: 'm' })
+    assert.deepEqual(projectItem(message, false, harness), { ...projected, id: 'm' })
     assert.equal(
       bucketItems([blockInput(projected.id, projected)])[0]?.type,
       harness === 'codex' ? 'process' : 'answer',

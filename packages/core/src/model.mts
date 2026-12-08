@@ -666,6 +666,8 @@ export interface ReasoningItem {
   kind: 'reasoning'
   text: string
   status: ItemStatus
+  /** agy 的思考是进度说明，在过程里按正文显示。 */
+  progress?: true
 }
 
 export interface CommandItem {

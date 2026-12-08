@@ -107,7 +107,7 @@ export const originOf = (turn: Turn): { origin?: NonNullable<TurnView['origin']>
 export function projectTurn(
   turn: Turn,
   viewId = turn.id,
-  nativePhase = true,
+  harness: HarnessId | null = 'codex',
 ): { turn: TurnView; items: ItemView[] } {
   const running = turn.status === 'inProgress'
   const last = (turn.items?.length ?? 0) - 1
@@ -118,7 +118,7 @@ export function projectTurn(
     // 持续目标的续跑回合里那句“接着做”是入口替 harness 说的（Claude 入口），不是用户说的：不画成用户消息
     if (origin.origin === 'goal' && index === 0 && item.type === 'userMessage') return []
     // 回合还在进行时，只有最后一个条目可能还在往外出字
-    const view = projectItem(item, running && index === last, nativePhase)
+    const view = projectItem(item, running && index === last, harness)
     if (view.kind === 'compaction' && manual) {
       view.source = 'manual'
       if (turn.status === 'failed' || turn.status === 'interrupted') view.status = 'interrupted'
@@ -158,7 +158,7 @@ export function projectThread(
   const turns: TurnView[] = []
   const items: Record<string, ItemView> = {}
   for (const source of thread.turns ?? []) {
-    const projected = projectTurn(source, source.id, scope.harness === 'codex')
+    const projected = projectTurn(source, source.id, scope.harness)
     turns.push(projected.turn)
     for (const item of projected.items) items[item.id] = item
   }

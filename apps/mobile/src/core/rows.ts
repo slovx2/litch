@@ -480,7 +480,7 @@ export class RowBuilder {
       const item = view.items[id]
       return item ? [item] : []
     })
-    // 分块和桌面端是同一份（核心的 bucketItems）：过程里说明、步骤组、启动子代理那一行按时间排，思考是步骤组里的一步
+    // 分块和桌面端共用：说明、步骤组、启动子代理按时间排。agy 思考按说明显示，其他思考仍是步骤。
     const blocks = bucketItems(
       items.map((item) => blockInput(item.id, item)),
       { turnRunning: running },
@@ -867,7 +867,10 @@ export class RowBuilder {
   ): void {
     if (part.type === 'note') {
       const item = view.items[part.itemId]
-      if (item?.kind === 'agentMessage')
+      if (
+        item?.kind === 'agentMessage' ||
+        (item?.kind === 'reasoning' && item.progress && thoughtShown(item))
+      )
         out.push(...this.markdown(turn.id, item.id, item.text, item.status === 'inProgress', false))
       return
     }
