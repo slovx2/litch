@@ -1,10 +1,11 @@
-// 一项设置的控件：按设备服务声明的类型画（packages/core/src/model-manage.mts 的 SettingSpecView），哪一项都不认识。
+// 一项设置的控件：按设备服务声明的类型画（packages/core/src/model-manage.mts 的 SettingSpecView）。
 // 改的值先记成草稿（draft），由外面一起保存。密钥只写不读：显示“已设置/未设置”，填了新的才算改。
 // 环境变量表手机上只看个数，改在电脑上的 Litch 里做；不认识的类型只能看。
 import type { SettingEditView, SettingSpecView, SettingValueView } from '@litch/core'
 import type { ComponentProps, ReactNode } from 'react'
 import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native'
 import { useT } from '../../ui/i18n'
+import { InfoTip } from '../../ui/kit/InfoTip'
 import { PathPicker } from '../../ui/PathPicker'
 import { useTheme } from '../../ui/theme'
 
@@ -172,17 +173,23 @@ export function SettingControl({
       )
   }
   const inline = spec.type === 'boolean'
+  const title = t.said(spec.title)
+  const description = t.said(spec.description)
+  const hasTip = spec.key === 'harness.agy.disableAutoUpdate' && description.trim() !== ''
   return (
     <View style={styles.setting}>
       <View style={inline ? styles.inline : null}>
         <View style={inline ? styles.grow : null}>
-          <Text style={[styles.title, { color: c.ink }]}>
-            {t.said(spec.title)}
-            {spec.restart === 'harness' ? (
-              <Text style={{ color: c.wait }}> · {t('manage.restartTag')}</Text>
-            ) : null}
-          </Text>
-          <Text style={[styles.small, { color: c.ink3 }]}>{t.said(spec.description)}</Text>
+          <View style={hasTip ? styles.tipTitle : null}>
+            <Text style={[styles.title, { color: c.ink }, hasTip && styles.wrapTitle]}>
+              {title}
+              {spec.restart === 'harness' ? (
+                <Text style={{ color: c.wait }}> · {t('manage.restartTag')}</Text>
+              ) : null}
+            </Text>
+            {hasTip ? <InfoTip title={title} text={description} /> : null}
+          </View>
+          {hasTip ? null : <Text style={[styles.small, { color: c.ink3 }]}>{description}</Text>}
         </View>
         {inline ? control : null}
       </View>
@@ -196,6 +203,8 @@ const styles = StyleSheet.create({
   setting: { paddingHorizontal: 16, paddingVertical: 10, gap: 6 },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   grow: { flex: 1 },
+  tipTitle: { flexDirection: 'row', alignItems: 'center' },
+  wrapTitle: { flexShrink: 1 },
   title: { fontSize: 15, fontWeight: '500' },
   small: { fontSize: 12, lineHeight: 17 },
   input: { borderWidth: 1, paddingHorizontal: 12, fontSize: 14 },

@@ -86,6 +86,17 @@ harness's own config files on that device (shared with its CLI there):
   changes prompt to save, discard or cancel when leaving. The device page keeps status, enable,
   installation and restart controls.
 
+- **关闭 harness 自动更新**：在桌面或手机上打开设置 → 设备 → Antigravity → 运行，开启「关闭自动更新」。
+  默认不开，沿用 agy 原来的行为。重启 Antigravity 运行时后，Litch 启动的订阅会话、登录、模型查询和额度查询都停止触发 agy 自动更新。
+  保存时运行时空闲会自动重启；忙时显示待重启，等空闲后可以手动重启。手动运行 `agy update` 仍可更新。
+  Claude Code 在配置 → 高级已有「关闭自动更新」；OpenCode 在配置 → 行为的「自动更新」中可选「不更新」，供 OpenCode 自己的界面使用。
+- **Disable harness auto-updates**: On desktop or mobile, go to Settings → device → Antigravity → Runtime
+  and turn on **Disable auto-updates**. It is off by default. After the Antigravity runtime restarts,
+  agy launched by Litch for subscription sessions, sign-in, model lookup, or quota checks no longer
+  updates itself. Saving restarts an idle runtime; if it is busy, restart it once it is idle.
+  You can still run `agy update` manually. Claude Code already offers **Disable auto-updates** under
+  Config → Advanced. For OpenCode’s own interface, choose **Off** under Config → Behavior → Auto update.
+
 - **Claude Code 自动压缩窗口（桌面端）**：设置 → 设备 → Claude Code → 配置 → 上下文窗口，按供应商和实际模型分别设置，包含官方账号。
   范围为 100K–1M token，留空继承 Claude 设置；同一模型的 `[1m]` 变体共用一行。
   设置存在设备的 Litch `context-windows.json`，不会改其他供应商，也不改变模型容量或订阅额度。
