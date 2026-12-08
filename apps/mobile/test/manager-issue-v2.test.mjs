@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { managerIssueRowBadge } from '../../../packages/core/src/projection/manager-issue-v2-list.mts'
+import { linkify } from '../src/detail/links.ts'
+import {
+  buildIssueTalkRows,
+  filterTalkEvents,
+  issueBodySection,
+  resolveTimelineTalkText,
+} from '../src/screens/managers/issue-v2/discussion.ts'
 import {
   badgeText,
   closeBlock,
@@ -11,6 +18,7 @@ import {
   stateTint,
   whyText,
 } from '../src/screens/managers/issue-v2/labels.ts'
+import { issueLinks } from '../src/screens/managers/relations.ts'
 import { en, zhCN } from '../src/ui/messages/manager-issues.ts'
 import { PALETTES } from '../src/ui/palettes.ts'
 
@@ -186,4 +194,261 @@ test('issue 外部一节的飞书线程：只放行飞书、Lark 域名的 https
   assert.equal(feishuLink('javascript:alert(1)'), null)
   assert.equal(feishuLink('not a url'), null)
   assert.equal(feishuLink(null), null)
+})
+
+test('issue 讨论正文解析：优先取完整评论与问答，不被 160 字 preview 截断，并入来源回退 preview', () => {
+  const fullBody = [
+    `${'长评论正文'.repeat(45)}，用于验证超过 160 字不会被截断。`,
+    '',
+    '- 列表项 1',
+    '- 列表项 2：https://example.invalid/doc',
+    '',
+    '```ts',
+    'const ok = true',
+    '```',
+    '',
+    '| 列 A | 列 B |',
+    '| --- | --- |',
+    '| 甲 | 乙<br>**丙** |',
+  ].join('\n')
+  const preview = Array.from(fullBody).slice(0, 160).join('')
+  assert.ok(Array.from(fullBody).length > 160)
+  assert.equal(Array.from(preview).length, 160)
+
+  const discussion = {
+    comments: [
+      {
+        id: 'c-1',
+        revision: 2,
+        author: { kind: 'user' },
+        body: fullBody,
+        replyTo: null,
+        createdAt: 2000,
+        updatedAt: 2100,
+      },
+    ],
+    questions: [
+      {
+        id: 'q-1',
+        question: `完整追问：${'细节'.repeat(100)}`,
+        answer: `完整答复：${'说明'.repeat(100)}`,
+        mode: 'manager',
+        status: 'completed',
+        refreshed: false,
+        at: 3000,
+        answeredAt: 3100,
+      },
+    ],
+    summary: null,
+  }
+  const base = { seq: 1, issueId: 'X-12', objectId: null, at: 2000 }
+  assert.equal(
+    resolveTimelineTalkText(
+      {
+        ...base,
+        actor: { kind: 'user' },
+        kind: 'comment',
+        body: { commentId: 'c-1', preview },
+      },
+      discussion,
+    ),
+    fullBody,
+  )
+  assert.equal(
+    resolveTimelineTalkText(
+      {
+        ...base,
+        seq: 2,
+        actor: { kind: 'user' },
+        kind: 'question',
+        body: { questionId: 'q-1', preview: '完整追问：截断' },
+      },
+      discussion,
+    ),
+    discussion.questions[0].question,
+  )
+  assert.equal(
+    resolveTimelineTalkText(
+      {
+        ...base,
+        seq: 3,
+        actor: { kind: 'manager' },
+        kind: 'answer',
+        body: { questionId: 'q-1', preview: '完整答复：截断' },
+      },
+      discussion,
+    ),
+    discussion.questions[0].answer,
+  )
+  // 并入源 issue 的评论不在本 issue 的 discussion 里，回退到事件 preview
+  assert.equal(
+    resolveTimelineTalkText(
+      {
+        ...base,
+        seq: 4,
+        actor: { kind: 'user' },
+        kind: 'comment',
+        via: { mergedFrom: 'X-10' },
+        body: { commentId: 'c-merged', preview: '来自旧 issue 的评论摘要' },
+      },
+      discussion,
+    ),
+    '来自旧 issue 的评论摘要',
+  )
+})
+
+test('issue 讨论页签合并：完整评论去重、保留超页评论、保留合并来源与条目讨论折叠', () => {
+  const longBody = `开头说明\n\n${'完整段落内容。'.repeat(40)}\n\n末尾验证`
+  const discussion = {
+    comments: [
+      {
+        id: 'c-old',
+        revision: 1,
+        author: { kind: 'manager' },
+        body: '更早的评论（不在当前时间线分页里）',
+        replyTo: null,
+        createdAt: 1000,
+        updatedAt: 1000,
+      },
+      {
+        id: 'c-long',
+        revision: 1,
+        author: { kind: 'user' },
+        body: longBody,
+        replyTo: null,
+        createdAt: 4000,
+        updatedAt: 4000,
+      },
+    ],
+    questions: [],
+    summary: null,
+  }
+  const events = [
+    {
+      seq: 10,
+      issueId: 'X-12',
+      objectId: null,
+      at: 4000,
+      actor: { kind: 'user' },
+      kind: 'comment',
+      body: { commentId: 'c-long', preview: Array.from(longBody).slice(0, 160).join('') },
+    },
+    {
+      seq: 9,
+      issueId: 'X-12',
+      objectId: 'D-40',
+      at: 3500,
+      actor: { kind: 'manager' },
+      kind: 'item_discussed',
+      body: { id: 'D-40', kind: 'decision', title: '回跳策略', entryId: 'e2', role: 'answer' },
+    },
+    {
+      seq: 8,
+      issueId: 'X-12',
+      objectId: 'D-40',
+      at: 3400,
+      actor: { kind: 'user' },
+      kind: 'item_discussed',
+      body: { id: 'D-40', kind: 'decision', title: '回跳策略', entryId: 'e2', role: 'question' },
+    },
+    {
+      seq: 7,
+      issueId: 'X-12',
+      objectId: null,
+      at: 2500,
+      actor: { kind: 'user' },
+      kind: 'user_words',
+      body: { text: '先按原页面回跳', messages: [], distilledBy: 'manager' },
+    },
+    {
+      seq: 6,
+      issueId: 'X-10',
+      objectId: null,
+      at: 2000,
+      actor: { kind: 'user' },
+      kind: 'comment',
+      via: { mergedFrom: 'X-10' },
+      body: { commentId: 'c-from-x10', preview: '旧 issue 的讨论' },
+    },
+    {
+      seq: 5,
+      issueId: 'X-12',
+      objectId: null,
+      at: 1500,
+      actor: { kind: 'manager' },
+      kind: 'edited',
+      body: { fields: ['body'] },
+    },
+  ]
+
+  const talkOnly = filterTalkEvents(events)
+  assert.equal(talkOnly.length, 5)
+
+  const rows = buildIssueTalkRows(discussion, talkOnly)
+  assert.deepEqual(
+    rows.map((row) =>
+      row.kind === 'talk'
+        ? row.id
+        : row.kind === 'discussion'
+          ? `fold:${row.objectId}:${row.count}`
+          : row.event.kind,
+    ),
+    ['comment:c-long', 'fold:D-40:2', 'user_words', 'comment:c-from-x10', 'comment:c-old'],
+  )
+  // 长评论未截断，且没有因事件和 discussion 同时存在而重复
+  assert.equal(rows[0].kind, 'talk')
+  assert.equal(rows[0].text, longBody)
+  assert.equal(rows[3].kind, 'talk')
+  assert.deepEqual(rows[3].via, { mergedFrom: 'X-10' })
+  assert.equal(rows[4].kind, 'talk')
+  assert.equal(rows[4].text, '更早的评论（不在当前时间线分页里）')
+})
+
+test('issue 讨论 Markdown 预处理：支持条目编号与裸链接，代码块内保持原样', () => {
+  const source = [
+    '详见 #D-15 与 https://example.invalid/path',
+    '```ts',
+    'const url = "https://example.invalid/in-code #D-15"',
+    '```',
+  ].join('\n')
+  const rendered = linkify(issueLinks(source, new Set(['D-15']), false), null)
+  assert.match(rendered, /\[#D-15\]\(litch-issue:D-15\)/)
+  assert.match(rendered, /<https:\/\/example\.invalid\/path>/)
+  assert.match(rendered, /const url = "https:\/\/example\.invalid\/in-code #D-15"/)
+})
+
+test('issue 第二版正文折叠块：无正文无不同原话时不显示，原话与标题或正文相同时不重复', () => {
+  assert.equal(issueBodySection({ title: '标题', body: '  \n ' }), null)
+  assert.equal(
+    issueBodySection({
+      title: '标题',
+      body: '',
+      capture: { raw: '标题', from: 'quick', at: 0, triaged: false },
+    }),
+    null,
+  )
+  assert.deepEqual(
+    issueBodySection({
+      title: '标题',
+      body: '正文 **加粗**',
+      capture: { raw: '正文 **加粗**', from: 'quick', at: 0, triaged: true },
+    }),
+    { body: '正文 **加粗**', raw: null },
+  )
+  assert.deepEqual(
+    issueBodySection({
+      title: '标题',
+      body: '整理后的正文',
+      capture: { raw: '用户原始记录\n第二行', from: 'quick', at: 0, triaged: true },
+    }),
+    { body: '整理后的正文', raw: '用户原始记录\n第二行' },
+  )
+  assert.deepEqual(
+    issueBodySection({
+      title: '标题',
+      body: '',
+      capture: { raw: '标题\n补充原话', from: 'quick', at: 0, triaged: false },
+    }),
+    { body: null, raw: '标题\n补充原话' },
+  )
 })

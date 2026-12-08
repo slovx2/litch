@@ -157,6 +157,7 @@ test('详情的外部一节与对话里的编号：X-12 带 GitHub 引用与接�
     const x12 = f.board()?.issuesV2?.details['X-12']?.issue
     assert.equal(x12?.externalRefs?.[0]?.url, 'https://github.com/org/repo/issues/108')
     assert.equal(x12?.intakeMandates?.length, 1)
+    assert.ok((x12?.discussion.comments[0]?.body.length ?? 0) > 160)
     assert.equal(f.board()?.issuesV2?.details['X-15']?.contents?.feishuThreads.length, 1)
     const resolved = (await f.run('managers.references.resolve', {
       ids: ['X-12', 'X-999', 'D-15'],

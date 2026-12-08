@@ -71,6 +71,8 @@ export interface IssueV2SeedIssue {
   intakeMandates?: ExternalMandate[]
   /** 绑定的飞书线程 */
   feishuThreads?: ManagerFeishuThreadBinding[]
+  /** 完整评论列表（协议时间：秒）；不给时由假设备按 comment 事件兜底 */
+  comments?: ManagerIssueComment[]
   events: IssueV2SeedEvent[]
 }
 export interface IssueV2Seed {
@@ -352,12 +354,64 @@ export function sampleIssueV2(now: number, lang: SampleLang, issueChat = false):
   const k1 = t('复现登录跳转', 'Reproduce login redirect')
   const k3 = t('桌面端重试', 'Desktop retry')
   const k2 = t('搜索高亮', 'Search highlight')
+  const x12CommentBody = t(
+    [
+      '优先保证桌面端，同时请核对以下回跳边界，避免长评论在手机端被截断或丢失格式：',
+      '',
+      '- 从深链打开详情页后登录，完成后应回到原页面而不是首页',
+      '- 外部跳入时校验来源域名，不放行非本应用路径，详见 [登录回跳规范](https://example.invalid/redirect-spec) 与 https://example.invalid/checklist',
+      '- 处理完后同步检查 #D-15 的决策选项',
+      '',
+      '```ts',
+      'export function resolveReturnPath(raw: string | null): string {',
+      '  return raw && raw.startsWith("/") && !raw.startsWith("//") ? raw : "/"',
+      '}',
+      '```',
+      '',
+      '| 端 | 当前行为 | 预期行为 |',
+      '| --- | --- | --- |',
+      '| 桌面端 | 回首页 | 回到原页面 |',
+      '| 手机端 | 回首页 | 回到原页面<br>**保留参数** |',
+      '',
+      '<details><summary>复现细节</summary><p>使用 <code>returnTo=/issues/X-12</code> 进入登录页，提交后观察跳转记录；末尾验证字样：长评论完整可见。</p></details>',
+    ].join('\n'),
+    [
+      'Desktop first, please. Check these redirect edge cases as well so long Markdown comments stay intact on mobile:',
+      '',
+      '- After signing in from a deep link, return to the original page instead of home',
+      '- Reject external redirect targets; see [Redirect spec](https://example.invalid/redirect-spec) and https://example.invalid/checklist',
+      '- Cross-check the options on #D-15 once verified',
+      '',
+      '```ts',
+      'export function resolveReturnPath(raw: string | null): string {',
+      '  return raw && raw.startsWith("/") && !raw.startsWith("//") ? raw : "/"',
+      '}',
+      '```',
+      '',
+      '| Client | Current | Expected |',
+      '| --- | --- | --- |',
+      '| Desktop | Home | Original page |',
+      '| Mobile | Home | Original page<br>**Keep params** |',
+      '',
+      '<details><summary>Repro details</summary><p>Open sign-in with <code>returnTo=/issues/X-12</code> and inspect the final route; tail marker: full comment visible.</p></details>',
+    ].join('\n'),
+  )
   const issues: IssueV2SeedIssue[] = [
     // 等你：两项归属的需要你，外部 GitHub 待在原帖回复，与 X-15 相关
     base('X-12', t('登录后跳回首页', 'Login redirects to the home page'), 180, {
       body: t(
-        '登录完成后应回到原页面，现在总是回首页。',
-        'After login the app should return to the original page; it always goes home.',
+        [
+          '登录完成后应回到原页面，现在总是回首页。',
+          '',
+          '- 复现入口：`returnTo=/issues/X-12`',
+          '- 相关决策见 #D-15',
+        ].join('\n'),
+        [
+          'After login the app should return to the original page; it always goes home.',
+          '',
+          '- Repro entry: `returnTo=/issues/X-12`',
+          '- Related decision: #D-15',
+        ].join('\n'),
       ),
       summary: {
         text: t(
@@ -509,8 +563,19 @@ export function sampleIssueV2(now: number, lang: SampleLang, issueChat = false):
         ),
         ev('comment', 40, user, {
           commentId: 'c-x12-1',
-          preview: t('优先保证桌面端。', 'Desktop first, please.'),
+          preview: Array.from(x12CommentBody).slice(0, 160).join(''),
         }),
+      ],
+      comments: [
+        {
+          id: 'c-x12-1',
+          revision: 1,
+          author: { kind: 'user' },
+          body: x12CommentBody,
+          replyTo: null,
+          createdAt: ago(40),
+          updatedAt: ago(40),
+        },
       ],
     }),
     // 等你：需要你只有一项、来自现状过时 → 列表显示“最近：”

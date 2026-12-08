@@ -69,13 +69,30 @@ export class FakeIssueDevice {
     this.board = board
     this.now = now
     this.issueChat = issueChat
-    for (const issue of seed.issues)
+    for (const issue of seed.issues) {
+      const events = seedEvents(issue, () => ++this.seq)
+      const comments = [...(issue.comments ?? [])]
+      const known = new Set(comments.map((one) => one.id))
+      for (const event of events) {
+        if (event.kind !== 'comment' || known.has(event.body.commentId)) continue
+        known.add(event.body.commentId)
+        comments.push({
+          id: event.body.commentId,
+          revision: 1,
+          author: { kind: event.actor.kind === 'manager' ? 'manager' : 'user' },
+          body: event.body.preview,
+          replyTo: null,
+          createdAt: event.at,
+          updatedAt: event.at,
+        })
+      }
       this.issues.set(issue.id, {
         ...issue,
         revision: 1,
-        events: seedEvents(issue, () => ++this.seq),
-        comments: [],
+        events,
+        comments,
       })
+    }
     for (const [id, member] of Object.entries(seed.members)) this.members.set(id, member)
   }
 
