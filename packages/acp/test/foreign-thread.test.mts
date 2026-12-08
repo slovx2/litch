@@ -71,3 +71,21 @@ test('别处的会话号答“这里没有”，话术照上游，不记成失�
     await env.restore()
   }
 })
+
+test('会话清单暂时查询失败时，恢复保留查询错误', async () => {
+  const env = await isolate({ FAKE_ACP_LIST_ERROR: '1' })
+  const server = new AcpServer(env.home, env.env)
+  try {
+    const desktop = client(server)
+    await desktop.call('initialize', { clientInfo: { name: 'test', version: '0' } })
+    await desktop.call('thread/start', { cwd: env.cwd })
+    await assert.rejects(
+      desktop.call('thread/resume', { threadId: FOREIGN['Claude Code 的（UUID v4）'] }),
+      (error: Error & { code?: number }) =>
+        error.code === -32603 && error.message.includes('connection failed'),
+    )
+  } finally {
+    await server.close()
+    await env.restore()
+  }
+})

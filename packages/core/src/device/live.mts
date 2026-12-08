@@ -31,6 +31,7 @@ import { type Cancel, createCancel } from '../channel/cancel.mjs'
 import { ChannelError, type Clock, type SessionOp } from '../channel/protocol.mjs'
 import type { HostSink } from '../channel/server.mjs'
 import { NO_REPLY, RpcError, type RpcRequestOptions } from '../connection/rpc.mjs'
+import { isNativeSessionChanging } from '../connection/session-changing.mjs'
 import type {
   ClientAskRequest,
   HarnessAbilities,
@@ -1430,7 +1431,12 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
       // 只有对面明确说“订阅不了”才退回去只取历史；断线、超时照常报错。
       // 它所属的 harness 不可用也不是“订阅不了”：只读地取同样取不到，等它恢复再载入
       // 恢复重试耗尽也应报载入失败，让界面可重试，不能生成永久只读视图。
-      if (!(error instanceof RpcError) || isHarnessDown(error) || isSessionRecovering(error))
+      if (
+        !(error instanceof RpcError) ||
+        isHarnessDown(error) ||
+        isSessionRecovering(error) ||
+        isNativeSessionChanging(error)
+      )
         throw error
       if (isSessionArchived(error, live.id)) {
         if (!cancel.signal.aborted) {

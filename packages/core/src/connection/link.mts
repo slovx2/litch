@@ -40,6 +40,7 @@ import type { ExternalWireRequests } from '../projection/external.mjs'
 import type { CoreTrace } from '../trace.mjs'
 import type { ManagerRequests } from './manager-protocol.mjs'
 import { createRpc, type Rpc, RpcAbortError, RpcError, type RpcRequestOptions } from './rpc.mjs'
+import { requestAfterNativeChange } from './session-changing.mjs'
 import {
   type ClientCloseSource,
   ConnectError,
@@ -450,7 +451,14 @@ export function createLink(options: LinkOptions): Link {
 
     request(method, params, requestOptions) {
       if (!rpc) return Promise.reject(new RpcAbortError('closed', '设备未连接'))
-      return rpc.request(method, params, requestOptions) as Promise<never>
+      return requestAfterNativeChange(
+        rpc,
+        options.clock,
+        options.requestTimeoutMs ?? 30_000,
+        method,
+        params,
+        requestOptions,
+      ) as Promise<never>
     },
   }
 }

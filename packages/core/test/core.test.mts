@@ -23,6 +23,7 @@ interface World {
   unknownCode: number
   /** 对面让不让订阅会话。不让的时候 thread/resume 报错，客户端应当退回到只取历史 */
   resumable: boolean
+  resumeFailure?: RpcFailure
 }
 
 function setup(world: Partial<World> = {}) {
@@ -70,6 +71,7 @@ function setup(world: Partial<World> = {}) {
     },
     'thread/resume': (params) => {
       const { threadId } = params as { threadId: string }
+      if (state.resumeFailure) throw state.resumeFailure
       if (!state.resumable) throw new RpcFailure(-32603, 'engine is not installed')
       const found = state.threads.find((entry) => entry.id === threadId)
       if (!found) throw new RpcFailure(-32600, `thread not found: ${threadId}`)
@@ -337,6 +339,32 @@ test('打开会话：对面不让订阅时退回到只取历史，会话标成�
     peer.last().seen.some((entry) => entry.method === 'thread/unsubscribe'),
     false,
   )
+})
+
+test('原生变更重试耗尽：打开会话提示稍后重试，不降级为只读', async () => {
+  const { core, peer, time } = setup({
+    engine: 'claude-code',
+    resumeFailure: new RpcFailure(-32009, '原生会话正在变更，请稍后重试'),
+    threads: [thread({ id: 'a' })],
+  })
+  core.start()
+  await settle()
+  const session = openSession(core, 'a')
+  await settle()
+  time.advance(100)
+  await settle()
+  assert.equal(session.errors.length, 0)
+  time.advance(4500)
+  await settle()
+  assert.equal(session.snapshots.length, 0)
+  assert.equal(session.errors[0]?.code, 'busy')
+  assert.equal(session.errors[0]?.text?.key, 'fault.sessionChanging')
+  assert.equal(peer.last().seen.filter(({ method }) => method === 'thread/resume').length, 2)
+  assert.equal(
+    peer.last().seen.some(({ method }) => method === 'thread/read'),
+    false,
+  )
+  session.close()
 })
 
 test('打开会话：设备还没连上就等着；断线重连后以设备上的为准再取一遍', async () => {

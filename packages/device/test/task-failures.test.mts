@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import test from 'node:test'
 import { FakeControl, managed } from './fake-control.mjs'
+import { RpcFailure } from './fake-upstream.mjs'
 import { settle, type TestClient } from './helpers.mjs'
 import { intervalTask, TaskEngine, taskRig, tasksClient, until } from './task-kit.mjs'
 
@@ -88,6 +89,9 @@ test('工作目录不存在：cwdMissing；会话没了：threadMissing，任务
       target: { kind: 'thread', harness: 'pi', threadId: 'pi-old' },
     })
     engine.threads = engine.threads.filter((thread) => thread.id !== 'pi-old')
+    engine.handlers['litch/internal/thread/tools/read'] = () => {
+      throw new RpcFailure(-32602, 'thread not found: pi-old')
+    }
     await client.call('litch/task/runNow', { id: task.id })
     await until('第二次跑完', async () => (await lastRun(client)).taskId === task.id)
     const run = await finished(client)
@@ -96,6 +100,126 @@ test('工作目录不存在：cwdMissing；会话没了：threadMissing，任务
     assert.equal(paused.status, 'paused')
     assert.equal(paused.nextRunAt, null)
     assert.equal(paused.revision, 2)
+  } finally {
+    await target.close()
+  }
+})
+
+test('Claude 回退期间读工具清单失败：记原错误，下个日程仍在原会话执行', async () => {
+  const harness = 'claude-code'
+  const threadId = 'claude-reverting'
+  const engine = new TaskEngine(harness)
+  engine.threads.push({ id: threadId, updatedAt: 1 })
+  const target = taskRig({ [harness]: engine })
+  const toolsRead = 'litch/internal/thread/tools/read'
+  const read = engine.handlers[toolsRead]
+  assert.ok(read)
+  const message = '原生会话正在变更，请稍后重试'
+  try {
+    const client = await tasksClient(target)
+    const { task } = await client.call('litch/task/create', {
+      ...intervalTask(target.stateDir, 55),
+      target: { kind: 'thread', harness, threadId },
+    })
+    engine.handlers[toolsRead] = () => {
+      throw new RpcFailure(-32009, message)
+    }
+    target.clock.advance(55 * MINUTE)
+    const failed = await finished(client)
+    assert.deepEqual(failed.error, { code: 'internal', message })
+    assert.equal(failed.turnId, null)
+    const active = await taskOf(client, task.id)
+    assert.equal(active.status, 'active')
+    assert.equal(active.revision, task.revision)
+    assert.equal(active.nextRunAt, task.nextRunAt + 55 * 60)
+    assert.deepEqual(active.lastError, failed.error)
+
+    engine.handlers[toolsRead] = read
+    target.clock.advance(55 * MINUTE)
+    await until('下个日程在原会话执行成功', async () => {
+      const run = await lastRun(client)
+      return run.id !== failed.id && run.status === 'succeeded' && run.threadId === threadId
+    })
+    assert.equal((await taskOf(client, task.id)).lastError, null)
+    assert.equal(engine.turns.length, 1)
+  } finally {
+    await target.close()
+  }
+})
+
+const resumeFailures = [
+  [
+    'codex',
+    't',
+    -32600,
+    'thread t is closing; retry thread/resume after the thread is closed',
+    false,
+  ],
+  ['codex', 't', -32600, 'no rollout found for thread id t', true],
+  [
+    'codex',
+    't',
+    -32600,
+    'session t is archived. Run `codex unarchive t` to unarchive it first.',
+    true,
+  ],
+  ['claude-code', 't', -32602, '未知会话', true],
+  ['agy', 'agy:acp:t', -32004, 'Antigravity 账号正在变更，请稍后重试', false],
+  ['agy', 'agy:sdk:t', -32602, 'thread not found: t', true],
+  ['agy', 'agy:acp:@12345678-1234-1234-1234-123456789abc:t', -32602, 'thread not found: t', true],
+  ['acp', 't', -32602, 'thread not found: t', true],
+  ['dsh', 't', -32602, 'connection closed', false],
+  ['opencode', 't', -32602, 'thread not found: t', true],
+  ['opencode', 't', -32602, 'thread not found: another-thread', false],
+] as const
+
+for (const [harness, threadId, code, message, missing] of resumeFailures) {
+  test(`${harness} 恢复拒绝（${message}）：${missing ? '暂停' : '继续排程'}`, async () => {
+    const engine = new TaskEngine(harness)
+    engine.threads.push({ id: threadId, updatedAt: 1 })
+    const target = taskRig({ [harness]: engine })
+    try {
+      const client = await tasksClient(target)
+      const { task } = await client.call('litch/task/create', {
+        ...intervalTask(target.stateDir),
+        target: { kind: 'thread', harness, threadId },
+      })
+      const method =
+        harness === 'claude-code' ? 'litch/internal/thread/tools/read' : 'thread/resume'
+      engine.handlers[method] = () => {
+        throw new RpcFailure(code, message)
+      }
+      await client.call('litch/task/runNow', { id: task.id })
+      const run = await finished(client)
+      const current = await taskOf(client, task.id)
+      assert.equal(run.status, 'failed')
+      assert.equal(run.error.code, missing ? 'threadMissing' : 'internal')
+      assert.ok(run.error.message.endsWith(message))
+      assert.equal(current.status, missing ? 'paused' : 'active')
+      assert.equal(current.nextRunAt, missing ? null : task.nextRunAt)
+    } finally {
+      await target.close()
+    }
+  })
+}
+
+test('恢复应答没有目标会话：记失败但不暂停', async () => {
+  const engine = new TaskEngine('codex')
+  engine.threads.push({ id: 't', updatedAt: 1 })
+  const target = taskRig({ codex: engine })
+  try {
+    const client = await tasksClient(target)
+    const { task } = await client.call('litch/task/create', {
+      ...intervalTask(target.stateDir),
+      target: { kind: 'thread', harness: 'codex', threadId: 't' },
+    })
+    engine.handlers['thread/resume'] = () => ({ thread: { id: 'another-thread' } })
+    await client.call('litch/task/runNow', { id: task.id })
+    const run = await finished(client)
+    assert.equal(run.status, 'failed')
+    assert.equal(run.error.code, 'internal')
+    assert.equal((await taskOf(client, task.id)).status, 'active')
+    assert.equal(engine.turns.length, 0)
   } finally {
     await target.close()
   }
