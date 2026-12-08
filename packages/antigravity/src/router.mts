@@ -262,7 +262,7 @@ export class AntigravityRouter implements Backend {
         ) {
           this.accounts.change(id, 'signedOut')
           this.quotas.get(id)?.invalidate()
-          if (this.lockedAccounts.has(id))
+          if (this.lockedAccounts.has(id) && view.issue?.kind !== 'verificationRequired')
             throw new ProtocolError(
               -32004,
               'Antigravity 未提供独立的账号身份或本槽登录记录；请使用隔离的执行设备',

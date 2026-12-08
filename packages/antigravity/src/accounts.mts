@@ -128,8 +128,10 @@ export class AgyAccounts {
   verify(id: string, raw: unknown): void {
     const slot = this.assertPresent(id)
     const identity: Identity = {}
+    let conflictingReports = false
     if (raw && typeof raw === 'object') {
       const fields = raw as Record<string, unknown>
+      conflictingReports = fields.conflict === true
       for (const key of identityFields)
         if (typeof fields[key] === 'string' && /^[0-9a-f]{64}$/.test(fields[key]))
           identity[key] = fields[key]
@@ -147,7 +149,7 @@ export class AgyAccounts {
         row.state !== 'deleted' &&
         identityFields.some((key) => identity[key] && row.identity?.[key] === identity[key]),
     )
-    if (changed || duplicate || (slot.identity && !confirmed)) {
+    if (conflictingReports || changed || duplicate || (slot.identity && !confirmed)) {
       this.change(id, 'mismatch')
       throw new ProtocolError(
         -32004,

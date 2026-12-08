@@ -7,19 +7,36 @@ import { agyIdentity } from './agy-identity.mjs'
 import { choices } from './catalog.mjs'
 import { AcpError } from './connection.mjs'
 import { settings } from './envelope.mjs'
+import type { AgentHandle } from './runtime.mjs'
 import type { AcpServer } from './server.mjs'
 
 export async function readAuth(s: AcpServer): Promise<{ view: AcpAuthView; identity: unknown }> {
   const agent = await s.runtime.agent()
+  const result = await readAgentAuth(s, agent)
+  if (s.agentId === 'agy' && !s.runtime.isCurrentAccount(agent)) {
+    // 首次读取可能让 CLI 落下鉴权方式缓存。闲置进程退休后再核对一次，不采信旧进程。
+    const current = await s.runtime.agent()
+    if (current !== agent) return readAgentAuth(s, current)
+  }
+  return result
+}
+
+async function readAgentAuth(s: AcpServer, agent: AgentHandle) {
   let status: AcpAuthView['status'] = 'unknown'
   let issue: AcpAuthView['issue']
   let identity = agent.accountIdentity
+  let conflict = false
   // 列表只读。运行时换代后，旧进程的结果不能代表新登录。
   if (s.agentId === 'agy' && agent.caps.list) {
     try {
       const page = await agent.connection.request('session/list', {}, 10000)
       if (s.runtime.isCurrentAccount(agent)) {
-        identity = { ...identity, ...agyIdentity(page) }
+        const observed = agyIdentity(page)
+        const existing = identity
+        conflict = (['subject', 'id', 'email'] as const).some(
+          (field) => existing?.[field] && observed[field] && existing[field] !== observed[field],
+        )
+        identity = { ...identity, ...observed }
         status = 'signedIn'
         const verification = s.verificationFor(agent)
         if (verification) issue = { kind: 'verificationRequired', text: verification }
@@ -49,7 +66,8 @@ export async function readAuth(s: AcpServer): Promise<{ view: AcpAuthView; ident
       logout: agent.caps.logout,
       instruction: s.agentId === 'agy' ? 'agy acp --login' : null,
     },
-    identity: status === 'signedIn' ? identity : null,
+    identity:
+      status === 'signedIn' ? { ...identity, ...(conflict ? { conflict: true } : {}) } : null,
   }
 }
 
