@@ -7,6 +7,7 @@ import {
   type ManagerIssueEvent,
   type ManagerIssueHeadV2,
   type ManagerIssueNumber,
+  type ManagerIssueOutcome,
   type ManagerIssueOverview,
   type ManagerIssueSource,
   type ManagerIssueStateWhy,
@@ -93,6 +94,17 @@ const rowFromDb = (row: Record<string, unknown>): IssueIndexRow => ({
   searchText: String(row.search_text),
   head: JSON.parse(String(row.head)) as StoredHead,
 })
+
+const stateAt = (
+  base: IssueIndexRow['base'],
+  why: IssueIndexRow['why'],
+  since: number | null,
+  lastActivity: number,
+  now: number,
+) =>
+  base === 'soft'
+    ? resolveIssueState({ kind: 'soft' }, lastActivity, now)
+    : { state: base, why: why as ManagerIssueStateWhy, since: since ?? lastActivity }
 export class ManagerIssueIndex {
   readonly owner: DeviceManagers
   /** 等事务提交后再发的 state 通知：managerId → X-n */
@@ -540,14 +552,7 @@ export class ManagerIssueIndex {
     }
   }
   headOf(managerId: string, row: IssueIndexRow, now: number): ManagerIssueHeadV2 {
-    const resolved =
-      row.base === 'soft'
-        ? resolveIssueState({ kind: 'soft' }, row.lastActivity, now)
-        : {
-            state: row.base,
-            why: row.why as ManagerIssueStateWhy,
-            since: row.since ?? row.lastActivity,
-          }
+    const resolved = stateAt(row.base, row.why, row.since, row.lastActivity, now)
     const head = row.head
     return {
       id: row.issueId,
@@ -580,6 +585,37 @@ export class ManagerIssueIndex {
       const row = this.row(managerId, id)
       return row ? [this.headOf(managerId, row, now)] : []
     })
+  }
+  /** 第一版排序和筛选只要状态；完整的列表头留到切页后再读。 */
+  legacyListStates(
+    managerId: string,
+    now: number,
+  ): Map<string, Pick<ManagerIssueHeadV2, 'state' | 'stateWhy' | 'stateSince' | 'outcome'>> {
+    const rows = this.db
+      .prepare(
+        'SELECT issue_id, base, why, since, last_activity, outcome FROM issue_state WHERE manager_id=?',
+      )
+      .all(managerId)
+    return new Map(
+      rows.map((row) => {
+        const resolved = stateAt(
+          row.base as IssueIndexRow['base'],
+          row.why as IssueIndexRow['why'],
+          row.since as number | null,
+          Number(row.last_activity),
+          now,
+        )
+        return [
+          String(row.issue_id),
+          {
+            state: resolved.state,
+            stateWhy: resolved.why,
+            stateSince: resolved.since,
+            ...(row.outcome ? { outcome: row.outcome as ManagerIssueOutcome } : {}),
+          },
+        ]
+      }),
+    )
   }
   /** 最近活跃的未结束 X-n（错误提示里的候选）。 */
   recent(managerId: string, limit: number): { id: ManagerIssueNumber; title: string }[] {

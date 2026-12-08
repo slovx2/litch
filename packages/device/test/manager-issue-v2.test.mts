@@ -10,7 +10,11 @@ import {
   managerIssueErrorText,
   MANAGER_ISSUE_V2_METHOD as V2,
 } from '../../protocol/src/manager-issue-v2.mjs'
-import { MANAGER_ISSUE_METHOD as M } from '../../protocol/src/manager-issues.mjs'
+import {
+  MANAGER_ISSUE_METHOD as M,
+  type ManagerIssue,
+  type ManagerIssuePage,
+} from '../../protocol/src/manager-issues.mjs'
 import { MANAGER_POST_METHOD } from '../../protocol/src/manager-posts.mjs'
 import { recordExternalIssueEvent } from '../src/external/issue-events.mjs'
 import { ExternalStore } from '../src/external-store.mjs'
@@ -640,6 +644,49 @@ test('issues/list 与 objects/list：第二版连接按 issue 筛选与分组、
       order: 'newest',
       groupBy: 'issue',
     }),
+  )
+})
+
+test('第一版列表：状态筛选、未读与元数据版本和详情一致，刷新后游标翻页正确', async (t) => {
+  const { env, client, managerId, ok } = await setup([...BASE, 'litchManagerIssueWaiting'])
+  t.after(() => env.close())
+  await ok('issue_create', { title: '待回复', body: '详情' })
+  await ok('issue_create', { title: '已放弃' })
+  await ok('issue_close', { id: 'X-2', outcome: 'dropped', reason: '无需处理' })
+  const managerStore = env.device.managers.store
+  managerStore.saveIssueMeta(managerId, 'X-1', { revision: 5, updatedAt: 2_000_000_000 })
+  managerStore.saveIssueNotification(managerId, 'event', 'X-1', 'user', '{}')
+
+  const list = async (params: Partial<ManagerIssuePage['query']>) =>
+    (
+      (await client.call(M.list, { managerId, limit: 1, order: 'pending', ...params })) as {
+        page: ManagerIssuePage
+      }
+    ).page
+  const first = await list({})
+  assert.equal(first.total, 2)
+  assert.ok(first.nextCursor)
+  const [entry] = first.entries
+  assert.equal(entry?.id, 'X-1')
+  const { issue } = (await client.call(M.read, { managerId, id: 'X-1' })) as { issue: ManagerIssue }
+  assert.deepEqual(entry?.waiting, issue.waiting)
+  assert.equal(entry?.status, issue.status)
+  assert.equal(entry?.revision, issue.revision)
+  assert.equal(entry?.updatedAt, issue.updatedAt)
+  assert.equal(entry?.unread, true)
+  assert.equal(entry?.preview, '详情')
+  assert.deepEqual(
+    (await list({ statuses: ['closed'] })).entries.map(({ id }) => id),
+    ['X-2'],
+  )
+  assert.deepEqual(
+    (await list({ cursor: first.nextCursor })).entries.map(({ id }) => id),
+    ['X-2'],
+  )
+  await client.call(M.seen, { managerId, id: issue.id, revision: issue.revision })
+  assert.equal(
+    (await list({ unread: true })).entries.some(({ id }) => id === issue.id),
+    false,
   )
 })
 

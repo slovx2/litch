@@ -46,6 +46,14 @@ export class ManagerIssueReads {
     own: IssueOwnerRow = this.owner.issueMembers.owner(ctx.managerId, id),
     related = this.owner.issueMembers.related(ctx.managerId, id),
   ): ManagerIssueMembership {
+    return this.projectMembership(ctx, id, own, related)
+  }
+  private projectMembership(
+    ctx: IssueFactContext,
+    id: string,
+    own: IssueOwnerRow,
+    related: ManagerIssueNumber[],
+  ): ManagerIssueMembership {
     const kind = managerIssueMemberKind(id)
     let issue: ManagerIssueMembership['issue'] = own === undefined ? null : own
     if (own === undefined && kind === 'line')
@@ -67,7 +75,8 @@ export class ManagerIssueReads {
     const related = this.owner.issueMembers.relatedMany(ctx.managerId, ids)
     const titles = new Map<string, string | null>()
     return heads.map((head) => {
-      const membership = this.membership(
+      // 批量结果没有该编号就没有归属行，无需再逐条查一次。
+      const membership = this.projectMembership(
         ctx,
         head.id,
         owners.get(head.id),
