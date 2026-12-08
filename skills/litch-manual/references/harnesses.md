@@ -267,6 +267,14 @@ turn ends the device switches to a fresh agy process.
 登录状态用 agy 的只读会话查询验证；未提供查询能力时显示“登录状态未知”，网络错误显示失败原因，不当作未登录。登录和凭据由 agy 自己管理；Litch
 不读取、复制或代存 OAuth 令牌。账号、套餐与第三方客户端的适用范围以 Google 当前政策为准，
 使用订阅前应确认相关账号风险；官方 ACP 接口存在不等于任意消费订阅包装都已获授权。
+Google 要求验证账号时，桌面和手机会话会把该回合标为失败，“账号”页会显示“需要验证”。
+两处均会显示 agy 提供的说明和安全链接。若 agy 只提供标题，可在 Antigravity CLI 用同一 Google 账号
+按验证提示操作，再回 Litch 重试。包含凭据或一次性参数的地址不会进入会话历史。
+
+If Google requires account verification, the turn fails on desktop and mobile, and Accounts shows
+Verification required. Both show the explanation and safe links supplied by agy. If agy only sends a
+title, follow the verification prompt in Antigravity CLI with the same account and retry in Litch.
+URLs containing credentials or one-time parameters are kept out of conversation history.
 
 同一 Antigravity 下不同会话可能属于不同后端。已打开会话的能力、模型、权限模式以该会话后端
 声明为准；改变新建默认后端不会把旧会话迁移过去。没有会话级声明时才使用 harness 默认能力。

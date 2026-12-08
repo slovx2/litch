@@ -318,6 +318,10 @@ async function prompt(params: any): Promise<object> {
       if (rest.includes('recovered')) say('Fixture recovered within the same turn.')
       break
     }
+    case 'fixture-verification-chunk': {
+      say('\n⚠ Verification Required\n')
+      break
+    }
     // 照 agy 的压缩：不推正文，压完报一次占用；历史换成一条摘要
     case '/compact': {
       await Promise.race([stopped, sleep(Number(process.env.FAKE_ACP_COMPACT_MS ?? 0))])
@@ -783,6 +787,7 @@ async function handle(method: string, params: any): Promise<unknown> {
     case 'session/list':
       if (probeDir) writeFileSync(join(probeDir, 'conversation_summaries.db'), 'fake summaries')
       if (process.env.FAKE_ACP_LIST_ERROR) throw { code: -32603, message: 'connection failed' }
+      if (process.env.FAKE_ACP_LIST_FAILURE) throw JSON.parse(process.env.FAKE_ACP_LIST_FAILURE)
       if (process.env.FAKE_ACP_AUTH_REQUIRED === '1')
         throw { code: -32000, message: 'Authentication required' }
       return {
@@ -837,6 +842,15 @@ async function handle(method: string, params: any): Promise<unknown> {
       return {}
     }
     case 'session/prompt': {
+      const fixture = params.prompt?.find(
+        (block: any) => typeof block?.text === 'string' && block.text.startsWith('fixture-rpc '),
+      )
+      if (fixture && process.env.FAKE_ACP_RPC_FAILURES) {
+        const reply = JSON.parse(process.env.FAKE_ACP_RPC_FAILURES)[
+          fixture.text.slice('fixture-rpc '.length)
+        ]
+        if (reply) throw reply
+      }
       if (params.prompt?.some((block: any) => block?.text === 'fixture quota exhausted'))
         throw { code: -32603, message: '429 RESOURCE_EXHAUSTED: model quota is exhausted' }
       if (signedOutAtStart) throw AUTH_REQUIRED
@@ -878,7 +892,12 @@ lines.on('line', (line) => {
     (error) =>
       send({
         id: message.id,
-        error: { code: error?.code ?? -32603, message: error?.message ?? String(error) },
+        error: {
+          code: error?.code ?? -32603,
+          message: error?.message ?? String(error),
+          data: error?.data,
+          _meta: error?._meta,
+        },
       }),
   )
 })

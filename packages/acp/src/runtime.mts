@@ -89,6 +89,15 @@ export class AcpRuntime {
     return this.running
   }
 
+  /** 等忙碌进程退休期间，它的结果仍可收尾，但不能代表当前账号。 */
+  isCurrentAccount(agent: AgentHandle): boolean {
+    return (
+      agent === this.running &&
+      agent !== this.stale &&
+      (this.events.account === undefined || this.events.account() === this.startedAccount)
+    )
+  }
+
   /** agy 登录统一走独立的 `agy acp --login`，避免阻塞常驻 ACP stdio。 */
   terminalLogin(): ChildProcess {
     const handle = this.running
@@ -113,10 +122,8 @@ export class AcpRuntime {
   agent(resolved?: ResolvedAgent): Promise<AgentHandle> {
     const running = this.running
     if (running && !running.connection.closed) {
-      const outdated =
-        running === this.stale ||
-        (this.events.account !== undefined && this.events.account() !== this.startedAccount)
-      if (!outdated || !(this.events.retirable?.(running) ?? true)) return Promise.resolve(running)
+      if (this.isCurrentAccount(running) || !(this.events.retirable?.(running) ?? true))
+        return Promise.resolve(running)
       this.stale = null
       this.log(`\n[${new Date().toISOString()}] 账号已变更，换一个 agent 进程\n`)
       this.starting ??= this.close()

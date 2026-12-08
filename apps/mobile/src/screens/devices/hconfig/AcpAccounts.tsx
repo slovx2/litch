@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Linking, ScrollView, StyleSheet, TextInput, View } from 'react-native'
 import { whyNot } from '../../../../../../packages/ui/src/app/errors.ts'
 import { useAcpAuth } from '../../../../../../packages/ui/src/devices/hconfig/useAcpAuth.ts'
+import { DiagnosticText } from '../../../detail/DiagnosticText'
 import { useChannel } from '../../../shell/services'
 import { useT } from '../../../ui/i18n'
 import { Button } from '../../../ui/kit/controls'
@@ -21,14 +22,21 @@ export function AcpAccounts({ deviceId, harness }: { deviceId: string; harness: 
   useEffect(() => {
     if (attemptId) setOpen(true)
   }, [attemptId])
-  const { c } = useTheme()
+  const { c, font } = useTheme()
+  const status =
+    data?.issue?.kind === 'verificationRequired'
+      ? 'verificationRequired'
+      : (data?.status ?? 'unknown')
   return (
     <ScrollView testID="hc:acp:accounts">
       <Note text={t('hc.acp.title')} />
-      <Note
-        testID="hc:acp:status"
-        text={t(busy ? `hc.acp.${busy}` : `hc.acp.${data?.status ?? 'unknown'}`)}
-      />
+      <Note testID="hc:acp:status" text={t(busy ? `hc.acp.${busy}` : `hc.acp.${status}`)} />
+      {data?.issue ? (
+        <DiagnosticText
+          text={data.issue.text}
+          style={{ color: c.ink, fontSize: font.size.meta, paddingHorizontal: 16 }}
+        />
+      ) : null}
       {error ? <Note text={t('hc.acp.failed', { reason: whyNot(error, t) })} /> : null}
       {/* 登录的几步在弹出的框里；关了框登录照旧进行，按钮行里留一个入口 */}
       {login ? (

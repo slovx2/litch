@@ -53,6 +53,7 @@ import { notePressed } from './comments/hub'
 import { linkCommentRefs, parseCommentHref } from './comments/refs'
 import { useToggleInPlace, useTranscript } from './context'
 import { DeliveryMark } from './DeliveryMark'
+import { DiagnosticText } from './DiagnosticText'
 import { FileCard } from './FileCard'
 import { linkIssues } from './issue-links'
 import { fileHref, linkify } from './links'
@@ -593,6 +594,7 @@ export const StatusCell = memo(function StatusCell({ row }: Props<'status'>) {
 export const ErrorCell = memo(function ErrorCell({ row }: Props<'error'>) {
   const t = useT()
   const theme = useTheme()
+  const { openLink } = useTranscript()
   const { c, font } = theme
   return (
     <View
@@ -606,9 +608,11 @@ export const ErrorCell = memo(function ErrorCell({ row }: Props<'error'>) {
           {t('turn.claudeRefusal')}
         </Text>
       ) : null}
-      <Text style={{ color: c.err, fontSize: font.size.meta, lineHeight: 19 }}>
-        {claudeRefusalDetail(row.text)}
-      </Text>
+      <DiagnosticText
+        text={claudeRefusalDetail(row.text)}
+        style={{ color: c.err, fontSize: font.size.meta, lineHeight: 19 }}
+        openLink={openLink}
+      />
     </View>
   )
 })

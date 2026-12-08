@@ -4,6 +4,7 @@ import { whyNot } from '../../app/errors.ts'
 import { InfoTip } from '../../app/InfoTip.tsx'
 import { SetupDialog } from '../../app/SetupDialog.tsx'
 import { useServices } from '../../app/services.tsx'
+import { DiagnosticText } from '../../transcript/DiagnosticText.tsx'
 import { openOutside } from './parts.tsx'
 import { useAcpAuth } from './useAcpAuth.ts'
 
@@ -12,6 +13,10 @@ export function AcpAccounts({ deviceId, harness }: { deviceId: string; harness: 
   const { channel } = useServices()
   const { data, busy, error, methods, login, run } = useAcpAuth(channel, deviceId, harness)
   const [code, setCode] = useState('')
+  const status =
+    data?.issue?.kind === 'verificationRequired'
+      ? 'verificationRequired'
+      : (data?.status ?? 'unknown')
   return (
     <div className="hc-tab" data-hc-tab="accounts">
       <div className="hc-card" data-acp-auth>
@@ -19,7 +24,12 @@ export function AcpAccounts({ deviceId, harness }: { deviceId: string; harness: 
           {t('hc.acp.title')}
           <InfoTip text={t('hc.acp.instruction')} />
         </h2>
-        <p role="status">{t(busy ? `hc.acp.${busy}` : `hc.acp.${data?.status ?? 'unknown'}`)}</p>
+        <p role="status">{t(busy ? `hc.acp.${busy}` : `hc.acp.${status}`)}</p>
+        {data?.issue ? (
+          <p className="form-note">
+            <DiagnosticText text={data.issue.text} openInSystem />
+          </p>
+        ) : null}
         {error ? (
           <p className="form-note bad" role="alert">
             {t('hc.acp.failed', { reason: whyNot(error, t) })}
