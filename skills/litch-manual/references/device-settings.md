@@ -189,7 +189,11 @@ SSH 私钥和“操作这台电脑”的自定义位置属于桌面本机，始�
 
    已注入的 Bash 会话使用缺省启动钩子，在登录 profile 重设 PATH 后恢复受管命令入口。Litch 保留用户自定义的 `BASH_ENV`；使用其他 shell 或自定义启动脚本时，应保留受管 PATH，Codex 的 `exec_command` 可用 `login: false` 避开登录 profile。不要为已注入的会话切到个人账号或另填令牌。需要与宿主凭据做系统级隔离时，应使用独立执行账号。更新设备后需重启运行时。
 
-   Qwen 在 Windows 上和 Antigravity 订阅登录方式下，Agent 自己的命令无法提供会话号，这条路径不能用来以经理身份写 GitHub；使用设备提供的回写工具，或选择能识别会话的 harness。Qwen 的已注入会话里，审批卡片上的命令前面会多出一行 `export LITCH_THREAD_ID=…`。Gemini 的已注入会话各占一个 Gemini 进程。设备上有经理开着注入时，新建的 Gemini 会话第一回合也单独起进程，比共用进程慢几秒；没有经理开注入时不受影响。OpenCode 为认出会话装了一个本地插件；OpenCode 有插件时，会先等它在配置目录里装插件依赖。设备连不上 npm 源，而这个依赖又从没装成过时，打开项目会多等约一分钟。
+   Qwen 在 Windows 上的原生命令无法提供设备会话号；请使用设备提供的回写工具。Qwen 的已注入会话里，审批卡片上的命令前面会多出一行 `export LITCH_THREAD_ID=…`。Gemini 的已注入会话各占一个 Gemini 进程。设备上有经理开着注入时，新建的 Gemini 会话第一回合也单独起进程，比共用进程慢几秒；没有经理开注入时不受影响。OpenCode 为认出会话装了一个本地插件；OpenCode 有插件时，会先等它在配置目录里装插件依赖。设备连不上 npm 源，而这个依赖又从没装成过时，打开项目会多等约一分钟。
+
+Antigravity 官方 ACP 的 `run_command` 可直接启动宿主命令，设备无法据此核验经理身份。设备不发 GitHub 或飞书命令租约；Litch 提供的命令入口会拦截 `gh`、`lark-cli` 和需要外部身份的 Git 命令。本地 Git 命令照常。请用 `external_*` 与 `litch_feishu`；这项限制不提供宿主 shell 沙箱，独立执行账号可隔离宿主凭据。
+
+Official Antigravity ACP can run host commands directly with `run_command`, where the device cannot verify the manager identity. The device does not issue GitHub or Feishu command leases. Litch's command entry points block `gh`, `lark-cli` and Git commands that need an external identity. Local Git still works. Use `external_*` and `litch_feishu`. This restriction does not sandbox the host shell; use a separate OS account to isolate host credentials.
 
 设备首先查看每个经理所绑定的机器人在已分配仓库中的通知，接收 @ 提及、指派和评审请求。已读通知也会采集；Litch 不会标为已读或改订阅。通知按 GitHub 返回的轮询间隔采集，至少 60 秒，独立于仓库来源间隔；限流时按返回时间重试。仓库事件仍按来源间隔另行核对，负责已绑定主题的跟进、CI、关闭与合并，也补查漏掉的请求。可在仓库的「就绪检查」查看通知权限与接口状态。
 

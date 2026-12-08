@@ -82,6 +82,9 @@ export const enManager = {
   'manager.resetPermissionUnknown':
     'Current permissions could not be verified. Switching is unavailable.',
   'manager.resetPermissionMismatch': 'Does not support the current permissions',
+  'manager.resetPermissionAgy':
+    'Keeps the current Antigravity permission mode and approval behavior.',
+  'manager.agyOpenTakeover': 'Preview handover',
   'manager.resetPermissionClaude': 'Uses Claude Code’s permission and approval rules.',
   'manager.resetPermissionCodex': 'Uses Codex’s sandbox and approval rules.',
   'manager.resetCapability.nativeBackground': 'Native background tasks',

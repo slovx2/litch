@@ -72,6 +72,7 @@ export function ManagerForm({
   initial,
   onCancel,
   onCreated,
+  onOpenTakeover,
   manager,
   disabled = false,
 }: {
@@ -79,6 +80,7 @@ export function ManagerForm({
   initial: Extract<ManagersRoute, { view: 'new' }>
   onCancel(): void
   onCreated(selection: Selection): void
+  onOpenTakeover?(): void
   manager?: ManagerView
   disabled?: boolean
 }) {
@@ -255,6 +257,9 @@ export function ManagerForm({
             id: 'manager-rules-need-session',
             text: (t) => t('manager.agyRulesNeedSession'),
             lifeMs: 8000,
+            ...(onOpenTakeover
+              ? { action: { label: (t) => t('manager.agyOpenTakeover'), run: onOpenTakeover } }
+              : {}),
           })
         onCreated({ deviceId, sessionId: manager.threadId, managerId: manager.id })
         return

@@ -8,13 +8,17 @@
 
 Antigravity 订阅方式使用官方 `agy acp`，可新建经理、读写本地看板、派发同 harness 或跨 harness 的全新工作线（`fresh`）并接收回报。派线须提供独立的背景和任务；经理不能以分叉方式派线。若工具桥未建立，新建或接回经理会明确报错。
 
-Antigravity 会话保留创建时的规则和工具。保存规则后会提示需要更换会话；当前会话不会原地更新，Antigravity 尚不能作为接班目标。Antigravity 经理不支持空闲自动压缩、临时议题助手或无人值守的 GitHub、飞书投递。Litch 后台命令完成后可唤醒会话；在 Antigravity 中启动此类命令须显式选择完全访问。
+Antigravity 会话保留创建时的规则和工具。保存规则后可从「需换会话」提示打开接班预览，确认后创建新会话。设备会先核对工具和权限，确认失败时保留原会话。Antigravity 不支持原地刷新、空闲自动压缩或临时议题助手。Litch 后台命令完成后可唤醒会话；启动此类命令须显式选择完全访问。
+
+GitHub 和飞书投递试点走设备受控的 `external_*` 和 `litch_feishu` 工具。绑定飞书应用后，若当前会话缺少飞书工具，需先确认接班。官方 ACP 的原生命令不提供设备凭据注入。
 
 New managers can use a ready harness on the selected device. Claude Code, Codex, Pi and Antigravity can use the device-local board. Permissions, forks and background capabilities vary by harness.
 
 Antigravity subscription mode uses the official `agy acp` command. It supports new managers, local board operations, fresh worklines on Antigravity or another harness, and workline reports. Provide a self-contained background and task for each workline. Forking a manager into a workline is unavailable. If the tool bridge fails, creation or reconnection reports an error.
 
-Antigravity sessions retain the rules and tools supplied at creation. Saved rule changes require a different session; Antigravity cannot yet be selected as a handover target. Automatic idle compaction, temporary issue chats and unattended GitHub or Feishu delivery are unavailable for Antigravity managers. A Litch background command can wake the session when it finishes. Starting one in Antigravity requires explicitly selecting Full access.
+Antigravity sessions retain the rules and tools supplied at creation. After saving rule changes, select **Preview handover** from the notice and confirm to create a new session. The device checks the tools and permissions first and keeps the old session if the check fails. In-place refresh, automatic idle compaction and temporary issue chats are unavailable. A Litch background command can wake the session when it finishes; starting one requires explicitly selecting Full access.
+
+The GitHub and Feishu delivery pilot uses the device-managed `external_*` and `litch_feishu` tools. After binding a Feishu app, confirm a handover if the current session lacks the Feishu tools. Official ACP shell commands do not receive device credentials.
 
 ### 看板中的 Mermaid / Mermaid on the board
 
@@ -354,9 +358,10 @@ desktop actions.
 
 桌面经理页右上角的重置图标、手机经理页“⋯”菜单里的「重置经理会话」只能由用户主动操作，每次都会确认。
 手机能力落后时，“⋯”上显示等待色记号，菜单项也说明有新版本能力。重置过程中菜单项禁用并显示等待原因。
-工具或指令比设备当前版本旧时，按钮显示等待色记号。设备支持接班设置时，桌面确认框可展开「接班设置」，手机在重置流程中选择接班设置，更换 harness、模型或推理强度；默认保留当前设置。第一批开放 Claude Code 和 Codex，其他运行方式仍列在候选中并说明不可选原因。设备、工作目录和当前权限固定，目标不支持该权限或当前权限无法核实时不能提交。
+工具或指令比设备当前版本旧时，按钮显示等待色记号。设备支持接班设置时，桌面确认框可展开「接班设置」，手机在重置流程中选择接班设置，更换 harness、模型或推理强度；默认保留当前设置。支持 Claude Code、Codex，以及声明支持持久系统提示和会话恢复的官方 Antigravity ACP。其他运行方式仍列在候选中并说明不可选原因。设备、工作目录和当前权限固定，目标不支持该权限或当前权限无法核实时不能提交。
 确认前显示当前经理 → 接班经理、模型、强度、权限及其执行说明，并列出能力和工作线默认设置的变化。工作线默认值继续遵守「跟随经理」语义；显式值保留，冲突时需在表单中调整，已有工作线保持原设置。
 Claude 设置不变时保留同一会话和完整历史，新能力在下一轮生效，只等待当前回合。更换 harness、模型或强度时（包括同为 Claude），以及其他引擎重置时，先等待经理回合、后台任务和临时追问结束，再生成交接摘要并创建新会话。看板和工作线保留，工作线继续运行；旧对话只读，可从确认框中的历史入口打开。
+涉及 Antigravity 的接班会保留经理 ID、待办和回报队列，并迁移指向旧会话的定时任务。正在运行的定时任务须先完成。旧会话归档后仍可读取。
 新经理接收交接摘要和当前工作索引，按需读取看板及旧历史；未写入摘要或看板的对话细节不会自动进入新会话。摘要失败后需再次确认才能仅根据看板和工作索引接手，重试锁定原目标。已提交切换但接班首轮失败时显示「已切换，接班未成功」。
 等待期间显示已确认的源 → 目标，可使用原重置图标取消；发送消息或插话会取消等待并正常提交。摘要或应用开始后不能取消。重置期间回报先排队，完成或设备重连后客户端重新订阅。设备未提供接班设置时保留原重置流程。
 重置时按设备当前开关补齐或移除浏览器、Computer Use、操作本机工具，并在设备提供定时任务时补齐定时任务工具。
@@ -365,11 +370,12 @@ Claude 设置不变时保留同一会话和完整历史，新能力在下一轮�
 Use the reset icon at the top right on desktop, or **Reset manager session** in the mobile manager page's **⋯** menu.
 Both always ask for confirmation. On mobile, an amber marker on **⋯** highlights available updates;
 the menu entry is disabled with a waiting explanation while a reset is in progress. An amber
-dot means tools or instructions are behind the connected device’s current definitions. When the device supports handover settings, expand **Handover settings** in the desktop confirmation dialog, or choose handover settings in the mobile reset flow, to change harness, model or reasoning effort. Current settings are selected initially. Claude Code and Codex are available first; other runtimes remain listed with their unavailable reasons. Device, working directory and current permissions are fixed. Unsupported or unverifiable permissions block submission.
+dot means tools or instructions are behind the connected device’s current definitions. When the device supports handover settings, expand **Handover settings** in the desktop confirmation dialog, or choose handover settings in the mobile reset flow, to change harness, model or reasoning effort. Current settings are selected initially. Supported targets are Claude Code, Codex and official Antigravity ACP that declares persistent system instructions and session resume. Other runtimes remain listed with their unavailable reasons. Device, working directory and current permissions are fixed. Unsupported or unverifiable permissions block submission.
 The preview shows current → incoming manager, model, effort, permission behavior, capability changes and workline default changes. Defaults keep their follow-manager meaning. Explicit values remain; resolve conflicts in the form. Existing worklines keep their settings.
 On mobile, **Review handover** opens the final confirmation after selecting settings. The settings and confirmation dialogs keep their actions visible while the details scroll. Reasoning effort labels follow the selected language.
 
 With unchanged Claude settings, the same session and full history remain, and new capabilities apply on the next turn after the current turn finishes. Changing harness, model or effort, including within Claude, starts a new session. Resets on other harnesses also replace the session. Replacement waits for the manager’s turn, background tasks and temporary questions, then generates a handover summary. The board and worklines remain; worklines keep running. The previous conversation becomes read-only history, accessible from the reset dialog.
+A handover involving Antigravity keeps the manager ID, to-dos and queued reports, and moves scheduled tasks that target the old session. A running scheduled task must finish first. The archived session remains readable.
 The incoming manager receives the summary and current work index, and reads the board and previous history as needed. Conversation details outside the summary or board do not automatically enter the new session. If summarizing fails, confirm again to continue with the board and work index; the original target stays locked. A committed switch whose first handover turn failed shows **Switched; handover did not succeed**.
 While waiting, the confirmed source → target is shown and the reset icon cancels the operation. Sending a message or steering cancels the wait and submits the input normally. Cancellation ends when summarizing or applying starts. Reports queue meanwhile; completion and reconnection refresh subscriptions. Devices without handover support keep the existing reset flow.
 Reset adds or removes browser, Computer Use and local-machine tools according to current device settings,

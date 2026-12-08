@@ -55,7 +55,7 @@ import type {
 import { CODEX_WAIT_RULE } from './native-background-wake.mjs'
 
 export const GITHUB_IDENTITY_RULE =
-  'With GitHub injection enabled, use the managed gh and Git. If a login shell hides them, retry Codex exec_command with login: false. If identity verification fails, stop and report it; do not switch to a personal login, token or another machine.'
+  'In official Antigravity ACP, use the device external_* tools for GitHub; its shell cannot obtain a device identity. On other backends, with GitHub injection enabled, use the managed gh and Git. If a login shell hides them, retry Codex exec_command with login: false. If identity verification fails, stop and report it; do not switch to a personal login, token or another machine.'
 
 export { MANAGER_TODO_NOTE }
 

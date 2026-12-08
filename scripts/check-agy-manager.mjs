@@ -6,6 +6,8 @@ import { once } from 'node:events'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+// 进程变量只读一次；夹具中设备与 ACP 各有一份构建，先把 CLI 路径交给设备。
+import '../packages/device/dist/packages/shared/src/adapter-cli.mjs'
 import { AcpServer } from '../packages/acp/dist/acp/src/server.mjs'
 import { startWebSocketTransport } from '../packages/acp/dist/shared/src/transports.mjs'
 import { unixConnector } from '../packages/device/dist/packages/device/src/sockets.mjs'
@@ -19,6 +21,7 @@ import {
 import { MANAGER_ISSUE_METHOD } from '../packages/device/dist/packages/protocol/src/manager-issues.mjs'
 import { SESSION_TREE_METHOD } from '../packages/device/dist/packages/protocol/src/session-tree.mjs'
 import { checkDelivery } from './check-agy-manager-delivery.mjs'
+import { checkExternal, externalFixture } from './check-agy-manager-external.mjs'
 import {
   agyModel,
   background,
@@ -29,6 +32,7 @@ import {
   sameResult,
   sameTask,
 } from './check-agy-manager-model.mjs'
+import { checkCrossTakeover, checkTakeover } from './check-agy-manager-takeover.mjs'
 import {
   codexConfig,
   codexSocketCleanup,
@@ -45,13 +49,19 @@ const paths = Object.fromEntries(
 )
 for (const directory of Object.values(paths)) mkdirSync(directory)
 const evidence = process.env.LITCH_AGY_MANAGER_OUTPUT
+const takeover = process.env.LITCH_AGY_MANAGER_TAKEOVER === '1'
+const external = takeover && process.env.LITCH_AGY_MANAGER_EXTERNAL === '1'
+const fixture = external
+  ? await externalFixture({ root, work: paths.work, state: paths.device })
+  : null
 const report = (name, data) => {
   if (evidence) appendFileSync(join(evidence, name), `${JSON.stringify(data)}\n`)
 }
 const log = (line) => report('device.jsonl', line)
 const remote = await agyModel((row) => report('agy-model.jsonl', row))
 const responses = []
-const codexModel = await startResponsesModel((body) => {
+const crossGate = Promise.withResolvers()
+const codexModel = await startResponsesModel(async (body) => {
   responses.push({
     input: userText(body),
     managerTools: body.tools?.some((tool) => tool.name === 'litch_manager') ?? false,
@@ -59,6 +69,7 @@ const codexModel = await startResponsesModel((body) => {
       JSON.stringify(body).includes(rule),
     ),
   })
+  if (userText(body).includes(crossTask)) await crossGate.promise
   return { text: userText(body).includes(crossTask) ? crossResult : 'Codex fixture ready.' }
 })
 const base = {
@@ -80,6 +91,9 @@ const agySocket = join(root, 'agy.sock')
 const codexSocket = join(root, 'codex.sock')
 const agyEnv = {
   ...base,
+  ...(fixture
+    ? { PATH: `${join(paths.device, 'external-agent-gh', 'command')}:${base.PATH}` }
+    : {}),
   CHA_ACP_AGENT: 'agy',
   CHA_AGY_CLI: agy,
   CHA_AGY_ARGS: evidence
@@ -89,7 +103,7 @@ const agyEnv = {
   GOOGLE_GEMINI_BASE_URL: remote.url,
 }
 const control = new FakeControl([managed('agy'), { ...managed('codex'), native: true }])
-let acp, transport, codexProcess, device, manager, managerThread
+let acp, router, transport, codexProcess, device, manager, managerThread
 let cleanupCodexSocket = () => {}
 const text = (value) => [{ type: 'text', text: value }]
 const wait = async (predicate, description, ms = 30_000) => {
@@ -106,11 +120,31 @@ const idle = () => !device.device.sessionTree.isActive(managerThread)
 const queue = () => device.device.sessionTree.store.notes(managerThread)
 const openAcp = async () => {
   acp = new AcpServer(paths.agy, agyEnv)
+  if (takeover) {
+    const request = acp.agentRequest.bind(acp)
+    acp.agentRequest = (method, params, ...rest) => {
+      if (method === 'session/request_permission') {
+        report('acp-approval-probe.jsonl', {
+          sessionId: params.sessionId,
+          call: params.toolCall,
+          mounted:
+            acp.clientTools.detectPermission(params.sessionId, params.toolCall)?.mcpName ?? null,
+        })
+      }
+      return request(method, params, ...rest)
+    }
+  }
   await acp.ask(await acp.runtime.agent(), 'authenticate', { methodId: 'gemini-api-key' })
+  if (takeover) {
+    const { AntigravityRouter } = await import(
+      '../packages/antigravity/dist/antigravity/src/router.mjs'
+    )
+    router = new AntigravityRouter(join(root, 'router'), { env: agyEnv, acp: async () => acp })
+  }
   transport = await startWebSocketTransport(
     `unix://${agySocket}`,
-    (peer, message) => acp.handle(peer, message),
-    (peer) => acp.closePeer(peer),
+    (peer, message) => (router ?? acp).handle(peer, message),
+    (peer) => (router ?? acp).closePeer(peer),
   )
 }
 const connect = async () => {
@@ -122,6 +156,8 @@ const connect = async () => {
     'litchManagerIssueV2',
     'sessionTree',
     'backgroundTasks',
+    'litchManagerResetTarget',
+    'deviceTasks',
   ])
   return client
 }
@@ -133,6 +169,7 @@ const openDevice = () =>
       stateDir: paths.device,
       control,
       log,
+      ...fixture?.options,
       dial: (address) => unixConnector(address === 'fake://agy' ? agySocket : codexSocket),
     },
   )
@@ -209,7 +246,9 @@ try {
       responses.some((row) => row.input.includes(crossTask)),
     '两条 fresh 工作线发给模型',
   )
+  await wait(idle, '经理派线回合结束')
   releaseSame()
+  crossGate.resolve()
   await wait(
     () => idle() && noteCount(sameResult) === 1 && noteCount(crossResult) === 1,
     '两个结果各回报一次',
@@ -333,6 +372,41 @@ try {
   assert.equal(noteCount('STOPPED_REPORT_519'), 1)
   assert.equal(noteCount('AGY_SHELL_RESULT_752'), 1)
   await wait(idle, '结案回合及收尾提醒结束')
+  if (takeover) {
+    if (fixture) await fixture.bind(device.device, manager)
+    managerThread = await checkTakeover({
+      client,
+      device: device.device,
+      managerThread,
+      manager,
+      acp,
+      remote,
+      wait,
+      report,
+      external,
+      async restart() {
+        await device.device.close()
+        device = openDevice()
+        client = await connect()
+        return { device: device.device, client }
+      },
+    })
+    await device.device.close()
+    device = openDevice()
+    client = await connect()
+    assert.equal((await client.call(MANAGER_METHOD.list, {})).managers[0]?.threadId, managerThread)
+    assert.equal((await board()).lines.length, 6)
+    console.log('通过：设备重启后保留 agy 接班绑定、工作线与结案数据')
+    if (fixture)
+      await checkExternal({
+        fixture,
+        device: device.device,
+        manager: device.device.managers.manager(manager.id),
+        remote,
+        wait,
+        report,
+      })
+  }
   await client.call(MANAGER_METHOD.end, { managerId: manager.id })
   await wait(() => device.device.managers.manager(manager.id).status === 'ended', '经理结束后只读')
   client.close()
@@ -340,13 +414,23 @@ try {
   assert.equal((await client.call(MANAGER_METHOD.list, {})).managers[0].status, 'ended')
   assert.equal((await issue()).issue.outcome, 'done')
   console.log('通过：官方 ACP 进程退出、设备重建、待投结果恢复、议题和经理结案、客户端重连无重发')
+  if (takeover)
+    await checkCrossTakeover({
+      client,
+      device: device.device,
+      managerInput: input,
+      wait,
+      report,
+    })
 } catch (error) {
   console.error(error)
   process.exitCode = 1
 } finally {
+  crossGate.resolve()
   await device?.device.close()
   await transport?.close()
-  await acp?.close()
+  if (router) await router.close()
+  else await acp?.close()
   if (codexProcess?.pid && codexProcess.exitCode === null && codexProcess.signalCode === null) {
     const exited = once(codexProcess, 'exit')
     codexProcess.kill()
@@ -355,6 +439,7 @@ try {
   cleanupCodexSocket()
   await codexModel.close()
   await remote.close()
+  await fixture?.close()
   if (evidence)
     writeFileSync(join(evidence, 'codex-model.json'), JSON.stringify(responses, null, 2))
   rmSync(root, { recursive: true, force: true })

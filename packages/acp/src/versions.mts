@@ -1,3 +1,4 @@
+import { AGY_MANAGER_TAKEOVER } from '../../protocol/src/resume-tools.mjs'
 import { CODEX_PROTOCOL_VERSION } from '../../shared/src/runtime-version.mjs'
 import pkg from '../package.json' with { type: 'json' }
 import type { AcpAgentId } from './agent.mjs'
@@ -33,7 +34,10 @@ export function runtimeInfo(
     // agent 在 initialize 里报的版本；不报的 agent 记成 unknown
     cliBuild: caps?.agentInfo?.version || 'unknown',
     // 同一个 clientUserMessageId 再发一遍回的是同一个回合（AcpServer.start）
-    capabilities: ['submission.idempotency'],
+    capabilities: [
+      'submission.idempotency',
+      ...(id === 'agy' && caps?.systemPromptAppend && caps.resume ? [AGY_MANAGER_TAKEOVER] : []),
+    ],
     releaseReady: false,
     ...declaration,
     ...(backgroundShell ? { features: { ...declaration.features, stopBackground: true } } : {}),

@@ -553,6 +553,7 @@ export class DeviceServer {
         this.openEngineLink(harness, { waitMs: taskTiming.harnessWaitMs }),
       backgroundRunning: (threadId) => this.background.running(threadId),
       backgroundWakes: (threadId) => this.background.wakes(threadId),
+      heldTarget: (threadId) => this.managers?.resets.holdsTaskTarget(threadId) ?? false,
       continuationPending: (threadId) => this.nativeBackground?.pending(threadId) ?? false,
       // 工作树在下面才建好，用的时候再取
       worktrees: () => this.worktrees,
@@ -650,21 +651,32 @@ export class DeviceServer {
           ),
         ].sort(),
       }),
-      managerResetTasks: (threadId) => {
+      managerResetTasks: (threadId, transfer) => {
         if (!this.tasks) throw new Error('The scheduled task store is unavailable.')
         const tasks = this.tasks.store.tasks()
         const blocked = new Map(
           tasks
-            .filter((task) => task.target.kind === 'thread' && task.target.threadId === threadId)
+            .filter(
+              (task) =>
+                !transfer && task.target.kind === 'thread' && task.target.threadId === threadId,
+            )
             .map((task) => [task.id, { id: task.id, name: task.name }]),
         )
         for (const run of this.tasks.store.runsIn(['queued', 'running']))
-          if (run.threadId === threadId) {
+          if (
+            run.threadId === threadId &&
+            (!transfer || run.status === 'running' || this.tasks.isExecuting(run.id))
+          ) {
             const task = tasks.find((task) => task.id === run.taskId)
             blocked.set(run.taskId, { id: run.taskId, name: task?.name ?? run.taskId })
           }
         return [...blocked.values()]
       },
+      rebindManagerTasks: (from, to, harness) => {
+        if (!this.tasks) throw new Error('The scheduled task store is unavailable.')
+        this.tasks.rebindManagerTarget(from, to, harness)
+      },
+      resumeManagerTasks: () => this.tasks?.resumeManagerTargets(),
       announce: (method, params, extension) => this.announce(method, params, extension),
       machineLineageChanged: () => this.machineApprovals?.lineageChanged(),
       threadStarted: (harness, thread) => {

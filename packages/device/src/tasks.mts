@@ -37,7 +37,7 @@ import {
   TaskScheduler,
   type TaskSettings,
 } from './task-scheduler.mjs'
-import { openTaskDatabase, publicRun, type TaskRow, TaskStore } from './task-store.mjs'
+import { openTaskDatabase, publicRun, type RunRow, type TaskRow, TaskStore } from './task-store.mjs'
 import { TaskTurns } from './task-turns.mjs'
 import {
   badTarget,
@@ -81,6 +81,7 @@ export interface DeviceTasksOptions {
   /** 后台任务跑完了引擎会不会自己接着做。不给当不会 */
   backgroundWakes?(threadId: string): boolean
   continuationPending?(threadId: string): boolean
+  heldTarget?(threadId: string): boolean
   /** 设备层的工作树（每次在新工作树里跑的任务用）。没有 git、不给时是 null */
   worktrees?(): Worktrees | null
   /** 会话树对任务回合的接应（见 RunHost.hooks） */
@@ -136,6 +137,7 @@ export class DeviceTasks {
       backgroundRunning: (threadId) => options.backgroundRunning?.(threadId) ?? 0,
       backgroundWakes: (threadId) => options.backgroundWakes?.(threadId) ?? false,
       continuationPending: (threadId) => options.continuationPending?.(threadId) ?? false,
+      heldTarget: (threadId) => options.heldTarget?.(threadId) ?? false,
       log: options.log,
       taskChanged: (id) => this.changed('updated', id),
       runChanged: (run) => this.runChanged(run),
@@ -144,6 +146,40 @@ export class DeviceTasks {
       hooks: options.turnHooks ?? null,
       worktrees: () => options.worktrees?.() ?? null,
     })
+  }
+
+  isExecuting(runId: string): boolean {
+    return this.scheduler.isExecuting(runId)
+  }
+
+  resumeManagerTargets(): void {
+    this.scheduler.resumeTargets()
+  }
+
+  /** 重放接班提交票；任务身份和旧运行记录保留，只移交当前目标与尚未开始的运行。 */
+  rebindManagerTarget(from: string, to: string, harness: string): void {
+    const changed: string[] = []
+    const queued: RunRow[] = []
+    this.store.transaction(() => {
+      for (const task of this.store.tasks()) {
+        if (task.target.kind !== 'thread' || task.target.threadId !== from) continue
+        this.store.saveTask({
+          ...task,
+          target: { ...task.target, threadId: to, harness },
+          revision: task.revision + 1,
+          updatedAt: seconds(this.clock.now()),
+        })
+        changed.push(task.id)
+        const run = this.store.activeRun(task.id)
+        if (run?.status === 'queued' && run.threadId === from) {
+          const next = { ...run, threadId: to, harness }
+          this.store.updateRun(next)
+          queued.push(next)
+        }
+      }
+    })
+    for (const run of queued) this.runChanged(publicRun(run))
+    for (const id of changed) this.changed('updated', id)
   }
 
   /** 这个回合是定时任务发起的（会话树用它决定子会话的回合要不要唤醒父会话） */

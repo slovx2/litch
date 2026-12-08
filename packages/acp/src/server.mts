@@ -54,7 +54,7 @@ import {
   setModel,
 } from './catalog.mjs'
 import { readTextFile, Terminals, writeTextFile } from './client-side.mjs'
-import { ClientTools, toolInstructions } from './client-tools.mjs'
+import { AGY_MANAGER_BRIDGE, ClientTools, toolInstructions } from './client-tools.mjs'
 import { AcpError, HandlerError, type RequestTiming } from './connection.mjs'
 import { present } from './declaration.mjs'
 import { elicit } from './elicitation.mjs'
@@ -882,7 +882,7 @@ export class AcpServer {
         return null
       }
       case 'terminal/create':
-        return this.terminals.create(params)
+        return this.terminals.create(params, this.agentId === 'agy')
       case 'terminal/output':
         return this.terminals.output(params)
       case 'terminal/wait_for_exit':
@@ -1119,9 +1119,27 @@ export class AcpServer {
     raw: unknown,
   ): Promise<{ servers: unknown[]; key: string | null; meta: { _meta?: unknown } }> {
     const append = agent.caps.systemPromptAppend
-    const { servers, key } = await this.clientTools.mount(threadId, raw, !append)
+    const { servers, key } = await this.clientTools.mount(threadId, raw, !append, agent.generation)
     const stored = threadId !== null && this.store.getMeta(SYSTEM_PROMPT_META, threadId) === true
     return { servers, key, meta: append && !stored ? systemPromptMeta(toolInstructions(raw)) : {} }
+  }
+
+  /** 只读确认 fresh 会话的规则与桥接状态，不接受替换旧会话的工具。 */
+  async managerTakeoverSnapshot(id: string) {
+    if (this.agentId !== 'agy')
+      throw new ProtocolError(-32601, 'Manager takeover verification requires Antigravity ACP.')
+    const live = await this.load(id)
+    await this.attach(live)
+    if (
+      !this.clientTools.managerToolsListed(id) ||
+      this.store.getMeta(SYSTEM_PROMPT_META, id) !== true
+    )
+      throw new ProtocolError(
+        -32603,
+        'Antigravity did not confirm the manager tools and persisted rules.',
+      )
+    const { activePermissionProfile, approvalPolicy } = settings(this, live)
+    return { dynamicTools: this.clientTools.raw(id), activePermissionProfile, approvalPolicy }
   }
 
   /** session/new、load、resume、fork 的应答里带的模型、模式、配置项 */
@@ -1990,7 +2008,10 @@ export class AcpServer {
     this.saveTurns(live)
     live.generation = 0
     await this.terminals.closeAll(id)
-    this.clientTools.release(id)
+    this.clientTools.release(
+      id,
+      this.agentId === 'agy' && this.store.getMeta('thread', id)?.archived !== true,
+    )
     this.live.delete(id)
   }
 
@@ -2019,6 +2040,7 @@ export class AcpServer {
       'agyApproval',
       'environment',
       'dynamicTools',
+      AGY_MANAGER_BRIDGE,
       SYSTEM_PROMPT_META,
     ])
       this.store.deleteMeta(scope, id)

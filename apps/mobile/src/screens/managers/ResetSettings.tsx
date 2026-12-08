@@ -157,9 +157,11 @@ export function ResetSettings({
             </Text>
             <Text style={{ color: c.ink2 }}>
               {t(
-                target?.harness === 'claude-code'
-                  ? 'manager.resetPermissionClaude'
-                  : 'manager.resetPermissionCodex',
+                target?.harness === 'agy'
+                  ? 'manager.resetPermissionAgy'
+                  : harness === 'claude-code'
+                    ? 'manager.resetPermissionClaude'
+                    : 'manager.resetPermissionCodex',
               )}
             </Text>
             {title(t('manager.dispatch'))}

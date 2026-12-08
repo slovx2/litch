@@ -142,6 +142,7 @@ export interface ResetRecord {
   error?: string
   /** 已提交的换绑意图；跨库重放幂等，不声称 WAL 跨库原子。 */
   committed?: { manager: Manager; input: string }
+  sourceArchived?: boolean
   summaryTurnId?: string
   oldTools?: unknown[]
   operation?: ManagerResetOperation

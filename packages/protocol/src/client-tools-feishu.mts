@@ -41,7 +41,7 @@ export const FEISHU_TOOLS_INSTRUCTIONS =
   'feishu_send speaks as the bot: free chats send right away; approval chats wait for a person to approve the frozen content, so do not resend while it is awaiting_approval. ' +
   'Mention people only through the mentions parameter (names or open_ids resolved against the chat members); "@name" written in the text is not a mention. ' +
   'Keep the same operationId when retrying a call so it is not sent twice. Results that come back later (rejected, expired, failed) appear in a later Feishu delivery or via feishu_send_get. ' +
-  'For other Feishu APIs (docs, sheets, base, calendar, tasks, contacts) run the lark-cli command, as the bot by default; to act as a bound user who granted user identity (feishu_user_grant_request), prefix LITCH_FEISHU_AS_USER=<name or open_id>; see "lark-cli <domain> --help" and "lark-cli skills read <domain>". Its speaking calls follow the same chat rules: approval chats answer "sent for approval (A-n)", so do not retry them.'
+  'Official Antigravity ACP only supports the device litch_feishu tools; its shell cannot obtain a Feishu lease. On supported backends, for other Feishu APIs (docs, sheets, base, calendar, tasks, contacts) run the lark-cli command, as the bot by default; to act as a bound user who granted user identity (feishu_user_grant_request), prefix LITCH_FEISHU_AS_USER=<name or open_id>; see "lark-cli <domain> --help" and "lark-cli skills read <domain>". Its speaking calls follow the same chat rules: approval chats answer "sent for approval (A-n)", so do not retry them.'
 
 export const FEISHU_TOOLS: ClientToolNamespaceSpec = {
   type: 'namespace',

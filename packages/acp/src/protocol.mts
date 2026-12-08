@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path'
 import { EXTENSION } from '../../protocol/src/device.mjs'
+import { RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
 import { backgroundTerminalsPage, withBackground } from '../../shared/src/background-report.mjs'
 import { gitDiffToRemote } from '../../shared/src/git-diff-remote.mjs'
 import { declaredExtensions } from '../../shared/src/harness-declaration.mjs'
@@ -294,6 +295,8 @@ export async function dispatch(s: AcpServer, peer: RpcPeer, method: string, p: a
 // 会话、回合、技能这些
 async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Promise<any> {
   switch (method) {
+    case RESUME_TOOLS_READ:
+      return s.managerTakeoverSnapshot(requiredString(p.threadId, 'threadId'))
     case 'thread/start': {
       const cwd = p.cwd ?? process.cwd()
       if (typeof cwd !== 'string' || !isAbsolute(cwd))

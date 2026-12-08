@@ -185,6 +185,8 @@ export const enExternal: Record<keyof typeof zhExternal, Entry> = {
   'ext.code.manager_tools_outdated': 'Update the manager’s GitHub tools to resume delivery',
   'ext.code.manager_inactive': 'No active manager can receive this request',
   'ext.code.manager_unassigned': 'Assign a manager to this repository',
+  'ext.code.agy_acp_external_tools_only':
+    'Antigravity ACP uses device tools for GitHub. Native commands receive no device credentials.',
   'ext.code.agent_uses_device_credentials':
     'Agents use credentials on this device. Execution isolation is unverified.',
   'ext.code.device_autostart_ready': 'The device service starts automatically',

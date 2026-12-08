@@ -9,7 +9,13 @@ import { useKey, useServices } from '../app/services.tsx'
 
 import { ResetTargetManager } from './ResetTargetManager.tsx'
 
-type ResetProps = { manager: ManagerView; disabled: boolean; autoOpenFailure?: boolean }
+type ResetProps = {
+  manager: ManagerView
+  disabled: boolean
+  autoOpenFailure?: boolean
+  takeoverRequested?: boolean
+  setTakeoverRequested?: (value: boolean) => void
+}
 
 export function ResetManager(props: ResetProps) {
   const { manager } = props

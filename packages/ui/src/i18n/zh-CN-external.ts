@@ -185,6 +185,7 @@ export const zhExternal = {
   'ext.code.manager_tools_outdated': '经理的 GitHub 工具需要更新，更新前暂不投递',
   'ext.code.manager_inactive': '没有可接收请求的活动经理',
   'ext.code.manager_unassigned': '请为此仓库分配经理',
+  'ext.code.agy_acp_external_tools_only': 'Antigravity ACP 使用设备外部工具；原生命令不注入凭据。',
   'ext.code.agent_uses_device_credentials': 'Agent 使用设备上的凭据；未验证执行隔离',
   'ext.code.device_autostart_ready': '设备服务已配置开机自启',
   'ext.code.device_autostart_unverified': '未验证设备服务的开机自启状态',

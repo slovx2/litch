@@ -6,6 +6,7 @@ import {
   PRESENTATION_RULES,
   PRESENTATION_SPEC,
 } from '../../protocol/src/client-tools-presentation.mjs'
+import { AGY_MANAGER_TAKEOVER, RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
 import { capabilitiesOf } from '../src/declaration.mjs'
 import { AcpServer } from '../src/server.mjs'
 import { client, type Isolated, isolate, type Scene, text, turn, violations } from './client.mjs'
@@ -125,6 +126,7 @@ test('agy 声明了追加系统提示：经理会话的规矩随 session/new 交
     assert.equal(resumed.params.sessionId, thread.id)
     assert.equal(resumed.params._meta, undefined)
     assert.match(resumed.params.mcpServers[0]?.name, /^litch_[0-9a-f]{12}$/)
+    assert.equal(resumed.params.mcpServers[0]?.name, created.params.mcpServers[0]?.name)
     assert.deepEqual([...violations], [])
   } finally {
     await s.server.close()
@@ -203,6 +205,55 @@ test('Antigravity 经理在桥未绑定或 agent 不读取工具清单时拒绝�
     assert.ok(!second.server.clientTools.raw(list.data[0]?.id ?? ''))
   } finally {
     await second.server.close()
+    await work.restore()
+  }
+})
+
+test('Antigravity 接班只确认已读取且保存规则的经理桥，返回有效权限', async () => {
+  const work = await isolate()
+  const modern = agy(work, APPEND_CAPS)
+  try {
+    await open(modern)
+    const runtime = await modern.desktop.call('runtime/info', {})
+    assert.ok(runtime.capabilities.includes(AGY_MANAGER_TAKEOVER))
+    const { thread } = await modern.desktop.call('thread/start', {
+      cwd: work.cwd,
+      dynamicTools: [MANAGER],
+      permissions: ':danger-full-access',
+    })
+    assert.deepEqual(await modern.desktop.call(RESUME_TOOLS_READ, { threadId: thread.id }), {
+      dynamicTools: [MANAGER],
+      activePermissionProfile: { id: ':danger-full-access', extends: null },
+      approvalPolicy: 'never',
+    })
+    const ordinary = await modern.desktop.call('thread/start', { cwd: work.cwd })
+    await assert.rejects(
+      modern.desktop.call(RESUME_TOOLS_READ, { threadId: ordinary.thread.id }),
+      /did not confirm/,
+    )
+  } finally {
+    await modern.server.close()
+    await work.restore()
+  }
+})
+
+test('没有持久规则的旧 Antigravity 不宣告或确认经理接班', async () => {
+  const work = await isolate()
+  const legacy = agy(work, OLD_CAPS)
+  try {
+    await open(legacy)
+    const oldRuntime = await legacy.desktop.call('runtime/info', {})
+    assert.ok(!oldRuntime.capabilities.includes(AGY_MANAGER_TAKEOVER))
+    const old = await legacy.desktop.call('thread/start', {
+      cwd: work.cwd,
+      dynamicTools: [MANAGER],
+    })
+    await assert.rejects(
+      legacy.desktop.call(RESUME_TOOLS_READ, { threadId: old.thread.id }),
+      /did not confirm/,
+    )
+  } finally {
+    await legacy.server.close()
     await work.restore()
   }
 })
