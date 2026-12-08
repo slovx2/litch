@@ -1,10 +1,11 @@
-// 手机经理目录：进行中的经理按设备分组；已结束的经理合成一组，默认收起。
+// 手机经理目录：进行中的经理按设备分组；已结束的经理合成一组，默认收起。新建经理在页头的“＋”。
 import { type DeviceView, keys, type ManagerView, type SessionSummary } from '@litch/core'
 import type { NativeStackScreenProps } from '@react-navigation/native-stack'
 import { useState } from 'react'
 import { ScrollView, StyleSheet, Text, View } from 'react-native'
 import { reasonOf } from '../../../../../packages/ui/src/app/errors.ts'
 import { ago } from '../../../../../packages/ui/src/app/format.ts'
+import { managerActivityText } from '../../../../../packages/ui/src/manager/activity-text.ts'
 import type { RootStackParamList } from '../../nav/routes'
 import { useKey } from '../../shell/services'
 import { useT } from '../../ui/i18n'
@@ -16,7 +17,6 @@ import { Screen } from '../../ui/kit/Screen'
 import { plainLine } from '../../ui/plain-text'
 import { useTheme } from '../../ui/theme'
 import { useReadMenu } from '../sessions/read-menu'
-import { AgyManagerForm } from './AgyManagerForms'
 import { managerRowState } from './presentation'
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Managers'>
@@ -39,7 +39,9 @@ function ManagerRow({
   const { mark, pending, text } = managerRowState(manager, summary)
   const { key, ...args } = text
   const state = t(key, args)
-  const latest = plainLine(manager.latestActivity?.text ?? manager.scope)
+  const latest = plainLine(
+    manager.latestActivity ? managerActivityText(manager.latestActivity.text, t) : manager.scope,
+  )
   const title = manager.name || t('manager.manager')
   const detail = [state, summary?.machineApproval ? t('sidebar.waitApproval') : '', latest]
     .filter(Boolean)
@@ -58,24 +60,27 @@ function ManagerRow({
           .join(' · ')}
         left={<StatusMark status={mark} />}
         trail="forward"
+        // 计数胶囊占固定宽的一栏，没有待处理的行也留着，各行时间列才对得齐
         right={
-          pending > 0 ? (
-            <Text
-              testID={`manager:${manager.id}:pending`}
-              aria-label={t('manager.pending', { n: pending })}
-              style={[
-                styles.pill,
-                {
-                  color: c.wait,
-                  borderColor: c.wait,
-                  borderRadius: radius.l,
-                  fontFamily: font.mono,
-                },
-              ]}
-            >
-              {pending}
-            </Text>
-          ) : undefined
+          <View style={styles.pendingSlot}>
+            {pending > 0 ? (
+              <Text
+                testID={`manager:${manager.id}:pending`}
+                aria-label={t('manager.pending', { n: pending })}
+                style={[
+                  styles.pill,
+                  {
+                    color: c.wait,
+                    borderColor: c.wait,
+                    borderRadius: radius.l,
+                    fontFamily: font.mono,
+                  },
+                ]}
+              >
+                {pending}
+              </Text>
+            ) : null}
+          </View>
         }
         testID={`manager:${manager.id}`}
         onLongPress={readActions.length ? () => setMenu(true) : undefined}
@@ -116,34 +121,13 @@ function DeviceManagers({
 }) {
   const t = useT()
   const device = useKey<DeviceView>(keys.device(deviceId))
-  const [creating, setCreating] = useState(false)
-  const canCreate =
-    !ended &&
-    device?.sessionTree &&
-    device.connection === 'online' &&
-    device.harnesses.some((harness) => harness.id === 'agy' && harness.state === 'ready')
   const all = useKey<string[]>(keys.managerIds(deviceId)) ?? []
   const endedIds = useKey<string[]>(keys.managerEndedIds(deviceId)) ?? []
   const ids = ended ? endedIds : all.filter((id) => !endedIds.includes(id))
-  if (!ids.length && !canCreate) return null
+  if (!ids.length) return null
   return (
     <View testID={`managers:${ended ? 'ended-device' : 'device'}:${deviceId}`}>
       {showDevice ? <SectionLabel>{device ? t.text(device.name) : deviceId}</SectionLabel> : null}
-      {canCreate ? (
-        <Row
-          title={t('manager.new')}
-          detail="Antigravity"
-          testID="managers:agy:create"
-          onPress={() => setCreating(true)}
-        />
-      ) : null}
-      {creating ? (
-        <AgyManagerForm
-          deviceId={deviceId}
-          onClose={() => setCreating(false)}
-          onStarted={(managerId) => navigation.navigate('ManagerConsole', { deviceId, managerId })}
-        />
-      ) : null}
       {ids.map((id) => (
         <ManagerKey key={id} deviceId={deviceId} id={id} navigation={navigation} />
       ))}
@@ -163,7 +147,18 @@ export function ManagersScreen({ navigation }: Props) {
   const theme = useTheme()
   const { c, font } = theme
   return (
-    <Screen title={t('manager.title')} testID="managers">
+    <Screen
+      title={t('manager.title')}
+      testID="managers"
+      actions={[
+        {
+          label: t('manager.new'),
+          icon: 'plus',
+          testID: 'managers:new',
+          onPress: () => navigation.navigate('NewManager', {}),
+        },
+      ]}
+    >
       <ScrollView>
         {devices.map((deviceId) => (
           <DeviceManagers
@@ -221,12 +216,12 @@ const styles = StyleSheet.create({
   ended: { paddingHorizontal: 16, paddingTop: 8 },
   endedHead: { flexDirection: 'row', alignItems: 'baseline', gap: 6 },
   endedText: { fontSize: 12 },
+  pendingSlot: { width: 36, alignItems: 'center' },
   pill: {
     borderWidth: 1,
     minWidth: 24,
     paddingHorizontal: 7,
     paddingVertical: 1,
-    marginRight: 12,
     textAlign: 'center',
     fontSize: 12,
     fontWeight: '600',

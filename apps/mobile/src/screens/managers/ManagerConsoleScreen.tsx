@@ -71,7 +71,6 @@ import { ExternalInbox, useGithubSummary } from './external/ExternalInbox'
 import { FeishuInbox, useFeishuSummary } from './external/FeishuInbox'
 import { FeishuReviews, useReviewsSummary } from './external/FeishuReviews'
 import { reasonLabel } from './external/labels'
-import { IdleCompactSettings } from './IdleCompactSettings'
 import { Issue } from './Issue'
 import { IssueContext } from './IssueRelations'
 import { IssueSheet } from './IssueSheet'
@@ -184,7 +183,6 @@ export function ManagerConsoleScreen({ route, navigation }: Props) {
 
 function Workbench({ manager, route, navigation }: Props & { manager: ManagerView }) {
   const channel = useChannel()
-  const [idleSettings, setIdleSettings] = useState(false)
   const [dispatchAgy, setDispatchAgy] = useState(false)
   const { deviceId, id: managerId } = manager
   const device = useKey<DeviceView>(keys.device(deviceId))
@@ -724,13 +722,14 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
               },
             ]
           : []),
-        ...(manager.idleCompact && manager.status === 'active'
+        ...(manager.status === 'active'
           ? [
               {
                 label: t('manager.settings'),
                 icon: 'gear' as const,
-                testID: 'manager-idle-settings',
-                onPress: () => setIdleSettings(true),
+                testID: 'manager-settings:open',
+                onPress: () =>
+                  navigation.navigate('ManagerSettings', { deviceId, managerId: manager.id }),
               },
             ]
           : []),
@@ -1219,14 +1218,6 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
           manager={manager}
           onClose={() => setDispatchAgy(false)}
           onStarted={(sessionId) => navigation.navigate('Detail', { deviceId, sessionId })}
-        />
-      ) : null}
-      {idleSettings && manager.idleCompact ? (
-        <IdleCompactSettings
-          manager={manager}
-          saved={manager.idleCompact}
-          disabled={device?.connection !== 'online' || manager.status !== 'active'}
-          onClose={() => setIdleSettings(false)}
         />
       ) : null}
       {issueUI.overlays}

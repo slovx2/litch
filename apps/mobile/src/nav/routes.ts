@@ -16,6 +16,10 @@ export type RootStackParamList = {
     /** 打开就拉起快速记录（设备有 issue 第二版时） */
     capture?: boolean
   }
+  /** 新建经理：设备、harness、项目或目录、模型强度权限、名称、首个任务、经理设定。deviceId 给了就先选这台 */
+  NewManager: { deviceId?: string }
+  /** 一位经理的设置：基本信息、运行环境（只读）、上下文维护、任务分配与通知 */
+  ManagerSettings: { deviceId: string; managerId: string }
   /** 经理 issue 的完整讨论页：原帖、状态与跟进、关联、评论时间线和输入框（从控制台抽屉或卡片进来） */
   ManagerIssue: { deviceId: string; managerId: string; id: string }
   /** 首页：设备列表。每台设备一行（连接状态、忙闲、待处理数），点进去是这台设备的会话 */

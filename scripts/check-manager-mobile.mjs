@@ -186,32 +186,34 @@ try {
       `(()=>{const input=document.querySelector(${JSON.stringify(selector)});const proto=input.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,${JSON.stringify(value)});input.dispatchEvent(new Event('input',{bubbles:true}))})()`,
     )
   }
-  await tapId('manager-idle-settings')
+  // 经理设置页：空闲压缩与其他设置一起由页面的“保存”提交，保存后回到经理页
+  await tapId('manager-settings:open')
   await wait('[data-testid="manager-idle-compact"]')
   const minutesField = '[data-testid="manager-idle-minutes"]'
+  const saveDisabled = () =>
+    read(
+      `document.querySelector('[data-testid="manager-settings:save"]').getAttribute('aria-disabled')`,
+    )
   assert.equal(await read(`document.querySelector('${minutesField}').value`), '50')
+  assert.equal(await saveDisabled(), 'true', '没有改动时不能保存')
   await fill(minutesField, '56')
   await until(
     () => read(`document.body.innerText.includes('请输入 5 至 55 的整数')`),
     '空闲压缩限制',
   )
-  assert.equal(
-    await read(
-      `document.querySelector('[data-testid="manager-idle-save"]').getAttribute('aria-disabled')`,
-    ),
-    'true',
-  )
+  assert.equal(await saveDisabled(), 'true')
   await fill(minutesField, '53')
   await shot('mobile-manager-idle-setting')
-  await tapId('manager-idle-save')
+  await tapId('manager-settings:save')
   await until(
     () => read(`!document.querySelector('[data-testid="manager-idle-compact"]')`),
     '保存空闲压缩设置',
   )
-  await tapId('manager-idle-settings')
+  await tapId('manager-settings:open')
   await wait(minutesField)
   assert.equal(await read(`document.querySelector('${minutesField}').value`), '53')
-  await press('取消')
+  await tapId('header:back')
+  await wait('[data-testid="manager-tab:overview"]')
   await tapId('manager-tab:overview')
   assert.ok(
     await read(
@@ -994,7 +996,11 @@ try {
   assert.deepEqual(await endedRows(), ['manager:e1', 'manager:e2'])
   assert.deepEqual(
     await read(`['managers:device:local', 'managers:device:build', 'managers:ended-device:local']
-      .map(id => document.querySelector('[data-testid="'+id+'"]').firstElementChild.getAttribute('data-testid'))`),
+      .map(id => {
+        // 经理行带计数栏时，网页上外层是行容器、行本身在里面一层
+        const first = document.querySelector('[data-testid="'+id+'"]').firstElementChild
+        return first.getAttribute('data-testid') ?? first.querySelector(':scope > [data-testid^="manager:"]')?.getAttribute('data-testid') ?? null
+      })`),
     [null, null, 'manager:e1'],
     '跨设备的进行中分组保留设备标题，只有本机的已结束分组直接显示经理行',
   )

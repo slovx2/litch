@@ -19,6 +19,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react'
@@ -183,6 +184,32 @@ export function useKey<T>(key: string): T | undefined {
   )
   const get = useCallback(() => store.get<T>(key), [store, key])
   return useSyncExternalStore(subscribe, get)
+}
+
+/** 一次订阅一组键（键数可变）；各值都没换时返回同一个数组，与桌面界面的 useKeys 同一做法 */
+export function useKeys<T>(list: readonly string[]): readonly (T | undefined)[] {
+  const { store } = useReplica()
+  // 键里没有换行符：拼成一个字符串，订阅和取值都只在键真的变了的时候才换
+  const joined = list.join('\n')
+  const last = useRef<{ joined: string; values: (T | undefined)[] } | null>(null)
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const stops = (joined ? joined.split('\n') : []).map((key) => store.subscribe(key, listener))
+      return () => {
+        for (const stop of stops) stop()
+      }
+    },
+    [store, joined],
+  )
+  return useSyncExternalStore(subscribe, () => {
+    const values = (joined ? joined.split('\n') : []).map((key) => store.get<T>(key))
+    const was = last.current
+    if (was?.joined === joined && values.every((value, at) => Object.is(value, was.values[at]))) {
+      return was.values
+    }
+    last.current = { joined, values }
+    return values
+  })
 }
 
 /** 一个异步命令的进行状态：页面上“正在做、做完、出错”三态用 */
