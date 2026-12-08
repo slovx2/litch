@@ -311,11 +311,22 @@ async function prompt(params: any): Promise<object> {
   let usage: object | undefined
   switch (word) {
     case 'fixture-executor-error': {
-      const quota = rest[0] === 'quota'
+      const [code, status] =
+        rest[0] === 'quota'
+          ? [429, 'RESOURCE_EXHAUSTED']
+          : rest[0] === 'invalid'
+            ? [400, 'INVALID_ARGUMENT']
+            : [401, 'UNAUTHENTICATED']
       say(
-        `\n⚠ agent executor error: generating and executing: Error ${quota ? 429 : 401}, Message: Fixture, Status: ${quota ? 'RESOURCE_EXHAUSTED' : 'UNAUTHENTICATED'}, Details: []\n`,
+        `\n⚠ agent executor error: generating and executing: Error ${code}, Message: Fixture, Status: ${status}, Details: []\n`,
       )
       if (rest.includes('recovered')) say('Fixture recovered within the same turn.')
+      break
+    }
+    case 'fixture-service-error': {
+      // Google 账号走的服务报错：fixture-service-error <STATUS> <码> <说明…>
+      const [status, code, ...message] = rest
+      say(`\n⚠ ${status} (code ${code}): ${message.join(' ')}\n`)
       break
     }
     case 'fixture-verification-chunk': {
@@ -584,11 +595,17 @@ async function prompt(params: any): Promise<object> {
       break
     case 'permission-title': {
       // 只发权限请求，不执行第三方 MCP 或命令。
-      const { title, kind, once, always, path } = JSON.parse(rest.join(' '))
+      const { title, kind, once, always, path, rawInput } = JSON.parse(rest.join(' '))
       const toolCallId = 'probe-permission'
       const choice = await permit(
         sessionId,
-        { toolCallId, title, kind, ...(path ? { locations: [{ path }] } : {}) },
+        {
+          toolCallId,
+          title,
+          kind,
+          ...(path ? { locations: [{ path }] } : {}),
+          ...(rawInput ? { rawInput } : {}),
+        },
         PERMISSION_OPTIONS.filter(
           ({ kind }) =>
             !(once === false && kind === 'allow_once') &&
@@ -609,6 +626,7 @@ async function prompt(params: any): Promise<object> {
       //   ask     先问权限（标题同上），允许了才调
       //   ask-id  Gemini 0.66：ID 带真实工具名，标题只有描述
       //   ask-agy agy 的审批标题是 Run mcp_<服务>_<工具>，ID 不含工具名
+      //   agy-lazy agy 1.5.26 的 call_mcp_tool：execute，标题 MCP Tool <工具>，服务名和工具名在 rawInput
       //   ask-foreign  普通工具的 ID/参数提到 Litch 工具，仍需客户端审批
       //   command 标题是参数里的 command（Gemini CLI 的做法），不带参数
       //   raw     标题认不出，带原始参数
@@ -621,6 +639,43 @@ async function prompt(params: any): Promise<object> {
       )
       if (!client) {
         say(`没有工具 ${name}`)
+        break
+      }
+      if (style === 'agy-lazy') {
+        // agy 1.5.26 实测的帧：每帧都带完整字段；先报 in_progress、pending，再问权限
+        const lazy = {
+          toolCallId: `lazy-${name}`,
+          name: 'call_mcp_tool',
+          kind: 'execute',
+          title: `MCP Tool ${name}`,
+          rawInput: { Arguments: args, ServerName: client.name, ToolName: name },
+        }
+        notify(sessionId, { sessionUpdate: 'tool_call', ...lazy, status: 'in_progress' })
+        notify(sessionId, { sessionUpdate: 'tool_call_update', ...lazy, status: 'pending' })
+        const choice = await permit(
+          sessionId,
+          { sessionUpdate: 'tool_call', ...lazy, status: 'pending' },
+          [
+            { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+            { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+          ],
+        )
+        if (!choice.startsWith('allow')) {
+          notify(sessionId, { sessionUpdate: 'tool_call_update', ...lazy, status: 'failed' })
+          say('没让调')
+          break
+        }
+        notify(sessionId, { sessionUpdate: 'tool_call_update', ...lazy, status: 'in_progress' })
+        const result = await client.request('tools/call', { name, arguments: args })
+        const resultText = (result.content ?? []).map((part: any) => part.text ?? '').join('')
+        notify(sessionId, {
+          sessionUpdate: 'tool_call_update',
+          ...lazy,
+          status: result.isError ? 'failed' : 'completed',
+          rawOutput: resultText,
+          content: [{ type: 'content', content: { type: 'text', text: resultText } }],
+        })
+        say(`结果：${resultText}`)
         break
       }
       const toolCallId =

@@ -465,6 +465,39 @@ test('Gemini 新格式按调用 ID 的完整工具名识别，不依赖标题或
   )
 })
 
+test('agy 1.5.26 的 call_mcp_tool：报 execute，只按 rawInput 的服务名、工具名加对应标题认', () => {
+  const specs = dynamicToolSpecs(TOOLS)
+  const lazy = (rawInput: any, title = `MCP Tool ${rawInput?.ToolName}`, agy = true) =>
+    matchDynamicTool(
+      specs,
+      { toolCallId: 'a5e1c0de-uuid', kind: 'execute', name: 'call_mcp_tool', title, rawInput },
+      agy,
+    )?.mcpName ?? null
+  const input = { ServerName: 'litch', ToolName: 'echo_echo', Arguments: { text: 'hi' } }
+  assert.equal(lazy(input), 'echo_echo')
+  assert.equal(lazy(input, 'MCP Tool echo_echo', false), null)
+  assert.equal(lazy({ ...input, ServerName: 'vendor' }), null)
+  assert.equal(lazy({ ...input, ToolName: 'missing' }), null)
+  assert.equal(lazy(input, 'MCP Tool echo_run'), null)
+  assert.equal(lazy(input, 'Run echo_echo'), null)
+  assert.equal(lazy({ command: 'echo hi' }, 'MCP Tool echo_echo'), null)
+  assert.equal(lazy(undefined, 'MCP Tool echo_echo'), null)
+  // 经理桥的服务名不是 litch，只认本次挂上的那个
+  assert.equal(
+    matchDynamicTool(
+      specs,
+      {
+        kind: 'execute',
+        title: 'MCP Tool echo_echo',
+        rawInput: { ...input, ServerName: 'litch_k' },
+      },
+      true,
+      'litch_k',
+    )?.mcpName,
+    'echo_echo',
+  )
+})
+
 test('request_sign_in 加的可选提示参数（origin、三个 ref）在新会话里原样交给 agent，必填仍只有 reason', () => {
   const signIn = dynamicToolSpecs([BROWSER_TOOLS]).find((spec) => spec.tool === 'request_sign_in')
   assert.ok(signIn)

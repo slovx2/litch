@@ -229,11 +229,27 @@ test('模拟令牌过期与额度耗尽：账号状态、失败回合和恢复�
     for (const [input, reason] of [
       ['fixture-executor-error quota', /429 RESOURCE_EXHAUSTED/],
       ['fixture-executor-error auth', /401 UNAUTHENTICATED/],
+      ['fixture-executor-error invalid', /400 INVALID_ARGUMENT: Fixture$/],
+      [
+        'fixture-service-error INVALID_ARGUMENT 400 Request contains an invalid argument.',
+        /^Antigravity.*400 INVALID_ARGUMENT: Request contains an invalid argument\.$/,
+      ],
+      ['fixture-service-error UNAVAILABLE 503 api_key=AIza-secret overloaded', /503 UNAVAILABLE/],
     ] as const) {
       const failed = await run(input)
-      assert.equal(failed.status, 'failed')
+      assert.equal(failed.status, 'failed', input)
       assert.match(failed.error.message, reason)
+      assert.doesNotMatch(failed.error.message, /AIza-secret/)
+      // 失败原因只进回合错误，不再当正文显示
+      assert.ok(
+        !failed.items.some((item: any) => item.type === 'agentMessage' && /⚠/.test(item.text)),
+      )
     }
+    // 状态与码对不上的不是 agy 的独立错误帧，照正文处理
+    assert.equal(
+      (await run('fixture-service-error INVALID_ARGUMENT 429 Fixture')).status,
+      'completed',
+    )
     assert.equal((await run('fixture-executor-error quota recovered')).status, 'completed')
     assert.equal((await auth()).status, 'signedIn')
     s.env.FAKE_ACP_AUTH_REQUIRED = '1'
