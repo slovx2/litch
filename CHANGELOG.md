@@ -5,6 +5,28 @@ The project is still private in `package.json`; this file tracks release notes
 for maintainers preparing the next public release and does not change package
 versioning or publishing metadata.
 
+## 0.57.0（2026-12-08）
+
+### 中文
+
+- Antigravity 可以担任经理：派出全新的工作线、换会话接班，并使用专属的受控 Git、GitHub 和飞书工具。经理和工作线支持空闲压缩；登记的后台任务完成后可以唤醒会话。
+- Antigravity 支持多个 Google 账号：新建会话时可选择账号，也可以换账号接班。各账号的额度分别显示。
+- Antigravity 在完全访问下不再弹出审批卡。思考内容会在过程区完整显示。
+- Antigravity 遇到 Google 账号验证或登录失效时，会显示完整说明和可点击的验证链接；需要验证时，“账号”页也会提示。
+- 桌面和手机的对话 Markdown 支持受限的内嵌 HTML。例如，表格中的 `<br>` 会换行，`<details>` 可以折叠。
+- 手机经理决策面板的操作栏固定在底部，滚到底时不会挡住最后一个选项。
+- 修复 iOS 27 上打开应用即崩溃的问题。手机经理工作台的“对话”页签回到第一位，直接打开工作台时默认显示对话。
+
+### English
+
+- Antigravity can act as a manager. It can start fresh worklines, hand off to a new session, and use dedicated tools for controlled Git, GitHub, and Feishu operations. Managers and worklines support idle compaction, and registered background tasks can wake the session when they finish.
+- Antigravity supports multiple Google accounts. Choose an account when starting a session or switch accounts during a handoff. Usage limits are shown separately for each account.
+- Antigravity no longer shows approval cards in Full Access. Its thinking text appears in full in the activity area.
+- When a Google account needs verification or its sign-in expires, Antigravity shows the full explanation and a link you can open. The Accounts screen also indicates when verification is needed.
+- Chat Markdown on desktop and mobile supports a limited set of inline HTML. For example, `<br>` adds a line break inside tables, and `<details>` creates a collapsible section.
+- The action bar on mobile manager decision panels stays at the bottom, so the last option remains visible when you scroll down.
+- Fixed a crash on launch on iOS 27. The Chat tab is first again in the mobile manager workspace and opens by default.
+
 ## 0.56.0（2026-12-05）
 
 ### 中文
