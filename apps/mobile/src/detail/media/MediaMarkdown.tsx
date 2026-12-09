@@ -62,6 +62,7 @@ export function EnrichedMarkdownText({
       return (
         <NativeMarkdown
           {...props}
+          md4cFlags={{ ...props.md4cFlags, latexMath: false }}
           markdown={source}
           onLayout={layout ? props.onLayout : undefined}
           containerStyle={layout ? props.containerStyle : undefined}
@@ -73,6 +74,7 @@ export function EnrichedMarkdownText({
           <View key={index} style={{ marginBottom: block.text.trim() ? 8 : 0 }}>
             <NativeMarkdown
               {...props}
+              md4cFlags={{ ...props.md4cFlags, latexMath: false }}
               containerStyle={undefined}
               onLayout={undefined}
               markdown={block.text}

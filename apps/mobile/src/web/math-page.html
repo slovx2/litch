@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'">
+  <style>
+    /* KATEX_CSS */
+    html, body { margin: 0; overflow: hidden; background: transparent; }
+    body { font-family: system-ui, sans-serif; overflow-wrap: anywhere; }
+    #content { display: flow-root; }
+    a { color: var(--accent); }
+    mark { color: inherit; background: var(--mark); }
+    code, kbd { background: var(--mono); }
+    .formula { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden;
+      vertical-align: middle; overscroll-behavior-x: contain; scrollbar-width: none; }
+    .formula .katex { white-space: nowrap; }
+    .formula.display { display: block; margin-block: 0.4em; }
+    .formula .katex-display { width: max-content; min-width: 100%; margin: 0; }
+  </style>
+</head>
+<body>
+  <div id="content"></div>
+  <script>
+    const content = document.getElementById('content')
+    const post = (message) => window.ReactNativeWebView.postMessage(JSON.stringify(message))
+    let revision = 0
+    function measure() {
+      if (!revision) return
+      const overflow = Array.from(content.querySelectorAll('.formula')).some(
+        (formula) => formula.scrollWidth - formula.clientWidth > 1,
+      )
+      post({ revision, height: Math.ceil(content.getBoundingClientRect().height), overflow })
+    }
+    window.litchMath = (nextRevision, html, look) => {
+      revision = nextRevision
+      for (const [key, value] of Object.entries(look)) content.style.setProperty(key, value)
+      if (content.litchHtml !== html) {
+        const offsets = Array.from(content.querySelectorAll('.formula'), (formula) => formula.scrollLeft)
+        content.innerHTML = html
+        content.litchHtml = html
+        content.querySelectorAll('.formula').forEach((formula, at) => {
+          formula.scrollLeft = offsets[at] ?? 0
+        })
+      }
+      measure()
+      document.fonts.ready.then(measure)
+    }
+    new ResizeObserver(measure).observe(content)
+    for (const type of ['click', 'contextmenu']) {
+      content.addEventListener(type, (event) => {
+        const link = event.target.closest('a[data-link]')
+        if (!link) return
+        event.preventDefault()
+        post({ revision, link: Number(link.dataset.link), menu: type === 'contextmenu' })
+      })
+    }
+    post({ ready: true })
+  </script>
+</body>
+</html>

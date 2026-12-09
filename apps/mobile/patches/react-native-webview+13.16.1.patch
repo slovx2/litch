@@ -1,3 +1,53 @@
+diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+index 80c6803..ebd4a32 100644
+--- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
++++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+@@ -8,6 +8,7 @@ import android.view.ActionMode;
+ import android.view.Menu;
+ import android.view.MenuItem;
+ import android.view.MotionEvent;
++import android.view.ViewConfiguration;
+ import android.view.View;
+ import android.webkit.JavascriptInterface;
+ import android.webkit.ValueCallback;
+@@ -125,7 +126,36 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
++    private float nestedDownX;
++    private float nestedDownY;
++    private boolean nestedDirectionPending;
++
+     @Override
+     public boolean onTouchEvent(MotionEvent event) {
++        // 公式有横向溢出时，先保留手势直到辨明方向；纵向拖动交还给对话列表。
+         if (this.nestedScrollEnabled) {
+-            requestDisallowInterceptTouchEvent(true);
++            switch (event.getActionMasked()) {
++                case MotionEvent.ACTION_DOWN:
++                    nestedDownX = event.getX();
++                    nestedDownY = event.getY();
++                    nestedDirectionPending = true;
++                    requestDisallowInterceptTouchEvent(true);
++                    break;
++                case MotionEvent.ACTION_MOVE:
++                    if (nestedDirectionPending) {
++                        float dx = Math.abs(event.getX() - nestedDownX);
++                        float dy = Math.abs(event.getY() - nestedDownY);
++                        if (Math.max(dx, dy) > ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
++                            nestedDirectionPending = false;
++                            if (dy > dx) requestDisallowInterceptTouchEvent(false);
++                        }
++                    }
++                    break;
++                case MotionEvent.ACTION_UP:
++                case MotionEvent.ACTION_CANCEL:
++                    nestedDirectionPending = false;
++                    requestDisallowInterceptTouchEvent(false);
++                    break;
++                default:
++                    break;
++            }
+         }
+         return super.onTouchEvent(event);
+     }
 diff --git a/node_modules/react-native-webview/apple/RNCWebViewImpl.m b/node_modules/react-native-webview/apple/RNCWebViewImpl.m
 index 7f5c24d..8c34a3e 100644
 --- a/node_modules/react-native-webview/apple/RNCWebViewImpl.m

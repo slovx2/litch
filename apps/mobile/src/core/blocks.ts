@@ -7,6 +7,10 @@
 
 import { htmlBlockRanges } from '../../../../packages/ui/src/transcript/markdown-html'
 import { lex } from '../../../../packages/ui/src/transcript/markdown-lex'
+import {
+  displayMathFence,
+  maxMathLength,
+} from '../../../../packages/ui/src/transcript/markdown-math'
 import { experiment } from '../experiment'
 
 export interface Chunk {
@@ -34,14 +38,20 @@ export const emptyChunks = (): ChunkState => ({ sealed: [], consumed: 0 })
 function completedBlocks(text: string, from: number): number[] {
   const ends: number[] = []
   let fence: string | null = null
+  let mathStart = -1
   let at = from
   while (at < text.length) {
     const newline = text.indexOf('\n', at)
     if (newline < 0) break
     const line = text.slice(at, newline)
     const trimmed = line.trimStart()
+    if (mathStart >= 0 && at - mathStart > maxMathLength) mathStart = -1
     if (fence) {
       if (trimmed.startsWith(fence)) fence = null
+    } else if (displayMathFence.test(line)) {
+      mathStart = mathStart < 0 ? newline + 1 : -1
+    } else if (mathStart >= 0) {
+      // 显示公式中的空行不封口，等闭合符到达再解析。
     } else if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
       fence = trimmed.slice(0, 3)
     } else if (trimmed === '') {
