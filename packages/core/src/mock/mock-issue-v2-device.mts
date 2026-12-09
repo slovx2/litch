@@ -2,6 +2,8 @@
 // 核心的真缓存（device/manager-issue-v2.mts）对着它跑，所以预览里的分组分页、就地更新、乐观写入与真设备同一套代码。
 // 状态推导是设备规则（packages/device/src/manager-issue-state.mts）的简化版：线、外部、经理的事实写定在示例里，
 // 需要你按看板对象的实时状态算。
+
+import { managerRequestStatus } from '../../../protocol/src/manager.mjs'
 import {
   ISSUE_IDLE_SECONDS,
   isManagerIssueNumber,
@@ -123,19 +125,21 @@ export class FakeIssueDevice {
         ...membership,
       }
     const request = board.requests?.find((one) => one.id === id)
-    if (request)
+    if (request) {
+      const status = managerRequestStatus(request)
       return {
         id: request.id,
         kind: 'request',
         title: request.title,
         preview: request.description.slice(0, 160),
-        status: request.status,
-        pending: request.status === 'open',
+        status,
+        pending: status === 'open',
         revision: request.revision,
         createdAt: seconds(request.createdAt),
         updatedAt: seconds(request.updatedAt),
         ...membership,
       }
+    }
     const post = board.posts?.find((one) => one.id === id)
     if (post && (post.kind === 'report' || post.kind === 'suggestion')) {
       const status =

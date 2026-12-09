@@ -1,3 +1,4 @@
+import { managerRequestStatus } from '../../../protocol/src/manager.mjs'
 import type { ManagerIssueNumber } from '../../../protocol/src/manager-issue-v2.mjs'
 import {
   MANAGER_ISSUE_STALE_SECONDS,
@@ -94,7 +95,7 @@ export class MockManagerIssues {
       const request = board.requests?.find((r) => r.id === post.id)
       const status =
         decision?.status ??
-        request?.status ??
+        (request ? managerRequestStatus(request) : undefined) ??
         (post.kind === 'report'
           ? post.unread
             ? 'unread'

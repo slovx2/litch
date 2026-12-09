@@ -1,7 +1,12 @@
 // 模拟核心的 issue 第二版：经通道的命令与看板话题，桌面、手机预览看到的就是这一份。
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { ManagerIssueHead } from '../../protocol/src/manager-issues.mjs'
+import type { ManagerIssueContents } from '../../protocol/src/manager-issue-v2.mjs'
+import type {
+  ManagerIssueHead,
+  ManagerIssuePage,
+  ManagerRequestIssueStatus,
+} from '../../protocol/src/manager-issues.mjs'
 import { createMockCore } from '../src/mock/mock-core.mjs'
 import type { ManagerBoardTopicView } from '../src/model-manager.mjs'
 import { fakeClock } from './helpers.mjs'
@@ -98,6 +103,49 @@ test('条目页：第二版设备上决策卡头带归属，按 issue 分组时�
     )
     const none = await page({ issue: 'none' })
     assert.deepEqual(new Set(none.map((one) => one.id)), new Set(['D-12', 'D-17']))
+  } finally {
+    f.stop()
+  }
+})
+
+test('忽略请你做后只匹配已忽略状态，第二版 issue 详情也显示已忽略', async () => {
+  const f = open(true)
+  try {
+    const request = () => f.board()?.board?.requests?.find((one) => one.id === 'R-1')
+    const entries = async (status: ManagerRequestIssueStatus) =>
+      (
+        (await f.run('managers.issues.list', {
+          kinds: ['request'],
+          statuses: [status],
+        })) as { page: ManagerIssuePage }
+      ).page.entries
+    const before = request()
+    assert.ok(before)
+    assert.ok((await entries('open')).some((one) => one.id === before.id))
+    await f.run('managers.feedback.submit', {
+      answers: [],
+      requests: [
+        {
+          requestId: before.id,
+          revision: before.revision,
+          delivered: false,
+          ignored: true,
+          text: '',
+        },
+      ],
+    })
+    assert.equal(request()?.status, 'replied')
+    assert.equal(request()?.response?.ignored, true)
+    assert.equal((await entries('ignored')).find((one) => one.id === before.id)?.status, 'ignored')
+    for (const status of ['replied', 'open'] as const)
+      assert.ok(!(await entries(status)).some((one) => one.id === before.id), status)
+
+    const { contents } = (await f.run('managers.issue.read', { id: 'X-12' })) as {
+      contents: ManagerIssueContents
+    }
+    const head = contents.items.find((one) => one.id === before.id)
+    assert.equal(head?.status, 'ignored')
+    assert.equal(head?.pending, false)
   } finally {
     f.stop()
   }
