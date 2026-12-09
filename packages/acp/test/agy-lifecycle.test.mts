@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmod, cp, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { AcpServer } from '../src/server.mjs'
@@ -213,5 +213,45 @@ test('agy 关闭时等待正在接回的回合收尾，保留中断状态', asyn
     release()
     await (closed ?? server.close())
     await work.restore()
+  }
+})
+
+test('文件模式的探测刷新等进程停完才收回，不覆盖会话期间已经刷新过的令牌', async () => {
+  for (const updatedBySession of [false, true]) {
+    const isolated = await isolate({
+      CHA_ACP_AGENT: 'agy',
+      FAKE_ACP_CAPS: JSON.stringify(caps),
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: 'true',
+      FAKE_ACP_CATALOG_REFRESH: '1',
+    })
+    isolated.env.CHA_AGY_CLI = isolated.env.CHA_ACP_CLI
+    isolated.env.CHA_AGY_ARGS = isolated.env.CHA_ACP_ARGS
+    const server = new AcpServer(isolated.home, isolated.env)
+    const s = { ...isolated, server, desktop: client(server) }
+    let stopped = false
+    try {
+      const data = join(s.root, '.gemini', 'antigravity-cli')
+      await mkdir(data, { recursive: true })
+      const path = join(data, 'antigravity-oauth-token')
+      await writeFile(path, 'fixture-active-start')
+      await s.desktop.call('initialize', {})
+      await s.desktop.call('thread/start', { cwd: s.cwd })
+      await s.desktop.call('model/list')
+      assert.equal(await readFile(path, 'utf8'), 'fixture-active-start')
+      if (updatedBySession) {
+        const next = join(data, 'fixture-next')
+        await writeFile(next, 'fixture-concurrent-update')
+        await rename(next, path)
+      }
+      await server.close()
+      stopped = true
+      assert.equal(
+        await readFile(path, 'utf8'),
+        updatedBySession ? 'fixture-concurrent-update' : 'fixture-catalog-refresh',
+      )
+    } finally {
+      if (stopped) await rm(isolated.root, { recursive: true, force: true })
+      else await dispose(s)
+    }
   }
 })

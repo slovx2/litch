@@ -1,10 +1,12 @@
 import {
+  chmodSync,
   linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -79,6 +81,25 @@ function stageOAuth(data: string, scratch: string): void {
   else symlinkSync(source, target, 'file')
 }
 
+/** 文件模式下，agy 若用改名更新探测端的令牌，提交到同一账号，否则只移除探测入口。 */
+function publishRefreshedToken(
+  data: string,
+  scratch: string,
+  before: ReturnType<typeof fileStamp>,
+) {
+  if (!before) return
+  const active = join(data, OAUTH_FILE)
+  const probe = join(scratch, OAUTH_FILE)
+  const candidate = lstatSync(probe, { throwIfNoEntry: false })
+  if (!candidate?.isFile() || candidate.nlink !== 1) return
+  const current = lstatSync(active, { throwIfNoEntry: false })
+  // 原令牌可能已由另一个 ACP 进程更新，或由用户在 agy 中退出；不覆盖这些改动。
+  if (!current?.isFile() || JSON.stringify(fileStamp(active, false)) !== JSON.stringify(before))
+    return
+  if (process.platform !== 'win32') chmodSync(probe, 0o600)
+  renameSync(probe, active)
+}
+
 /** agy 的目录探测保留原 CLI 配置入口，只把会话和 ACP 日志写到本次独占的目录。 */
 export class AgyCatalog {
   private readonly home: string
@@ -90,6 +111,8 @@ export class AgyCatalog {
   private closed = false
   private runtime: AcpRuntime | null = null
   private stopping: Promise<void> | null = null
+  private refresh: { data: string; scratch: string; before: ReturnType<typeof fileStamp> } | null =
+    null
 
   constructor(
     home: string,
@@ -198,6 +221,10 @@ export class AgyCatalog {
     )
     this.runtime = runtime
     let agent: AgentHandle | undefined
+    const before =
+      this.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === 'true'
+        ? fileStamp(join(data, OAUTH_FILE), false)
+        : null
     try {
       stageAuthMethod(data, scratch)
       stageOAuth(data, scratch)
@@ -248,8 +275,29 @@ export class AgyCatalog {
       this.runtime = null
       this.stopping = null
       // 只清理 mkdtemp 创建的目录；不改写用户目录中共享的 SQLite 或 protobuf 摘要。
-      if (!agent || agent.child.exitCode !== null || agent.child.signalCode !== null)
-        rmSync(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+      if (!agent || agent.child.exitCode !== null || agent.child.signalCode !== null) {
+        const candidate = lstatSync(join(scratch, OAUTH_FILE), { throwIfNoEntry: false })
+        if (before && candidate?.isFile() && candidate.nlink === 1) {
+          if (this.refresh) this.cleanScratch(this.refresh.scratch)
+          this.refresh = { data, scratch, before }
+        } else this.cleanScratch(scratch)
+      }
+    }
+  }
+
+  private cleanScratch(scratch: string): void {
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+  }
+
+  /** 探测进程用原子改名刷新时，待全部会话进程退出后再收回；期间原凭据变化则以实际生效的文件为准。 */
+  flushRefresh(): void {
+    const refresh = this.refresh
+    this.refresh = null
+    if (!refresh) return
+    try {
+      publishRefreshedToken(refresh.data, refresh.scratch, refresh.before)
+    } finally {
+      this.cleanScratch(refresh.scratch)
     }
   }
 

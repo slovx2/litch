@@ -29,7 +29,6 @@ import { Prompt } from '../../ui/kit/overlays'
 import { Screen } from '../../ui/kit/Screen'
 import { PathPicker } from '../../ui/PathPicker'
 import { useTheme } from '../../ui/theme'
-import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect'
 import { newManagerDraft } from './settings-form'
 
 type Props = NativeStackScreenProps<RootStackParamList, 'NewManager'>
@@ -56,10 +55,8 @@ export function NewManagerScreen({ navigation, route }: Props) {
   const [chosenHarness, setChosenHarness] = useState<string>()
   const harness = defaultHarness(ready, [chosenHarness])
   const harnessId = harness?.id ?? ''
-  const [chosenAccount, setChosenAccount] = useState<string>()
   const { roster } = useAgyAccounts(channel, deviceId, harnessId === 'agy')
-  const account =
-    harnessId === 'agy' && roster?.subscription ? (chosenAccount ?? 'default') : undefined
+  const account = harnessId === 'agy' && roster?.subscription ? 'default' : undefined
   const [where, setWhere] = useState<Where>(null)
   const first = workspaces.find((entry) => entry.roots[0])
   const place = where ?? { workspaceId: first?.id ?? null, cwd: first?.roots[0] ?? '' }
@@ -196,15 +193,11 @@ export function NewManagerScreen({ navigation, route }: Props) {
                     on={entry.id === harnessId}
                     onPress={() => {
                       setChosenHarness(entry.id)
-                      setChosenAccount(undefined)
                     }}
                   />
                 ))}
               </View>
             </>
-          ) : null}
-          {harnessId === 'agy' ? (
-            <AgyAccountSelect roster={roster} value={account} onChange={setChosenAccount} />
           ) : null}
           <ValueRow
             testID="new-manager:workspace"
@@ -289,7 +282,6 @@ export function NewManagerScreen({ navigation, route }: Props) {
           setPicking(null)
           setChosenDevice(id)
           setChosenHarness(undefined)
-          setChosenAccount(undefined)
           setWhere(null)
         }}
         onClose={() => setPicking(null)}

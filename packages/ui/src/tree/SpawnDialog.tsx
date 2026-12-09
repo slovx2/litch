@@ -20,7 +20,6 @@ import { reasonOf } from '../app/errors.ts'
 import { useKey, useServices } from '../app/services.tsx'
 import { EFFORT_TEXT } from '../composer/efforts.ts'
 import { useComposeOptions } from '../composer/SettingsBar.tsx'
-import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect.tsx'
 import { useAgyAccounts } from '../devices/hconfig/useAgyAccounts.ts'
 import { useBoardFormKeys } from '../manager/form-submit-keys.ts'
 import { submitQuestionOnEnter } from '../manager/post-presentation.ts'
@@ -88,7 +87,7 @@ export function SpawnDialog({
     fields.harness === 'agy' && device?.connection === 'online',
   )
   const parentAccount = agyAccountOf(parent.id)
-  const account = fields.harness === 'agy' ? (fields.account ?? parentAccount) : undefined
+  const account = fields.harness === 'agy' ? (roster?.current ?? parentAccount) : undefined
   const options = useComposeOptions(deviceId, fields.harness, undefined, account)
   const models = options?.models ?? []
   const model = models.find((entry) => entry.id === fields.model)
@@ -248,16 +247,6 @@ export function SpawnDialog({
                 level: t(SANDBOX_LEVEL[wider]),
               })}
             </p>
-          ) : null}
-          {fields.harness === 'agy' && shownKind === 'fresh' ? (
-            <AgyAccountSelect
-              roster={roster}
-              value={fields.account}
-              inherit
-              onChange={(id) =>
-                set({ account: id, model: '', effort: '', modelSelected: false, kind: 'fresh' })
-              }
-            />
           ) : null}
           <div className="spawn-pair">
             <div className="form-field spawn-row">

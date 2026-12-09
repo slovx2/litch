@@ -7,11 +7,12 @@ import { ensureParent } from '../../shared/src/util.mjs'
 // 会话历史以 agent 为准（session/load 回放）；agent 回放不了的，用这里存的回合（AcpServer.open）。
 export class AcpStore {
   readonly db: DatabaseSync
-  constructor(home: string) {
+  constructor(home: string, readOnly = false) {
     const path = join(home, 'adapter.sqlite')
     assertStoreFormat(path)
     ensureParent(path)
-    this.db = new DatabaseSync(path)
+    this.db = new DatabaseSync(path, { readOnly })
+    if (readOnly) return
     initializeStoreFormat(this.db)
     this.db.exec(`PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS metadata(scope TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(scope,id));`)

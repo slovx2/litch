@@ -26,7 +26,6 @@ import { InfoTip } from '../../ui/kit/InfoTip'
 import { Prompt } from '../../ui/kit/overlays'
 import { PathPicker } from '../../ui/PathPicker'
 import { useTheme } from '../../ui/theme'
-import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect'
 import { useBranches } from '../new-session/useBranches'
 
 export interface TargetModel {
@@ -64,8 +63,7 @@ export function useTargetModel(deviceId: string, form: TaskForm): TargetModel {
     deviceId,
     live === 'agy' && device?.connection === 'online',
   )
-  const account =
-    live === 'agy' && roster?.subscription ? (form.litchAgyAccountId ?? 'default') : undefined
+  const account = live === 'agy' && roster?.subscription ? roster.current : undefined
   const options = useComposeOptions(deviceId, live, undefined, account)
   const defaults = useNewSessionDefaults(deviceId, live, place.cwd || null, account)
   const picks = Object.fromEntries(
@@ -190,18 +188,6 @@ export function TargetFields({
                 ),
               )}
             </>
-          ) : null}
-          {model.harness === 'agy' && !locked ? (
-            <AgyAccountSelect
-              roster={model.roster}
-              value={form.litchAgyAccountId}
-              onChange={(id) =>
-                onChange({
-                  litchAgyAccountId: id,
-                  settings: { ...form.settings, model: null, effort: null },
-                })
-              }
-            />
           ) : null}
           <Text style={[styles.label, { color: c.ink2 }]}>{t('tasks.form.workspace')}</Text>
           {workspaces.map((entry) => (

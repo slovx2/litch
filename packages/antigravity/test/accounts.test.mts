@@ -1,112 +1,23 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import {
-  access,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rename,
-  rm,
-  symlink,
-  unlink,
-  writeFile,
-} from 'node:fs/promises'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import type { AcpAuthView } from '../../protocol/src/acp-controls.mjs'
 import { AGY_ACCOUNTS } from '../../protocol/src/agy-accounts.mjs'
 import type { RpcPeer, WireMessage } from '../../shared/src/types.mjs'
 import { AgyAccounts } from '../src/accounts.mjs'
-import type { Backend } from '../src/backend-loader.mjs'
+import { type Backend, loadAcp } from '../src/backend-loader.mjs'
+import { AgyCredentialVault, FORCE_FILE_TOKEN } from '../src/credential-vault.mjs'
 import { AntigravityRouter } from '../src/router.mjs'
 
-const hash = (s: string) => createHash('sha256').update(s).digest('hex')
-const info = { engine: 'agy', extensions: ['acpControls'] }
-class AccountEngine implements Backend {
-  peer: RpcPeer | undefined
-  identity = 'default'
-  active = false
-  signedIn = true
-  calls: string[] = []
-  issue?: AcpAuthView['issue']
-  approvals: unknown[] = []
-  delivered: unknown[] = []
+const digest = (email: string) => createHash('sha256').update(`agy:email:${email}`).digest('hex')
 
-  constructor(identity: string) {
-    this.identity = identity
-  }
-  accountBusy() {
-    return this.active
-  }
-  async probeAccount() {
-    return {
-      identity: { subject: hash(this.identity), email: hash(`${this.identity}@example.invalid`) },
-      view: {
-        methods: [],
-        logout: true,
-        instruction: null,
-        status: this.signedIn ? ('signedIn' as const) : ('signedOut' as const),
-        ...(this.issue ? { issue: this.issue } : {}),
-      },
-    }
-  }
-  handle(peer: RpcPeer, message: WireMessage) {
-    this.peer = peer
-    if (!('method' in message)) {
-      this.approvals.push(message)
-      return
-    }
-    if (!('id' in message)) return
-    this.calls.push(message.method)
-    const thread = {
-      id: 'same-native-id',
-      cwd: '/workspace',
-      createdAt: 1,
-      updatedAt: 2,
-      turns: [],
-    }
-    let result: unknown = {}
-    switch (message.method) {
-      case 'runtime/info':
-        result = info
-        break
-      case 'thread/list':
-        result = { data: [thread], nextCursor: null }
-        break
-      case 'model/list':
-        result = { data: [{ id: this.identity }] }
-        break
-      case 'thread/start':
-      case 'thread/read':
-      case 'thread/resume':
-        result = { thread }
-        break
-      case 'turn/start':
-        this.delivered.push(message.params)
-        break
-      case 'litch/acp/auth/authenticate':
-        result = { login: { attemptId: 'same-attempt' } }
-        break
-      case 'litch/acp/auth/logout':
-        this.signedIn = false
-        break
-    }
-    peer.send({ jsonrpc: '2.0', id: message.id, result })
-  }
-  closePeer() {}
-  async close() {}
-}
-
-function client(router: AntigravityRouter, id: string, declared = true) {
+function client(router: AntigravityRouter, id: string) {
   const messages: any[] = []
-  const peer: RpcPeer = {
-    id,
-    close() {},
-    send(message) {
-      messages.push(message)
-    },
-  }
+  const peer: RpcPeer = { id, close() {}, send: (message) => messages.push(message) }
   let seq = 0
   const call = async (method: string, params: Record<string, unknown> = {}) => {
     const request = ++seq
@@ -115,293 +26,370 @@ function client(router: AntigravityRouter, id: string, declared = true) {
     if (!response || response.error) throw new Error(response?.error?.message ?? 'missing reply')
     return response.result
   }
-  const init = () =>
-    call('initialize', {
-      capabilities: { litchExtensions: declared ? ['acpControls', AGY_ACCOUNTS] : ['acpControls'] },
-    })
-  return { messages, peer, init, call }
+  return {
+    call,
+    init: () =>
+      call('initialize', { capabilities: { litchExtensions: ['acpControls', AGY_ACCOUNTS] } }),
+  }
 }
 
-test('槽 ID 区分同名线程、审批、模型和额度；登录请求不可跨连接、删除后只读且重启不换槽', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'agy-accounts-'))
-  const original = new AccountEngine('existing')
-  const entries = new Map([['default', original]])
-  const sdk = new AccountEngine('sdk')
-  const options = {
-    sdk,
-    acp: async (id: string) => {
-      const entry = entries.get(id) ?? new AccountEngine(id)
-      entries.set(id, entry)
-      return entry
-    },
-    quota: async (id: string) => ({
-      status: 'SUCCESS',
-      command: {
-        name: 'usage',
-        data: {
-          groups: [
-            {
-              name: id,
-              buckets: [
-                { id: 'q', window: '5h', remaining_fraction: id === 'default' ? 0.8 : 0.3 },
-              ],
+async function fixture(t: { after(fn: () => Promise<void>): void }) {
+  const home = await mkdtemp(join(tmpdir(), 'litch-agy-shared-test-'))
+  const data = join(home, '.gemini', 'antigravity-cli')
+  const state = join(home, 'adapter')
+  const token = join(data, 'antigravity-oauth-token')
+  const threads = new Map<string, string[]>()
+  const observations: Array<{ input: string; credential: string; history: string[] }> = []
+  let generation = 0
+  let running = false
+  let ignoreFlag = false
+  let native = 'device'
+  const writeToken = (value: string) => {
+    mkdirSync(data, { recursive: true })
+    writeFileSync(token, value, { mode: 0o600 })
+  }
+  const active = (force: boolean) =>
+    force && !ignoreFlag ? (existsSync(token) ? readFileSync(token, 'utf8') : '') : native
+  const factory = () =>
+    new AntigravityRouter(state, {
+      env: { HOME: home, USERPROFILE: home },
+      acp: async (id, env): Promise<Backend> => {
+        assert.equal(env[FORCE_FILE_TOKEN], id === 'default' ? undefined : 'true')
+        const forced = env[FORCE_FILE_TOKEN] === 'true'
+        const log = join(data, 'log', `acp-server-${++generation}.log`)
+        const probeAccount = async () => {
+          const identity = active(forced).split(':')[0]
+          const email = `${identity}@example.invalid`
+          mkdirSync(dirname(log), { recursive: true })
+          if (forced && !ignoreFlag)
+            appendFileSync(
+              log,
+              `Using file-based token storage because ${FORCE_FILE_TOKEN} is set\n`,
+            )
+          if (identity)
+            appendFileSync(log, `applyAuthResult: email=${email}, authMethod=consumer\n`)
+          return {
+            identity: identity ? { email: digest(email) } : null,
+            view: {
+              status: identity ? ('signedIn' as const) : ('signedOut' as const),
+              methods: [],
+              logout: true,
+              instruction: null,
             },
-          ],
-        },
+          }
+        }
+        return {
+          probeAccount,
+          accountBusy: () => running,
+          closePeer() {},
+          async close() {
+            assert.equal(running, false, '忙碌进程不能被停止')
+          },
+          handle(peer: RpcPeer, message: WireMessage) {
+            if (!('method' in message && 'id' in message)) return
+            const params: any = message.params ?? {}
+            let result: unknown = {}
+            if (message.method === 'litch/acp/auth/authenticate')
+              result = { login: { attemptId: 'fixture' } }
+            if (message.method === 'litch/acp/auth/continue') writeToken(params.authorizationCode)
+            if (message.method === 'runtime/info')
+              result = { engine: 'agy', extensions: ['acpControls'] }
+            if (message.method === 'thread/start' || message.method === 'thread/resume') {
+              const id = params.threadId ?? `session-${threads.size}`
+              if (!threads.has(id)) threads.set(id, [])
+              result = { thread: { id, cwd: '/fixture', createdAt: 1, updatedAt: 1, turns: [] } }
+            }
+            if (message.method === 'turn/start') {
+              const history = threads.get(params.threadId)!
+              observations.push({
+                input: params.input,
+                credential: active(forced),
+                history: [...history],
+              })
+              history.push(params.input)
+            }
+            peer.send({ jsonrpc: '2.0', id: message.id, result })
+          },
+        }
       },
-    }),
-  }
-  let router = new AntigravityRouter(dir, options)
-  try {
-    const main = client(router, 'main')
-    const other = client(router, 'other')
-    const legacy = client(router, 'legacy', false)
-    await Promise.all([main.init(), other.init(), legacy.init()])
-    const { accounts } = await main.call('litch/acp/accounts/list')
-    assert.deepEqual(accounts, [
-      { id: 'default', label: null, state: 'ready', identityVerified: false },
-    ])
-    await assert.rejects(legacy.call('litch/acp/accounts/list'), /扩展未声明/)
-    const d = (await main.call('thread/start')).thread.id
-    assert.equal(d, 'agy:acp:same-native-id')
-    const { account } = await main.call('litch/acp/accounts/add', { label: '第二份' })
-    const scope = { litchAgyAccountId: account.id }
-    await assert.rejects(main.call('thread/start', scope), /未登录/)
-    await main.call('litch/acp/auth/authenticate', { ...scope, methodId: 'oauth-personal' })
-    const finish = { ...scope, attemptId: 'same-attempt', authorizationCode: 'fixture' }
-    await assert.rejects(other.call('litch/acp/auth/continue', finish), /不属于此连接/)
-    await assert.rejects(
-      main.call('litch/acp/auth/continue', { ...finish, litchAgyAccountId: 'default' }),
-      /不属于此连接/,
-    )
-    await main.call('litch/acp/auth/continue', finish)
-    const e = (await main.call('thread/start', scope)).thread.id
-    assert.equal(e, `agy:acp:@${account.id}:same-native-id`)
-    assert.deepEqual((await main.call('model/list', scope)).data, [{ id: account.id }])
-    await main.call('thread/resume', { threadId: d })
-    await main.call('thread/resume', { threadId: e })
-    await assert.rejects(
-      main.call('thread/resume', { threadId: e, litchAgyAccountId: 'default' }),
-      /只能用于/,
-    )
-    const second = entries.get(account.id)
-    assert.ok(second)
-    second.issue = { kind: 'verificationRequired', text: 'Fixture verification needed.' }
-    assert.equal((await main.call('litch/acp/auth/read', scope)).issue.kind, 'verificationRequired')
-    const challenged = (await main.call('litch/acp/accounts/list')).accounts
-    assert.equal(
-      challenged.find((row: { id: string }) => row.id === account.id).verificationRequired,
-      true,
-    )
-    assert.equal(
-      challenged.find((row: { id: string }) => row.id === 'default').verificationRequired,
-      undefined,
-    )
-    delete second.issue
-    await main.call('litch/acp/auth/read', scope)
-    assert.equal(
-      (await main.call('litch/acp/accounts/list')).accounts.some(
-        (row: { verificationRequired?: boolean }) => row.verificationRequired,
-      ),
-      false,
-    )
-
-    for (const engine of [original, second])
-      engine.peer?.send({
-        id: 'approval',
-        method: 'item/commandExecution/requestApproval',
-        params: { threadId: 'same-native-id' },
-      })
-    const a = main.messages.slice(-2)
-    assert.notEqual(a[0].id, a[1].id)
-    assert.deepEqual(
-      a.map((row) => row.params.threadId),
-      [d, e],
-    )
-    await router.handle(main.peer, { jsonrpc: '2.0', id: a[1].id, result: { decision: 'accept' } })
-    assert.equal(original.approvals.length, 0)
-    assert.equal(second.approvals.length, 1)
-    const [firstQuota, secondQuota] = await Promise.all([
-      legacy.call('account/rateLimits/read'),
-      main.call('account/rateLimits/read', scope),
-    ])
-    assert.equal(firstQuota.rateLimitsByLimitId['agy:q'].primary.usedPercent, 20)
-    assert.equal(secondQuota.rateLimitsByLimitId['agy:q'].primary.usedPercent, 70)
-    assert.ok(legacy.messages.every((row) => row.params?.litchAgyAccountId === undefined))
-    second.active = true
-    await assert.rejects(main.call('litch/acp/accounts/delete', scope), /运行中的回合/)
-    second.active = false
-    await main.call('litch/acp/accounts/delete', scope)
+    })
+  let router = factory()
+  t.after(async () => {
+    running = false
     await router.close()
-    router = new AntigravityRouter(dir, options)
-    const after = client(router, 'after')
-    await after.init()
-    assert.equal((await after.call('thread/read', { threadId: e })).thread.id, e)
-    await assert.rejects(after.call('turn/start', { threadId: e }), /已移除/)
-    await after.call('turn/start', { threadId: d })
-    assert.equal(second.delivered.length, 0)
-    assert.equal(original.delivered.length, 1)
-  } finally {
-    await router.close()
-    await rm(dir, { recursive: true, force: true })
+    await rm(home, { recursive: true, force: true })
+  })
+  let channel = client(router, 'owner')
+  await channel.init()
+  const call: typeof channel.call = (...args) => channel.call(...args)
+  const add = async (label: string) =>
+    (await call('litch/acp/accounts/add', { label })).account.id as string
+  const act = (id: string, method: string, params = {}) =>
+    call(method, { litchAgyAccountId: id, ...params })
+  const authorize = async (id: string, credential: string) => {
+    const { login } = await act(id, 'litch/acp/auth/authenticate', { methodId: 'oauth-personal' })
+    await act(id, 'litch/acp/auth/continue', {
+      attemptId: login.attemptId,
+      authorizationCode: credential,
+    })
   }
-})
-
-test('拒绝已占用的身份、相同主体的矛盾字段以及账号目录软链接', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'agy-identities-'))
-  try {
-    const accounts = new AgyAccounts(dir)
-    accounts.verify('default', { subject: hash('alice'), email: hash('alice-email') })
-    const one = accounts.add('一')
-    const two = accounts.add('二')
-    assert.throws(() => accounts.verify(one.id, { email: hash('alice-email') }), /另一账号槽/)
-    accounts.verify(two.id, { subject: hash('bob'), id: hash('bob-id') })
-    assert.throws(
-      () => accounts.verify(two.id, { subject: hash('bob'), id: hash('carol') }),
-      /不符/,
-    )
-    const root = join(dir, 'accounts')
-    await mkdir(root)
-    await symlink(dir, join(root, one.id), 'dir')
-    assert.throws(() => accounts.context(one.id, {}), /不能重定向/)
-    const reopened = new AgyAccounts(dir)
-    assert.equal(reopened.find(two.id).state, 'mismatch')
-    assert.throws(() => reopened.verify(two.id, {}), /无法重新验证/)
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
-})
-
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false,
-  )
-const authLine = (email: string) =>
-  `I1209 10:56:44.644952      40 server_oauth.go:221] applyAuthResult: email=${email}, authMethod=consumer, quotaProject=\n`
-
-test('邮箱取自各槽 agy 日志；设为当前；删除只清本槽凭据并保留会话，重新登录按原 ID 恢复', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'agy-account-rows-'))
-  const home = join(dir, 'home')
-  const defaultLog = join(home, '.gemini', 'antigravity-cli', 'log')
-  await mkdir(defaultLog, { recursive: true })
-  await writeFile(join(defaultLog, 'acp-server-20261209_105644-1.log'), authLine('Dev@Example.com'))
-  // 指向别处的软链接不算
-  await symlink(join(dir, 'missing.log'), join(defaultLog, 'cli-20261209_105645.log'))
-  const entries = new Map<string, AccountEngine>()
-  const options = {
-    env: { HOME: home },
-    acp: async (id: string) => {
-      const entry = entries.get(id) ?? new AccountEngine(id)
-      entries.set(id, entry)
-      return entry
+  return {
+    home,
+    data,
+    state,
+    add,
+    act,
+    authorize,
+    async login(id: string, credential: string) {
+      await authorize(id, credential)
+      await act(id, 'litch/acp/accounts/select')
+    },
+    call,
+    writeToken,
+    observations,
+    setBusy(value: boolean) {
+      running = value
+    },
+    setNative(value: string) {
+      native = value
+    },
+    ignoreFlag() {
+      ignoreFlag = true
+    },
+    async restart() {
+      await router.close()
+      router = factory()
+      channel = client(router, 'owner')
+      await channel.init()
     },
   }
-  const router = new AntigravityRouter(dir, options)
-  try {
-    const main = client(router, 'main')
-    await main.init()
-    let roster = await main.call('litch/acp/accounts/list')
-    assert.equal(roster.current, 'default')
-    assert.equal(roster.accounts[0].email, 'dev@example.com')
+}
 
-    const { account } = await main.call('litch/acp/accounts/add', { label: '工作号' })
-    const scope = { litchAgyAccountId: account.id }
-    await assert.rejects(main.call('litch/acp/accounts/select', scope), /请先登录/)
-    const data = join(dir, 'accounts', account.id, 'home', '.gemini', 'antigravity-cli')
-    const token = join(data, 'antigravity-oauth-token')
-    const method = join(data, 'cache', 'acp-auth-state.json')
-    const conversation = join(data, 'conversations', 'native-1.db')
-    const signIn = async () => {
-      await mkdir(join(data, 'cache'), { recursive: true })
-      await mkdir(join(data, 'conversations'), { recursive: true })
-      await mkdir(join(data, 'log'), { recursive: true })
-      await writeFile(token, 'fixture')
-      await writeFile(method, '{"methodId":"oauth-personal"}')
-      await writeFile(
-        join(data, 'log', 'acp-login-20261209_110000-2.log'),
-        authLine('work@example.org'),
-      )
-      await main.call('litch/acp/auth/authenticate', { ...scope, methodId: 'oauth-personal' })
-      await main.call('litch/acp/auth/continue', {
-        ...scope,
-        attemptId: 'same-attempt',
-        authorizationCode: 'fixture',
-      })
-    }
-    await signIn()
-    assert.deepEqual(await main.call('litch/acp/accounts/select', scope), { current: account.id })
-    const e = (await main.call('thread/start', scope)).thread.id
-    await writeFile(conversation, '')
-    roster = await main.call('litch/acp/accounts/list')
-    const row = roster.accounts.find((one: { id: string }) => one.id === account.id)
-    assert.equal(roster.current, account.id)
-    assert.equal(row.email, 'work@example.org')
-    assert.equal(row.sessions, 1)
-
-    // 整次删除先校验两项凭据。任何目录被重定向时，槽外文件和槽内另一项都不能被删除。
-    const cache = join(data, 'cache')
-    const savedCache = join(data, 'saved-cache')
-    const otherCache = join(dir, 'other-cache')
-    await mkdir(otherCache)
-    const otherAuth = join(otherCache, 'acp-auth-state.json')
-    await writeFile(otherAuth, 'other account')
-    await rename(cache, savedCache)
-    await symlink(otherCache, cache, 'junction')
-    await assert.rejects(main.call('litch/acp/accounts/delete', scope), /账号目录不能重定向/)
-    assert.equal(await readFile(otherAuth, 'utf8'), 'other account')
-    assert.equal(await readFile(token, 'utf8'), 'fixture')
-    assert.equal(entries.get(account.id)?.calls.includes('litch/acp/auth/logout'), false)
-    assert.equal((await main.call('litch/acp/accounts/list')).current, account.id)
-    await unlink(cache)
-    await rename(savedCache, cache)
-
-    await main.call('litch/acp/accounts/delete', scope)
-    roster = await main.call('litch/acp/accounts/list')
-    const removed = roster.accounts.find((one: { id: string }) => one.id === account.id)
-    assert.equal(removed.state, 'deleted')
-    assert.equal(removed.email, 'work@example.org')
-    assert.equal(removed.sessions, 1)
-    assert.equal(roster.current, 'default')
-    assert.equal(await exists(token), false)
-    assert.equal(await exists(method), false)
-    assert.equal(await exists(conversation), true)
-    // macOS 上独立槽先走官方退出（该槽 HOME 下看不到用户的登录钥匙串）；其他系统只删本槽文件
-    assert.equal(
-      entries.get(account.id)?.calls.includes('litch/acp/auth/logout'),
-      process.platform === 'darwin',
-    )
-    assert.equal((await main.call('thread/read', { threadId: e })).thread.id, e)
-    await assert.rejects(main.call('turn/start', { threadId: e }), /已移除/)
-    await assert.rejects(main.call('litch/acp/auth/logout', scope), /已移除/)
-
-    entries.get(account.id)!.signedIn = true
-    await signIn()
-    assert.equal(
-      (await main.call('litch/acp/accounts/list')).accounts.find(
-        (one: { id: string }) => one.id === account.id,
-      ).state,
-      'ready',
-    )
-    await main.call('turn/start', { threadId: e })
-
-    // 默认槽：退出走官方 logout；设备上重新登录后读状态即恢复可用
-    const original = entries.get('default')
-    assert.ok(original)
-    await main.call('litch/acp/auth/logout', { litchAgyAccountId: 'default' })
-    assert.ok(original.calls.includes('litch/acp/auth/logout'))
-    assert.equal((await main.call('litch/acp/accounts/list')).accounts[0].state, 'signedOut')
-    await assert.rejects(
-      main.call('litch/acp/accounts/delete', { litchAgyAccountId: 'default' }),
-      /不能删除/,
-    )
-    const restarted = entries.get('default')
-    assert.ok(restarted)
-    restarted.signedIn = true
-    await main.call('litch/acp/auth/read', { litchAgyAccountId: 'default' })
-    assert.equal((await main.call('litch/acp/accounts/list')).accounts[0].state, 'ready')
-  } finally {
-    await router.close()
-    await rm(dir, { recursive: true, force: true })
+test('手动 A → B → A：同一会话、经理和工作线保留 ID，回到 A 使用写回后的凭据', async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  const b = await f.add('B')
+  await f.login(a, 'a:original')
+  const threads = []
+  for (const role of ['conversation', 'manager', 'workline']) {
+    const { thread } = await f.call('thread/start')
+    threads.push(thread.id)
+    assert.match(thread.id, /^agy:acp:session-/)
+    await f.call('turn/start', { threadId: thread.id, input: `A ${role}` })
   }
+  f.setBusy(true)
+  await assert.rejects(f.login(b, 'b'), /运行中的回合/)
+  f.setBusy(false)
+  f.writeToken('a:refreshed')
+  await f.login(b, 'b')
+  await f.restart()
+  for (const id of threads) {
+    assert.equal((await f.call('thread/resume', { threadId: id })).thread.id, id)
+    await f.call('turn/start', { threadId: id, input: 'B' })
+  }
+  await f.act(a, 'litch/acp/accounts/select')
+  for (const id of threads) await f.call('turn/start', { threadId: id, input: 'A again' })
+  assert.equal((await f.call('litch/acp/accounts/list')).current, a)
+  for (const [i, observation] of f.observations.slice(6).entries()) {
+    assert.equal(observation.credential, 'a:refreshed')
+    assert.deepEqual(observation.history, [`A ${['conversation', 'manager', 'workline'][i]}`, 'B'])
+  }
+  await f.act(b, 'litch/acp/accounts/delete')
+  assert.equal(new AgyCredentialVault(f.data).has(b), false)
+})
+
+test('升级后若 agy 忽略文件模式，拒绝切换、回滚且不让新回合使用默认登录', async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  const b = await f.add('B')
+  await f.login(a, 'a')
+  await f.login(b, 'b')
+  await f.act('default', 'litch/acp/accounts/select')
+  f.ignoreFlag()
+  await assert.rejects(f.act(a, 'litch/acp/accounts/select'), /无法确认文件凭据模式/)
+  const roster = await f.call('litch/acp/accounts/list')
+  assert.equal(roster.current, 'default')
+  assert.equal(roster.accounts.find((row: { id: string }) => row.id === a).state, 'unavailable')
+  const vault = new AgyCredentialVault(f.data)
+  assert.equal(vault.has(a), true)
+  assert.equal(vault.has(b), true)
+  assert.equal(vault.activeFile(), false)
+})
+
+test('选中已有邮箱时授权给另一账号，退回原凭据；重启时仍能接续默认共享目录', async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  const b = await f.add('B')
+  await f.login(a, 'a')
+  await f.login(b, 'b')
+  await assert.rejects(f.login(a, 'wrong'), /Google 账号与所选账号不符/)
+  await f.restart()
+  assert.equal((await f.call('litch/acp/accounts/list')).current, b)
+  const { thread } = await f.call('thread/start')
+  await f.call('turn/start', { threadId: thread.id, input: 'after rollback' })
+  assert.equal(f.observations.at(-1)?.credential, 'b')
+})
+
+test('迁移独立槽先备份历史、排除凭据、保留原文件，重开不覆盖备份', async (t) => {
+  const f = await fixture(t)
+  await f.act('default', 'litch/acp/auth/read')
+  const id = 'da2deb30-005c-4e97-aaf3-22bf9fa0d177'
+  const slot = join(f.state, 'accounts', id)
+  const native = join(slot, 'home', '.gemini', 'antigravity-cli')
+  mkdirSync(join(native, 'conversations'), { recursive: true })
+  const original = join(native, 'conversations', 'legacy.db')
+  writeFileSync(original, 'pretend native history')
+  writeFileSync(join(native, 'antigravity-oauth-token'), 'synthetic old token')
+  writeFileSync(
+    join(f.state, 'accounts.json'),
+    JSON.stringify([
+      { id: 'default', label: null, state: 'ready' },
+      { id, label: 'Old', state: 'ready', current: true },
+    ]),
+  )
+  const migrated = new AgyAccounts(f.state)
+  assert.equal(migrated.current(), 'default')
+  assert.equal(migrated.find(id).state, 'signedOut')
+  assert.equal(migrated.archive(id)?.sessions, 1)
+  const backup = join(slot, 'history-backup', 'agy')
+  assert.equal(existsSync(join(backup, 'antigravity-oauth-token')), false)
+  assert.equal(readFileSync(join(native, 'antigravity-oauth-token'), 'utf8'), 'synthetic old token')
+  writeFileSync(original, 'changed original')
+  assert.equal(new AgyAccounts(f.state).archive(id)?.sessions, 1)
+  assert.equal(
+    readFileSync(join(backup, 'conversations', 'legacy.db'), 'utf8'),
+    'pretend native history',
+  )
+})
+
+test('默认钥匙串由 agy 自己选择；切回若身份变了则仍保留原生效的文件账号', async (t) => {
+  const f = await fixture(t)
+  const name = await f.add('Saved')
+  await f.login(name, 'saved')
+  f.setNative('other-system-identity')
+  await assert.rejects(f.act('default', 'litch/acp/accounts/select'), /Google 账号与所选账号不符/)
+  const roster = await f.call('litch/acp/accounts/list')
+  assert.equal(roster.current, name)
+  f.setNative('device')
+  await f.act('default', 'litch/acp/accounts/select')
+  assert.equal((await f.call('litch/acp/accounts/list')).current, 'default')
+})
+
+test('迁移旧 ID 可读取 ACP 历史，发回合时拒绝且不启动旧 agy', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'litch-agy-legacy-test-'))
+  const state = join(home, 'adapter')
+  const account = '58c1617f-ff58-4896-ac8a-d9331aaa2145'
+  const old = join(state, 'accounts', account, 'state')
+  const oldToken = join(
+    state,
+    'accounts',
+    account,
+    'home',
+    '.gemini',
+    'antigravity-cli',
+    'antigravity-oauth-token',
+  )
+  mkdirSync(dirname(oldToken), { recursive: true })
+  writeFileSync(oldToken, 'fixture-legacy-login')
+  const marker = join(home, 'process-was-started')
+  const cli = join(home, 'agy.mjs')
+  const env = { HOME: home, USERPROFILE: home, CHA_AGY_CLI: cli }
+  writeFileSync(
+    cli,
+    `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, '')`,
+  )
+  await (await loadAcp(old, env)).close()
+  const db = new DatabaseSync(join(old, 'acp', 'adapter.sqlite'))
+  const record = {
+    id: 'before-upgrade',
+    cwd: home,
+    name: 'legacy transcript',
+    preview: 'legacy transcript',
+    createdAt: 1,
+    updatedAt: 2,
+    forkedFromId: null,
+    spoken: true,
+    userNamed: true,
+  }
+  db.prepare('INSERT INTO metadata VALUES(?, ?, ?)').run(
+    'session',
+    record.id,
+    JSON.stringify(record),
+  )
+  db.close()
+  writeFileSync(
+    join(state, 'accounts.json'),
+    JSON.stringify([
+      { id: 'default', state: 'ready', label: null },
+      { id: account, state: 'ready', label: 'Legacy', current: true },
+    ]),
+  )
+  const router = new AntigravityRouter(state, { env })
+  t.after(async () => {
+    await router.close()
+    await rm(home, { recursive: true, force: true })
+  })
+  const channel = client(router, 'reader')
+  await channel.init()
+  const threadId = `agy:acp:@${account}:${record.id}`
+  const view = await channel.call('thread/resume', { threadId })
+  assert.equal(view.thread.id, threadId)
+  assert.equal(view.thread.name, record.name)
+  await assert.rejects(
+    channel.call('turn/start', { threadId, input: 'must not execute' }),
+    /只读历史/,
+  )
+  await channel.call('litch/acp/accounts/delete', { litchAgyAccountId: account })
+  assert.equal(existsSync(oldToken), false)
+  assert.equal((await channel.call('thread/read', { threadId })).thread.name, record.name)
+  assert.equal(existsSync(marker), false)
+})
+
+test('提交前重启回收在共享目录的候选文件，提交后重启保留选中的文件', async (t) => {
+  const { home, data, writeToken } = await fixture(t)
+  const vault = new AgyCredentialVault(data)
+  const a = 'f8ae4b5a-8dda-4f1d-a977-c1ee0da07872'
+  const b = '36540bd5-bd59-4089-9207-a0f2709b2532'
+  const token = join(data, 'antigravity-oauth-token')
+  const protectedToken = join(
+    home,
+    '.gemini',
+    'antigravity-cli',
+    'litch-account-credentials',
+    b,
+    'antigravity-oauth-token',
+  )
+  mkdirSync(dirname(protectedToken), { recursive: true })
+  writeFileSync(protectedToken, 'fixture-B')
+  writeToken('fixture-A')
+  vault.begin(a, b)
+  new AgyCredentialVault(data).recover(undefined)
+  assert.equal(readFileSync(token, 'utf8'), 'fixture-A')
+  assert.equal(vault.has(b), true)
+  const commit = vault.begin(a, b)
+  new AgyCredentialVault(data).recover(commit)
+  assert.equal(readFileSync(token, 'utf8'), 'fixture-B')
+  assert.equal(vault.has(a), true)
+})
+
+test('添加账号保存完整登录后继续用原账号；取消、重复授权都恢复原账号', async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  const b = await f.add('B')
+  await f.login(a, 'a')
+  const { login } = await f.act(b, 'litch/acp/auth/authenticate', { methodId: 'oauth-personal' })
+  await f.act(b, 'litch/acp/auth/cancel', { attemptId: login.attemptId })
+  assert.equal((await f.call('litch/acp/accounts/list')).current, a)
+  await assert.rejects(f.authorize(b, 'a'), /已在列表中/)
+  assert.equal((await f.call('litch/acp/accounts/list')).current, a)
+  await f.authorize(b, 'b')
+  assert.equal((await f.call('litch/acp/accounts/list')).current, a)
+  const vault = new AgyCredentialVault(f.data)
+  assert.equal(vault.has(b), true)
+  const { thread } = await f.call('thread/start')
+  await f.call('turn/start', { threadId: thread.id, input: 'still under A' })
+  assert.equal(f.observations.at(-1)?.credential, 'a')
+  await f.act(b, 'litch/acp/accounts/select')
+  await f.call('turn/start', { threadId: thread.id, input: 'now B' })
+  assert.equal(f.observations.at(-1)?.credential, 'b')
 })

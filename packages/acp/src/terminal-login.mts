@@ -16,6 +16,7 @@ interface Attempt {
 /** 只运行官方终端登录，不探测浏览器、不记录 URL 或授权码。 */
 export class TerminalLogin {
   private active: Attempt | null = null
+  private readonly children = new Set<Promise<void>>()
   private readonly spawn: () => ChildProcess
   private readonly timing: typeof TIMING
 
@@ -27,6 +28,9 @@ export class TerminalLogin {
   async start(): Promise<AcpAuthLogin> {
     if (this.active) throw new ProtocolError(-32004, '已有 agy 登录正在进行')
     const child = this.spawn()
+    const closed = new Promise<void>((resolve) => child.once('close', () => resolve()))
+    this.children.add(closed)
+    void closed.then(() => this.children.delete(closed))
     const id = randomUUID()
     let settle!: (error: Error | null) => void
     const done = new Promise<Error | null>((resolve) => {
@@ -126,7 +130,18 @@ export class TerminalLogin {
     if (this.active?.id === id) this.active.stop(new Error('agy 登录已取消'))
   }
 
-  close(): void {
+  async close(): Promise<void> {
     this.active?.stop(new Error('agy 登录已取消'))
+    let timer: NodeJS.Timeout | undefined
+    try {
+      await Promise.race([
+        Promise.all(this.children),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('未确认 agy 登录进程已退出')), 4000)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
   }
 }

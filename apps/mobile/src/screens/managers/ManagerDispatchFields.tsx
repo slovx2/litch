@@ -16,7 +16,6 @@ import { useT } from '../../ui/i18n'
 import { Field, SectionLabel, ValueRow } from '../../ui/kit/controls'
 import { InfoTip } from '../../ui/kit/InfoTip'
 import { useTheme } from '../../ui/theme'
-import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect'
 import { resetEffortLabel } from './reset'
 
 type Roster = Commands['agy.accounts.list']['result']
@@ -54,10 +53,7 @@ export function ManagerDispatchFields({
   const { c, font } = useTheme()
   const [picking, setPicking] = useState<Picking>(null)
   const lineHarness = dispatch.harness ?? manager.harness
-  const lineAccount =
-    lineHarness === 'agy' && roster?.subscription
-      ? (dispatch.litchAgyAccountId ?? ownAccount ?? 'default')
-      : undefined
+  const lineAccount = lineHarness === 'agy' && roster?.subscription ? roster.current : undefined
   const options = useComposeOptions(manager.deviceId, lineHarness, undefined, lineAccount)
   const sameHarness =
     (!dispatch.harness || dispatch.harness === manager.harness) && ownAccount === lineAccount
@@ -86,14 +82,6 @@ export function ManagerDispatchFields({
         value={dispatch.harness ? harnessName(dispatch.harness) : t('manager.same')}
         onPress={open('harness')}
       />
-      {lineHarness === 'agy' && roster ? (
-        <AgyAccountSelect
-          roster={roster}
-          inherit
-          value={dispatch.litchAgyAccountId}
-          onChange={(id) => change({ litchAgyAccountId: id, model: null, effort: null })}
-        />
-      ) : null}
       <ValueRow
         testID="manager-settings:line-model"
         title={t('manager.lineModel')}

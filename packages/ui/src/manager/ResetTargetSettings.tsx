@@ -7,7 +7,6 @@ import { useT } from '../app/appearance.ts'
 import { InfoTip } from '../app/InfoTip.tsx'
 import { useServices } from '../app/services.tsx'
 import { useComposeOptions } from '../composer/SettingsBar.tsx'
-import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect.tsx'
 import { useAgyAccounts } from '../devices/hconfig/useAgyAccounts.ts'
 import type { MessageKey } from '../i18n/index.ts'
 import {
@@ -87,15 +86,6 @@ export function ResetTargetSettings({
             })}
           </select>
         </label>
-        {target.harness === 'agy' ? (
-          <AgyAccountSelect
-            roster={roster}
-            value={target.litchAgyAccountId}
-            onChange={(id) =>
-              onChange({ ...target, litchAgyAccountId: id, model: null, effort: null })
-            }
-          />
-        ) : null}
         <label>
           {t('manager.model')}
           <select
@@ -156,14 +146,6 @@ export function ResetTargetSettings({
             ))}
           </select>
         </label>
-        {(line.harness ?? target.harness) === 'agy' ? (
-          <AgyAccountSelect
-            roster={roster}
-            value={line.litchAgyAccountId}
-            inherit
-            onChange={(id) => changeLine({ litchAgyAccountId: id, model: null, effort: null })}
-          />
-        ) : null}
         <label>
           {t('manager.model')}
           <select

@@ -18,6 +18,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
@@ -816,6 +817,11 @@ async function handle(method: string, params: any): Promise<unknown> {
           auth: existsSync(auth) ? JSON.parse(readFileSync(auth, 'utf8')) : null,
           sameToken: !!probeToken && probeToken.ino === accountToken?.ino,
         })
+        if (process.env.FAKE_ACP_CATALOG_REFRESH === '1') {
+          const next = join(probeDir, 'fixture-refreshed')
+          writeFileSync(next, 'fixture-catalog-refresh', { mode: 0o600 })
+          renameSync(next, join(probeDir, token))
+        }
       }
       await mountMcp(created.sessionId, params?.mcpServers)
       announceCommands(created.sessionId)

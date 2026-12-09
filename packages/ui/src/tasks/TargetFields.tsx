@@ -9,7 +9,6 @@ import { useKey, useServices } from '../app/services.tsx'
 import { Picker, type PickerOption } from '../composer/Picker.tsx'
 import { SettingsBar, useComposeOptions } from '../composer/SettingsBar.tsx'
 import { useBranches } from '../composer/useBranches.ts'
-import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect.tsx'
 import { useAgyAccounts } from '../devices/hconfig/useAgyAccounts.ts'
 import { PathPicker } from '../path-picker/PathPicker.tsx'
 import type { FormProblems, TaskForm } from './form.ts'
@@ -63,10 +62,7 @@ export function TargetFields({
     form.deviceId,
     form.harness === 'agy' && form.target === 'newThread' && device?.connection === 'online',
   )
-  const account =
-    form.harness === 'agy' && roster?.subscription
-      ? (form.litchAgyAccountId ?? 'default')
-      : undefined
+  const account = form.harness === 'agy' && roster?.subscription ? roster.current : undefined
   const options = useComposeOptions(form.deviceId, form.harness || undefined, undefined, account)
   const fixed = editing ? <span className="form-note">{t('tasks.form.fixed')}</span> : null
 
@@ -230,19 +226,6 @@ export function TargetFields({
                 <span className="form-note err">{t('tasks.form.worktreeNoRepo')}</span>
               ) : null}
             </div>
-          ) : null}
-          {form.harness === 'agy' ? (
-            <AgyAccountSelect
-              roster={roster}
-              value={account}
-              disabled={editing}
-              onChange={(id) =>
-                onChange({
-                  litchAgyAccountId: id,
-                  settings: { ...form.settings, model: null, effort: null },
-                })
-              }
-            />
           ) : null}
           {options ? (
             <div className="form-field">

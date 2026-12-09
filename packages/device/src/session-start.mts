@@ -1,4 +1,4 @@
-import { agyAccountOf, isAgyAccountId, isAgyMode } from '../../protocol/src/agy-accounts.mjs'
+import { isAgyMode } from '../../protocol/src/agy-accounts.mjs'
 import { checkChildModel } from './model-ranking.mjs'
 // 派一个子会话（模型的 litch_sessions.start、用户的 litch/session/start、开始提案（acceptProposal）都走这里）。
 // fresh：在目标 harness 上 thread/start（目录缺省是父会话的），再 turn/start 发简报；fork：同 harness 的 thread/fork
@@ -244,13 +244,11 @@ async function fitEffort(
   link: EngineLink,
   model: string | null,
   effort: string | null,
-  account?: string,
 ): Promise<string | null> {
   if (!effort) return null
   try {
     const result = await link.request('model/list', {
       includeHidden: true,
-      ...(account ? { litchAgyAccountId: account } : {}),
     })
     const data = isObject(result) && Array.isArray(result.data) ? result.data.filter(isObject) : []
     const entry = model
@@ -445,17 +443,7 @@ async function createChild(
       'invalid',
       `fork only works within the same harness (${parentHarness}); use kind "fresh" with a full prompt for ${harness}.`,
     )
-  const parentAccount = parentHarness === 'agy' ? agyAccountOf(parentId) : undefined
-  if (spec.litchAgyAccountId && (harness !== 'agy' || !isAgyAccountId(spec.litchAgyAccountId)))
-    throw new StartRefused('invalid', 'Choose a valid Antigravity subscription account.')
-  const account =
-    harness === 'agy'
-      ? (spec.litchAgyAccountId ??
-        (spec.kind === 'fresh' ? manager?.dispatch.litchAgyAccountId : undefined) ??
-        (manager?.harness === 'agy' ? agyAccountOf(manager.threadId) : parentAccount))
-      : undefined
-  if (spec.kind === 'fork' && account !== parentAccount)
-    throw new StartRefused('invalid', 'Start a fresh workline to use another Antigravity account.')
+  const sameAgy = harness === 'agy' && parentHarness === 'agy'
   if (spec.projectId) tree.host.workspaces.requireProject(spec.projectId)
   const { link: parentLink, config: parentConfig } = await parentSettings(
     tree,
@@ -466,7 +454,7 @@ async function createChild(
   const parentThread = isObject(parentConfig?.thread) ? parentConfig.thread : null
   const link = harness === parentHarness ? parentLink : await tree.link(harness)
   mark('targetHarness')
-  const permissions = childPermissions(parentConfig, spec, link, !!parentAccount && !!account)
+  const permissions = childPermissions(parentConfig, spec, link, sameAgy)
   const managerFork = spec.kind === 'fork' && Boolean(tree.managers?.store.forThread(parentId))
   // Claude 的 thread/fork 经 saveRuntimeSettings 替换动态工具；其余现有引擎会原样继承，不能假装已经隔离。
   if (managerFork && (link.native || link.runtime?.engine !== 'claude-code'))
@@ -479,14 +467,12 @@ async function createChild(
       ? childTools(tree, parentId, harness, link)
       : null
   // 模型、强度没给的取父会话现在的；harness 不同时不带，用那边的默认。父会话自己那一对不用再问
-  const same = harness === parentHarness && account === parentAccount
+  const same = harness === parentHarness
   const parentModel = same ? textOf(parentConfig?.model) : null
   const parentEffort = same ? textOf(parentConfig?.reasoningEffort) : null
   // 孙线默认仍取经理当前的型号和强度，不能误取直接父线的覆盖值。
   const managerConfig =
-    manager &&
-    harness === manager.harness &&
-    (!account || account === agyAccountOf(manager.threadId))
+    manager && harness === manager.harness
       ? parentId === manager.threadId
         ? parentConfig
         : (await parentSettings(tree, manager.threadId, manager.harness)).config
@@ -506,8 +492,7 @@ async function createChild(
       ? null
       : manager
         ? harness === manager.harness
-          ? (textOf(managerConfig?.model) ??
-            (account && account !== agyAccountOf(manager.threadId) ? null : manager.model))
+          ? (textOf(managerConfig?.model) ?? manager.model)
           : tree.host.modelRanking
             ? parentModel
             : null
@@ -526,13 +511,12 @@ async function createChild(
     manager?.dispatch.effort ||
     (manager
       ? harness === manager.harness
-        ? (textOf(managerConfig?.reasoningEffort) ??
-          (account && account !== agyAccountOf(manager.threadId) ? null : manager.effort))
+        ? (textOf(managerConfig?.reasoningEffort) ?? manager.effort)
         : null
       : parentEffort)
   const effort =
     wanted && (wanted !== parentEffort || model !== parentModel)
-      ? await fitEffort(link, model, wanted, account)
+      ? await fitEffort(link, model, wanted)
       : wanted
   const cwd =
     spec.cwd ||
@@ -574,12 +558,7 @@ async function createChild(
         : await link.request('thread/start', {
             ...(where ? { cwd: where } : {}),
             ...(harness === 'agy' && manager ? { [AGY_MANAGED_SHELL_FIELD]: true } : {}),
-            ...(account
-              ? {
-                  litchAgyAccountId: account,
-                  ...(effort ? { config: { model_reasoning_effort: effort } } : {}),
-                }
-              : {}),
+            ...(harness === 'agy' && effort ? { config: { model_reasoning_effort: effort } } : {}),
             ...(model ? { model } : {}),
             ...permissions,
             ...(tools?.length ? { dynamicTools: tools } : {}),
@@ -596,7 +575,7 @@ async function createChild(
   }
   const threadId = thread.id
   if (
-    account &&
+    sameAgy &&
     isAgyMode(permissions.permissions) &&
     currentPermission(isObject(created) ? created : null) !== permissions.permissions
   ) {

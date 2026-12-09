@@ -27,6 +27,7 @@ export async function loadAcp(
   timingLog?: JsonlLog | null,
   moduleUrl = acpModuleUrl(),
   threadPrefix = 'agy:acp:',
+  historyOnly = false,
 ): Promise<Backend> {
   const module = (await import(moduleUrl.href)) as {
     AcpServer: new (
@@ -34,6 +35,7 @@ export async function loadAcp(
       env: NodeJS.ProcessEnv,
       timingLog?: JsonlLog | null,
       threadPrefix?: string,
+      historyOnly?: boolean,
     ) => Backend
   }
   const env: NodeJS.ProcessEnv = {
@@ -42,5 +44,5 @@ export async function loadAcp(
     CHA_ACP_HOME: join(home, 'acp'),
   }
   delete env.LITCH_LOG_DIR
-  return new module.AcpServer(join(home, 'acp'), env, timingLog, threadPrefix)
+  return new module.AcpServer(join(home, 'acp'), env, timingLog, threadPrefix, historyOnly)
 }

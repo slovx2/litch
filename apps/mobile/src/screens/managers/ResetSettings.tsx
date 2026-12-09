@@ -7,7 +7,6 @@ import { Button } from '../../ui/kit/controls'
 import { ChoiceMark } from '../../ui/kit/marks'
 import { Dialog } from '../../ui/kit/overlays'
 import { useTheme } from '../../ui/theme'
-import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect'
 import {
   resetDispatchOptions,
   resetEffortLabel,
@@ -141,14 +140,6 @@ export function ResetSettings({
                   : '',
               ),
             )}
-            {target?.harness === 'agy' ? (
-              <AgyAccountSelect
-                roster={roster}
-                value={target.litchAgyAccountId}
-                inline
-                onChange={(id) => change({ litchAgyAccountId: id, model: null, effort: null })}
-              />
-            ) : null}
             {title(t('manager.model'))}
             {candidate?.models.map((one) =>
               option(`manager-reset-model:${one.id}`, one.name, one.id === target?.model, () =>

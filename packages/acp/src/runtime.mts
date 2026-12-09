@@ -300,6 +300,7 @@ export class AcpRuntime {
     child.kill('SIGTERM')
     if (await wait(signalled ? EXIT_TIMING.signalledTermMs : EXIT_TIMING.termMs)) return
     child.kill('SIGKILL')
-    await wait(1_000)
+    if (!(await wait(1_000)) && handle.resolved.spec.id === 'agy')
+      throw new Error('未确认 Antigravity ACP 进程已退出')
   }
 }

@@ -12,7 +12,6 @@ import type {
 import { questionsOfHistory } from '../../protocol/src/pending-history.mjs'
 import { RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
 import { AGY_MANAGED_SHELL_FIELD } from '../../shared/src/device-github-environment.mjs'
-import { createAgySuccessor } from './agy-account-handover.mjs'
 import type { DeviceManagers } from './manager.mjs'
 import {
   agyMode,
@@ -734,9 +733,7 @@ export class ManagerResets {
                 : {}),
             }),
       }
-      const created = account
-        ? await createAgySuccessor(targetLink, account, start)
-        : await targetLink.request('thread/start', start)
+      const created = await targetLink.request('thread/start', start)
       if (typeof created?.thread?.id !== 'string' || created.thread.id === manager.threadId)
         throw new Error('The harness did not return a new manager thread.')
       record.candidate = { thread: created.thread }

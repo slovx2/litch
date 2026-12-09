@@ -1,6 +1,6 @@
 // Antigravity 订阅账号：一个列表，一行一个账号（邮箱或名字、是否当前、状态），添加、登录、设为当前、
 // 额度、重命名、退出、删除都在行上。默认账号就是设备上 agy 原来的登录，只能退出，不能删除；
-// 删除独立账号只退出并移出列表，对话保留，重新登录同一账号可以继续。
+// 删除保存的账号会清理登录，旧独立槽的只读历史保留。
 import type { Commands } from '@litch/core'
 import { useState } from 'react'
 import { useT } from '../../app/appearance.ts'
@@ -29,6 +29,7 @@ const PILL: Record<AgyRow['status'], string> = {
   verify: 'pill wait',
   signedOut: 'pill mute',
   mismatch: 'pill err',
+  unavailable: 'pill err',
   removed: 'pill mute',
 }
 
@@ -37,7 +38,7 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
   const t = useT()
   const { roster, error, refresh } = useAgyAccounts(channel, deviceId, true)
   // 默认账号的实时登录状态（设备上 agy 的登录，可能在终端里变了）
-  const defaultAuth = useAcpAuth(channel, deviceId, 'agy', 'default')
+  const currentAuth = useAcpAuth(channel, deviceId, 'agy', roster?.current ?? 'default')
   const [editing, setEditing] = useState<Editing | null>(null)
   const [label, setLabel] = useState('')
   const [asking, setAsking] = useState<Asking | null>(null)
@@ -66,12 +67,12 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
       </div>
     )
   }
-  const rows = agyRows(roster, defaultAuth.data)
+  const rows = agyRows(roster, currentAuth.data)
   const defaultName = t('agy.default')
   const nameOf = (row: AgyRow) => agyRowName(row, defaultName)
   const changed = () => {
     changedAgyAccounts(channel, deviceId)
-    if (!defaultAuth.busy) void defaultAuth.run('read')
+    if (!currentAuth.busy) void currentAuth.run('read')
   }
   const act = async (row: AgyRow, action: AgyRowAction) => {
     setFailure(null)
@@ -86,6 +87,7 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
     try {
       if (action === 'select') {
         await channel.command('agy.accounts.select', { deviceId, litchAgyAccountId: row.id })
+        setQuota(null)
         changedAgyAccounts(channel, deviceId)
       } else if (quota?.id === row.id) setQuota(null)
       else {
@@ -160,7 +162,7 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
           type="button"
           className="btn"
           data-agy-refresh
-          disabled={defaultAuth.busy !== null}
+          disabled={currentAuth.busy !== null}
           onClick={changed}
         >
           {t('hc.acp.refresh')}
@@ -186,9 +188,9 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
             row={row}
             name={nameOf(row)}
             note={agyRowNote(row, defaultName)}
-            busy={busy === row.id || (row.isDefault && defaultAuth.busy === 'read')}
+            busy={busy === row.id || (row.current && currentAuth.busy === 'read')}
             quota={quota?.id === row.id ? quota : null}
-            issue={row.isDefault ? defaultAuth.data?.issue?.text : undefined}
+            issue={row.current ? currentAuth.data?.issue?.text : undefined}
             deviceId={deviceId}
             onAct={(action) => void act(row, action)}
           />
@@ -322,6 +324,7 @@ function AccountRow({
               data-agy-act={action}
               aria-expanded={action === 'quota' ? quota !== null : undefined}
               disabled={busy}
+              title={action === 'select' ? t('agy.currentTip') : undefined}
               onClick={() => onAct(action)}
             >
               {t(

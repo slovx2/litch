@@ -39,7 +39,6 @@ import { useKeyboardAccessoryHeight } from '../../ui/kit/KeyboardForm'
 import { Prompt } from '../../ui/kit/overlays'
 import { Screen } from '../../ui/kit/Screen'
 import { useTheme } from '../../ui/theme'
-import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect'
 import {
   lastPlace,
   pickHarness,
@@ -98,15 +97,7 @@ export function NewSessionScreen({ navigation, route }: Props) {
     deviceId,
     harnessId === 'agy' && device?.connection === 'online',
   )
-  const [pickedAccount, setPickedAccount] = useState<{
-    deviceId: string
-    account?: string | undefined
-  }>()
-  const account =
-    harnessId === 'agy' && roster?.subscription
-      ? ((pickedAccount?.deviceId === deviceId ? pickedAccount.account : undefined) ??
-        roster.current)
-      : undefined
+  const account = harnessId === 'agy' && roster?.subscription ? roster.current : undefined
   const accountBlocked =
     !!account && roster?.accounts.find((row) => row.id === account)?.state !== 'ready'
   const options = useComposeOptions(deviceId, harness?.id, undefined, account)
@@ -312,13 +303,6 @@ export function NewSessionScreen({ navigation, route }: Props) {
                   </Text>
                 ) : null}
               </>
-            ) : null}
-            {harnessId === 'agy' ? (
-              <AgyAccountSelect
-                roster={roster}
-                value={account}
-                onChange={(account) => setPickedAccount({ deviceId, account })}
-              />
             ) : null}
             <SectionLabel>{t('compose.new.where')}</SectionLabel>
             <ValueRow
