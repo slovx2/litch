@@ -15,7 +15,7 @@ import {
   type ManagerResetPreview,
 } from '../../protocol/src/manager.mjs'
 import { MANAGER_ISSUE_METHOD, type ManagerIssue } from '../../protocol/src/manager-issues.mjs'
-import { parseSessionEvent } from '../../protocol/src/session-tree.mjs'
+import { parseSessionEvent, SESSION_TREE_NOTIFICATION } from '../../protocol/src/session-tree.mjs'
 import type { DeviceOptions } from '../src/device.mjs'
 import { DeviceExternalRpc } from '../src/external/device-rpc.mjs'
 import { ManagerResets } from '../src/manager-reset.mjs'
@@ -231,6 +231,90 @@ async function setup(source = 'claude-code', external?: DeviceOptions['external'
     },
   }
 }
+
+test('275 条工作线接班：计时换绑与关系发布，所有客户端关系都更新', async () => {
+  const env = await setup()
+  try {
+    const count = 275
+    const managers = env.device.managers
+    const source = env.claude.threads.find((thread) => thread.id === env.oldId)!
+    for (let n = 0; n < count; n++) {
+      const thread = { ...source, id: `bench-line-${n}`, name: `工作线 ${n}` }
+      env.claude.threads.push(thread)
+      env.tree.host.index.see(thread, 'claude-code')
+      env.tree.store.addLineage({
+        threadId: thread.id,
+        parentThreadId: env.oldId,
+        harness: 'claude-code',
+        kind: 'fresh',
+        origin: 'model',
+        title: thread.name,
+        prompt: '接班计时夹具',
+        wakeParent: false,
+        createdAt: 1700000000 + n,
+      })
+    }
+    const plan = await env.preview()
+    assert.equal(plan.canSubmit, true)
+    const measured = { finishMs: 0, lineageMs: 0, boardMs: 0, boards: 0, lineage: 0 }
+    let publishStarted: number | undefined
+    const resets = managers.resets as unknown as { finish(record: unknown): void }
+    const originalFinish = resets.finish.bind(resets)
+    resets.finish = (record) => {
+      const before = performance.now()
+      originalFinish(record)
+      publishStarted = performance.now()
+      measured.finishMs += publishStarted - before
+    }
+    const board = managers.board.bind(managers)
+    managers.board = (id) => {
+      const before = performance.now()
+      const snapshot = board(id)
+      if (publishStarted !== undefined) {
+        measured.boards++
+        measured.boardMs += performance.now() - before
+      }
+      return snapshot
+    }
+    const announce = env.tree.host.announce.bind(env.tree.host)
+    env.tree.host.announce = (method, params, extension) => {
+      if (publishStarted !== undefined && method === SESSION_TREE_NOTIFICATION.lineageUpdated)
+        measured.lineage++
+      return announce(method, params, extension)
+    }
+    const threadStarted = env.tree.host.threadStarted.bind(env.tree.host)
+    env.tree.host.threadStarted = (harness, thread) => {
+      if (publishStarted !== undefined) {
+        measured.lineageMs += performance.now() - publishStarted
+        publishStarted = undefined
+      }
+      return threadStarted(harness, thread)
+    }
+    await env.client.call(MANAGER_METHOD.reset, env.input(plan))
+    await until(() => env.running('claude-code', env.oldId), '源摘要')
+    const start = performance.now()
+    env.end('claude-code', env.oldId)
+    await until(() => env.running('codex', env.current().threadId), '接班首轮', 60_000)
+    const elapsed = performance.now() - start
+    const nextId = env.current().threadId
+    assert.equal(env.tree.store.childrenOf(nextId).length, count)
+    assert.equal(measured.lineage, count)
+    assert.equal(measured.boards, 1, '一次批量换绑只刷新经理一次')
+    assert.equal(
+      env.client.notifications.filter(
+        (frame) =>
+          frame.method === SESSION_TREE_NOTIFICATION.lineageUpdated &&
+          (frame.params as { lineage?: { parentThreadId?: string } } | undefined)?.lineage
+            ?.parentThreadId === nextId,
+      ).length,
+      count,
+    )
+    console.log('经理接班 275 条线计时（毫秒）', JSON.stringify({ ...measured, elapsed }))
+    env.end('codex', nextId)
+  } finally {
+    await env.close()
+  }
+})
 
 for (const source of ['claude-code', 'codex'])
   test(`${source} 跨引擎换绑：源摘要、目标配置、工作线与历史不丢，重复请求不重建`, async () => {

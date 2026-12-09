@@ -49,7 +49,8 @@ test('探测与带快照压缩：未声明的连接拒绝，快照不一致拒�
     assert.equal(snapshot.usedTokens, 205)
     assert.equal(snapshot.windowTokens, 32_000)
 
-    const unattended = { threadId, litchIdleCompact: snapshot }
+    const reserved = 'codex-harness-adapter:00000000-0000-4000-8000-000000000001'
+    const unattended = { threadId, litchIdleCompact: snapshot, litchIdleCompactTurnId: reserved }
     assert.equal((await plain.call('thread/compact/start', unattended)).error?.code, -32601)
     const stale = await device.call('thread/compact/start', {
       threadId,
@@ -60,7 +61,7 @@ test('探测与带快照压缩：未声明的连接拒绝，快照不一致拒�
     h.steps.push({ text: '摘要 SUMMARY-IDLE' }, { text: '摘要 SUMMARY-IDLE' })
     const sent = device.messages.length
     const reply = await device.call('thread/compact/start', unattended)
-    assert.equal(typeof reply.result?.turnId, 'string', JSON.stringify(reply))
+    assert.equal(reply.result?.turnId, reserved, JSON.stringify(reply))
     const index = device.messages.indexOf(reply)
     const started = await device.until(
       '压缩回合开始',

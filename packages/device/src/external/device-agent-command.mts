@@ -16,6 +16,7 @@ import {
   THREAD_ID_FILE_VARIABLE,
   threadIdFromFile,
 } from '../../../shared/src/device-github-environment.mjs'
+import { GITHUB_INBOX_REPLY, ghCommentTarget } from './github-comment-target.mjs'
 
 export function executableOnPath(name: string, env: NodeJS.ProcessEnv): string | undefined {
   const path = env.PATH ?? env.Path ?? ''
@@ -146,10 +147,19 @@ async function run(): Promise<void> {
     return
   }
   if (mode !== 'gh' && mode !== 'git') return
+  const comment =
+    mode === 'gh' && thread && (harness === 'claude-code' || harness === 'codex')
+      ? await ghCommentTarget(args, env, process.cwd(), executableOnPath('git', env))
+      : null
   const scope =
     harness && thread
-      ? await deviceGithubEnvironment(harness, thread, env)
+      ? await deviceGithubEnvironment(harness, thread, env, comment ?? undefined)
       : { state: 'error' as const, code: 'github_agent_context_missing' }
+  if (scope.state === 'error' && scope.code === 'github_use_external_write') {
+    process.stderr.write(`gh: ${GITHUB_INBOX_REPLY}\n`)
+    process.exitCode = 1
+    return
+  }
   if (scope.state === 'error' && (guarded || ('protected' in scope && scope.protected))) {
     process.stderr.write(
       `${mode}: ${scope.code}: Litch could not verify the session GitHub identity. Retry from the managed session. System credentials are blocked.\n`,

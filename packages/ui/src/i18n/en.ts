@@ -2208,6 +2208,12 @@ export const en: Record<MessageKey, Entry> = {
     'This task was just changed elsewhere and has been updated to the latest version. Review it, then save again.',
   'tasks.limit': 'This device has reached its limit of 200 scheduled tasks. Delete some first.',
   'tool.failed': 'The tool reported a failure',
+  'tool.issueSummary':
+    'The issue summary must be a single line of plain text, up to {n} characters.',
+  'tool.issueWait':
+    'Specify where the issue is waiting, what it is waiting for, and when to check again.',
+  'tool.githubInboxReply':
+    'This request is in your external inbox. Reply using litch_manager.external_write.',
   'collab.source': 'Subagent',
   'collab.spawnAgent': 'Start subagent',
   'collab.sendInput': 'Send input to subagent',

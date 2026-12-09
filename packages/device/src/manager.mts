@@ -8,6 +8,7 @@ import {
   CLIENT_TOOL_NAMESPACE,
   type ClientToolCallResponse,
   clientToolFailure,
+  LITCH_TOOL_REASON,
 } from '../../protocol/src/client-tools.mjs'
 import { FEISHU_TOOLS_NAMESPACE } from '../../protocol/src/client-tools-feishu.mjs'
 import type { ManagerBoardListArguments } from '../../protocol/src/client-tools-manager.mjs'
@@ -1220,9 +1221,13 @@ export class DeviceManagers {
         ],
       }
     } catch (error) {
+      const reason = error instanceof ManagerError ? error.data.toolReason : undefined
       return clientToolFailure(
         error instanceof ManagerError ? 'invalid' : 'failed',
         error instanceof Error ? error.message : String(error),
+        reason === LITCH_TOOL_REASON.issueSummary || reason === LITCH_TOOL_REASON.issueWait
+          ? reason
+          : undefined,
       )
     }
   }

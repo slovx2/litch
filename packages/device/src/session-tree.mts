@@ -807,23 +807,22 @@ export class SessionTree {
     const threadId = typeof params.threadId === 'string' ? params.threadId : null
     const turn = isObject(params.turn) ? params.turn : null
     if (!threadId || typeof turn?.id !== 'string') return
+    const key = `${threadId}\u0000${turn.id}`
+    if (this.ended.has(key)) return
+    const maintenance = this.store.isIdleCompactTurn(threadId, turn.id)
     // 内部引擎连接也会先收到结束；等客户端应答登记完输入和用户回合再计算收尾。
     const chat = this.managers?.issues.chat
-    if (method === 'turn/started') chat?.observeInput(method, params)
+    if (!maintenance && method === 'turn/started') chat?.observeInput(method, params)
     if (
+      !maintenance &&
       method === 'turn/completed' &&
       chat?.deferCompletion(threadId, turn.id, () => this.turnEvent(harness, method, params))
     )
       return
     this.store.dropChildStart(threadId)
-    const key = `${threadId}\u0000${turn.id}`
-    if (this.ended.has(key)) return
     this.managers?.lines.observe(method, params)
     if (method === 'turn/started') {
-      if (
-        this.active.get(threadId) !== turn.id &&
-        this.idleCompacts.get(threadId)?.turnId !== turn.id
-      )
+      if (!maintenance && this.active.get(threadId) !== turn.id)
         this.managers?.idleCompact.activity(harness, threadId, turn.startedAt)
       this.active.set(threadId, turn.id)
       const manager = this.managers?.lines.managerFor(threadId)
@@ -833,12 +832,13 @@ export class SessionTree {
       return
     }
     // 空闲压缩是维护，不算用户活动、截断或唤醒预算，也不产生收尾提醒。
-    if (this.idleCompacts.get(threadId)?.turnId === turn.id) {
+    if (maintenance) {
       if (turn.status !== 'completed' || turn.error) this.turnEndChecks.discard(threadId)
       if (this.ended.size >= ENDED_LIMIT) this.ended.clear()
       this.ended.add(key)
       if (this.active.get(threadId) === turn.id) this.active.delete(threadId)
       this.pending.ended(threadId, turn.id)
+      if (!this.idleCompacts.has(threadId)) this.recheckParentReports(threadId)
       return
     }
     // 计划中断不是工作的终点，不产生失败回报、经理收尾或用户停止屏障。
@@ -1685,6 +1685,7 @@ export class SessionTree {
     lock.wait = Promise.resolve()
       .then(() =>
         run((turnId) => {
+          this.store.recordIdleCompactTurn(threadId, turnId)
           lock.turnId = turnId
         }),
       )
@@ -2075,6 +2076,17 @@ export class SessionTree {
     this.host.machineLineageChanged?.()
     this.suggestions.changed()
     for (const manager of this.managers?.store.managers() ?? []) this.managers?.changed(manager.id)
+    this.announceLineage(threadId)
+  }
+
+  /** 一次关系提交只刷新机器清单一次；逐条送现有通知，旧客户端照常更新。 */
+  publishLineages(threadIds: readonly string[]): void {
+    if (!threadIds.length) return
+    this.host.machineLineageChanged?.()
+    for (const threadId of threadIds) this.announceLineage(threadId)
+  }
+
+  private announceLineage(threadId: string): void {
     this.host.announce(
       SESSION_TREE_NOTIFICATION.lineageUpdated,
       { threadId, lineage: this.lineage(threadId) },
@@ -2392,6 +2404,7 @@ export class SessionTree {
     this.store.dropResponses(threadId)
     this.store.dropDirectStarts(threadId)
     this.store.dropChildStart(threadId)
+    this.store.dropIdleCompactTurns(threadId)
     this.store.dropTools(threadId)
     this.store.setSpeed(threadId, null)
     this.store.dropContacts(threadId)
@@ -2501,9 +2514,30 @@ export class SessionTree {
           return
         }
         const turns = Array.isArray(thread.turns) ? thread.turns : []
-        const last = turns.at(-1)
-        if (isObject(last) && typeof last.id === 'string' && last.status !== 'inProgress')
-          this.turnEvent(harness, 'turn/completed', { threadId: child.threadId, turn: last })
+        const tail = turns.at(-1)
+        const maintenance =
+          isObject(tail) &&
+          typeof tail.id === 'string' &&
+          this.store.isIdleCompactTurn(child.threadId, tail.id)
+        // 最近一轮若是维护，向前补读尚未回报的工作。压缩本身不推进回报游标。
+        const earlier = maintenance ? (await this.read(child.threadId, true, 2)).thread.turns : null
+        if (this.closed) return
+        const work =
+          maintenance && Array.isArray(earlier)
+            ? earlier.findLast(
+                (row) =>
+                  isObject(row) &&
+                  typeof row.id === 'string' &&
+                  !this.store.isIdleCompactTurn(child.threadId, row.id),
+              )
+            : tail
+        if (
+          isObject(work) &&
+          typeof work.id === 'string' &&
+          work.status !== 'inProgress' &&
+          (!maintenance || work.id !== this.store.parentOf(child.threadId)?.reportedTurn)
+        )
+          this.turnEvent(harness, 'turn/completed', { threadId: child.threadId, turn: work })
         this.recoveryBudget.finish(child.threadId, true)
       } catch (error) {
         if (this.closed) return

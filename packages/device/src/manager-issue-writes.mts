@@ -1,5 +1,6 @@
 // issue 第二版的写入：新建（含快速记录与 newIssue）、归属参数校验、结束、重开、合并、移动、相关。
 // 都在调用方的事务里执行；写事实的同时写时间线并 touch 受影响的 X-n，通知在事务提交后由索引统一发。
+import { LITCH_TOOL_REASON } from '../../protocol/src/client-tools.mjs'
 import { type ExternalIssueId, externalSubjectKey } from '../../protocol/src/external-sources.mjs'
 import {
   isManagerIssueNumber,
@@ -61,7 +62,9 @@ export function validSummary(value: unknown): string {
   const summary = text(value, 'summary')
   const length = Array.from(summary).length
   if (length > MANAGER_ISSUE_SUMMARY_LIMIT || /[\r\n]/.test(summary))
-    issueFail(ERR.invalidIssueField, managerIssueErrorText.summaryTooLong(length))
+    issueFail(ERR.invalidIssueField, managerIssueErrorText.summaryTooLong(length), {
+      toolReason: LITCH_TOOL_REASON.issueSummary,
+    })
   return summary.trim()
 }
 export function validWait(value: unknown, at: number): ManagerIssueWait {
@@ -73,7 +76,9 @@ export function validWait(value: unknown, at: number): ManagerIssueWait {
     !Number.isSafeInteger(wait.checkAt) ||
     Object.keys(wait).some((key) => !['on', 'what', 'checkAt'].includes(key))
   )
-    issueFail(ERR.invalidIssueField, managerIssueErrorText.waitIncomplete)
+    issueFail(ERR.invalidIssueField, managerIssueErrorText.waitIncomplete, {
+      toolReason: LITCH_TOOL_REASON.issueWait,
+    })
   return {
     on: wait.on as ManagerIssueWait['on'],
     what: Array.from(String(wait.what).trim()).slice(0, 500).join(''),

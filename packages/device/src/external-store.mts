@@ -626,17 +626,19 @@ export class ExternalStore {
         | 'managerId'
         | 'issueId'
         | 'intakeId'
-        | 'reason'
         | 'status'
         | 'contentVersion'
       >
-    >,
+    > & { reason?: string | undefined },
   ): ExternalConfigResult<ExternalInboxEvent> {
     return this.transaction(() => {
       const before = this.inboxEvent(eventKey)
       if (!before || before.revision !== expectedRevision)
         return { outcome: 'conflict', record: before }
-      const record = { ...before, ...patch, revision: before.revision + 1 }
+      const { reason, ...fields } = patch
+      const record = { ...before, ...fields, revision: before.revision + 1 }
+      if (reason !== undefined) record.reason = reason
+      else if ('reason' in patch) delete record.reason
       this.db
         .prepare(
           'UPDATE external_inbox SET manager_id=?,status=?,reason=?,body=? WHERE event_key=?',
@@ -679,6 +681,35 @@ export class ExternalStore {
       .all(...bindings, limit + 1)
       .map((row) => numbered<ExternalInboxEvent>(row))
     return page(entries, limit)
+  }
+
+  /** 评论门禁按经理与 GitHub 主题查整份账，不依赖收件箱当前页或接单状态。 */
+  hasGithubInboxSubject(managerId: string, repo: string, number: string): boolean {
+    const repoIds = this.config
+      .sources()
+      .flatMap(({ repos }) =>
+        repos
+          .filter((row) => `${row.owner}/${row.name}`.toLowerCase() === repo)
+          .map((row) => row.repoId),
+      )
+    const urls = [
+      `https://github.com/${repo}/issues/${number}`,
+      `https://github.com/${repo}/pull/${number}`,
+    ]
+    const ids = JSON.stringify(repoIds)
+    return !!this.db
+      .prepare(`
+      SELECT 1 FROM external_inbox
+      WHERE manager_id=? AND json_extract(body,'$.subject.provider')='github'
+        AND ((repo_id IN (SELECT value FROM json_each(?)) AND json_extract(body,'$.subject.number')=?)
+          OR json_extract(body,'$.subject.url') COLLATE NOCASE IN (?,?))
+      UNION ALL
+      SELECT 1 FROM external_refs
+      WHERE manager_id=? AND provider='github' AND number=?
+        AND (repo_id IN (SELECT value FROM json_each(?)) OR json_extract(body,'$.url') COLLATE NOCASE IN (?,?))
+      LIMIT 1
+    `)
+      .get(managerId, ids, number, ...urls, managerId, number, ids, ...urls)
   }
 
   inboxPending(sourceId: string, managerId?: string): number {

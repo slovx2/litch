@@ -18,6 +18,29 @@ import {
 } from '../src/index.mjs'
 import { agentText, project, thread, turn, userText } from './fixtures.mjs'
 
+test('验证失败按稳定原因码投影，仍保留给模型和诊断的原始输出', () => {
+  const raw = '[litch:invalid] [reason:issueSummary] summary invalid; got 141.'
+  const item = {
+    id: 'tool',
+    type: 'dynamicToolCall',
+    namespace: 'litch_manager',
+    tool: 'issue_update',
+    arguments: {},
+    status: 'failed',
+    success: false,
+    durationMs: null,
+    contentItems: [{ type: 'inputText', text: raw }],
+  } as const
+  const view = projectItem(item as unknown as ThreadItem)
+  assert.equal(view.kind, 'toolCall')
+  if (view.kind === 'toolCall') {
+    assert.deepEqual(view.error, { key: 'tool.issueSummary', args: { n: 140 } })
+    assert.deepEqual(view.output, [{ kind: 'text', text: raw }])
+  }
+  const other = projectItem({ ...item, namespace: 'third_party' } as unknown as ThreadItem)
+  if (other.kind === 'toolCall') assert.deepEqual(other.error, other.output)
+})
+
 test('后台插话仅认设备来源标记，实时和历史投影为后台完成提示，普通用户不能靠标签冒充', () => {
   const text = formatBackgroundCompletion({
     batchId: 'batch',

@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import {
   type ClientToolCallResponse,
   clientToolFailure,
+  LITCH_TOOL_REASON,
 } from '../../../protocol/src/client-tools.mjs'
 import { AGY_EXTERNAL_NAMESPACE } from '../../../protocol/src/client-tools-agy-external.mjs'
 import { FEISHU_TOOL } from '../../../protocol/src/client-tools-feishu.mjs'
@@ -15,6 +16,7 @@ import { isObject } from '../wire.mjs'
 import { executableOnPath, prepareGithubCommandEnvironment } from './device-agent-command.mjs'
 import type { DeviceAgentLaunch } from './device-agent-launch.mjs'
 import { redactGithubSecrets } from './github/write-api.mjs'
+import { GITHUB_INBOX_REPLY, githubCommentTarget } from './github-comment-target.mjs'
 
 const exec = promisify(execFile)
 const success = (value: unknown): ClientToolCallResponse => ({
@@ -187,6 +189,20 @@ export const agyExternalTool =
       const { thread } = await tree.read(threadId, false)
       const cwd = typeof thread.cwd === 'string' && isAbsolute(thread.cwd) ? thread.cwd : null
       if (!cwd || thread.ephemeral) reject('This session has no eligible working directory.')
+      current()
+      const comment =
+        ghArgs &&
+        githubCommentTarget({
+          action: args.operation,
+          repo: args.repo,
+          number: String(args.number),
+        })
+      if (comment && !launcher.agyGithubCommentAllowed(threadId, comment))
+        return clientToolFailure(
+          'forbidden',
+          GITHUB_INBOX_REPLY,
+          LITCH_TOOL_REASON.githubInboxReply,
+        )
       const base = baseEnvironment()
       return await launcher.withAgyGithub(threadId, base, current, async (scope) => {
         const env = { ...scope.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' }

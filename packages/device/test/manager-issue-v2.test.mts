@@ -81,6 +81,24 @@ const decision = (title: string) => ({
   decision: { title, background: '', options: [{ id: 'a', label: '是', description: '' }] },
 })
 
+test('现状校验带稳定原因码，模型仍收到原始长度与约束', async (t) => {
+  const { env, ok, tool } = await setup()
+  t.after(() => env.close())
+  const created = await ok('issue_create', { title: '校验' })
+  const result = await tool('issue_update', {
+    id: created.issue.id,
+    revision: created.issue.revision,
+    patch: { summary: '字'.repeat(141) },
+    why: '测试长度',
+  })
+  assert.equal(result.ok, false)
+  if (!result.ok)
+    assert.equal(
+      result.text,
+      `[litch:invalid] [reason:issueSummary] ${managerIssueErrorText.summaryTooLong(141)}`,
+    )
+})
+
 test('归属必填：缺 issue 给候选；编号格式错、不存在、已结束都给能改对的提示', async (t) => {
   const { env, ok, fails } = await setup()
   t.after(() => env.close())

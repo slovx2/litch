@@ -1,6 +1,16 @@
 /** 经理设备设置和引擎内部压缩入口共用的形状。 */
 export const MANAGER_IDLE_COMPACT_EXTENSION = 'litchManagerIdleCompact'
 export const IDLE_COMPACT_READ = 'litch/thread/idleCompact/read'
+export const IDLE_COMPACT_TURN_PREFIX = 'codex-harness-adapter:'
+
+export function isIdleCompactTurnId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^codex-harness-adapter:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+      value,
+    )
+  )
+}
 
 export interface ManagerIdleCompactSettings {
   enabled: boolean
