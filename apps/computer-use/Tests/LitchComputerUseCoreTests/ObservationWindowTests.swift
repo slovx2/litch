@@ -36,4 +36,13 @@ final class ObservationWindowTests: XCTestCase {
     state.observe(nil)
     XCTAssertThrowsError(try state.require(2))
   }
+
+  func testReturningToAnEarlierWindowRequiresFreshCoordinates() throws {
+    var state = ObservationWindow()
+    state.capture(1)
+    state.observe(2)
+    state.observe(1)
+    try state.require(1)
+    XCTAssertThrowsError(try state.require(1, screenshot: true))
+  }
 }

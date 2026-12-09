@@ -7,7 +7,11 @@ public struct ObservationWindow: Sendable {
   public init() {}
 
   public mutating func capture(_ window: UInt32) { observe(window); captured = window }
-  public mutating func observe(_ window: UInt32?) { observed = window; applicationObserved = window != nil }
+  public mutating func observe(_ window: UInt32?) {
+    if observed != window { captured = nil }
+    observed = window
+    applicationObserved = window != nil
+  }
   public mutating func observeApplication() { observed = nil; captured = nil; applicationObserved = true }
 
   public func require(_ window: UInt32?, screenshot: Bool = false) throws {

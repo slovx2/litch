@@ -34,15 +34,12 @@ final class PreviewStream: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     Task {
       do {
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        guard let target = content.windows.first(where: { $0.windowID == window.id && $0.owningApplication?.processID == window.pid }) else {
-          throw RPCError(.notFound, "Preview window is not visible.")
-        }
+        let target = try await Capture.shareableWindow(window)
         let filter = SCContentFilter(desktopIndependentWindow: target)
         let config = SCStreamConfiguration()
-        let scale = min(Double(filter.pointPixelScale), 1280 / max(window.frame.width, window.frame.height))
-        config.width = max(1, Int(window.frame.width * scale))
-        config.height = max(1, Int(window.frame.height * scale))
+        let scale = min(Double(filter.pointPixelScale), 1280 / max(target.frame.width, target.frame.height))
+        config.width = max(1, Int(target.frame.width * scale))
+        config.height = max(1, Int(target.frame.height * scale))
         config.minimumFrameInterval = CMTime(value: 1, timescale: 10)
         config.queueDepth = 3
         config.showsCursor = false

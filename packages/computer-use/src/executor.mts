@@ -252,7 +252,7 @@ function stateResponse(state: AppStateResult | AppMenuStateResult): ClientToolCa
   if ('windowless' in state) {
     return text(
       `App: ${state.app.name} (${state.app.bundleId}). No uniquely identified window is available for a screenshot.\n` +
-        `Visible windows: ${state.visibleWindows}; accessible window: ${state.accessibleWindow ?? 'none'}; foreground app: ${state.frontmost ?? 'none'}.\n` +
+        `Visible ordinary windows: ${state.visibleWindows}; accessible window: ${state.accessibleWindow === '' ? 'untitled' : (state.accessibleWindow ?? 'none')}; foreground app: ${state.frontmost ?? 'none'}.\n` +
         `Menu bar: ${state.menuAvailable ? 'available below' : 'not exposed by this app'}. ` +
         'You can use press_key (for example cmd+n to create a document) or an available menu element. If an Open panel is blocking creation, use Escape or its Cancel button, then cmd+n. Screenshot coordinates are unavailable.\n' +
         `${state.diff ? 'Accessibility changes' : 'Accessibility tree'}:\n${state.text}`,

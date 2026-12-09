@@ -85,9 +85,6 @@ final class AXReader {
     let app = AXReader.appElement(pid)
     let window = AXReader.keyWindow(app)
     let windowFrame = window.flatMap { AXReader.frame(of: $0) }
-    if window != nil && windowFrame == nil {
-      throw RPCError(.failed, "Could not read the window position.")
-    }
     handles = []
     truncated = false
     var children: [AXNode] = []

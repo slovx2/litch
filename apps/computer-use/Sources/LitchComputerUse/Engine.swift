@@ -29,8 +29,8 @@ struct AppSession {
   var handles: [AXUIElement] = []
   /// 最近一次读树时各编号对应的行
   var lines: [Int: AXLine] = [:]
-  /// 最近一次截图：截图像素大小、截图里窗口在屏幕上的位置、当时辅助功能报的窗口位置
-  var shot: (image: Size, windowFrame: Rect, axFrame: Rect, windowID: CGWindowID)?
+  /// 截图内容与 WindowServer 窗框可有边距；窗口身份单独由 observation 记录。
+  var shot: (image: Size, windowFrame: Rect, nativeFrame: Rect)?
 }
 
 final class Engine: ConnectionHandler {
@@ -316,30 +316,31 @@ final class Engine: ConnectionHandler {
     let pid = app.processIdentifier
     var read: AXReader.Result
     var shot: Screenshot
-    var windowFrame: Rect
+    var window: NativeWindow
     var observedAt: Double = 0
     preview.status(session: session, app: app, state: "capturePending")
     Overlay.shared.captureNotice(true)
     defer { Overlay.shared.captureNotice(false) }
     do {
       read = try AXReader().read(pid: pid)
-      guard let window = read.window, let frame = read.windowFrame,
-        (try? NativeWindow.resolve(pid)) != nil else {
+      guard let native = try? NativeWindow.resolve(pid, element: read.window, axFrame: read.windowFrame) else {
         guard actionAllowed(params["actionId"]?.stringValue ?? "", session: session, epoch: epoch) else {
           throw RPCError(.stopped, "Observation cancelled.")
         }
         try Engine.requireDesktop()
         return windowlessState(read, app: app, session: session, key: key, full: full)
       }
-      windowFrame = frame
+      window = native
       observedAt = Date().timeIntervalSince1970 * 1000
-      shot = try Capture.window(pid: pid, axFrame: frame)
-      guard let current = AXReader.keyWindow(AXReader.appElement(pid)), CFEqual(current, window),
-        AXReader.frame(of: current) == frame else {
-        throw RPCError(.stale, "The window changed while observing. Call get_app_state again before acting.")
-      }
+      shot = try Capture.window(window)
+      try window.validate()
     } catch {
       let failure = CaptureAccess.error(error)
+      withState(session, key) { state in
+        state.observation.observe(nil)
+        state.shot = nil
+      }
+      preview.clearWindow(session)
       preview.status(session: session, app: app, state: failure.kind.rawValue)
       throw failure
     }
@@ -357,12 +358,12 @@ final class Engine: ConnectionHandler {
       state.book.remember(lines)
       state.handles = read.handles
       state.lines = Dictionary(lines.map { ($0.index, $0) }, uniquingKeysWith: { a, _ in a })
-      state.shot = (shot.size, shot.windowFrame, windowFrame, shot.windowID)
+      state.shot = (shot.size, shot.windowFrame, Rect(window.frame))
       state.observation.capture(shot.windowID)
       state.observedAXWindow = read.window
       return ((diff ?? AXText.render(lines)) + SavePanelGuidance.filenameControl(read.root, lines: lines), diff != nil)
     }
-    preview.observe(session: session, app: app)
+    preview.observe(session: session, app: app, window: window)
     preview.status(session: session, app: app, state: "ready")
     return [
       "app": [
@@ -373,15 +374,16 @@ final class Engine: ConnectionHandler {
         "id": .int(Int(shot.windowID)),
         "observedAt": .number(observedAt),
         "capturedAt": .number(Date().timeIntervalSince1970 * 1000),
-        "title": .optional(read.windowTitle),
-        "width": .number(windowFrame.size.width),
-        "height": .number(windowFrame.size.height),
+        "title": .optional(window.isOverlay ? nil : read.windowTitle),
+        "width": .number(shot.windowFrame.size.width),
+        "height": .number(shot.windowFrame.size.height),
       ],
       "screenshot": [
         "mime": .string(shot.mime), "data": .string(shot.data.base64EncodedString()),
         "width": .int(Int(shot.size.width)), "height": .int(Int(shot.size.height)),
       ],
-      "text": .string(text + (SavePanelGuidance.note(read.root).map { "\n\n" + $0 } ?? "")),
+      "text": .string((window.isOverlay ? "The screenshot shows a floating window above the accessibility window. Coordinates are relative to the floating window; element numbers still refer to the accessibility tree below.\n\n" : "")
+        + text + (SavePanelGuidance.note(read.root).map { "\n\n" + $0 } ?? "")),
       "diff": .bool(isDiff),
       "truncated": .bool(read.truncated),
     ]
