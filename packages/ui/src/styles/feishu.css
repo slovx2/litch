@@ -332,3 +332,28 @@
   font-size: 11px;
   color: var(--ink-3);
 }
+
+/* 钉钉设置沿用设备设置的按钮、字段与皮肤。 */
+.dt-section {
+  padding: 0 12px 12px;
+}
+.dt-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  margin-top: 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+}
+.dt-card > .btn {
+  justify-self: start;
+}
+.dt-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dt-row > span:first-child {
+  flex: 1 1 auto;
+}

@@ -1,5 +1,6 @@
 import { enPathPicker } from '../path-picker/messages.ts'
 import { enChrome } from './en-chrome.ts'
+import { enDingTalk } from './en-dingtalk.ts'
 import { enExternal } from './en-external.ts'
 import { enFeishu } from './en-feishu.ts'
 import { enManager } from './en-manager.ts'
@@ -100,6 +101,7 @@ export const en: Record<MessageKey, Entry> = {
   ...enManager,
   ...enExternal,
   ...enFeishu,
+  ...enDingTalk,
   ...enManagerIssues,
   ...enPathPicker,
   ...enPreviewDocx,

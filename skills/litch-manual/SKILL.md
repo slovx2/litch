@@ -149,6 +149,7 @@ Read only the file you need.
   on this computer.
 - `references/feishu.md`: Feishu apps on a device: creation wizard, manual setup, manager assignment,
   connection state, scope check and upgrade, chat access and speech modes, the permission list.
+- `references/dingtalk.md`: DingTalk internal app robot, device setup, coverage, approvals and replies by request number.
 - `references/phones.md`: pairing the Android app by QR code, revoking phones; usage, compacting, quoting replies and updates in the phone app.
 - `references/appearance-and-preferences.md`: look, language, notifications, links.
 - `references/troubleshooting.md`: common problems and how to diagnose them.

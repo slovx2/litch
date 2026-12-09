@@ -36,6 +36,7 @@ const HEAD: Partial<Record<string, Key>> = {
   'manager-end': 'manager.event.end',
   'manager-rules': 'manager.event.rules',
   'manager-feishu': 'manager.event.feishu',
+  'manager-dingtalk': 'manager.event.dingtalk',
 } as const
 
 function Note({

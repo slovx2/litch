@@ -10,6 +10,7 @@ import {
   clientToolFailure,
   LITCH_TOOL_REASON,
 } from '../../protocol/src/client-tools.mjs'
+import { DINGTALK_TOOLS_NAMESPACE } from '../../protocol/src/client-tools-dingtalk.mjs'
 import { FEISHU_TOOLS_NAMESPACE } from '../../protocol/src/client-tools-feishu.mjs'
 import type { ManagerBoardListArguments } from '../../protocol/src/client-tools-manager.mjs'
 import {
@@ -136,6 +137,7 @@ export class DeviceManagers {
   external: DeviceExternalService | null = null
   /** 飞书来源（feishu/service.mts）：哪些经理绑了应用、哪些会被飞书自己叫醒 */
   feishu: ManagerFeishuHook | null = null
+  dingtalk: ManagerFeishuHook | null = null
   private readonly draining = new Map<string, Promise<void>>()
   /** 先持久入队，再留一个固定的小窗口合并连发卡片；不会因持续提卡无限延后。 */
   private readonly suggestionTimers = new Map<string, NodeJS.Timeout>()
@@ -988,6 +990,7 @@ export class DeviceManagers {
     manager: Manager,
     native = manager.harness === 'codex',
     feishu = this.feishu?.hasApp(manager.id) === true,
+    dingtalk = this.dingtalk?.hasApp(manager.id) === true,
   ) {
     return managerBundle(
       manager,
@@ -995,6 +998,7 @@ export class DeviceManagers {
       this.tree.host.taskCards(manager.harness),
       this.external ? DEVICE_EXTERNAL_MANAGER_TOOLS : undefined,
       feishu,
+      dingtalk,
     )
   }
 
@@ -1003,15 +1007,19 @@ export class DeviceManagers {
    * 这位经理还没结束，并且外部来源会自己唤醒它。不在任何经理树里、经理已结束、没有生效的来源都是 null
    */
   unattended(threadId: string): UnattendedRole | null {
-    const { external, feishu } = this
-    if (this.closed || (!external && !feishu)) return null
+    const { external, feishu, dingtalk } = this
+    if (this.closed || (!external && !feishu && !dingtalk)) return null
     const mark = this.lines.mark(threadId)
     if (!mark) return null
     const manager = this.store.manager(mark.managerId)
     if (
       !manager ||
       manager.status === 'ended' ||
-      !(external?.unattended(manager.id) || feishu?.unattended(manager.id))
+      !(
+        external?.unattended(manager.id) ||
+        feishu?.unattended(manager.id) ||
+        dingtalk?.unattended(manager.id)
+      )
     )
       return null
     return mark.role
@@ -1028,7 +1036,12 @@ export class DeviceManagers {
     return externalManagerUpgrade(
       manager,
       record && { threadId: record.committed?.manager.threadId ?? record.oldThreadId, fingerprint },
-      this.bundle(manager, undefined, feishu),
+      this.bundle(
+        manager,
+        undefined,
+        feishu,
+        (installed ?? []).some((spec) => isObject(spec) && spec.name === DINGTALK_TOOLS_NAMESPACE),
+      ),
       installed,
     )
   }

@@ -602,6 +602,10 @@ export function createCore(options: CoreOptions): Core {
         const { deviceId, ...args } = params as { deviceId: string }
         return deviceOf(deviceId).external.command(name, args, signal)
       }
+      if (name === 'dingtalk.update') {
+        const { deviceId, update } = params as { deviceId: string; update: unknown }
+        return deviceOf(deviceId).dingtalk.update(update)
+      }
       if (isFeishuCommand(name)) {
         const { deviceId, ...args } = params as { deviceId: string }
         return deviceOf(deviceId).feishu.command(name, args, signal)
@@ -2322,6 +2326,7 @@ export function createCore(options: CoreOptions): Core {
         topic.kind === 'externalOutbox'
       )
         return device.external.open(topic, sink)
+      if (topic.kind === 'dingtalk') return device.dingtalk.open(sink)
       if (
         topic.kind === 'feishuDevice' ||
         topic.kind === 'feishuRegistration' ||

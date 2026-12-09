@@ -7,6 +7,7 @@ import type { ManagerView } from '@litch/core'
 import { type ReactNode, useCallback, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { stamp, stampFull } from '../../../../../../packages/ui/src/app/format.ts'
+import { useDingTalk } from '../../../../../../packages/ui/src/dingtalk/model.ts'
 import { reviewFailure } from '../../../../../../packages/ui/src/feishu/failure.ts'
 import {
   decideParams,
@@ -179,7 +180,7 @@ function Detail({
       ? [
           `${t('feishu.review.detail.decided')} ${t(`feishu.review.state.${state}`)}`,
           review.decidedBy ? t(`feishu.review.decidedBy.${review.decidedBy.via}`) : '',
-          review.decidedBy?.via === 'feishu' ? (review.decidedBy.who ?? '') : '',
+          review.decidedBy && review.decidedBy.via !== 'litch' ? (review.decidedBy.who ?? '') : '',
           when(review.decidedAt),
         ]
           .filter(Boolean)
@@ -271,7 +272,8 @@ export function FeishuReviews({
   const now = useNow()
   const view = useReviews(manager.deviceId, manager.id, true)
   const feishu = useFeishuDevice(manager.deviceId, true)
-  const block = writeBlock(online, feishu?.admin)
+  const dingtalk = useDingTalk(channel, manager.deviceId, feishu?.admin == null)
+  const block = writeBlock(online, feishu?.admin ?? dingtalk.view?.value?.admin)
   const [open, setOpen] = useState<string | null>(null)
   /** 命令结果或冲突后重读到的审批：比快照新才用（快照随设备的变更通知随后跟上） */
   const [fresh, setFresh] = useState<Record<string, Review>>({})

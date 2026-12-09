@@ -1,4 +1,8 @@
 import { isAgyMode } from '../../protocol/src/agy-accounts.mjs'
+import {
+  DINGTALK_TOOLS,
+  DINGTALK_TOOLS_NAMESPACE,
+} from '../../protocol/src/client-tools-dingtalk.mjs'
 import { checkChildModel } from './model-ranking.mjs'
 // 派一个子会话（模型的 litch_sessions.start、用户的 litch/session/start、开始提案（acceptProposal）都走这里）。
 // fresh：在目标 harness 上 thread/start（目录缺省是父会话的），再 turn/start 发简报；fork：同 harness 的 thread/fork
@@ -215,6 +219,7 @@ function childTools(
         (spec.name !== SESSION_TOOLS.name &&
           spec.name !== CLIENT_TOOL_NAMESPACE.manager &&
           spec.name !== 'litch_repository' &&
+          spec.name !== DINGTALK_TOOLS_NAMESPACE &&
           spec.name !== NATIVE_BACKGROUND_NAMESPACE)),
   )
   const manager = tree.managers?.lines.managerFor(parentId)
@@ -224,6 +229,7 @@ function childTools(
     sessions.instructions = `${sessions.instructions}\n\n${lineInstructions(manager, taskCards)}`
   return [
     ...inherited,
+    ...(manager && tree.managers?.dingtalk?.hasApp(manager.id) ? [DINGTALK_TOOLS] : []),
     ...(tree.host.tasksEnabled?.() &&
     !inherited.some((spec) => isObject(spec) && spec.name === TASKS_TOOLS.name)
       ? [TASKS_TOOLS]

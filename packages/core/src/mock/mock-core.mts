@@ -2,6 +2,7 @@ import { claudeRefusalError, isClaudeRefusalError } from '../../../protocol/src/
 import { assertArchiveChildrenStopped } from '../archive.mjs'
 import { matchTitles } from '../search/titles.mjs'
 import { timedTargetOf } from '../timed-approval-view.mjs'
+import { createMockDingTalk } from './mock-dingtalk.mjs'
 import { createMockTimedApprovals } from './mock-timed-approvals.mjs'
 import { OUTSIDE_FILE_REPLY } from './sample-file-links.mjs'
 import { MEDIA_REPLY } from './sample-media.mjs'
@@ -495,6 +496,10 @@ export function createMockCore(options: MockCoreOptions): MockCore {
   const modelRankingEnabled = options.modelRankingEnabled ?? MODEL_RANKING_ENABLED
   const app: AppView = sampleApp(lang, clock.now(), modelRankingEnabled)
   const external = createMockExternal(clock, () => app.devices, options.scene === 'states')
+  const dingtalk = createMockDingTalk(
+    (id) => app.devices.find((item) => item.id === id),
+    options.scene !== 'fresh',
+  )
   const feishu = createMockFeishu(clock, () => app.devices, options.scene !== 'fresh')
   if (options.scene === 'fresh') freshLocal(app)
   if (options.scene === 'states') applyStateDevices(app)
@@ -588,7 +593,10 @@ export function createMockCore(options: MockCoreOptions): MockCore {
   for (const device of app.devices) {
     if (device.id === 'local' || device.id === 'build')
       device.externalSources = options.scene !== 'fresh'
-    if (device.connection === 'online') device.feishu = true
+    if (device.connection === 'online') {
+      device.feishu = true
+      device.dingtalk = true
+    }
     if (device.connection === 'online') {
       device.stranded = strandedOf(device.id, device.harnesses)
     }
@@ -3119,6 +3127,10 @@ export function createMockCore(options: MockCoreOptions): MockCore {
     async command(name, params, signal) {
       const externalCall = external.command(name, params)
       if (externalCall) return externalCall
+      if (name === 'dingtalk.update') {
+        const { deviceId, update } = params as Commands['dingtalk.update']['params']
+        return dingtalk.update(deviceId, update)
+      }
       const feishuCall = feishu.command(name, params)
       if (feishuCall) return feishuCall
       if (name === 'core.info') {
@@ -3977,6 +3989,7 @@ export function createMockCore(options: MockCoreOptions): MockCore {
     },
 
     subscribe(topic, sink) {
+      if (topic.kind === 'dingtalk') return dingtalk.open(topic.deviceId, sink)
       if (
         topic.kind === 'externalDevice' ||
         topic.kind === 'externalIdentityLogin' ||

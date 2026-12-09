@@ -223,7 +223,10 @@ export function ManagerPage({
   const feishu = feishuBound && outside === 'feishu'
   const feishuQueued = useFeishuInboxSummary(manager, feishuBound)
   // 经理对话和审批页签用同一批操作卡，飞书发言仍走自己的审批流程。
-  const reviewsSummary = useReviewsSummary(manager, device?.feishu === true)
+  const reviewsSummary = useReviewsSummary(
+    manager,
+    device?.feishu === true || device?.dingtalk === true,
+  )
   const machineCards = useConversationMachineApprovals(manager.deviceId, manager.threadId)
   const reviewsPending = reviewsSummary.pending + machineCards.length
   const reviewsShown = reviewsSummary.available || machineCards.length > 0

@@ -17,6 +17,7 @@ import { Prompt } from '../../ui/kit/overlays'
 import { Screen } from '../../ui/kit/Screen'
 import { useTheme } from '../../ui/theme'
 import { TailscaleChoice } from '../settings/TailscaleChoice'
+import { DingTalkSettings } from './dingtalk/DingTalkSettings'
 import { shownState } from './failure'
 import { FeishuSection } from './feishu/FeishuSection'
 import { forgetUnusedKey } from './forget'
@@ -209,6 +210,7 @@ export function DeviceDetailScreen({ route, navigation }: Props) {
         <TasksLine deviceId={deviceId} onPress={() => navigation.navigate('Tasks', { deviceId })} />
 
         <UnattendedSection device={device} />
+        <DingTalkSettings device={device} />
         <FeishuSection
           device={device}
           onAdd={() => navigation.navigate('FeishuAdd', { deviceId })}
