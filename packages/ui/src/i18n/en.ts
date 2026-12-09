@@ -1209,7 +1209,7 @@ export const en: Record<MessageKey, Entry> = {
   'keys.zoomOut': 'Zoom out',
   'keys.zoomReset': 'Reset zoom',
   'keys.fullscreen': 'Toggle full screen',
-  'keys.closeWindow': 'Close window',
+  'keys.closeWindow': 'Close dialog, viewer or window',
   'keys.minimize': 'Minimize',
   'keys.hide': 'Hide Litch',
   'keys.hideOthers': 'Hide other apps',

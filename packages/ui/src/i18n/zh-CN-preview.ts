@@ -4,6 +4,7 @@ export const zhPreview = {
   'media.enlarge': '放大图片：{name}',
   'media.previous': '上一张',
   'media.next': '下一张',
+  'media.zoom': '缩放',
   'media.fit': '适应窗口',
   'media.copy': '复制图片',
   'media.menu.title': '图片操作',

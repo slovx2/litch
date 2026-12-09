@@ -55,6 +55,11 @@ export const UNSAVED = 'litch:unsaved'
 export const LEAVE_ASK = 'litch:leave-ask'
 /** 界面 → 主进程：问完了可以走（保存成了或者放弃了），接着关窗口、退出 */
 export const LEAVE_GO = 'litch:leave-go'
+// —— Cmd/Ctrl+W 先关浮层（overlay-close.mts） ——
+/** 界面 → 主进程：现在有没有浮层（true、false）。有的话菜单的“关闭窗口”改成发 MENU 的 overlay.close */
+export const OVERLAY = 'litch:overlay'
+/** 界面 → 主进程：关掉这个窗口（发了 overlay.close 但浮层已经没了） */
+export const CLOSE_WINDOW = 'litch:close-window'
 // —— 设置页里 Computer Use 那一节（只在 macOS 上有；computer-use/settings.mts） ——
 /** 界面 → 主进程，等应答：助手和两项系统权限的状态。参数 launch：助手没在跑时要不要拉起它 */
 export const COMPUTER_USE_STATUS = 'litch:computer-use:status'

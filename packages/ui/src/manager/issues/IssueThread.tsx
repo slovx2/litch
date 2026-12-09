@@ -14,6 +14,7 @@ import type {
 } from '../../../../protocol/src/manager-issues.mts'
 import type { ManagerPostId } from '../../../../protocol/src/manager-posts.mts'
 import { useT } from '../../app/appearance.ts'
+import { useCloseLayer } from '../../app/close-layer.ts'
 import { reasonOf } from '../../app/errors.ts'
 import { Icon } from '../../app/icons.tsx'
 import { useServices } from '../../app/services.tsx'
@@ -189,6 +190,8 @@ export function IssueRelationsRow({
 /** 阅读页回到列表 */
 export function IssueBackButton({ onBack }: { onBack?: (() => void) | undefined }) {
   const t = useT()
+  // 阅读页（完整讨论）在桌面上算一层浮层：Cmd/Ctrl+W 和点“返回列表”一样
+  useCloseLayer(onBack)
   return (
     <button
       type="button"

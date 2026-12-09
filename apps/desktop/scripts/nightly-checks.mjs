@@ -19,6 +19,7 @@ export const nightlyChecks = [
   ['navigation', `${desktop}smoke.mjs`, '--navigation'],
   ['manager-issues', `${desktop}smoke.mjs`, '--manager-issues'],
   ['manager-issue-v2', `${desktop}smoke.mjs`, '--manager-issue-v2'],
+  ['close-layers', `${desktop}smoke.mjs`, '--close-layers'],
   ['text-scale', `${desktop}check-text-scale.mjs`],
   ['full:mock', `${desktop}smoke.mjs`, '--full', '--mock'],
   ['sidebar', `${desktop}smoke.mjs`, '--sidebar'],

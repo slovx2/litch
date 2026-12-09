@@ -108,6 +108,8 @@ export const SIDEBAR_ITEM = 'sidebar.toggle'
 export const SETTINGS_ITEM = 'settings.open'
 export const ABOUT_ITEM = 'settings.about'
 export const CHECK_UPDATES_ITEM = 'update.check'
+/** “关闭窗口”的标识：界面上有浮层时先关浮层（overlay-close.mts），验收找这一项用 */
+export const CLOSE_ITEM = 'window.close'
 /** “显示”里管缩放的三项。缩放有哪几档、走到哪一档由界面定（它记着），这里只转告点的是哪一项 */
 export const ZOOM_ITEMS = { in: 'zoom.in', out: 'zoom.out', reset: 'zoom.reset' } as const
 
@@ -123,6 +125,8 @@ export interface MenuHooks {
   openSettings(section?: 'about'): void
   /** 界面缩放往大、往小走一档，或者回到 100%：转给眼前的窗口 */
   zoom(step: 'in' | 'out' | 'reset'): void
+  /** 关闭窗口（Cmd/Ctrl+W）：眼前的窗口上有浮层先关浮层，没有才关窗口 */
+  closeWindow(): void
   /** 退出时还有终端在运行，问不问 */
   askOnQuit(): boolean
   setAskOnQuit(ask: boolean): void
@@ -182,7 +186,13 @@ export function installMenu(lang: MenuLang, hooks: MenuHooks): void {
     {
       label: say('file'),
       submenu: [
-        { role: 'close', label: say('close') },
+        // 不用自带的 close：它直接关窗口，界面上开着图片查看器、对话框时按 Cmd+W 应该只关那一层
+        {
+          id: CLOSE_ITEM,
+          label: say('close'),
+          accelerator: 'CmdOrCtrl+W',
+          click: () => hooks.closeWindow(),
+        },
         line,
         ...(mac ? [] : [settings, line]),
         // 记住了“留着”或者“结束”之后，在这里改回每次都问

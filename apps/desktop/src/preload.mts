@@ -8,6 +8,7 @@ import { approvalsBridge } from './approvals/bridge.mjs'
 import { browserBridge } from './browser/bridge.mjs'
 import {
   ABOUT,
+  CLOSE_WINDOW,
   COMPUTER_SELF_REVOKE,
   COMPUTER_SELF_STATUS,
   COMPUTER_USE_OPEN_SETTINGS,
@@ -23,6 +24,7 @@ import {
   NOTIFY_CLOSE,
   OPEN_EXTERNAL,
   OPEN_LOGS,
+  OVERLAY,
   PICK_FILE,
   PICK_FOLDER,
   REQUEST_CORE_PORT,
@@ -147,6 +149,9 @@ contextBridge.exposeInMainWorld('litchShell', {
     }
   },
   leaveGo: () => ipcRenderer.send(LEAVE_GO),
+  // 有没有浮层：有的话 Cmd/Ctrl+W 先关浮层，没有才关窗口（overlay-close.mts）
+  setOverlay: (open: boolean) => ipcRenderer.send(OVERLAY, open === true),
+  closeWindow: () => ipcRenderer.send(CLOSE_WINDOW),
 })
 
 // 内置浏览器：界面报矩形、开关标签、导航，设置页取“一直允许”的网站、清除浏览数据（browser/bridge.mts）

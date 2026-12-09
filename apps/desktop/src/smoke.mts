@@ -46,6 +46,7 @@ import { app, type BrowserWindow } from 'electron'
 import { activityProbe, judgeActivity } from './probe-activity.mjs'
 import { backgroundProbe, judgeBackground } from './probe-background.mjs'
 import { cardRoomProbe, cardsProbe, judgeCards } from './probe-cards.mjs'
+import { runCloseLayerChecks } from './probe-close-layers.mjs'
 import {
   COMMENT_SESSION,
   commentsProbe,
@@ -155,6 +156,7 @@ type ProbeMode =
   | 'manager'
   | 'manager-issues'
   | 'manager-issue-v2'
+  | 'close-layers'
   | 'navigation'
   | 'tasks'
   | 'tree'
@@ -216,6 +218,7 @@ const PROBE_MODES: readonly string[] = [
   'manager',
   'manager-issues',
   'manager-issue-v2',
+  'close-layers',
   'navigation',
   'tasks',
   'tree',
@@ -246,6 +249,7 @@ export const MOCK_MODES: readonly string[] = [
   'manager',
   'manager-issues',
   'manager-issue-v2',
+  'close-layers',
   'navigation',
   'tasks',
   'tree',
@@ -365,6 +369,7 @@ async function measure(
       missed.map((name) => `截图没摆好：${name}`),
     ]
   }
+  if (mode === 'close-layers') return runCloseLayerChecks(window, hooks)
   if (mode === 'navigation') return runNavigationChecks(window)
   if (mode === 'tasks') {
     const result = await runInPage(window, tasksProbe, TASK_NAME)
