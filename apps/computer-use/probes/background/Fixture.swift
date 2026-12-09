@@ -74,15 +74,22 @@ final class PopupAction: NSObject {
 let popupAction = PopupAction()
 final class PopupTextView: NSTextView {
   let suggestions = NSPopover()
+  private(set) var suggestionClicks = 0
+
+  @objc func chooseSuggestion() {
+    suggestionClicks += 1
+    suggestions.close()
+  }
 
   override func keyDown(with event: NSEvent) {
     super.keyDown(with: event)
     // 模拟以物理键码触发的候选菜单；注入 Unicode "@" 本身不等于按下 Shift+2。
     guard event.keyCode == 19, event.modifierFlags.contains(.shift) else { return }
     let controller = NSViewController()
-    controller.view = NSTextField(labelWithString: "测试候选人")
+    controller.view = NSButton(title: "测试候选人", target: self, action: #selector(chooseSuggestion))
     suggestions.contentViewController = controller
     suggestions.contentSize = NSSize(width: 140, height: 32)
+    suggestions.animates = false
     suggestions.show(relativeTo: bounds, of: self, preferredEdge: .maxY)
   }
 }
@@ -133,8 +140,12 @@ func save() {
     let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
       as? [[String: Any]] ?? []
     let ownRows = rows.filter { $0[kCGWindowOwnerPID as String] as? pid_t == getpid() }
+    let suggestionID = popupText.suggestions.contentViewController?.view.window?.windowNumber ?? 0
+    let suggestionFrame = ownRows.first { $0[kCGWindowNumber as String] as? Int == suggestionID }?[kCGWindowBounds as String]
     body["popup"] = ["id": popup.windowNumber, "title": popup.title, "clicks": popupClickCount,
       "text": popupText.string, "suggestions": popupText.suggestions.isShown,
+      "suggestionWindowId": suggestionID, "suggestionFrame": suggestionFrame ?? [:],
+      "suggestionClicks": popupText.suggestionClicks,
       "marked": popupText.hasMarkedText(),
       "point": point(popupButton), "frame": [
         "x": popup.frame.minX, "y": (NSScreen.screens.first?.frame.maxY ?? 0) - popup.frame.maxY,

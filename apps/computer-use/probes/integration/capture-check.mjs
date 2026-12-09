@@ -198,11 +198,27 @@ try {
     assert.equal(typed.suggestions, false, 'Unicode @ 不应被误作物理快捷键')
     await action('pressKey', { key: 'shift+2' })
     const pressed = fixtureState().popup
+    report.keyboard = { unicode: typed, physical: pressed }
     assert.equal(pressed.suggestions, true, '实际键码应展开自有候选浮层')
+    const suggestions = await action('getAppState', { full: true })
+    assert(pressed.suggestionWindowId > 0, '候选浮层必须有窗口号')
+    assert.equal(suggestions.window?.id, pressed.suggestionWindowId, '非激活候选浮层必须能独立截图')
+    writeFileSync(join(out, 'suggestions.jpg'), Buffer.from(suggestions.screenshot.data, 'base64'))
+    await action('click', {
+      x: suggestions.screenshot.width / 2,
+      y: suggestions.screenshot.height / 2,
+    })
+    assert.equal(fixtureState().popup.suggestionClicks, 1, '截图坐标必须实际选中候选项')
     const marked = await command('startPopupComposition')
     assert.equal(marked.marked, true)
     assert.equal((await command('finishPopupComposition')).marked, false)
-    report.keyboard = { unicode: typed, physical: pressed, marked: marked.marked }
+    report.keyboard = {
+      unicode: typed,
+      physical: pressed,
+      marked: marked.marked,
+      capturedSuggestions: suggestions.window.id,
+      suggestionClicks: 1,
+    }
 
     await command('closePopup')
     await assert.rejects(action('click', { x, y }), /window changed/i)

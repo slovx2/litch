@@ -92,6 +92,9 @@ final class ActionContext {
     try checkBase()
     try BackgroundMouse.waitForSelfTest { try self.checkBase() }
     guard let window else { throw RPCError(.stale, "No verified window for mouse input. Call get_app_state again.") }
+    guard !window.isOverlay || window.frame.contains(point) else {
+      throw RPCError(.stale, "The point is outside the observed floating window. Use its current screenshot or dismiss it first.")
+    }
     try check()
     notice("planned", kind, point, false)
     if InputPolicy.needsForeground(action: kind, chromium: chromium, mouseReady: BackgroundMouse.available) {

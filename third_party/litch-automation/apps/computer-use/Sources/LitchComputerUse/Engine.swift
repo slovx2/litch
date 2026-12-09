@@ -29,8 +29,8 @@ struct AppSession {
   var handles: [AXUIElement] = []
   /// 最近一次读树时各编号对应的行
   var lines: [Int: AXLine] = [:]
-  /// 最近一次截图的像素与窗口尺寸；窗口身份单独由 observation 记录。
-  var shot: (image: Size, windowFrame: Rect)?
+  /// 截图内容与 WindowServer 窗框可有边距；窗口身份单独由 observation 记录。
+  var shot: (image: Size, windowFrame: Rect, nativeFrame: Rect)?
 }
 
 final class Engine: ConnectionHandler {
@@ -358,7 +358,7 @@ final class Engine: ConnectionHandler {
       state.book.remember(lines)
       state.handles = read.handles
       state.lines = Dictionary(lines.map { ($0.index, $0) }, uniquingKeysWith: { a, _ in a })
-      state.shot = (shot.size, shot.windowFrame)
+      state.shot = (shot.size, shot.windowFrame, Rect(window.frame))
       state.observation.capture(shot.windowID)
       state.observedAXWindow = read.window
       return ((diff ?? AXText.render(lines)) + SavePanelGuidance.filenameControl(read.root, lines: lines), diff != nil)
@@ -374,7 +374,7 @@ final class Engine: ConnectionHandler {
         "id": .int(Int(shot.windowID)),
         "observedAt": .number(observedAt),
         "capturedAt": .number(Date().timeIntervalSince1970 * 1000),
-        "title": .optional(read.windowTitle),
+        "title": .optional(window.isOverlay ? nil : read.windowTitle),
         "width": .number(shot.windowFrame.size.width),
         "height": .number(shot.windowFrame.size.height),
       ],
@@ -382,7 +382,8 @@ final class Engine: ConnectionHandler {
         "mime": .string(shot.mime), "data": .string(shot.data.base64EncodedString()),
         "width": .int(Int(shot.size.width)), "height": .int(Int(shot.size.height)),
       ],
-      "text": .string(text + (SavePanelGuidance.note(read.root).map { "\n\n" + $0 } ?? "")),
+      "text": .string((window.isOverlay ? "The screenshot shows a floating window above the accessibility window. Coordinates are relative to the floating window; element numbers still refer to the accessibility tree below.\n\n" : "")
+        + text + (SavePanelGuidance.note(read.root).map { "\n\n" + $0 } ?? "")),
       "diff": .bool(isDiff),
       "truncated": .bool(read.truncated),
     ]

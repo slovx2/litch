@@ -126,9 +126,17 @@ extension Engine {
         "(\(Int(x)), \(Int(y))) is outside the screenshot, which is \(Int(shot.image.width))x\(Int(shot.image.height)) pixels."
       )
     }
+    let now = Rect(window.frame)
+    guard abs(now.size.width - shot.nativeFrame.size.width) < 1,
+      abs(now.size.height - shot.nativeFrame.size.height) < 1 else {
+      throw RPCError(.stale, "The window changed size since the screenshot. Call get_app_state again.")
+    }
+    let moved = Rect(x: shot.windowFrame.origin.x + now.origin.x - shot.nativeFrame.origin.x,
+      y: shot.windowFrame.origin.y + now.origin.y - shot.nativeFrame.origin.y,
+      width: shot.windowFrame.size.width, height: shot.windowFrame.size.height)
     guard
       let result = Geometry.screenPoint(
-        imagePoint: point, image: shot.image, capturedWindow: shot.windowFrame.size, window: Rect(window.frame))
+        imagePoint: point, image: shot.image, capturedWindow: shot.windowFrame.size, window: moved)
     else { throw RPCError(.stale, "Call get_app_state again.") }
     return CGPoint(x: result.x, y: result.y)
   }

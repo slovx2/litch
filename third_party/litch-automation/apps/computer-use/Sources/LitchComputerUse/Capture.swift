@@ -81,9 +81,12 @@ enum Capture {
     let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
     guard let target = content.windows.first(where: {
       $0.owningApplication?.processID == window.pid && $0.windowID == window.id
-        && $0.frame == window.frame
     }) else {
-      throw RPCError(.stale, "The observed window is no longer available for capture. Call get_app_state again.")
+      throw RPCError(.stale, "macOS did not expose the observed window for capture. Call get_app_state again.")
+    }
+    // AppKit 浮层的内容边界可能小于 WindowServer 的窗口边界（后者可包含阴影等留白）。
+    guard target.frame.width > 1, target.frame.height > 1, target.frame.intersects(window.frame) else {
+      throw RPCError(.stale, "The observed window's capture frame does not match its screen frame. Call get_app_state again.")
     }
     return target
   }
