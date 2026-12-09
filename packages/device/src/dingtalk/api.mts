@@ -35,6 +35,17 @@ export class DingTalkError extends Error {
 export const DINGTALK_CALLBACK = '/v1.0/im/bot/messages/get'
 const MAX_ATTACHMENT = 8 * 1024 * 1024
 
+export function attachmentUrl(value: unknown, fixtureOrigin?: string): URL {
+  const url = new URL(string(value, 8192))
+  if (url.username || url.password || url.hash) throw new DingTalkError('rejected')
+  if (fixtureOrigin && url.origin === fixtureOrigin) return url
+  // 钉钉换码可能返回阿里云存储的 HTTP 地址；保持签名原样，只用 HTTPS 下载。
+  if (url.protocol === 'http:' && !url.port && url.hostname.endsWith('.aliyuncs.com'))
+    url.protocol = 'https:'
+  if (url.protocol !== 'https:' || url.port) throw new DingTalkError('rejected')
+  return url
+}
+
 function httpFailure(status: number, writing: boolean): DingTalkError {
   if (status === 401) return new DingTalkError('authentication')
   if (status === 403) return new DingTalkError('permission')
@@ -241,9 +252,9 @@ export class DingTalkApi {
       { token, signal },
     )
     try {
-      const url = new URL(string(response.downloadUrl, 8192))
+      const url = attachmentUrl(response.downloadUrl, this.fixture?.origin)
       const timeout = AbortSignal.any([signal, AbortSignal.timeout(15000)])
-      if (url.username || url.password || url.hash || !allowed()) throw new Error()
+      if (!allowed()) throw new Error()
       if (this.fixture && url.origin === this.origin) {
         const res = await fetch(url, { redirect: 'error', signal: timeout })
         if (!res.ok) throw new Error()
@@ -280,7 +291,6 @@ async function downloadPublic(
   signal: AbortSignal,
   allowed: () => boolean,
 ): Promise<Buffer> {
-  if (url.protocol !== 'https:' || url.port) throw new Error()
   const addresses = await lookup(url.hostname, { all: true })
   signal.throwIfAborted()
   const target = addresses[0]

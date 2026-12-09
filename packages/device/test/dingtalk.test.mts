@@ -14,6 +14,7 @@ import {
   MANAGER_METHOD,
 } from '../../protocol/src/manager.mjs'
 import { REVIEWS_EXTENSION, REVIEWS_METHOD } from '../../protocol/src/reviews.mjs'
+import { attachmentUrl, DingTalkError } from '../src/dingtalk/api.mjs'
 import {
   APP_KEY,
   CORP,
@@ -27,6 +28,19 @@ import {
 import { FakeEngine, resultOf } from './fake-engine.mjs'
 import { rig, settle, TestClient } from './helpers.mjs'
 import { until } from './tree-kit.mjs'
+
+test('钉钉返回阿里云 HTTP 附件地址时只走 HTTPS，并保留签名', () => {
+  const oss = 'example.oss-cn-hangzhou.aliyuncs.com'
+  const resource = '/test%20file.txt?Signature=abc%2Bdef%3D&Expires=120'
+  assert.equal(attachmentUrl(`http://${oss}${resource}`).href, `https://${oss}${resource}`)
+  for (const url of [
+    `http://${oss}.example.com${resource}`,
+    `http://${oss}:8000${resource}`,
+    `http://account@${oss}${resource}`,
+    `http://${oss}${resource}#fragment`,
+  ])
+    assert.throws(() => attachmentUrl(url), DingTalkError)
+})
 
 async function fixture(t: TestContext, harness = 'pi') {
   const fake = new FakeDingTalk()
