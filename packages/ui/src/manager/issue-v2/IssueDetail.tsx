@@ -7,6 +7,7 @@ import type { ManagerIssueNeed } from '../../../../protocol/src/manager-issue-v2
 import type { ManagerIssueKind } from '../../../../protocol/src/manager-issues.mts'
 import { requestOpenSession } from '../../app/actions.ts'
 import { useT } from '../../app/appearance.ts'
+import { useCloseLayer } from '../../app/close-layer.ts'
 import { ago } from '../../app/format.ts'
 import { Icon } from '../../app/icons.tsx'
 import { IssueExternal } from '../../external/IssueExternal.tsx'
@@ -43,6 +44,8 @@ export function IssueDetail({
   useIssueV2Watch(manager, [id])
   const detail = view?.details[id]
   const loading = view?.loading.includes(`detail:${id}`)
+  // 详情页在桌面上算一层浮层：Cmd/Ctrl+W 和点“返回列表”一样
+  useCloseLayer(onBack)
   const back = (
     <button type="button" className="btn ghost iv2-back" data-act="iv2-back" onClick={onBack}>
       <Icon name="prev" small />

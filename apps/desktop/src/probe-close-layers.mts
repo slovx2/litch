@@ -1,7 +1,7 @@
 // Cmd/Ctrl+W 先关浮层的验收（overlay-close.mts、packages/ui/src/app/close-layer.ts），对着模拟核心，
 // 由 scripts/smoke.mjs --close-layers 起。隐藏窗口收不到系统菜单的加速键（模拟按键只进页面，不经过菜单），
 // 所以核对“关闭窗口”这一项的加速键是 CmdOrCtrl+W，再当作用户点了这一项：走的是加速键触发的同一个处理函数。
-// 依次看：开着图片查看器时只关查看器；完整讨论页时回到列表；什么都没开时照原样去关窗口（这里拦下，不真关）。
+// 依次看：开着图片查看器时只关查看器；完整讨论页、issue 详情页时回到列表；什么都没开时照原样去关窗口（这里拦下，不真关）。
 import { type BrowserWindow, Menu } from 'electron'
 import { CLOSE_ITEM } from './menu.mjs'
 import { runInPage, type SmokeHooks } from './smoke.mjs'
@@ -14,6 +14,9 @@ interface LayerState {
   full: boolean
   /** 决策列表上的 D-15 卡片 */
   listed: boolean
+  /** issue 第二版的详情页、列表 */
+  detail: boolean
+  issues: boolean
 }
 
 function layerState(): LayerState {
@@ -25,6 +28,8 @@ function layerState(): LayerState {
     lightbox: Boolean(document.querySelector('dialog.media-lightbox[open]')),
     full: Boolean(document.querySelector('[data-issue-thread="page"]')),
     listed: Boolean(document.querySelector('[data-issue="D-15"] [data-act="issue-toggle"]')),
+    detail: Boolean(document.querySelector('[data-iv2-detail]')),
+    issues: Boolean(document.querySelector('[data-iv2-list]')),
   }
 }
 
@@ -120,6 +125,26 @@ async function openFull(): Promise<boolean> {
   return true
 }
 
+/** 经理 m1 的 issue 页签里打开 X-12 的详情页（第二版） */
+async function openDetail(): Promise<boolean> {
+  const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
+  const one = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)
+  const until = async <T,>(what: string, read: () => T | null | undefined | false) => {
+    const end = Date.now() + 15_000
+    while (Date.now() < end) {
+      const value = read()
+      if (value) return value
+      await sleep(30)
+    }
+    throw new Error(`Cmd+W 验收：等待超时：${what}`)
+  }
+  const click = async (selector: string) => (await until(selector, () => one(selector))).click()
+  await click('[data-iv2-tab="issues"]')
+  await click('[data-iv2-issue="X-12"]')
+  await until('X-12 详情页', () => one('[data-iv2-detail="X-12"]'))
+  return true
+}
+
 export async function runCloseLayerChecks(
   window: BrowserWindow,
   hooks: SmokeHooks,
@@ -159,6 +184,12 @@ export async function runCloseLayerChecks(
   await press()
   seen.full = await until('完整讨论页里 Cmd+W 没回到列表', (now) => !now.full && now.listed)
   if (window.isDestroyed()) return [seen, [...failed, '完整讨论页里 Cmd+W 把窗口关了']]
+
+  await runInPage(window, layerKit)
+  await runInPage(window, openDetail)
+  await press()
+  seen.detail = await until('issue 详情页里 Cmd+W 没回到列表', (now) => !now.detail && now.issues)
+  if (window.isDestroyed()) return [seen, [...failed, 'issue 详情页里 Cmd+W 把窗口关了']]
 
   // 什么都没开：照原样去关窗口。拦下这一次，窗口留着给后面收尾
   await runInPage(window, layerKit)

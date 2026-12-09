@@ -1,4 +1,4 @@
-// Cmd+W（Windows、Linux 上 Ctrl+W）先关界面上最上层的浮层（图片查看器、对话框、完整讨论页），没有浮层才关窗口。
+// Cmd+W（Windows、Linux 上 Ctrl+W）先关界面上最上层的浮层（图片查看器、对话框、完整讨论页、issue 详情页），没有浮层才关窗口。
 // 菜单的加速键比页面的 keydown 先到，页面拦不住，所以由这里决定：界面有浮层、没浮层时各报一次（OVERLAY），
 // 菜单的“关闭窗口”点下时，有浮层就发 MENU 的 overlay.close 请界面关最上面那一层（packages/ui/src/app/close-layer.ts），
 // 没有就照原样关窗口。界面收到时浮层刚好已经没了，回 CLOSE_WINDOW，这边再关窗口。

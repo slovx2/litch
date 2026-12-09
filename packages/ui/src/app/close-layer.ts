@@ -2,7 +2,7 @@
 // 菜单的加速键比页面的 keydown 先到，所以由外壳决定：界面把“现在有没有浮层”报给外壳（setOverlay），
 // 有浮层时外壳的“关闭窗口”改成发 overlay.close 过来，这里关掉最上面的那一层（apps/desktop/src/overlay-close.mts）。
 // 浮层两种：模态 <dialog>（图片查看器、各种对话框）自动认，按打开的先后叠；
-// 页面里占满一块的阅读页（完整讨论）不是 dialog，用 useCloseLayer 登记，排在所有对话框下面。
+// 页面里占满一块的阅读页（完整讨论、issue 详情）不是 dialog，用 useCloseLayer 登记，排在所有对话框下面。
 import { useEffect, useRef } from 'react'
 
 const layers: Array<{ current: () => void }> = []

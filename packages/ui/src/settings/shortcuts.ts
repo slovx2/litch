@@ -148,7 +148,7 @@ export const SHORTCUTS = [
     id: 'closeWindow',
     group: 'app',
     keys: ['Mod+W'],
-    // 先关最上层的浮层（图片查看器、对话框、完整讨论页），没有浮层才关窗口
+    // 先关最上层的浮层（图片查看器、对话框、完整讨论页、issue 详情页），没有浮层才关窗口
     menu: 'id:window.close',
     source: [
       { file: MENU, has: "accelerator: 'CmdOrCtrl+W'" },
