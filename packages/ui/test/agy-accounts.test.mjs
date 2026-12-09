@@ -67,7 +67,7 @@ test('账号列表：邮箱优先、当前标记、状态与操作；默认账�
     rows.filter((row) => row.current).map((row) => row.id),
     ['b'],
   )
-  assert.deepEqual(by.default.actions, ['select', 'quota', 'rename', 'logout'])
+  assert.deepEqual(by.default.actions, ['select', 'rename'])
   assert.deepEqual(by.b.actions, ['quota', 'rename', 'logout', 'delete'])
   assert.deepEqual(by.c.actions, ['login', 'rename', 'delete'])
   assert.equal(by.d.status, 'removed')
@@ -75,23 +75,28 @@ test('账号列表：邮箱优先、当前标记、状态与操作；默认账�
   assert.deepEqual(by.d.actions, ['login'])
   assert.equal(by.f.status, 'verify')
   assert.deepEqual(by.g.actions, ['login', 'delete'])
-  // 默认账号的状态跟着设备上 agy 的真实登录
+  // 设备上 agy 的实时登录只影响当前账号，不能把当前登录失效算到默认账号上。
   const signedOut = agyRows(roster, {
     status: 'signedOut',
     methods: [],
     logout: true,
     instruction: null,
   })
-  assert.equal(signedOut[0].status, 'signedOut')
-  assert.deepEqual(signedOut[0].actions, ['login', 'rename'])
-  const challenged = agyRows(roster, {
-    status: 'signedIn',
-    issue: { kind: 'verificationRequired', text: 'verify' },
-    methods: [],
-    logout: true,
-    instruction: null,
-  })
+  assert.equal(signedOut[0].status, 'ready')
+  assert.equal(signedOut[1].status, 'signedOut')
+  assert.deepEqual(signedOut[1].actions, ['login', 'rename', 'delete'])
+  const challenged = agyRows(
+    { ...roster, current: 'default' },
+    {
+      status: 'signedIn',
+      issue: { kind: 'verificationRequired', text: 'verify' },
+      methods: [],
+      logout: true,
+      instruction: null,
+    },
+  )
   assert.equal(challenged[0].status, 'verify')
+  assert.equal(challenged[1].status, 'ready')
 })
 
 test('登录流程：读到状态后自动要链接；只有提交授权码并读到已登录才结束', async () => {
