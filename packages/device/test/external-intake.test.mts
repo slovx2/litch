@@ -140,11 +140,13 @@ test('绑定优先；owner 数字 ID 无需提及；暂停、换线程、终态�
   assert.equal(f.store.ref(comment.targetEvidence.subject)?.issueId, issueId)
   f.source()
   f.dispatchHost.canDeliver = (manager) => manager.threadId === 'replacement'
+  assert.equal(f.store.inboxEvent(comment.externalEventKey)?.reason, 'awaiting_delivery')
   assert.equal(await f.dispatch.drain('m1'), true)
   const message = f.sent[0]!.text
   assert.doesNotMatch(message, /untrusted-name|https:\/\/|comment-ver/)
   assert.equal(parseSessionEvent(message).event?.kind, 'manager-external-bound')
   assert.equal(f.store.inboxEvent(comment.externalEventKey)?.status, 'notified')
+  assert.equal(f.store.inboxEvent(comment.externalEventKey)?.reason, undefined)
 
   f.manager.saveIssue('m1', issueId, {
     ...(f.manager.issue('m1', issueId) as object),

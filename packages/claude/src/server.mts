@@ -19,6 +19,7 @@ import { EXTENSION } from '../../protocol/src/device.mjs'
 import {
   IDLE_COMPACT_READ,
   type IdleCompactSnapshot,
+  isIdleCompactTurnId,
   MANAGER_IDLE_COMPACT_EXTENSION,
 } from '../../protocol/src/manager-idle-compact.mjs'
 import { NATIVE_OWNER_NOTIFICATION, type NativeOwner } from '../../protocol/src/native-owner.mjs'
@@ -3903,7 +3904,13 @@ export class CodexClaudeAppServer {
       if (!current.idle || !isDeepStrictEqual(current, params.litchIdleCompact))
         throw new ProtocolError(-32009, '自动压缩之前会话状态已改变')
     }
-    const turnId = newId()
+    const requested = unattended ? params.litchIdleCompactTurnId : undefined
+    if (
+      requested !== undefined &&
+      (!isIdleCompactTurnId(requested) || this.store.getTurn(requested))
+    )
+      throw new ProtocolError(-32602, '自动压缩回合号无效或已使用')
+    const turnId = requested ?? newId()
     const compactItem: ThreadItem = { type: 'contextCompaction', id: newId() }
     const turn: TurnRecord = {
       id: turnId,

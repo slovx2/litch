@@ -70,11 +70,13 @@ test('agy 自动压缩：独立授权握手、只读探测、原子核对、回�
     const latest = await turn(s, threadId, text('hello'))
     const snapshot = await read()
     assert.equal(snapshot.usageTurnId, latest.id)
+    const reserved = 'codex-harness-adapter:00000000-0000-4000-8000-000000000001'
     const { turnId } = await dev.call('thread/compact/start', {
       threadId,
       litchIdleCompact: snapshot,
+      litchIdleCompactTurnId: reserved,
     })
-    assert.ok(turnId)
+    assert.equal(turnId, reserved)
     assert.ok(
       !dev.notifications.some(
         (row) => row.method === 'turn/started' && row.params.turn.id === turnId,

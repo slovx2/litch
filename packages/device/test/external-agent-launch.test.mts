@@ -14,12 +14,14 @@ import { commandContext } from '../../antigravity/src/server.mjs'
 import threadPlugin from '../../opencode/src/thread-plugin.mjs'
 import { BackgroundShells } from '../../shared/src/background-shell.mjs'
 import { deviceGithubEnvironmentSocket } from '../../shared/src/device-github-environment.mjs'
+import { agyExternalTool } from '../src/external/agy-external-tools.mjs'
 import { githubCommandThread } from '../src/external/device-agent-command.mjs'
 import { DeviceAgentLaunch } from '../src/external/device-agent-launch.mjs'
 import type {
   GithubAgentActor,
   GithubAgentResolution,
 } from '../src/external/secrets-agent-login.mjs'
+import type { SessionTree } from '../src/session-tree.mjs'
 
 // 经理的注入随会话树传给它派出的每一层工作线，不论经理和工作线各用哪个 harness。
 const harnesses = ['codex', 'claude-code', 'pi', 'dsh', 'opencode', 'gemini']
@@ -77,21 +79,22 @@ test('租约缺失时命令入口不跑宿主 Git；明确放行时才解除保�
   assert.equal((await git()).stdout, `https:file\n${leaseHome}\n${join(leaseHome, '.netrc')}\n`)
 })
 
-function launcher(managerHarness: string, lines: Record<string, string>) {
+function launcher(managerHarness: string, lines: Record<string, string>, root = 'm-thread') {
   let state: GithubAgentResolution['state'] = 'active'
   let assigned = true
   let inject = true
   let status = 'active'
+  const logs: string[] = []
   const options = {
     managers: {
       store: {
         manager: (id: string) =>
-          id === 'm' ? { id: 'm', status, harness: managerHarness, threadId: 'm-thread' } : null,
-        managers: () => [{ id: 'm', status, harness: managerHarness, threadId: 'm-thread' }],
+          id === 'm' ? { id: 'm', status, harness: managerHarness, threadId: root } : null,
+        managers: () => [{ id: 'm', status, harness: managerHarness, threadId: root }],
       },
       lines: {
         mark: (threadId: string) =>
-          threadId === 'm-thread'
+          threadId === root
             ? { managerId: 'm', role: 'manager' }
             : threadId in lines
               ? { managerId: 'm', role: 'line' }
@@ -112,6 +115,11 @@ function launcher(managerHarness: string, lines: Record<string, string>) {
       assignmentForManager: () =>
         assigned ? { identityId: 'bot', repoIds: ['r'], injectCredentials: inject } : null,
     },
+    store: {
+      hasGithubInboxSubject: (managerId: string, repo: string, number: string) =>
+        managerId === 'm' && repo === 'example/repo' && number === '1569',
+    },
+    log: (line: string) => logs.push(line),
   }
   const launch = new DeviceAgentLaunch(options as never)
   const login = {
@@ -123,6 +131,10 @@ function launcher(managerHarness: string, lines: Record<string, string>) {
     }),
   }
   Object.assign(launch, { login })
+  const raw = (message: unknown) =>
+    (launch as unknown as { request(raw: unknown): Promise<Record<string, unknown>> }).request(
+      message,
+    )
   const request = (threadId: string, harness: string) =>
     (launch as unknown as { request(raw: unknown): Promise<Record<string, unknown>> }).request({
       action: 'start',
@@ -143,6 +155,9 @@ function launcher(managerHarness: string, lines: Record<string, string>) {
       ).request({ action: 'configured' })) as { injected?: boolean }
     ).injected === true
   return {
+    raw,
+    launch,
+    logs,
     request,
     probe,
     configured,
@@ -159,6 +174,124 @@ function launcher(managerHarness: string, lines: Record<string, string>) {
     },
   }
 }
+
+test('Claude/Codex 的 gh 经理评论：指定仓库和当前仓库均执行门禁；工作线和只读放行', async (t) => {
+  if (process.platform === 'win32') return t.skip('Unix CLI 夹具')
+  const dir = mkdtempSync(join(tmpdir(), 'gh-inbox-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  execFileSync('git', ['-C', dir, 'init', '-q'])
+  execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', 'https://github.com/example/repo.git'])
+  writeFileSync(join(dir, 'gh'), '#!/bin/sh\nprintf "executed\\n"\n', { mode: 0o700 })
+  const entry = fileURLToPath(new URL('../src/external/device-agent-command.mjs', import.meta.url))
+  let request: (message: unknown) => Promise<Record<string, unknown>>
+  const server = createServer((socket) =>
+    socket.once(
+      'data',
+      (data) =>
+        void request(JSON.parse(data.toString())).then((r) => socket.end(JSON.stringify(r))),
+    ),
+  )
+  const device = join(dir, 'device.sock')
+  await new Promise<void>((resolve) =>
+    server.listen(deviceGithubEnvironmentSocket(device), resolve),
+  )
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())))
+  for (const harness of ['claude-code', 'codex']) {
+    const f = launcher(harness, { line: harness })
+    f.set({ inject: false })
+    request = f.raw
+    const call = (thread: string, ...argv: string[]) =>
+      promisify(execFile)(process.execPath, [entry, 'gh', ...argv], {
+        cwd: dir,
+        env: {
+          HOME: dir,
+          PATH: `${dir}:${process.env.PATH}`,
+          LITCH_DEVICE_SOCKET: device,
+          LITCH_DEVICE_GITHUB_HARNESS: harness,
+          CODEX_THREAD_ID: thread,
+          LITCH_THREAD_ID: thread,
+        },
+      })
+    const body = '测试：不把评论内容放进日志'
+    await assert.rejects(
+      call('m-thread', 'issue', 'comment', '1569', '--body', body),
+      /external_write/,
+    )
+    await assert.rejects(
+      call('m-thread', '-R', 'EXAMPLE/Repo', 'pr', 'comment', '1569', '-b', body),
+      /external_write/,
+    )
+    assert.equal(
+      (await call('m-thread', 'issue', 'comment', '1570', '-b', body)).stdout.trim(),
+      'executed',
+    )
+    assert.equal(
+      (await call('line', 'pr', 'comment', '1569', '-b', body)).stdout.trim(),
+      'executed',
+    )
+    assert.equal((await call('m-thread', 'issue', 'view', '1569')).stdout.trim(), 'executed')
+    assert.equal(f.logs.length, 1)
+    assert.match(
+      f.logs[0]!,
+      /经理直接写 GitHub.*"threadId":"m-thread".*"repo":"example\/repo".*"number":"1570".*"action":"issue_comment"/,
+    )
+    assert.ok(!f.logs[0]!.includes(body))
+  }
+})
+
+test('Antigravity 经理评论走同一道门禁，只有放行的调用才会申请执行', async (t) => {
+  const root = 'agy:acp:manager'
+  const line = 'agy:acp:line'
+  const f = launcher('agy', { [line]: 'agy' }, root)
+  const tree = {
+    isCurrentExternalTurn: () => true,
+    host: { index: { lookup: () => 'agy' } },
+    read: async () => ({ thread: { cwd: tmpdir() } }),
+  } as unknown as SessionTree
+  const run = t.mock.method(f.launch, 'withAgyGithub', async () => ({
+    success: true,
+    contentItems: [],
+  }))
+  const tool = agyExternalTool(
+    tree,
+    () => f.launch,
+    async () => ({ success: true, contentItems: [] }),
+  )
+  const call = (threadId: string, operation: string, number: number) =>
+    tool(
+      {
+        harness: 'agy',
+        threadId,
+        turnId: 'now',
+        callId: 'call',
+        namespace: 'litch_agy_external',
+        tool: 'github',
+        arguments: {
+          operation,
+          repo: 'Example/Repo',
+          number,
+          ...(operation.endsWith('_comment') ? { body: '不出现在日志' } : {}),
+        },
+      },
+      { signal: new AbortController().signal },
+    )
+  for (const action of ['issue_comment', 'pr_comment']) {
+    const rejected = await call(root, action, 1569)
+    assert.equal(rejected.success, false)
+    assert.match(JSON.stringify(rejected.contentItems), /githubInboxReply.*external_write/)
+  }
+  assert.equal(run.mock.callCount(), 0)
+  assert.equal((await call(root, 'pr_comment', 1570)).success, true)
+  assert.equal((await call(line, 'issue_comment', 1569)).success, true)
+  assert.equal((await call(root, 'issue_view', 1569)).success, true)
+  assert.equal(run.mock.callCount(), 3)
+  assert.equal(f.logs.length, 1)
+  assert.match(
+    f.logs[0]!,
+    /"threadId":"agy:acp:manager".*"repo":"example\/repo".*"number":"1570".*"action":"pr_comment"/,
+  )
+  assert.ok(!f.logs[0]!.includes('不出现在日志'))
+})
 
 test('经理、工作线、子线在各 harness 上都拿到注入；未路由和注入关闭不注入', async () => {
   for (const [index, managerHarness] of harnesses.entries()) {

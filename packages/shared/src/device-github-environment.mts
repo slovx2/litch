@@ -134,6 +134,7 @@ export async function deviceGithubEnvironment(
   harness: string,
   threadId: string,
   env: NodeJS.ProcessEnv,
+  comment?: { repo: string; number: string; action: 'issue_comment' | 'pr_comment' },
 ): Promise<GithubCommandScope> {
   const deviceSocket = env.LITCH_DEVICE_SOCKET
   if (!deviceSocket || !threadId) return { state: 'error', code: 'github_agent_context_missing' }
@@ -141,7 +142,13 @@ export async function deviceGithubEnvironment(
   const base = Object.fromEntries(
     Object.entries(env).filter(([key]) => /^(?:PATH|GIT_CONFIG_COUNT)$/i.test(key)),
   )
-  const value = (await request(path, { action: 'start', harness, threadId, base })) as {
+  const value = (await request(path, {
+    action: 'start',
+    harness,
+    threadId,
+    base,
+    ...(comment ? { comment } : {}),
+  })) as {
     host?: boolean
     error?: string
     protected?: boolean

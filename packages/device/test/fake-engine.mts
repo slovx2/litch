@@ -177,9 +177,9 @@ export class FakeEngine extends FakeUpstream {
   }
 
   /** 引擎自己开一个回合（没有发起的连接，比如 CLI 把后台命令的结果告诉模型） */
-  selfTurn(threadId: string): FakeTurn {
+  selfTurn(threadId: string, id = `${threadId}-self${++this.serial}`): FakeTurn {
     const turn: FakeTurn = {
-      id: `${threadId}-self${++this.serial}`,
+      id,
       status: 'inProgress',
       items: [],
       error: null,

@@ -506,6 +506,8 @@ function ToolDetail({ row }: Props<'step'>) {
   const t = useT()
   if (row.item.kind !== 'toolCall') return null
   const { input, output, error } = row.item
+  // 已翻译的错误不重复展示给模型看的原话。
+  const showOutput = !error || Array.isArray(error) || error.key === 'tool.failed'
   return (
     <View>
       {input.length > 0 ? <Parts title={t('tool.args')} parts={input} /> : null}
@@ -514,7 +516,7 @@ function ToolDetail({ row }: Props<'step'>) {
       ) : error ? (
         <Text style={[styles.note, { color: c.err }]}>{t.text(error)}</Text>
       ) : null}
-      {output.length > 0 ? <Parts title={t('tool.result')} parts={output} /> : null}
+      {showOutput && output.length > 0 ? <Parts title={t('tool.result')} parts={output} /> : null}
     </View>
   )
 }

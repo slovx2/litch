@@ -173,14 +173,27 @@ export type ClientToolFailureKind =
   /** 无人值守的会话里要人点头：没问人，当场失败（说明是设备给的 litchUnattended.notice） */
   | 'unattended'
 
-/** 拼一个失败答复。文字第一行是 `[litch:<kind>]`，后面是给模型看的说明（说明要告诉模型该怎么办） */
+export const LITCH_TOOL_REASON = {
+  issueSummary: 'issueSummary',
+  issueWait: 'issueWait',
+  githubInboxReply: 'githubInboxReply',
+} as const
+export type LitchToolReason = (typeof LITCH_TOOL_REASON)[keyof typeof LITCH_TOOL_REASON]
+
+/** 可选原因码与原话放在同一文本块，旧引擎存结果时仍会带上；原话给模型和诊断。 */
 export function clientToolFailure(
   kind: ClientToolFailureKind,
   message: string,
+  reason?: LitchToolReason,
 ): ClientToolCallResponse {
   return {
     success: false,
-    contentItems: [{ type: 'inputText', text: `[litch:${kind}] ${message}` }],
+    contentItems: [
+      {
+        type: 'inputText',
+        text: `[litch:${kind}] ${reason ? `[reason:${reason}] ` : ''}${message}`,
+      },
+    ],
   }
 }
 

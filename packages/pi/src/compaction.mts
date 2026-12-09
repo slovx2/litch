@@ -18,6 +18,7 @@ export async function startCompaction(
   peer: RpcPeer,
   thread: PiThread,
   verify?: () => void,
+  turnId?: string,
 ): Promise<string | null> {
   server.ensureIdle(thread.id)
   const live = await server.load(thread, peer, true)
@@ -29,7 +30,7 @@ export async function startCompaction(
   const opened = new Promise<void>((resolve) => {
     // Pi 等这个处理函数跑完才动手，回合的标记条目因此排在压缩条目前面
     live.compacting = () => {
-      const started = server.admit(peer, thread, { input: [] })
+      const started = server.admit(peer, thread, { input: [] }, null, null, turnId)
       const { turn } = started
       started.live = live
       session.sessionManager.appendCustomEntry('codex-harness-adapter-turn', {

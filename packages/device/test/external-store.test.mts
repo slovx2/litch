@@ -79,6 +79,36 @@ const event = (eventKey: string, target = subject) => ({
   eventUrl: target.url,
   contentVersion: null,
 })
+
+test('GitHub 评论门禁覆盖待分拣、绑定和同号不同仓库，按经理隔离', (t) => {
+  const store = new ExternalStore(ledger(t))
+  store.insertInboxEvent({ ...event('pending'), managerId: 'm1', status: 'pending_triage' })
+  const pr = {
+    ...subject,
+    number: '9',
+    kind: 'pull_request' as const,
+    url: 'https://github.com/example/repo/pull/9',
+  }
+  store.insertInboxEvent({ ...event('accepted', pr), managerId: 'm1', status: 'processed' })
+  for (const number of ['8', '9']) {
+    assert.equal(store.hasGithubInboxSubject('m1', 'example/repo', number), true)
+    assert.equal(store.hasGithubInboxSubject('m2', 'example/repo', number), false)
+    assert.equal(store.hasGithubInboxSubject('m1', 'example/other', number), false)
+  }
+  assert.equal(store.hasGithubInboxSubject('m1', 'example/repo', '10'), false)
+  store.manager.saveManager(sampleManager('m1'))
+  store.manager.saveIssue('m1', 'X-1', managerIssueFixture.newOrdinary)
+  store.bindRef({
+    ...pr,
+    number: '10',
+    url: 'https://github.com/example/repo/pull/10',
+    managerId: 'm1',
+    issueId: 'X-1',
+    origin: 'manual',
+    createdAt: 3,
+  })
+  assert.equal(store.hasGithubInboxSubject('m1', 'example/repo', '10'), true)
+})
 const intake = (
   store: ExternalStore,
   id: string,

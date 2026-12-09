@@ -174,6 +174,9 @@ export type PhraseKey =
   | 'tasks.limit'
   // 工具调用
   | 'tool.failed'
+  | 'tool.issueSummary'
+  | 'tool.issueWait'
+  | 'tool.githubInboxReply'
   | 'collab.source'
   | 'collab.spawnAgent'
   | 'collab.sendInput'

@@ -19,6 +19,7 @@ import { agentBashEnvironment, agentCommandShim } from './device-agent-shim.mjs'
 import type { ExternalDeviceConfiguration } from './device-configuration.mjs'
 import { probeAgentGithubIdentity } from './execution-boundary.mjs'
 import type { ManagedGithubCli } from './github/gh-install.mjs'
+import { type GithubCommentTarget, githubCommentTarget } from './github-comment-target.mjs'
 import type { ExternalGithubSecrets } from './secrets.mjs'
 import { type GithubAgentActor, GithubAgentLoginService } from './secrets-agent-login.mjs'
 import { ExternalPrivateFiles } from './secrets-files.mjs'
@@ -168,6 +169,21 @@ export class DeviceAgentLaunch {
     return !!assignment && assignment.injectCredentials !== false
   }
 
+  private managerCommentAllowed(
+    actor: GithubAgentActor | null,
+    target: GithubCommentTarget,
+  ): boolean {
+    if (actor?.kind !== 'manager') return true
+    const { store, log } = this.options
+    if (store.hasGithubInboxSubject(actor.managerId, target.repo, target.number)) return false
+    log(`经理直接写 GitHub ${JSON.stringify({ threadId: actor.threadId, ...target })}`)
+    return true
+  }
+
+  agyGithubCommentAllowed(threadId: string, target: GithubCommentTarget): boolean {
+    return this.managerCommentAllowed(this.actor(threadId, 'agy'), target)
+  }
+
   private async request(raw: unknown): Promise<unknown> {
     if (!isObject(raw) || this.closed) return {}
     if (raw.action === 'release' && typeof raw.lease === 'string') {
@@ -242,6 +258,13 @@ export class DeviceAgentLaunch {
         protected: !!mark && this.injects(mark.managerId),
       }
     }
+    const target = githubCommentTarget(raw.comment)
+    if (
+      (raw.harness === 'codex' || raw.harness === 'claude-code') &&
+      target &&
+      !this.managerCommentAllowed(actor, target)
+    )
+      return { error: 'github_use_external_write', protected: true }
     if (!this.injects(actor.managerId)) return { host: true }
     const base: NodeJS.ProcessEnv = {}
     for (const [key, value] of Object.entries(raw.base))

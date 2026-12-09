@@ -171,7 +171,10 @@ export class ExternalQueueStore {
             event.managerId === before.managerId &&
             event.issueId === before.issueId
           )
-            this.store.updateInboxEvent(key, event.revision, { status: 'notified' })
+            this.store.updateInboxEvent(key, event.revision, {
+              status: 'notified',
+              ...(event.reason === 'awaiting_delivery' ? { reason: undefined } : {}),
+            })
         }
       }
       this.store.appendAudit({

@@ -985,9 +985,10 @@ export class PiServer {
     params: any,
     clientId: any = null,
     input: unknown = null,
+    turnId?: string,
   ): ActiveTurn {
     const turn: PiTurn = {
-      id: `codex-harness-adapter:${randomUUID()}`,
+      id: turnId ?? `codex-harness-adapter:${randomUUID()}`,
       items: [],
       status: 'inProgress',
       error: null,

@@ -444,7 +444,7 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
         s.requireIdleCompact(peer)
         if (!s.record(id)) throw new ThreadNotFound(id)
       }
-      return s.compact(peer, await s.load(id), p.litchIdleCompact)
+      return s.compact(peer, await s.load(id), p.litchIdleCompact, p.litchIdleCompactTurnId)
     }
     case 'thread/name/set': {
       const live = await s.load(requiredString(p.threadId, 'threadId'))

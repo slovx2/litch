@@ -1,5 +1,8 @@
+import { LITCH_TOOL_REASON } from '../../../protocol/src/client-tools.mjs'
+import { AGY_EXTERNAL_NAMESPACE } from '../../../protocol/src/client-tools-agy-external.mjs'
 import { parseFileAttachments } from '../../../protocol/src/file-attachments.mjs'
 import { inputDelivery } from '../../../protocol/src/input-delivery.mjs'
+import { MANAGER_ISSUE_SUMMARY_LIMIT } from '../../../protocol/src/manager-issue-v2.mjs'
 import {
   type NativeBackgroundInput,
   parseBackgroundCompletion,
@@ -664,6 +667,26 @@ function resultPart(block: unknown, images = false): ToolPart {
 /** 一段给人看的文本当作参数或结果：空的没有段，太长的截 */
 const textParts = (text: string): ToolPart[] => capParts(text ? [{ kind: 'text', text }] : [])
 
+function localizedToolError(
+  namespace: string | null | undefined,
+  output: ToolPart[],
+): Phrase | null {
+  const first = output[0]
+  if (first?.kind !== 'text') return null
+  if (namespace === CLIENT_TOOL_NAMESPACE.manager) {
+    if (first.text.startsWith(`[litch:invalid] [reason:${LITCH_TOOL_REASON.issueSummary}] `))
+      return phrase('tool.issueSummary', { n: MANAGER_ISSUE_SUMMARY_LIMIT })
+    if (first.text.startsWith(`[litch:invalid] [reason:${LITCH_TOOL_REASON.issueWait}] `))
+      return phrase('tool.issueWait')
+  }
+  if (
+    namespace === AGY_EXTERNAL_NAMESPACE &&
+    first.text.startsWith(`[litch:forbidden] [reason:${LITCH_TOOL_REASON.githubInboxReply}] `)
+  )
+    return phrase('tool.githubInboxReply')
+  return null
+}
+
 /** 工具结果的各段，截过。一段文字都没有时补上结构化的结果（MCP 的 structuredContent） */
 function resultParts(
   blocks: readonly unknown[] | null | undefined,
@@ -903,9 +926,8 @@ function projectPlainItem(item: ThreadItem, streaming = false): ItemView {
         // 失败的结果里带着原因（客户端工具的“设备设置里关着”之类）就照它说；只报了失败的是核心自己的一句话
         error:
           item.success === false
-            ? output.some((part) => part.kind === 'text')
-              ? output
-              : phrase('tool.failed')
+            ? (localizedToolError(item.namespace, output) ??
+              (output.some((part) => part.kind === 'text') ? output : phrase('tool.failed')))
             : null,
         durationMs: item.durationMs ?? null,
         status: toolStatus(item.status),

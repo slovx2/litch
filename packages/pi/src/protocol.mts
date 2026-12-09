@@ -5,6 +5,7 @@ import { isAbsolute, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import {
   IDLE_COMPACT_READ,
+  isIdleCompactTurnId,
   MANAGER_IDLE_COMPACT_EXTENSION,
 } from '../../protocol/src/manager-idle-compact.mjs'
 import { RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
@@ -518,13 +519,18 @@ export async function dispatch(s: PiServer, peer: RpcPeer, method: string, p: an
       }
       requireIdleCompact(s, peer)
       // 快照与此刻不一致（期间有输入、回合、用量变化）就不压；载入会话之后、动手之前再核对一次。
+      const requested = p.litchIdleCompactTurnId
+      if (requested !== undefined && !isIdleCompactTurnId(requested))
+        throw new ProtocolError(-32602, '自动压缩回合号无效')
       const verify = () => {
+        if (requested && s.store.hasTurn(thread.id, requested))
+          throw new ProtocolError(-32602, '自动压缩回合号已使用')
         const current = s.idleCompactSnapshot(thread.id)
         if (!current.idle || !isDeepStrictEqual(current, p.litchIdleCompact))
           throw new ProtocolError(-32009, '自动压缩之前会话状态已改变')
       }
       verify()
-      const turnId = await startCompaction(s, peer, thread, verify)
+      const turnId = await startCompaction(s, peer, thread, verify, requested)
       if (!turnId) throw new ProtocolError(-32600, 'Pi 未开始压缩')
       return { turnId }
     }

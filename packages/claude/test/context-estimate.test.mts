@@ -127,10 +127,13 @@ test('CTX-EST-002（M5）：空闲压缩的探测带 usageEstimated，下一次�
     assert.equal(before.usageEstimated, false)
 
     stage.script = compactTo(8_697)
+    const reserved = 'codex-harness-adapter:00000000-0000-4000-8000-000000000001'
     const { turnId } = await device.request('thread/compact/start', {
       threadId: thread.id,
       litchIdleCompact: before,
+      litchIdleCompactTurnId: reserved,
     })
+    assert.equal(turnId, reserved)
     assert.equal((await device.completed(turnId)).status, 'completed')
     await settle()
     const after = await read()

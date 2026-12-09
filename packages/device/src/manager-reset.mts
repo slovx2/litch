@@ -508,13 +508,9 @@ export class ManagerResets {
     if (record.committed) {
       this.finish(record)
       const after = record.committed.manager
+      this.publishRebind(after)
       if (record.candidate)
         this.owner.tree.host.threadStarted(after.harness, record.candidate.thread)
-      for (const child of this.owner.tree.store.childrenOf(after.threadId))
-        this.owner.tree.lineageChanged(child.threadId)
-      this.owner.changed(after.id)
-      this.owner.kick(after.id)
-      this.owner.tree.suggestions.changed()
       await this.afterCommit(this.owner.store.reset(record.managerId) ?? record)
       return
     }
@@ -794,12 +790,16 @@ export class ManagerResets {
     // 唯一提交点。此前任何失败都不改变经理绑定、看板、工作线与队列。
     this.owner.store.saveReset(record)
     this.finish(record)
-    for (const child of tree.store.childrenOf(newId)) tree.lineageChanged(child.threadId)
+    this.publishRebind(after)
     tree.host.threadStarted(targetHarness, thread)
+    await this.afterCommit(this.owner.store.reset(manager.id) ?? record)
+  }
+  private publishRebind(manager: Manager): void {
+    const { tree } = this.owner
+    tree.publishLineages(tree.store.childrenOf(manager.threadId).map((child) => child.threadId))
     this.owner.changed(manager.id)
     this.owner.kick(manager.id)
     tree.suggestions.changed()
-    await this.afterCommit(this.owner.store.reset(manager.id) ?? record)
   }
   private finish(record: ResetRecord): void {
     const after = record.committed?.manager

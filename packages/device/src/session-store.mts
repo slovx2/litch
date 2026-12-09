@@ -182,6 +182,8 @@ const MIGRATIONS: readonly string[] = [
      PRIMARY KEY(thread_id, item_id)) WITHOUT ROWID;`,
   // 上一回合中断或失败时阻止自动唤醒；设备重启不能把待交回报误作唤醒许可。
   `CREATE TABLE cut_short_threads(thread_id TEXT PRIMARY KEY) WITHOUT ROWID;`,
+  `CREATE TABLE idle_compact_turns(thread_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+     PRIMARY KEY(thread_id, turn_id)) WITHOUT ROWID;`,
 ]
 
 export const SESSION_SCHEMA_VERSION = MIGRATIONS.length
@@ -641,6 +643,20 @@ export class SessionStore {
     row.reportedTurn = turnId
     this.run('reported', turnId, threadId)
     return true
+  }
+
+  recordIdleCompactTurn(threadId: string, turnId: string): void {
+    this.db.prepare('INSERT OR IGNORE INTO idle_compact_turns VALUES (?, ?)').run(threadId, turnId)
+  }
+
+  isIdleCompactTurn(threadId: string, turnId: string): boolean {
+    return !!this.db
+      .prepare('SELECT 1 FROM idle_compact_turns WHERE thread_id=? AND turn_id=?')
+      .get(threadId, turnId)
+  }
+
+  dropIdleCompactTurns(threadId: string): void {
+    this.db.prepare('DELETE FROM idle_compact_turns WHERE thread_id=?').run(threadId)
   }
 
   // ---------- 提案 ----------

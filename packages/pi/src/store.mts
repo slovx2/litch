@@ -138,6 +138,9 @@ export class PiStore {
       ON CONFLICT(id) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at,ephemeral=excluded.ephemeral`)
       .run(thread.id, JSON.stringify(thread), thread.updatedAt, Number(thread.ephemeral))
   }
+  hasTurn(threadId: string, turnId: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM turns WHERE thread_id=? AND id=?').get(threadId, turnId)
+  }
   turns(id: string): PiTurn[] {
     this.flush(id)
     const turns: PiTurn[] = this.db

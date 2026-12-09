@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto'
 import type { Manager } from '../../protocol/src/manager.mjs'
 import {
   DEFAULT_MANAGER_IDLE_COMPACT,
   IDLE_COMPACT_READ,
+  IDLE_COMPACT_TURN_PREFIX,
   type IdleCompactSnapshot,
   idleCompactSupports,
   type ManagerIdleCompactRecord,
@@ -254,10 +256,11 @@ export class ManagerIdleCompact {
       if (!plan) return
       if (tree.wakeNoteVersion(threadId) !== reports) return skip('reportsChanged')
       const watch = watchTurn(link, threadId)
+      const turnId = `${IDLE_COMPACT_TURN_PREFIX}${randomUUID()}`
       try {
         const response = await link.request(
           'thread/compact/start',
-          { threadId, litchIdleCompact: current },
+          { threadId, litchIdleCompact: current, litchIdleCompactTurnId: turnId },
           {
             beforeSend: () => {
               const latest = ready(current)
@@ -276,6 +279,8 @@ export class ManagerIdleCompact {
               }
               // 先记本轮尝试。连接断开、应答不明或设备重启也不会在同一轮反复压。
               store.saveIdleCompact(threadId, { ...latest.state, attempted: latest.key })
+              // 发出前就留下准确的回合号：进程可能在引擎开回合和应答之间退出。
+              tree.store.recordIdleCompactTurn(threadId, turnId)
               this.skipped.delete(threadId)
               committing = true
               dispatchedAt = this.now()

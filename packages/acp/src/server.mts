@@ -7,6 +7,7 @@ import { AGY_EXTERNAL_NAMESPACE } from '../../protocol/src/client-tools-agy-exte
 import { EXTENSION } from '../../protocol/src/device.mjs'
 import {
   type IdleCompactSnapshot,
+  isIdleCompactTurnId,
   MANAGER_IDLE_COMPACT_EXTENSION,
 } from '../../protocol/src/manager-idle-compact.mjs'
 import {
@@ -1749,13 +1750,19 @@ export class AcpServer {
   }
 
   /** 通过会话的 /compact 命令压缩；自动模式还要用当前快照核对。 */
-  compact(peer: RpcPeer, live: LiveThread, snapshot?: unknown): { turnId?: string } {
+  compact(
+    peer: RpcPeer,
+    live: LiveThread,
+    snapshot?: unknown,
+    requestTurnId?: unknown,
+  ): { turnId?: string } {
     const { projection } = live
     const threadId = projection.thread.id
     if (this.agentId !== 'agy' || !this.hasAgyCompact(threadId))
       throw new ProtocolError(-32601, `${this.agentName()} 不支持手动压缩`)
     if (projection.thread.ephemeral) throw new ProtocolError(-32004, '临时线程没有 agent 会话')
     const unattended = snapshot !== undefined
+    const requested = unattended ? requestTurnId : undefined
     let sampled: string | null = null
     if (unattended) {
       this.requireIdleCompact(peer)
@@ -1769,6 +1776,11 @@ export class AcpServer {
         throw new ProtocolError(-32009, '自动压缩之前会话状态已改变或用量未知')
       sampled = current.usageTurnId
     } else if (!projection.hasActiveTools()) this.finishUnsolicited(threadId)
+    if (
+      requested !== undefined &&
+      (!isIdleCompactTurnId(requested) || projection.turns.some((turn) => turn.id === requested))
+    )
+      throw new ProtocolError(-32602, '自动压缩回合号无效或已使用')
     if (projection.active) throw new ProtocolError(-32009, '会话已有活动回合')
     // 什么都没有时 agy 会把“/compact”当普通的话交给模型
     if (!projection.turns.some((turn) => turn.status === 'completed'))
@@ -1782,7 +1794,7 @@ export class AcpServer {
     const announce = unattended
       ? (method: string, value: any) => staged.push(() => notify(method, value))
       : notify
-    const turn = projection.beginLive(announce)
+    const turn = projection.begin(announce, Date.now(), undefined, requested ?? randomUUID())
     live.starter = { turnId: turn.id, peerId: peer.id }
     projection.compaction(announce)
     this.save(live, true)

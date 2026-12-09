@@ -12,6 +12,7 @@ import {
 } from '../../protocol/src/manager-idle-compact.mjs'
 import type { SessionPendingRequest } from '../../protocol/src/session-pending.mjs'
 import { startChild } from '../src/session-start.mjs'
+import { rig } from './helpers.mjs'
 import { treeRig, until } from './tree-kit.mjs'
 
 const minute = 60_000
@@ -77,7 +78,7 @@ async function setup() {
       const target = String(params.threadId)
       assert.deepEqual(params.litchIdleCompact, { ...samples.get(target), idle: true })
       attempts.push(target)
-      const turn = engine.selfTurn(target)
+      const turn = engine.selfTurn(target, params.litchIdleCompactTurnId)
       turn.items.push({ type: 'contextCompaction', id: `compact-${attempts.length}` })
       return { turnId: turn.id }
     }
@@ -157,6 +158,71 @@ async function setup() {
     },
   }
 }
+
+for (const timing of ['压完', '应答前'] as const) {
+  test(`空闲压缩${timing}重启：历史与迟到通知都不覆盖真实回报或推进游标`, async () => {
+    const f = await setup()
+    let next: ReturnType<typeof rig> | undefined
+    let release: (() => void) | undefined
+    try {
+      f.samples.get(f.grandchild)!.usedTokens = 10_000
+      const previous = f.managers.store.report(f.line)
+      const cursor = f.tree.store.parentOf(f.line)?.reportedTurn
+      assert.ok(previous && cursor)
+      const original = f.claude.handlers['thread/compact/start']!
+      if (timing === '应答前')
+        f.claude.handlers['thread/compact/start'] = async (params, connection) => {
+          const done = original(params, connection)
+          await new Promise<void>((resolve) => {
+            release = resolve
+          })
+          return done
+        }
+      f.advance(51 * minute)
+      f.start()
+      await until(() => f.claude.running(f.line), '维护回合已经在引擎打开')
+      const compact = f.claude.current(f.line)!
+      assert.ok(f.tree.store.isIdleCompactTurn(f.line, compact.id), '发请求前已落库')
+      if (timing === '压完') await f.finish(30_000)
+      await f.env.device.close()
+      release?.()
+      next = rig({ 'claude-code': f.claude, pi: f.pi }, {}, { stateDir: f.env.stateDir })
+      const { sessionTree, managers } = next.device
+      const recovery = sessionTree as unknown as { recover(harness: string): Promise<void> }
+      await recovery.recover('claude-code')
+      if (timing === '应答前') f.claude.end(f.line)
+      // 模拟另一条连接重放结束；真实恢复和迟到通知都经 turnEvent。
+      sessionTree.turnEvent('claude-code', 'turn/completed', { threadId: f.line, turn: compact })
+      assert.equal(sessionTree.store.parentOf(f.line)?.reportedTurn, cursor)
+      assert.deepEqual(managers.store.report(f.line), previous)
+      assert.equal(sessionTree.store.notes(f.threadId).length, 0)
+      assert.equal(f.claude.running(f.threadId), false)
+    } finally {
+      release?.()
+      await (next ?? f.env).close()
+    }
+  })
+}
+
+test('设备停机时完成的普通工作回合含压缩条目，重启仍补报', async () => {
+  const f = await setup()
+  let next: ReturnType<typeof rig> | undefined
+  try {
+    await f.env.device.close()
+    const turn = f.claude.selfTurn(f.line)
+    turn.items.push({ id: 'auto-compact-item', type: 'contextCompaction' })
+    f.claude.end(f.line, 'completed', '这是正常交付')
+    next = rig({ 'claude-code': f.claude, pi: f.pi }, {}, { stateDir: f.env.stateDir })
+    const { sessionTree, managers } = next.device
+    const recovery = sessionTree as unknown as { recover(harness: string): Promise<void> }
+    await recovery.recover('claude-code')
+    await until(() => managers.store.report(f.line)?.turnId === turn.id, '工作回合补报')
+    assert.equal(sessionTree.store.parentOf(f.line)?.reportedTurn, turn.id)
+    assert.equal(managers.store.report(f.line)?.text, '这是正常交付')
+  } finally {
+    await (next ?? f.env).close()
+  }
+})
 
 test('各层 Claude 子会话空闲超阈值后各压一次，记录进工作线；经理和 Pi 工作线用量低不压', async () => {
   const f = await setup()

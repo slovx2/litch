@@ -502,6 +502,7 @@ harness 不支持自身压缩，仅对子会话生效”。
 Pi 自己判断有没有可压的内容，会话太小或刚压过时这次不压，同一段空闲不再重试。
 Antigravity 只在会话报告了 `/compact` 且普通回合报告了新的上下文用量时自动压缩。后台命令还在跑或结果待送时跳过；压缩期间发来的消息等压缩回合结束再送。压完没有报告新用量时，不显示压缩后占用。
 工作线页签的卡片上显示该子会话最近一次成功的压缩，会话里也有这次压缩的记录。
+自动压缩属于维护；设备重启时它也不会改写工作线最近一次交付或因此叫醒经理。
 
 On desktop, open a manager’s Settings → Environment; the Context maintenance section is saved with
 the page’s Save button. On a phone, it is the Context maintenance section of the manager’s settings, saved with the rest. Idle compaction is
@@ -511,6 +512,7 @@ delay below your prompt cache lifetime; with a one-hour cache, the default aims 
 the cache expires.
 
 Each ordinary turn resets the clock when it starts and when it ends, regardless of its source.
+Automatic compaction never replaces a workline’s last report or wakes its manager, including after a device restart.
 Compaction waits if the engine is busy or owned elsewhere, an input or manager event such as an
 external notice is queued, or status or context usage is unavailable. Reports that can be delivered
 immediately go first. Reports waiting for a work line or for the user stay queued while the harness
@@ -1125,6 +1127,10 @@ When a manager finishes an accepted GitHub request or hands it back for review, 
 工作线关联了已接单的 X-n 时，回报可能附带原帖和回复提醒。每个接过单的原帖都需用 `external_write`（`intent.purpose: result`）回复结果。回复已排队或已确认后可结束议题；确实无需回复时，用 `issue_close` 的 `noReply` 填写原因。回写失败会记进时间线并提醒经理。关闭或合并 GitHub 主题不会自动结束 Litch 议题。
 
 A report from a workline on an accepted X-n can include the original link and a reply reminder. Send a result to each accepted GitHub thread with `external_write` (`intent.purpose: result`). The issue can close after the reply is queued or confirmed. If no reply is needed, give the reason in `issue_close` with `noReply`. Failed replies appear in the timeline and prompt a reminder. Closing or merging on GitHub does not end the Litch issue automatically.
+
+经理直接评论已经进入自己外部收件箱的 GitHub 议题或 PR 时，Litch 提示改用 `litch_manager.external_write`。待分拣、已接单和已绑定的条目都适用。该限制涵盖 Antigravity 的评论工具和 Claude Code、Codex 经设备入口运行的 `gh issue comment`、`gh pr comment`。其他主题的直接评论照常发起，日志只记目标和动作。
+
+When a manager comments on a GitHub issue or PR already in its external inbox, Litch asks it to reply through `litch_manager.external_write`. This applies before triage as well as after acceptance or linking. It covers Antigravity’s comment tools and `gh issue comment` or `gh pr comment` run by Claude Code and Codex through the device entry point. Direct comments on other topics still work; the device log records the target and action.
 
 设备根据关联的 PR 当前提交观察 CI。等 CI 时无需经理设置等待标记；等待外部人员补充信息时可以用 `issue_update` 写明等什么和复查时间。绑定线程收到同平台的人类回复时，设备会解除该等待标记。
 
