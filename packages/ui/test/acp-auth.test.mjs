@@ -3,40 +3,33 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { build } from '../../../node_modules/esbuild/lib/main.js'
 
-// 执行两端正式账号卡；仅替换平台控件和状态来源，按钮事件仍走正式实现。
-async function component(path) {
+// 执行两端正式登录框；仅替换平台控件和登录状态来源，按钮事件仍走正式实现。
+async function component(path, name) {
   const source = readFileSync(path, 'utf8')
   const imports = new Map(
-    [...source.matchAll(/import\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]/g)].map((m) => [
-      m[2],
-      m[1].split(',').map((p) => p.trim()),
-    ]),
+    [...source.matchAll(/import\s*(?:\*\s*as\s*(\w+)|\{([^}]+)\})\s*from\s*['"]([^'"]+)['"]/g)].map(
+      (m) => [m[3], m[1] ? [`*${m[1]}`] : m[2].split(',').map((p) => p.trim())],
+    ),
   )
   const values = {
     useT: '()=>((key,args)=>key+(args?.reason ?? ""))',
     useServices: '()=>({channel:{}})',
     useChannel: '()=>({})',
     whyNot: '(error)=>error.message',
-    useAcpAuth: '()=>globalThis.__acpAuthState',
-    useState: '(value)=>[value,()=>{}]',
-    useEffect: '()=>{}',
+    useAgyLogin: '()=>globalThis.__agyLogin',
     openOutside: '(url)=>{globalThis.__authOpened=url}',
     Linking: '{openURL:async(url)=>globalThis.__authOpened=url}',
-    setStringAsync: 'async(url)=>{globalThis.__authCopied=url}',
+    '*Clipboard': '{setStringAsync:async(url)=>{globalThis.__authCopied=url}}',
     TextInput: '"TextInput"',
-    ScrollView: '"ScrollView"',
     View: '"View"',
     Note: '"Note"',
     Button: '"Button"',
     StyleSheet: '{create:x=>x}',
-    InfoTip: '"InfoTip"',
     SetupDialog: '"SetupDialog"',
     SetupSheet: '"SetupSheet"',
     InfoText: '"InfoText"',
-    useTheme: '()=>({c:{}})',
-  }
-  if (String(path).endsWith('AcpAccounts.tsx') && String(path).includes('apps/mobile')) {
-    imports.set('expo-clipboard', ['setStringAsync'])
+    DiagnosticText: '"DiagnosticText"',
+    useTheme: '()=>({c:{},font:{size:{}}})',
   }
   const out = await build({
     entryPoints: [path],
@@ -44,10 +37,13 @@ async function component(path) {
     write: false,
     format: 'esm',
     platform: 'node',
-    tsconfigRaw: { compilerOptions: { jsx: 'react', jsxFactory: 'h' } },
+    tsconfigRaw: { compilerOptions: { jsx: 'react', jsxFactory: 'h', jsxFragmentFactory: 'F' } },
     jsx: 'transform',
     jsxFactory: 'h',
-    banner: { js: 'const h=(type,props,...children)=>({type,props:{...props,children}});' },
+    jsxFragment: 'F',
+    banner: {
+      js: 'const F="Fragment";const h=(type,props,...children)=>({type,props:{...props,children}});',
+    },
     plugins: [
       {
         name: 'platform',
@@ -58,7 +54,11 @@ async function component(path) {
           api.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => ({
             contents: imports
               .get(args.path)
-              .map((key) => `export const ${key}=${values[key]};`)
+              .map((key) =>
+                key.startsWith('*')
+                  ? `const v=${values[key]};export const setStringAsync=v.setStringAsync;`
+                  : `export const ${key}=${values[key]};`,
+              )
               .join('\n'),
           }))
         },
@@ -69,7 +69,7 @@ async function component(path) {
     await import(
       `data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`
     )
-  ).AcpAccounts
+  )[name]
 }
 const nodes = (node) =>
   !node || typeof node !== 'object'
@@ -78,74 +78,76 @@ const nodes = (node) =>
       ? node.flatMap(nodes)
       : [node, ...nodes(node.props?.children)]
 
-for (const [label, path] of [
-  ['桌面', new URL('../src/devices/hconfig/AcpAccounts.tsx', import.meta.url)],
+for (const [label, path, name] of [
+  ['桌面', new URL('../src/devices/hconfig/AgyLoginDialog.tsx', import.meta.url), 'AgyLoginDialog'],
   [
     '手机',
-    new URL('../../../apps/mobile/src/screens/devices/hconfig/AcpAccounts.tsx', import.meta.url),
+    new URL('../../../apps/mobile/src/screens/devices/hconfig/AgyLoginSheet.tsx', import.meta.url),
+    'AgyLoginSheet',
   ],
 ])
-  test(`${label}账号卡按状态呈现；按钮只传声明方式；忙时禁用；失败提供引导`, async () => {
-    const Account = await component(path.pathname)
+  test(`${label}登录框：先显示进度，拿到链接后可复制、打开、提交；失败可重试`, async () => {
+    const Login = await component(path.pathname, name)
     const calls = []
     const state = {
-      data: { status: 'signedOut', logout: true },
-      busy: null,
-      error: null,
-      methods: [{ id: 'oauth-personal' }],
       login: null,
-      run: (...args) => calls.push(args),
+      issue: undefined,
+      error: null,
+      busy: 'read',
+      code: '',
+      setCode: () => {},
+      submit: () => calls.push('submit'),
+      retry: null,
+      progress: 'hc.acp.read',
     }
-    globalThis.__acpAuthState = state
+    globalThis.__agyLogin = state
+    let closed = 0
     try {
-      const render = () => Account({ deviceId: 'dev', harness: 'agy' })
+      const render = () =>
+        Login({
+          deviceId: 'dev',
+          account: 'default',
+          name: 'me@example.com',
+          onClose: () => closed++,
+        })
       const buttons = () =>
         nodes(render()).filter((n) => n.type === 'button' || n.type === 'Button')
-      const login = buttons().find(
-        (n) =>
-          n.props['data-acp-login'] === 'oauth-personal' ||
-          n.props.testID === 'hc:acp:login:oauth-personal',
-      )
-      assert.equal(calls.length, 0)
-      ;(login.props.onClick ?? login.props.onPress)()
-      assert.deepEqual(calls, [['login', 'oauth-personal']])
-      const logout = () =>
-        buttons().find((n) => 'data-acp-logout' in n.props || n.props.testID === 'hc:acp:logout')
-      assert.equal(logout().props.disabled, true)
-      state.data.status = 'signedIn'
-      assert.equal(logout().props.disabled, false)
-      ;(logout().props.onClick ?? logout().props.onPress)()
-      assert.deepEqual(calls.at(-1), ['logout'])
-      state.busy = 'login'
-      assert.ok(buttons().every((n) => n.props.disabled))
+      const named = (key) => buttons().find((n) => JSON.stringify(n.props).includes(key))
+      assert.match(JSON.stringify(render()), /hc.acp.read/)
+      assert.match(JSON.stringify(render()), /me@example.com/)
+      assert.equal(named('hc.acp.submit'), undefined)
       state.busy = null
-      state.error = new Error('device offline')
-      const failed = JSON.stringify(render())
-      // 失败文案本身带怎么办（检查安装与网络、运行 agy acp --login）；登录的一般说明已收进问号或登录框
-      assert.match(failed, /hc.acp.faileddevice offline/)
-      state.data = { status: 'unknown', logout: false }
-      state.methods = []
-      assert.equal(logout(), undefined)
-      assert.match(JSON.stringify(render()), /hc.acp.unknown/)
-      assert.match(JSON.stringify(render()), /hc.acp.terminal/)
       state.login = {
         attemptId: 'one',
         url: 'https://accounts.google.com/o/oauth2/auth?state=fake',
       }
-      assert.match(JSON.stringify(render()), /hc.acp.copy/)
-      assert.match(JSON.stringify(render()), /hc.acp.open/)
-      assert.match(JSON.stringify(render()), /hc.acp.code/)
-      const named = (name) => buttons().find((n) => JSON.stringify(n.props).includes(name))
+      state.code = 'abc'
+      for (const key of ['hc.acp.copy', 'hc.acp.open', 'hc.acp.code'])
+        assert.match(JSON.stringify(render()), new RegExp(key))
       const open = named('hc.acp.open')
       ;(open.props.onClick ?? open.props.onPress)()
       assert.equal(globalThis.__authOpened, state.login.url)
+      const submit = named('hc.acp.submit')
+      assert.equal(submit.props.disabled, false)
+      ;(submit.props.onClick ?? submit.props.onPress)()
+      assert.deepEqual(calls, ['submit'])
       state.busy = 'continue'
+      assert.equal(named('hc.acp.submit').props.disabled, true)
+      state.busy = null
+      state.login = null
+      state.error = new Error('device offline')
+      state.retry = () => calls.push('retry')
+      assert.match(JSON.stringify(render()), /hc.acp.faileddevice offline/)
+      const retry = named('agy.act.relogin')
+      ;(retry.props.onClick ?? retry.props.onPress)()
+      assert.deepEqual(calls.at(-1), 'retry')
       const cancel = named('hc.acp.cancel')
-      assert.equal(cancel.props.disabled, false)
-      ;(cancel.props.onClick ?? cancel.props.onPress)()
-      assert.deepEqual(calls.at(-1), ['cancel', 'one'])
+      if (cancel) {
+        cancel.props.onClick()
+        assert.equal(closed, 1)
+      }
     } finally {
-      delete globalThis.__acpAuthState
+      delete globalThis.__agyLogin
       delete globalThis.__authOpened
     }
   })

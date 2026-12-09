@@ -29,7 +29,12 @@ export interface AcpAuthLogin {
 export interface AcpControlsRequests {
   'litch/acp/accounts/list': {
     params: { harness: 'agy' }
-    result: { accounts: AgyAccount[]; subscription: boolean }
+    /** current：Litch 新建会话默认选用的账号槽 */
+    result: { accounts: AgyAccount[]; subscription: boolean; current: string }
+  }
+  'litch/acp/accounts/select': {
+    params: { harness: 'agy'; litchAgyAccountId: string }
+    result: { current: string }
   }
   'litch/acp/accounts/add': {
     params: { harness: 'agy'; label: string }

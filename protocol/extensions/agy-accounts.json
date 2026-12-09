@@ -3,10 +3,11 @@
   "description": "设备上的 Antigravity 官方 ACP 订阅账号槽，不管理 Gemini API key 后端；不读取或传递凭据。",
   "declaration": "客户端和 Antigravity 路由在 litchExtensions / extensions 声明 litchAgyAccounts；账号管理还需要 acpControls。",
   "methods": {
-    "litch/acp/accounts/list": "{harness:'agy'} → {accounts:[{id,label,state,identityVerified,verificationRequired?}],subscription:boolean}",
+    "litch/acp/accounts/list": "{harness:'agy'} → {accounts:[{id,label,state,identityVerified,verificationRequired?,email?,sessions?}],subscription:boolean,current:string}。email 只作显示；sessions 是独立槽保留的会话数。",
     "litch/acp/accounts/add": "{harness:'agy', label:string} → {account}",
     "litch/acp/accounts/rename": "{harness:'agy', litchAgyAccountId:string,label:string} → {account}",
-    "litch/acp/accounts/delete": "{harness:'agy', litchAgyAccountId:string} → {account}",
+    "litch/acp/accounts/select": "{harness:'agy', litchAgyAccountId:string} → {current}。只能选已登录的槽；Litch 新建会话默认选用它，未指定账号的请求仍走默认槽。",
+    "litch/acp/accounts/delete": "{harness:'agy', litchAgyAccountId:string} → {account}。退出并移出列表：只清本槽登录凭据，会话库保留；默认槽不能删除。",
     "litch/acp/auth/read|authenticate|continue|cancel|logout": "可选 litchAgyAccountId；仅发起连接可继续或取消登录。",
     "account/rateLimits/read": "可选 litchAgyAccountId；明确查询指定槽，不把该槽的额度广播为默认额度。",
     "model/list": "可选 litchAgyAccountId；只查询指定槽模型目录。"
@@ -19,7 +20,7 @@
     "device task target.litchAgyAccountId": "可选。每次新建 Antigravity 会话使用保存的账号；继续会话使用原线程的账号。"
   },
   "rules": [
-    "默认槽沿用现有环境和 ID；新槽用不同 HOME，ID 不可复用。已删除槽禁止模型操作，历史保留。",
+    "默认槽沿用现有环境和 ID；新槽用不同 HOME，ID 不可复用。已移除的槽禁止模型操作，历史保留，重新登录同一账号后按原 ID 恢复。",
     "没有身份字段的上游不声明已核验；读取到身份冲突时冻结槽，绝不回落到另一个账号。",
     "需要额外验证时只标记被挑战的槽；链接与说明由该槽的 auth/read 返回。",
     "不自动换号或重发。跨账号接班创建新会话。"

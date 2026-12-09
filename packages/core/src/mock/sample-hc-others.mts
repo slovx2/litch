@@ -520,3 +520,38 @@ export function sampleDsh({ home }: SampleHome): SampleHc {
     secrets: { 'webSearch.apiKey': 'tvly-sample' },
   }
 }
+
+/** Antigravity（agy）：鉴权方式选订阅时，“账号”页换成多账号列表（mock-agy-accounts.mts） */
+export function sampleAgy({ home }: SampleHome): SampleHc {
+  const dir = `${home}/.gemini`
+  const config = configOf(
+    [{ id: 'backend', title: t('鉴权方式', 'Authentication'), description: null }],
+    [
+      spec('authenticationMode', 'backend', 'enum', t('鉴权方式', 'Authentication'), {
+        default: 'subscription',
+        effect: 'harness',
+        clearable: false,
+        options: [
+          opt('apiKey', 'Gemini API key'),
+          opt('subscription', 'Google 订阅（官方 ACP）', 'Google subscription (official ACP)'),
+        ],
+      }),
+    ],
+    { authenticationMode: 'subscription' },
+    { files: [{ role: 'settings', path: `${dir}/antigravity-cli/settings.json` }] },
+  )
+  return {
+    config,
+    providers: { providers: [], switchable: false, templates: [], version: 'p1' },
+    mcp: {
+      servers: [],
+      transports: ['stdio', 'http'],
+      oauth: false,
+      extraFields: [],
+      version: 'm1',
+      files: [{ role: 'mcp', path: `${dir}/config/mcp_config.json` }],
+    },
+    instructions: instructions(`${dir}/GEMINI.md`, null),
+    secrets: {},
+  }
+}

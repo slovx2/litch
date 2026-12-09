@@ -46,3 +46,7 @@
   font-size: calc(13px * var(--fs));
   color: var(--ink-2);
 }
+/* 内容区里放 form 时：.modal form 的 flex: 1 1 0 会把它压成零高，对话框只剩标题栏 */
+.setup-body form {
+  flex: none;
+}

@@ -1,5 +1,6 @@
 import type { Commands } from '@litch/core'
 import { useT } from '../../app/appearance.ts'
+import { agyAccountName } from './agy-account-rows.ts'
 
 export type AgyRoster = Commands['agy.accounts.list']['result']
 export type AgyAccount = AgyRoster['accounts'][number]
@@ -37,7 +38,7 @@ export function AgyAccountSelect({
         {inherit ? <option value="">{t('agy.inherit')}</option> : null}
         {choices.map((account) => (
           <option key={account.id} value={account.id} disabled={account.state !== 'ready'}>
-            {account.label ?? t('agy.default')}
+            {agyAccountName(account, t('agy.default'))}
             {account.state === 'ready' ? '' : ` · ${t(`agy.state.${account.state}`)}`}
           </option>
         ))}

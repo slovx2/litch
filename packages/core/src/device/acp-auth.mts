@@ -9,6 +9,7 @@ type Method = keyof Pick<
   | 'litch/acp/accounts/add'
   | 'litch/acp/accounts/rename'
   | 'litch/acp/accounts/delete'
+  | 'litch/acp/accounts/select'
   | 'litch/acp/auth/read'
   | 'litch/acp/auth/authenticate'
   | 'litch/acp/auth/continue'
@@ -49,6 +50,8 @@ export function createAcpAuth(host: {
       call('litch/acp/accounts/rename', { harness: 'agy', litchAgyAccountId, label }),
     delete: (litchAgyAccountId: string) =>
       call('litch/acp/accounts/delete', { harness: 'agy', litchAgyAccountId }),
+    select: (litchAgyAccountId: string) =>
+      call('litch/acp/accounts/select', { harness: 'agy', litchAgyAccountId }),
     read: (harness: string, account: AgyAccountSelection = {}) =>
       call('litch/acp/auth/read', { harness, ...account }),
     authenticate: (harness: string, methodId: string, account: AgyAccountSelection = {}) =>

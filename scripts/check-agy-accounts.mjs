@@ -391,8 +391,8 @@ try {
   )
   await client.call('litch/acp/accounts/delete', scope(b))
   const failedRun = await run()
-  await until(() => findRun(failedRun.id, 'failed'), '已删除账号的定时任务受阻')
-  assert.match((await findRun(failedRun.id, 'failed')).error.message, /已删除/)
+  await until(() => findRun(failedRun.id, 'failed'), '已移除账号的定时任务受阻')
+  assert.match((await findRun(failedRun.id, 'failed')).error.message, /已移除/)
   assert.equal(
     (await client.call('thread/read', { threadId: tb, includeTurns: true })).thread.id,
     tb,

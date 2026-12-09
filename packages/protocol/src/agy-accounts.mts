@@ -28,6 +28,10 @@ export interface AgyAccount {
   state: AgyAccountState
   identityVerified: boolean
   verificationRequired?: true
+  /** 最近一次登录的 Google 邮箱，只作显示，不作身份核验。取自 agy 自己的日志，可能缺。 */
+  email?: string
+  /** 槽数据目录里保留的 agy 会话数；默认槽不统计。没有时不给。 */
+  sessions?: number
 }
 
 export interface AgyAccountSelection {

@@ -155,6 +155,8 @@ export function sampleApp(
           },
         },
         harness('dsh'),
+        // Antigravity 选了 Google 订阅：账号页是多账号列表（mock-agy-accounts.mts）
+        harness('agy'),
         // 不可用的那一个：这台机器上没装 codex。种类是认识的，界面说得出原因和下一步；设备的原话放在后面
         harness('codex', {
           down: {

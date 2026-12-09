@@ -1,239 +1,396 @@
+// Antigravity 订阅账号：一个列表，一行一个账号（邮箱或名字、是否当前、状态），添加、登录、设为当前、
+// 额度、重命名、退出、删除都在行上。默认账号就是设备上 agy 原来的登录，只能退出，不能删除；
+// 删除独立账号只退出并移出列表，对话保留，重新登录同一账号可以继续。
 import type { Commands } from '@litch/core'
 import { useState } from 'react'
 import { useT } from '../../app/appearance.ts'
+import { Confirm } from '../../app/Confirm.tsx'
 import { whyNot } from '../../app/errors.ts'
-import { SetupDialog } from '../../app/SetupDialog.tsx'
 import { useServices } from '../../app/services.tsx'
-import { AcpAccounts } from './AcpAccounts.tsx'
-import type { AgyAccount } from './AgyAccountSelect.tsx'
+import { DiagnosticText } from '../../transcript/DiagnosticText.tsx'
+import { AgyLoginDialog } from './AgyLoginDialog.tsx'
+import {
+  type AgyRow,
+  type AgyRowAction,
+  agyRowName,
+  agyRowNote,
+  agyRows,
+} from './agy-account-rows.ts'
+import { HcDialog } from './parts.tsx'
+import { useAcpAuth } from './useAcpAuth.ts'
 import { changedAgyAccounts, quotaRows, useAgyAccounts } from './useAgyAccounts.ts'
+
+type Quota = Commands['agy.accounts.quota']['result']
+type Editing = { kind: 'add' } | { kind: 'rename'; row: AgyRow }
+type Asking = { kind: 'logout' | 'delete'; row: AgyRow }
+
+const PILL: Record<AgyRow['status'], string> = {
+  ready: 'pill ok',
+  verify: 'pill wait',
+  signedOut: 'pill mute',
+  mismatch: 'pill err',
+  removed: 'pill mute',
+}
 
 export function AgyAccounts({ deviceId }: { deviceId: string }) {
   const { channel } = useServices()
   const t = useT()
   const { roster, error, refresh } = useAgyAccounts(channel, deviceId, true)
-  const [selected, pick] = useState('default')
-  const [edit, setEdit] = useState<{ account?: AgyAccount; remove?: boolean } | null>(null)
+  // 默认账号的实时登录状态（设备上 agy 的登录，可能在终端里变了）
+  const defaultAuth = useAcpAuth(channel, deviceId, 'agy', 'default')
+  const [editing, setEditing] = useState<Editing | null>(null)
   const [label, setLabel] = useState('')
+  const [asking, setAsking] = useState<Asking | null>(null)
+  const [signingIn, setSigningIn] = useState<AgyRow | { id: string; name: string } | null>(null)
+  const [quota, setQuota] = useState<{ id: string; value: Quota | null } | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
   const [failure, setFailure] = useState<unknown>(null)
-  const [busy, setBusy] = useState(false)
-  const [quota, setQuota] = useState<Commands['agy.accounts.quota']['result'] | null>(null)
-  const [quotaRead, setQuotaRead] = useState(false)
+  const [dialogFailure, setDialogFailure] = useState<string | null>(null)
   if (!roster) {
-    return error ? (
-      <div className="hc-tab">
-        <p className="form-note bad" role="alert">
-          {whyNot(error, t)}
-        </p>
-        <button className="btn" type="button" onClick={refresh}>
-          {t('hc.acp.refresh')}
-        </button>
-        <AcpAccounts deviceId={deviceId} harness="agy" />
-      </div>
-    ) : (
-      <p className="form-note">{t('hc.acp.read')}</p>
-    )
-  }
-  const accounts = roster.accounts.filter((account) => account.state !== 'deleted')
-  const account = accounts.find((row) => row.id === selected) ?? accounts[0]
-  const select = (id: string) => {
-    pick(id)
-    setQuota(null)
-    setQuotaRead(false)
-    setFailure(null)
-  }
-  const save = async () => {
-    if (!edit || busy) return
-    setBusy(true)
-    setFailure(null)
-    try {
-      if (edit.account && edit.remove) {
-        await channel.command('agy.accounts.delete', {
-          deviceId,
-          litchAgyAccountId: edit.account.id,
-        })
-        select('default')
-      } else if (edit.account) {
-        await channel.command('agy.accounts.rename', {
-          deviceId,
-          litchAgyAccountId: edit.account.id,
-          label,
-        })
-      } else {
-        const result = await channel.command('agy.accounts.add', { deviceId, label })
-        select(result.account.id)
-      }
-      setEdit(null)
-      changedAgyAccounts(channel, deviceId)
-    } catch (error) {
-      setFailure(error)
-    } finally {
-      setBusy(false)
-    }
-  }
-  const readQuota = async () => {
-    if (!account || busy) return
-    setBusy(true)
-    setFailure(null)
-    setQuota(null)
-    try {
-      setQuota(
-        await channel.command('agy.accounts.quota', { deviceId, litchAgyAccountId: account.id }),
-      )
-      setQuotaRead(true)
-    } catch (error) {
-      setFailure(error)
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <div className="hc-tab" data-hc-tab="accounts" data-agy-accounts>
-      <div className="hc-card">
-        <h2>{t('agy.accounts')}</h2>
-        <div className="hc-actions">
-          {accounts.map((row) => (
-            <button
-              key={row.id}
-              type="button"
-              className={row.id === account?.id ? 'btn primary' : 'btn'}
-              aria-pressed={row.id === account?.id}
-              disabled={busy}
-              data-agy-slot={row.id}
-              onClick={() => select(row.id)}
-            >
-              {row.label ?? t('agy.default')}
-            </button>
-          ))}
-          <button
-            type="button"
-            className="btn"
-            data-agy-add
-            onClick={() => {
-              setEdit({})
-              setLabel('')
-              setFailure(null)
-            }}
-          >
-            {t('agy.add')}
-          </button>
-        </div>
-        {account ? (
+    return (
+      <div className="hc-tab" data-hc-tab="accounts" data-agy-accounts>
+        {error ? (
           <>
-            <p className="form-note">
-              {t(
-                account.verificationRequired
-                  ? 'hc.acp.verificationRequired'
-                  : `agy.state.${account.state}`,
-              )}
-              {account.state === 'ready' && !account.identityVerified
-                ? ` · ${t('agy.identityUnknown')}`
-                : ''}
+            <p className="form-note bad" role="alert">
+              {whyNot(error, t)}
             </p>
             <div className="hc-actions">
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  setEdit({ account })
-                  setLabel(account.label ?? t('agy.default'))
-                  setFailure(null)
-                }}
-              >
-                {t('agy.rename')}
-              </button>
-              {account.id !== 'default' ? (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    setEdit({ account, remove: true })
-                    setFailure(null)
-                  }}
-                >
-                  {t('agy.delete')}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="btn"
-                disabled={busy || account.state !== 'ready'}
-                onClick={() => void readQuota()}
-              >
-                {t('agy.quota')}
+              <button className="btn" type="button" onClick={refresh}>
+                {t('hc.acp.refresh')}
               </button>
             </div>
-            {quotaRead ? (
-              <div role="status">
-                {quotaRows(quota).length ? (
-                  <ul>
-                    {quotaRows(quota).map((row) => (
-                      <li key={row.id}>
-                        {row.name} · {t('agy.quotaUsed', { percent: row.usedPercent })}
-                        {row.windowDurationMins
-                          ? ` · ${t('agy.quotaHours', { hours: row.windowDurationMins / 60 })}`
-                          : ''}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  t('agy.quotaUnavailable')
-                )}
-              </div>
-            ) : null}
           </>
-        ) : null}
-        {failure && !edit ? (
-          <p role="alert" className="form-note bad">
-            {whyNot(failure, t)}
-          </p>
-        ) : null}
+        ) : (
+          <p className="form-note">{t('hc.acp.read')}</p>
+        )}
       </div>
-      {account ? (
-        <AcpAccounts key={account.id} deviceId={deviceId} harness="agy" account={account.id} />
-      ) : null}
-      {edit ? (
-        <SetupDialog
-          title={t(edit.remove ? 'agy.delete' : edit.account ? 'agy.rename' : 'agy.add')}
-          onClose={() => setEdit(null)}
+    )
+  }
+  const rows = agyRows(roster, defaultAuth.data)
+  const defaultName = t('agy.default')
+  const nameOf = (row: AgyRow) => agyRowName(row, defaultName)
+  const changed = () => {
+    changedAgyAccounts(channel, deviceId)
+    if (!defaultAuth.busy) void defaultAuth.run('read')
+  }
+  const act = async (row: AgyRow, action: AgyRowAction) => {
+    setFailure(null)
+    if (action === 'login') return setSigningIn(row)
+    if (action === 'rename') {
+      setDialogFailure(null)
+      setLabel(row.label ?? (row.isDefault ? defaultName : ''))
+      return setEditing({ kind: 'rename', row })
+    }
+    if (action === 'logout' || action === 'delete') return setAsking({ kind: action, row })
+    setBusy(row.id)
+    try {
+      if (action === 'select') {
+        await channel.command('agy.accounts.select', { deviceId, litchAgyAccountId: row.id })
+        changedAgyAccounts(channel, deviceId)
+      } else if (quota?.id === row.id) setQuota(null)
+      else {
+        setQuota({ id: row.id, value: null })
+        const value = await channel.command('agy.accounts.quota', {
+          deviceId,
+          litchAgyAccountId: row.id,
+        })
+        setQuota({ id: row.id, value })
+      }
+    } catch (error) {
+      if (action === 'quota') setQuota(null)
+      setFailure(error)
+    } finally {
+      setBusy(null)
+    }
+  }
+  const save = async () => {
+    if (!editing) return
+    setBusy('dialog')
+    setDialogFailure(null)
+    try {
+      if (editing.kind === 'rename') {
+        await channel.command('agy.accounts.rename', {
+          deviceId,
+          litchAgyAccountId: editing.row.id,
+          label,
+        })
+        setEditing(null)
+      } else {
+        const { account } = await channel.command('agy.accounts.add', { deviceId, label })
+        setEditing(null)
+        // 新账号直接进入登录
+        setSigningIn({ id: account.id, name: account.label ?? label })
+      }
+      changedAgyAccounts(channel, deviceId)
+    } catch (error) {
+      setDialogFailure(whyNot(error, t))
+    } finally {
+      setBusy(null)
+    }
+  }
+  const confirm = async () => {
+    if (!asking) return
+    const { kind, row } = asking
+    setAsking(null)
+    setBusy(row.id)
+    setFailure(null)
+    try {
+      if (kind === 'delete')
+        await channel.command('agy.accounts.delete', { deviceId, litchAgyAccountId: row.id })
+      else
+        await channel.command('acp.auth.logout', {
+          deviceId,
+          harness: 'agy',
+          litchAgyAccountId: row.id,
+        })
+      if (quota?.id === row.id) setQuota(null)
+      changed()
+    } catch (error) {
+      setFailure(error)
+    } finally {
+      setBusy(null)
+    }
+  }
+  const active = rows.filter((row) => row.status !== 'removed').length
+  return (
+    <div className="hc-tab" data-hc-tab="accounts" data-agy-accounts>
+      <div className="agy-head">
+        <h2 className="grow">{t('agy.accounts')}</h2>
+        <button
+          type="button"
+          className="btn"
+          data-agy-refresh
+          disabled={defaultAuth.busy !== null}
+          onClick={changed}
         >
-          <form
-            onSubmit={(event) => {
-              event.preventDefault()
-              void save()
-            }}
-          >
-            {edit.remove ? (
-              <p>{t('agy.deleteHint')}</p>
-            ) : (
-              <input
-                className="req-input"
-                aria-label={t('agy.label')}
-                value={label}
-                maxLength={80}
-                onChange={(event) => setLabel(event.target.value)}
-              />
-            )}
-            {failure ? (
-              <p className="form-note bad" role="alert">
-                {whyNot(failure, t)}
-              </p>
-            ) : null}
-            <div className="hc-actions">
-              <button
-                type="submit"
-                className="btn primary"
-                disabled={busy || (!edit.remove && !label.trim())}
-              >
-                {t(edit.remove ? 'agy.delete' : 'agy.save')}
-              </button>
-              <button type="button" className="btn" onClick={() => setEdit(null)}>
-                {t('hc.acp.cancel')}
-              </button>
-            </div>
-          </form>
-        </SetupDialog>
+          {t('hc.acp.refresh')}
+        </button>
+        <button
+          type="button"
+          className="btn primary"
+          data-agy-add
+          disabled={active >= 12}
+          onClick={() => {
+            setDialogFailure(null)
+            setLabel(t('agy.newLabel', { n: roster.accounts.length + 1 }))
+            setEditing({ kind: 'add' })
+          }}
+        >
+          {t('agy.add')}
+        </button>
+      </div>
+      <ul className="agy-list">
+        {rows.map((row) => (
+          <AccountRow
+            key={row.id}
+            row={row}
+            name={nameOf(row)}
+            note={agyRowNote(row, defaultName)}
+            busy={busy === row.id || (row.isDefault && defaultAuth.busy === 'read')}
+            quota={quota?.id === row.id ? quota : null}
+            issue={row.isDefault ? defaultAuth.data?.issue?.text : undefined}
+            deviceId={deviceId}
+            onAct={(action) => void act(row, action)}
+          />
+        ))}
+      </ul>
+      {failure ? (
+        <p role="alert" className="form-note bad">
+          {whyNot(failure, t)}
+        </p>
+      ) : null}
+      {editing ? (
+        <HcDialog
+          title={editing.kind === 'add' ? t('agy.add') : t('agy.rename')}
+          kind="agy-account"
+          busy={busy === 'dialog'}
+          failure={dialogFailure}
+          yes={t(editing.kind === 'add' ? 'agy.next' : 'agy.save')}
+          ready={label.trim().length > 0}
+          onSubmit={() => void save()}
+          onClose={() => setEditing(null)}
+        >
+          <div className="form-field" data-agy-dialog={editing.kind}>
+            <label className="form-label" htmlFor="agy-label">
+              {t('agy.label')}
+            </label>
+            <input
+              id="agy-label"
+              className="req-input"
+              value={label}
+              maxLength={80}
+              autoComplete="off"
+              // biome-ignore lint/a11y/noAutofocus: 对话框只有这一栏
+              autoFocus
+              onChange={(event) => setLabel(event.target.value)}
+            />
+            <span className="form-note">{t('agy.labelNote')}</span>
+          </div>
+        </HcDialog>
+      ) : null}
+      {asking ? (
+        <Confirm
+          title={t(asking.kind === 'delete' ? 'agy.delete.title' : 'agy.logout.title', {
+            name: nameOf(asking.row),
+          })}
+          note={t(
+            asking.kind === 'delete'
+              ? 'agy.delete.note'
+              : asking.row.isDefault
+                ? 'agy.logout.noteDefault'
+                : 'agy.logout.note',
+          )}
+          yes={t(asking.kind === 'delete' ? 'agy.act.delete' : 'agy.act.logout')}
+          no={t('permission.confirm.no')}
+          onYes={() => void confirm()}
+          onClose={() => setAsking(null)}
+        />
+      ) : null}
+      {signingIn ? (
+        <AgyLoginDialog
+          deviceId={deviceId}
+          account={signingIn.id}
+          name={'status' in signingIn ? nameOf(signingIn) : signingIn.name}
+          onClose={() => {
+            setSigningIn(null)
+            changed()
+          }}
+        />
       ) : null}
     </div>
+  )
+}
+
+function AccountRow({
+  row,
+  name,
+  note,
+  busy,
+  quota,
+  issue,
+  deviceId,
+  onAct,
+}: {
+  row: AgyRow
+  name: string
+  note: string | null
+  busy: boolean
+  quota: { value: Quota | null } | null
+  issue: string | undefined
+  deviceId: string
+  onAct(action: AgyRowAction): void
+}) {
+  const t = useT()
+  const tip =
+    row.status === 'removed'
+      ? t('agy.statusTip.removed', { count: row.sessions })
+      : row.status === 'mismatch'
+        ? t('agy.statusTip.mismatch')
+        : row.isDefault
+          ? t('agy.statusTip.default')
+          : undefined
+  return (
+    <li
+      className={row.current ? 'agy-row current' : 'agy-row'}
+      data-agy-row={row.id}
+      data-status={row.status}
+      aria-current={row.current || undefined}
+    >
+      <div className="agy-main">
+        <div className="agy-who">
+          <b className="ell" title={name}>
+            {name}
+          </b>
+          {note ? <span className="agy-note ell">{note}</span> : null}
+        </div>
+        <div className="agy-tags">
+          {row.current ? (
+            <span className="pill agy-current" title={t('agy.currentTip')}>
+              {t('agy.current')}
+            </span>
+          ) : null}
+          <span className={PILL[row.status]} title={tip} data-agy-status>
+            {t(`agy.status.${row.status}`)}
+          </span>
+        </div>
+        <div className="agy-acts">
+          {row.actions.map((action) => (
+            <button
+              key={action}
+              type="button"
+              className={action === 'login' || action === 'select' ? 'btn' : 'mini'}
+              data-agy-act={action}
+              aria-expanded={action === 'quota' ? quota !== null : undefined}
+              disabled={busy}
+              onClick={() => onAct(action)}
+            >
+              {t(
+                action === 'login' && row.status === 'removed'
+                  ? 'agy.act.relogin'
+                  : `agy.act.${action}`,
+              )}
+            </button>
+          ))}
+        </div>
+      </div>
+      {issue || (row.status === 'verify' && !row.isDefault) ? (
+        <VerifyNote deviceId={deviceId} account={row.id} text={issue} />
+      ) : null}
+      {quota ? <QuotaRows quota={quota.value} /> : null}
+    </li>
+  )
+}
+
+/** 需要验证的账号：显示 agy 给的说明和链接（只有这一个槽去读） */
+function VerifyNote({
+  deviceId,
+  account,
+  text,
+}: {
+  deviceId: string
+  account: string
+  text: string | undefined
+}) {
+  return text ? (
+    <p className="form-note agy-issue">
+      <DiagnosticText text={text} openInSystem />
+    </p>
+  ) : (
+    <SlotIssue deviceId={deviceId} account={account} />
+  )
+}
+
+function SlotIssue({ deviceId, account }: { deviceId: string; account: string }) {
+  const { channel } = useServices()
+  const { data } = useAcpAuth(channel, deviceId, 'agy', account)
+  return data?.issue ? (
+    <p className="form-note agy-issue">
+      <DiagnosticText text={data.issue.text} openInSystem />
+    </p>
+  ) : null
+}
+
+function QuotaRows({ quota }: { quota: Quota | null }) {
+  const t = useT()
+  if (!quota) return <p className="form-note agy-quota">{t('hc.acp.read')}</p>
+  const rows = quotaRows(quota)
+  return rows.length ? (
+    <ul className="agy-quota" role="status">
+      {rows.map((row) => (
+        <li key={row.id}>
+          <span className="ell">{row.name}</span>
+          <span>{t('agy.quotaUsed', { percent: row.usedPercent })}</span>
+          {row.windowDurationMins ? (
+            <span className="agy-note">
+              {t('agy.quotaHours', { hours: row.windowDurationMins / 60 })}
+            </span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  ) : (
+    <p className="form-note agy-quota" role="status">
+      {t('agy.quotaUnavailable')}
+    </p>
   )
 }
