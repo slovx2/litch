@@ -5,6 +5,34 @@ The project is still private in `package.json`; this file tracks release notes
 for maintainers preparing the next public release and does not change package
 versioning or publishing metadata.
 
+## 0.58.0（2026-12-09）
+
+### 中文
+
+- 普通 Antigravity（agy）对话可以直接使用宿主的 `git` 和 `gh`。经理和各级工作线可以在本地暂存、提交和查看记录；联网操作仍通过受控工具。
+- 桌面和手机的 Antigravity 账号页合并为一个列表，可查看邮箱和当前账号。退出或删除账号只清除凭据，已有会话会保留。设置里也可以关闭 Antigravity CLI 的自动更新。
+- 支持 Antigravity 1.5.26 的 MCP 工具调用；模型服务返回错误时，该回合会标记为失败。
+- 修复经理接班后遗留的待投递状态，以及设备重启后把空闲压缩误报为工作线回报的问题。经理换绑后看板只刷新一次，议题列表加载和刷新更快。
+- 经理回复已进入收件箱的 GitHub 议题或 PR 时，会提示从收件流程回复，避免绕过原有确认。
+- 手机经理目录新增独立的新建和设置页。议题详情可展开正文，完整讨论支持 Markdown、受限 HTML 和可点击的裸链接。
+- 手机端可在设置中查看崩溃诊断；经理页面遇到渲染错误时，可以在当前页面尝试恢复。
+- 桌面和手机的对话 Markdown 支持行内和独立成行的数学公式。
+- 修复桌面完整讨论页的输入区错位，扩大图片查看器顶栏的点击区，并把缩放选项集中在一起。Cmd/Ctrl+W 优先关闭最上层预览或详情。
+- 修复定时任务在目标暂时不可用时被误暂停、Claude 切换会话时请求明确未受理却不重试，以及 Codex 工作线后台任务无法登记接续的问题。
+
+### English
+
+- Regular Antigravity (agy) chats can use the host’s `git` and `gh` directly. Managers and their worklines can stage files, commit, and read local history. Remote operations still go through the controlled tools.
+- The Antigravity Accounts screen now shows a single list with email addresses and the current account on desktop and mobile. Signing out or removing an account clears its credentials and keeps existing sessions. You can also turn off Antigravity CLI auto-updates in Settings.
+- Antigravity 1.5.26 MCP tool calls are now recognized. Errors from the model service mark the turn as failed.
+- Fixed stale delivery indicators after a manager handoff and stopped reporting idle compaction as a workline update after a device restart. The board refreshes once after a manager is rebound, and issue lists load and refresh faster.
+- Managers are directed to the inbox reply flow when responding to a GitHub issue or PR already routed to their inbox, preserving the existing confirmation.
+- The mobile manager directory has dedicated creation and settings screens. Issue details have an expandable description, and full discussions support Markdown, limited HTML, and clickable plain URLs.
+- Mobile Settings now includes crash diagnostics. A manager page can offer recovery in place if it hits a rendering error.
+- Chat Markdown on desktop and mobile now renders inline and display math.
+- Fixed the composer layout in full discussions and improved the desktop image viewer toolbar with larger click targets and grouped zoom controls. Cmd/Ctrl+W closes the topmost preview or detail view first.
+- Fixed scheduled tasks pausing when their target was temporarily unavailable, declined requests not retrying during a Claude session change, and Codex worklines failing to register background continuations.
+
 ## 0.57.0（2026-12-08）
 
 ### 中文
