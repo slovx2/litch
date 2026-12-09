@@ -28,7 +28,8 @@ if (!process.versions.electron) {
       jsx: 'automatic',
       nodePaths: [join(repo, 'packages/ui/node_modules')],
       alias: { '@litch/core': join(repo, 'packages/core/src/index.mts') },
-      loader: { '.woff2': 'dataurl', '.png': 'dataurl' },
+      // KaTeX 的样式同时引用这三种字体文件，和预览的其他资源一起内联。
+      loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.ttf': 'dataurl', '.png': 'dataurl' },
     })
     writeFileSync(
       join(folder, 'index.html'),
