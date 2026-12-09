@@ -366,9 +366,9 @@ export function judgeFull(probe: FullProbe): string[] {
 }
 
 export interface MockFullProbe {
-  /** 设备列表：本机那一行上有几个 harness 的徽标，哪几个画成用不了的样子 */
-  harnessCount: number
-  offChips: string[]
+  /** 设备列表：本机外露的四个徽标，以及折叠项的数量和名称 */
+  visibleChips: string[]
+  foldedChip: string
   /**
    * 侧栏：设备行上只有一个记号，下面没有一直占着地方的说明；鼠标停上去的信息卡里，
    * 不可用的那一个带着状态和原因，还说了它的会话是上次留下的
@@ -385,7 +385,7 @@ export interface MockFullProbe {
   downRowMenu: string
   /** 新建会话的选择器：默认第一个可用的；不可用的列着但选不了 */
   defaultHarness: string
-  options: number
+  options: string[]
   disabled: string[]
   /** 换一个 harness：模型的选择器跟着换成它自己的那一份，标题栏的徽标也换 */
   modelBefore: string
@@ -448,10 +448,11 @@ export async function mockFullProbe(): Promise<MockFullProbe> {
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
   const row = await until('设备列表上的本机', () => one('.devp-item'))
   const chips = all('.devp-chips .chip[data-harness]', row)
-  const harnessCount = chips.length
-  const offChips = chips
-    .filter((chip) => chip.classList.contains('off'))
-    .map((chip) => chip.dataset.harness ?? '')
+  const visibleChips = chips.map(
+    (chip) => `${chip.dataset.harness}${chip.classList.contains('off') ? '*' : ''}`,
+  )
+  const folded = one('.devp-more', row)
+  const foldedChip = `${text(folded)}｜${folded?.title ?? ''}`
   one<HTMLButtonElement>('.page-window .devp .arch-head .ibtn:last-child')?.click()
   await until('关闭设备设置后检查侧栏', () => !one('.page-window'))
   const flagged = Boolean(one('.dev-flag', local))
@@ -501,7 +502,7 @@ export async function mockFullProbe(): Promise<MockFullProbe> {
     const found = all('.pick[data-kind="harness"] .pick-opt')
     return found.length > 0 ? found : null
   })
-  const options = choices.length
+  const options = choices.map((choice) => choice.dataset.option ?? '')
   const disabled = choices
     .filter((choice) => choice.getAttribute('aria-disabled') === 'true')
     .map((choice) => choice.dataset.option ?? '')
@@ -542,8 +543,8 @@ export async function mockFullProbe(): Promise<MockFullProbe> {
   const sentAfter = true
 
   return {
-    harnessCount,
-    offChips,
+    visibleChips,
+    foldedChip,
     flagged,
     noteShown,
     downShown,
@@ -569,10 +570,9 @@ export function judgeMockFull(probe: MockFullProbe): string[] {
   const must = (ok: boolean, what: string) => {
     if (!ok) failed.push(what)
   }
-  must(probe.harnessCount === 4, `设备列表上本机的 harness 不是四个：${probe.harnessCount}`)
   must(
-    probe.offChips.join() === 'codex',
-    `设备列表上画成用不了的徽标不对：${probe.offChips.join()}`,
+    probe.visibleChips.join() === 'claude-code,pi,dsh,agy' && probe.foldedChip === '+1｜Codex',
+    `本机外露的徽标或折叠项不对：${probe.visibleChips.join()}；${probe.foldedChip}`,
   )
   must(probe.flagged, '有 harness 用不了、侧栏里还留着它的会话，设备行上却没有记号')
   must(!probe.noteShown, '设备行下面又出了一直占着地方的说明')
@@ -592,8 +592,8 @@ export function judgeMockFull(probe: MockFullProbe): string[] {
     `新建会话默认的不是第一个可用的：${probe.defaultHarness}`,
   )
   must(
-    probe.options === 4 && probe.disabled.join() === 'codex',
-    `选择器里不可用的那一项不对：${probe.options} 项，选不了的是 ${probe.disabled.join()}`,
+    probe.options.join() === 'claude-code,pi,dsh,agy,codex' && probe.disabled.join() === 'codex',
+    `选择器的选项或不可用项不对：${probe.options.join()}；选不了的是 ${probe.disabled.join()}`,
   )
   must(
     probe.modelAfter !== probe.modelBefore && probe.modelAfter.includes('Gate'),

@@ -55,6 +55,7 @@ export function judgeMockManage(probe: MockManageProbe): string[] {
       'claude-code:false:没有开关:没有重启',
       'pi:false:没有开关:没有重启',
       'dsh:false:没有开关:没有重启',
+      'agy:false:没有开关:没有重启',
       'codex:false:没有开关:没有重启',
     ],
     '收着的时候 harness 的标题行不对（标识:开没开着:标题行上的开关:重启）',
@@ -79,7 +80,7 @@ export function judgeMockManage(probe: MockManageProbe): string[] {
   )
   same(
     probe.harnesses,
-    ['claude-code:ready', 'pi:ready', 'dsh:ready', 'codex:unavailable'],
+    ['claude-code:ready', 'pi:ready', 'dsh:ready', 'agy:ready', 'codex:unavailable'],
     '本机的 harness 和状态不对',
   )
   must(probe.downReason.length > 0, '不可用的 harness 没有写原因')
@@ -111,7 +112,7 @@ export function judgeMockManage(probe: MockManageProbe): string[] {
   must(probe.inheritedSecret === '已设置', `环境文件里的密钥露出来了：${probe.inheritedSecret}`)
   same(
     probe.sshStates,
-    ['claude-code:listening', 'pi:failed', 'dsh:off', 'codex:off'],
+    ['claude-code:listening', 'pi:failed', 'dsh:off', 'agy:off', 'codex:off'],
     'SSH 入口的状况不对',
   )
   must(
@@ -129,7 +130,7 @@ export function judgeMockManage(probe: MockManageProbe): string[] {
   )
   must(probe.disableBar === 1, `改了一项，保存条上不是一项：${probe.disableBar}`)
   must(probe.disabledState === 'disabled', `停用之后状态没变：${probe.disabledState}`)
-  same(probe.pickerWithout, ['claude-code', 'dsh', 'codex'], '停用之后新建会话的选择器不对')
+  same(probe.pickerWithout, ['claude-code', 'dsh', 'agy', 'codex'], '停用之后新建会话的选择器不对')
   must(
     /^([1-9]\d*)\/\1$/.test(probe.disabledRows),
     `停用之后它的会话没有都留着并标成不可用：${probe.disabledRows}`,
@@ -140,7 +141,11 @@ export function judgeMockManage(probe: MockManageProbe): string[] {
   )
   must(probe.enabledAfterReopen, '重新打开运行设置页后未保持启用状态')
   must(probe.enabledState === 'ready', `再启用之后没有恢复：${probe.enabledState}`)
-  same(probe.pickerWith, ['claude-code', 'pi', 'dsh', 'codex'], '再启用之后新建会话的选择器不对')
+  same(
+    probe.pickerWith,
+    ['claude-code', 'pi', 'dsh', 'agy', 'codex'],
+    '再启用之后新建会话的选择器不对',
+  )
   must(probe.enabledRowsDown === 0, `再启用之后它的会话还标着不可用：${probe.enabledRowsDown} 行`)
 
   same(
