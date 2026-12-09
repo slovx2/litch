@@ -12,7 +12,7 @@
 //   FAKE_ACP_COMPACT_MS   “/compact”（照 agy 的压缩）要等多久才回，默认立刻
 // 建会话、接回会话时带了 stdio 的 MCP 服务就起起来，握手、列工具（记一行 { mcp: … } 到 FAKE_ACP_LOG），
 // 回合里按“tool…”那几句调它的工具（见 callTool）。
-import { type ChildProcess, spawn } from 'node:child_process'
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   existsSync,
@@ -310,6 +310,24 @@ async function prompt(params: any): Promise<object> {
   const argument = rest.join(' ')
   let usage: object | undefined
   switch (word) {
+    case 'fixture-agy-git': {
+      const command = process.env.FAKE_ACP_GIT_PROBE ?? ''
+      if (rest[0] === 'terminal') {
+        const { terminalId } = await request('terminal/create', {
+          sessionId,
+          command,
+          cwd: current.cwd,
+        })
+        const exit = await request('terminal/wait_for_exit', { sessionId, terminalId })
+        const output = await request('terminal/output', { sessionId, terminalId })
+        await request('terminal/release', { sessionId, terminalId })
+        say(JSON.stringify({ status: exit.exitCode, output: output.output }))
+      } else {
+        const result = spawnSync('/bin/sh', ['-c', command], { cwd: current.cwd, encoding: 'utf8' })
+        say(JSON.stringify({ status: result.status, output: result.stdout + result.stderr }))
+      }
+      break
+    }
     case 'fixture-executor-error': {
       const [code, status] =
         rest[0] === 'quota'

@@ -191,13 +191,13 @@ SSH 私钥和“操作这台电脑”的自定义位置属于桌面本机，始�
 
    Qwen 在 Windows 上的原生命令无法提供设备会话号；请使用设备提供的回写工具。Qwen 的已注入会话里，审批卡片上的命令前面会多出一行 `export LITCH_THREAD_ID=…`。Gemini 的已注入会话各占一个 Gemini 进程。设备上有经理开着注入时，新建的 Gemini 会话第一回合也单独起进程，比共用进程慢几秒；没有经理开注入时不受影响。OpenCode 为认出会话装了一个本地插件；OpenCode 有插件时，会先等它在配置目录里装插件依赖。设备连不上 npm 源，而这个依赖又从没装成过时，打开项目会多等约一分钟。
 
-Antigravity 官方 ACP 的 `run_command` 直接启动宿主命令。Litch 的受管入口会拦截其中的 `gh`、`lark-cli` 和远程 Git。请用 `litch_agy_external`；本地 Git 命令照常。这项限制不提供宿主 shell 沙箱，独立执行账号可隔离宿主凭据。
+Antigravity 官方 ACP 的普通会话使用宿主的 `git`、`gh` 和网络设置。经理及其各级工作线使用受控入口：本地 Git 可直接执行，远程 Git、`gh` 和 `lark-cli` 请用 `litch_agy_external`。受控入口不提供宿主 shell 沙箱，独立执行账号可隔离宿主凭据。
 
 暂存、提交、查看历史、切换分支和管理工作树可直接用 Git。受管入口不执行 Git 别名、自定义 Git 子命令或通过 `-c` 注入的凭据助手。
 
 `litch_agy_external` 仅在连接 Litch 设备的官方 Antigravity ACP 会话中可用，包括普通会话、经理和工作线。Git 工具使用当前仓库已配置的远端，可 fetch、快进 pull 和推送分支，不接受强推、删除或自定义命令。GitHub 工具可查阅、创建和评论 issue 或 PR。已绑定的会话使用经理的机器人身份；凭据失效或身份无法核验时停止。没有绑定且身份已核验的会话沿用宿主身份。Git 和 GitHub 操作遵循当前会话的 ACP 审批。飞书工具使用已绑定的机器人，遵循该应用的群权限、发言审批与回执；普通会话没有绑定时不可用。
 
-Official Antigravity ACP runs host commands directly with `run_command`. Litch’s managed entry points block `gh`, `lark-cli` and remote Git there. Use `litch_agy_external`. Local Git still works. This restriction does not sandbox the host shell; use a separate OS account to isolate host credentials.
+Ordinary Antigravity ACP chats use the host’s `git`, `gh` and network settings. Managers and all their descendant worklines can run local Git directly; use `litch_agy_external` for remote Git, GitHub and Feishu commands. The managed entry point does not sandbox the host shell; use a separate OS account to isolate host credentials.
 
 Use Git directly to stage and commit changes, inspect history, switch branches and manage worktrees. The managed entry point does not run Git aliases, custom Git subcommands or credential helpers supplied through `-c`.
 

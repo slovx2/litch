@@ -111,6 +111,7 @@ export interface ShellTask {
 }
 
 export interface BackgroundShellHost {
+  environment?(threadId: string): NodeJS.ProcessEnv
   /** 这个会话的集合变了（起了、结束了、挤掉了） */
   changed(threadId: string): void
   /** 这几个任务自己退出了（不是被停掉的）：引擎看要不要唤醒模型 */
@@ -398,7 +399,7 @@ export class BackgroundShells {
     const { file, args } = shellOf(command)
     const child = spawn(file, args, {
       cwd,
-      env: shellEnv(threadId),
+      env: this.host.environment?.(threadId) ?? shellEnv(threadId),
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,

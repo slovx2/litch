@@ -29,6 +29,7 @@ import {
   type SessionProposal,
 } from '../../protocol/src/session-tree.mjs'
 import type { Worktree, WorktreeFrom } from '../../protocol/src/worktrees.mjs'
+import { AGY_MANAGED_SHELL_FIELD } from '../../shared/src/device-github-environment.mjs'
 import { ProtocolError } from '../../shared/src/protocol-contract.mjs'
 import type { EngineLink } from './engine-link.mjs'
 import {
@@ -572,6 +573,7 @@ async function createChild(
           })
         : await link.request('thread/start', {
             ...(where ? { cwd: where } : {}),
+            ...(harness === 'agy' && manager ? { [AGY_MANAGED_SHELL_FIELD]: true } : {}),
             ...(account
               ? {
                   litchAgyAccountId: account,

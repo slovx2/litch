@@ -171,7 +171,9 @@ func runAgentCommand(ctx context.Context, args []string) error {
 				"External commands from Antigravity ACP are blocked. Use litch_agy_external tools."))
 		}
 	}
-	hasContext := agentHasGithubContext()
+	// 普通 agy 的 ACP 终端也带会话号（供设备的客户端工具使用），但不走设备凭据路由。
+	agyHost := os.Getenv(agyAcpShellEnvironment) == "host" && os.Getenv(githubHarnessEnvironment) == "agy"
+	hasContext := !agyHost && agentHasGithubContext()
 	if !hasContext && !local && mode != "lark-cli" && os.Getenv(githubGuardEnvironment) == "1" {
 		return errors.New(tr("GitHub 命令已拦截：找不到 Litch 会话身份，请从受管会话重试",
 			"GitHub command blocked: Litch session identity is missing; retry from the managed session"))

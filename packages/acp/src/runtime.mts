@@ -2,6 +2,7 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { AGY_ACP_SHELL_ENVIRONMENT } from '../../shared/src/device-github-environment.mjs'
 import { takeLogDir } from '../../shared/src/log-file.mjs'
 import { type ResolvedAgent, resolveAgent } from './agent.mjs'
 import { agyIdentity } from './agy-identity.mjs'
@@ -20,6 +21,7 @@ export interface AgentHandle {
   caps: AgentCapabilities
   resolved: ResolvedAgent
   accountIdentity?: ReturnType<typeof agyIdentity>
+  managedAgyShell?: boolean
   /** 第几个 agent 进程。会话在哪个进程里打开过按它认（进程换了，会话要重新接上） */
   generation: number
   child: ChildProcess
@@ -59,6 +61,7 @@ export class AcpRuntime {
   private readonly events: RuntimeEvents
   private readonly env: NodeJS.ProcessEnv
   private readonly catalogOnly: boolean
+  private readonly managedAgyShell: boolean
   private starting: Promise<AgentHandle> | null = null
   private running: AgentHandle | null = null
   /** 作废了的进程（retire）：闲下来就换 */
@@ -78,11 +81,13 @@ export class AcpRuntime {
     env: NodeJS.ProcessEnv = process.env,
     generations = { value: 0 },
     catalogOnly = false,
+    managedAgyShell = false,
   ) {
     this.home = home
     this.events = events
     this.env = env
     this.catalogOnly = catalogOnly
+    this.managedAgyShell = managedAgyShell
     this.generations = generations
   }
 
@@ -164,8 +169,9 @@ export class AcpRuntime {
     // 和适配器同一个进程组：适配器被强杀时，命令行给整组发的信号也送到 agent
     // Gemini、Qwen 的工具前钩子：已注入的会话的 shell 命令带上会话号（thread-hook-settings.mts）
     const env = { ...this.env, ...threadHookEnv(resolved.spec.id, this.env, this.home) }
-    // 官方 agy 可自行启动 shell，设备不能给它绑定某一条会话的外部身份。
-    if (resolved.spec.id === 'agy') env.LITCH_AGY_ACP_SHELL = '1'
+    // agy 自己起的 shell 没有会话号，范围由所在的 ACP 进程决定。
+    if (resolved.spec.id === 'agy')
+      env[AGY_ACP_SHELL_ENVIRONMENT] = this.managedAgyShell ? '1' : 'host'
     const child = spawn(command, args, {
       cwd: this.home,
       env,
@@ -250,7 +256,9 @@ export class AcpRuntime {
       resolved,
       generation,
       child,
-      ...(resolved.spec.id === 'agy' ? { accountIdentity: agyIdentity(response) } : {}),
+      ...(resolved.spec.id === 'agy'
+        ? { accountIdentity: agyIdentity(response), managedAgyShell: this.managedAgyShell }
+        : {}),
     }
     this.running = handle
     return handle

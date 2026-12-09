@@ -26,6 +26,8 @@ export const THREAD_ID_FILE_VARIABLE = 'LITCH_THREAD_ID_FILE'
 
 // 只在确认需要注入的命令环境中设置；共享运行时保留宿主凭据。
 export const GITHUB_GUARD_ENVIRONMENT = 'LITCH_DEVICE_GITHUB_GUARD'
+export const AGY_ACP_SHELL_ENVIRONMENT = 'LITCH_AGY_ACP_SHELL'
+export const AGY_MANAGED_SHELL_FIELD = 'litchAgyManagedShell'
 export const GITHUB_HOST_SETTINGS = {
   GH_CONFIG_DIR: 'LITCH_DEVICE_GITHUB_HOST_CONFIG',
   GH_PROMPT_DISABLED: 'LITCH_DEVICE_GITHUB_HOST_PROMPT',
@@ -46,10 +48,25 @@ export const GITHUB_COMMAND_GUARD_KEYS = [
   ...GITHUB_GUARD_KEYS,
   'LITCH_DEVICE_SOCKET',
   'LITCH_DEVICE_GITHUB_HARNESS',
+  AGY_ACP_SHELL_ENVIRONMENT,
 ]
 export function isGithubGuardedSetting(name: string): boolean {
   const upper = name.toUpperCase()
   return GITHUB_COMMAND_GUARD_KEYS.includes(upper) || GITHUB_TOKEN_KEYS.includes(upper)
+}
+
+/** ACP 原生命令没有会话号。设备只回进程该使用的执行范围，不发凭据。 */
+export async function deviceAgyShellScope(
+  threadId: string,
+  deviceSocket: string,
+): Promise<'managed' | 'host' | 'pending' | null> {
+  if (!deviceSocket) return 'host'
+  const value = (await request(deviceGithubEnvironmentSocket(deviceSocket), {
+    action: 'agy-shell-scope',
+    threadId,
+  })) as { scope?: unknown } | null
+  const scope = value?.scope
+  return scope === 'managed' || scope === 'host' || scope === 'pending' ? scope : null
 }
 
 /** 读会话号文件：读不到、为空、太长或带空白以外的怪字符都算没有 */

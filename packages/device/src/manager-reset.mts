@@ -11,6 +11,7 @@ import type {
 } from '../../protocol/src/manager.mjs'
 import { questionsOfHistory } from '../../protocol/src/pending-history.mjs'
 import { RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
+import { AGY_MANAGED_SHELL_FIELD } from '../../shared/src/device-github-environment.mjs'
 import { createAgySuccessor } from './agy-account-handover.mjs'
 import type { DeviceManagers } from './manager.mjs'
 import {
@@ -717,6 +718,7 @@ export class ManagerResets {
         (targetHarness === manager.harness ? agyAccountOf(manager.threadId) : undefined)
       const start = {
         cwd: manager.cwd,
+        ...(targetHarness === 'agy' ? { [AGY_MANAGED_SHELL_FIELD]: true } : {}),
         dynamicTools: tools,
         ...(model ? { model } : {}),
         ...(effort ? { config: { model_reasoning_effort: effort } } : {}),

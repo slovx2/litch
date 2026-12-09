@@ -5,6 +5,7 @@ import { chmodSync, rmSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { agyAccountOf } from '../../../protocol/src/agy-accounts.mjs'
 import { adapterCliPath } from '../../../shared/src/adapter-cli.mjs'
 import {
   deviceGithubEnvironmentSocket,
@@ -191,6 +192,18 @@ export class DeviceAgentLaunch {
       this.release(raw.lease)
       this.feishu?.release(raw.lease)
       return {}
+    }
+    if (
+      raw.action === 'agy-shell-scope' &&
+      typeof raw.threadId === 'string' &&
+      agyAccountOf(raw.threadId)
+    ) {
+      const { managers } = this.options
+      if (managers.lines.mark(raw.threadId) || managers.resets.held(raw.threadId))
+        return { scope: 'managed' }
+      return {
+        scope: managers.tree.host.index.lookup(raw.threadId) === 'agy' ? 'host' : 'pending',
+      }
     }
     // ACP shell 没有可验证的设备会话身份；不发 GitHub 或飞书租约，也不回落宿主命令。
     if (
