@@ -1,12 +1,9 @@
-// 正式账号页和账号选择器，对着模拟核心（packages/core/src/mock/mock-agy-accounts.mts），不使用真实登录。
-import type { CoreChannel } from '@litch/core'
+// 正式账号页，对着模拟核心（packages/core/src/mock/mock-agy-accounts.mts），不使用真实登录。
 import { useEffect, useState } from 'react'
 import { View } from 'react-native'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
-import { useAgyAccounts } from '../../../../packages/ui/src/devices/hconfig/useAgyAccounts.ts'
 import { ConsentPresentation } from '../privacy/ConsentPresentation'
-import { AgyAccountSelect } from '../screens/devices/hconfig/AgyAccountSelect'
 import { AgyAccounts } from '../screens/devices/hconfig/AgyAccounts'
 import { type Booted, boot } from '../shell/boot'
 import { loadPrefs, ServicesProvider } from '../shell/services'
@@ -15,17 +12,6 @@ import { makeTheme, ThemeContext } from '../ui/theme'
 
 const noop = () => {}
 const deviceId = 'local'
-
-function Content({ channel }: { channel: CoreChannel }) {
-  const { roster } = useAgyAccounts(channel, deviceId, true)
-  const [account, setAccount] = useState<string>()
-  return (
-    <>
-      <AgyAccountSelect roster={roster} value={account} onChange={setAccount} />
-      <AgyAccounts deviceId={deviceId} />
-    </>
-  )
-}
 
 export function AgyAccountsPreview({ params }: { params: URLSearchParams }) {
   const [core, setCore] = useState<Booted>()
@@ -56,7 +42,7 @@ export function AgyAccountsPreview({ params }: { params: URLSearchParams }) {
             <KeyboardProvider>
               <ConsentPresentation>
                 <View style={{ flex: 1, backgroundColor: theme.c.win }}>
-                  <Content channel={core.channel} />
+                  <AgyAccounts deviceId={deviceId} />
                 </View>
               </ConsentPresentation>
             </KeyboardProvider>

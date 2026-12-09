@@ -10,7 +10,6 @@ import {
 } from '@litch/core'
 import { useEffect, useRef, useState } from 'react'
 import type { ManagerDraft, ManagerView } from '../../../core/src/model-manager.mts'
-import { agyAccountOf } from '../../../protocol/src/agy-accounts.mjs'
 import {
   MANAGER_DEFAULT_CONTACT,
   MANAGER_DEFAULT_DISPATCH,
@@ -31,7 +30,6 @@ import {
   useComposeOptionsQuery,
   useNewSessionDefaults,
 } from '../composer/SettingsBar.tsx'
-import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect.tsx'
 import { useAgyAccounts } from '../devices/hconfig/useAgyAccounts.ts'
 import { ManagerGithub } from '../external/Assignments.tsx'
 import { PathPicker } from '../path-picker/PathPicker.tsx'
@@ -145,15 +143,9 @@ export function ManagerForm({
     deviceId,
     (environment.harness === 'agy' || lineHarness === 'agy') && device?.connection === 'online',
   )
-  const ownAccount = manager
-    ? agyAccountOf(manager.threadId)
-    : environment.harness === 'agy' && roster?.subscription
-      ? (environment.litchAgyAccountId ?? 'default')
-      : undefined
-  const lineAccount =
-    lineHarness === 'agy' && roster?.subscription
-      ? (environment.dispatch.litchAgyAccountId ?? ownAccount ?? 'default')
-      : undefined
+  const ownAccount =
+    environment.harness === 'agy' && roster?.subscription ? roster.current : undefined
+  const lineAccount = lineHarness === 'agy' && roster?.subscription ? roster.current : undefined
   const ownQuery = useComposeOptionsQuery(
     deviceId,
     environment.harness || undefined,
@@ -558,13 +550,6 @@ export function ManagerForm({
                     ))}
                 </select>
               </label>
-              {form.harness === 'agy' ? (
-                <AgyAccountSelect
-                  roster={roster}
-                  value={ownAccount}
-                  onChange={(id) => change({ litchAgyAccountId: id, model: null, effort: null })}
-                />
-              ) : null}
               <label className="form-field">
                 {t('manager.model')}
                 <select
@@ -657,23 +642,6 @@ export function ManagerForm({
                   ))}
               </select>
             </label>
-            {lineHarness === 'agy' ? (
-              <AgyAccountSelect
-                roster={roster}
-                inherit
-                value={form.dispatch.litchAgyAccountId}
-                onChange={(id) =>
-                  change({
-                    dispatch: {
-                      ...form.dispatch,
-                      litchAgyAccountId: id,
-                      model: null,
-                      effort: null,
-                    },
-                  })
-                }
-              />
-            ) : null}
             <label className="form-field">
               {t('manager.lineModel')}
               <select

@@ -232,7 +232,7 @@ test('ACP 账号请求始终走订阅后端，默认 API key 时不落入 SDK', 
       f.sdk.calls.some((c) => c.method.startsWith('litch/acp/auth/')),
       false,
     )
-    assert.equal(f.acp.calls.filter((c) => c.method.startsWith('litch/acp/auth/')).length, 4)
+    assert.equal(f.acp.calls.filter((c) => c.method.startsWith('litch/acp/auth/')).length, 3)
   } finally {
     await f.close()
   }

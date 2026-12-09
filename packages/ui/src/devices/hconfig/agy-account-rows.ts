@@ -5,7 +5,7 @@ import type { AcpAuthView, Commands } from '@litch/core'
 type Roster = Commands['agy.accounts.list']['result']
 type Account = Roster['accounts'][number]
 
-export type AgyRowStatus = 'ready' | 'verify' | 'signedOut' | 'mismatch' | 'removed'
+export type AgyRowStatus = 'ready' | 'verify' | 'signedOut' | 'mismatch' | 'unavailable' | 'removed'
 export type AgyRowAction = 'login' | 'select' | 'quota' | 'rename' | 'logout' | 'delete'
 
 export interface AgyRow {
@@ -23,16 +23,16 @@ export interface AgyRow {
 }
 
 /**
- * defaultAuth：默认槽的实时登录状态（设备上 agy 的真实登录，和终端共用）。
- * 已移除且没有会话的槽不列出；还有会话的列出来，可以重新登录恢复。
+ * currentAuth：当前账号的实时登录状态；其他行展示设备保存的状态。
+ * 已移除且没有历史的账号不列出；旧独立目录的历史仍可查看。
  */
-export function agyRows(roster: Roster, defaultAuth?: AcpAuthView | null): AgyRow[] {
+export function agyRows(roster: Roster, currentAuth?: AcpAuthView | null): AgyRow[] {
   return roster.accounts.flatMap((account) => {
     const isDefault = account.id === 'default'
     const sessions = account.sessions ?? 0
     if (account.state === 'deleted' && sessions === 0) return []
-    const status = statusOf(account, isDefault ? defaultAuth : undefined)
-    const current = status !== 'removed' && roster.current === account.id
+    const current = account.state !== 'deleted' && roster.current === account.id
+    const status = statusOf(account, current ? currentAuth : undefined)
     return [
       {
         id: account.id,
@@ -51,7 +51,7 @@ export function agyRows(roster: Roster, defaultAuth?: AcpAuthView | null): AgyRo
 
 function statusOf(account: Account, auth: AcpAuthView | null | undefined): AgyRowStatus {
   if (account.state === 'deleted') return 'removed'
-  if (account.state === 'mismatch') return 'mismatch'
+  if (account.state === 'mismatch' || account.state === 'unavailable') return account.state
   if (account.state === 'signedOut' || auth?.status === 'signedOut') return 'signedOut'
   if (account.verificationRequired || auth?.issue?.kind === 'verificationRequired') return 'verify'
   return 'ready'
@@ -62,12 +62,18 @@ function actionsOf(status: AgyRowStatus, isDefault: boolean, current: boolean): 
   switch (status) {
     case 'removed':
       return ['login']
+    case 'unavailable':
     case 'mismatch':
       return ['login', ...(isDefault ? (['logout'] as const) : remove)]
     case 'signedOut':
       return ['login', 'rename', ...remove]
     default:
-      return [...(current ? [] : (['select'] as const)), 'quota', 'rename', 'logout', ...remove]
+      return [
+        ...(current ? (['quota'] as const) : (['select'] as const)),
+        'rename',
+        ...(current || !isDefault ? (['logout'] as const) : []),
+        ...remove,
+      ]
   }
 }
 

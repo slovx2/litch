@@ -247,58 +247,35 @@ ACP（含 agy 订阅后端）回合慢时，设备日志目录的 `<harness>/rpc
 “其他 ACP Agent”（英文 Other ACP agent）用于接入没有单独适配的、支持 ACP 协议的 Agent，
 比如 Gemini、Qwen 或自定义命令。它的内部标识仍为 `acp`，显示名调整不改变已有会话或协议字段。
 
-Antigravity 的订阅入口运行用户安装的官方 `agy acp`。设备的 Antigravity「账号」页（桌面和手机）是一个账号列表，一行一个账号：显示 Google 邮箱（还没读到邮箱时显示你起的名字）、是否「当前」、状态（可用、需要验证、未登录、身份冲突、已移除）。
-「添加账号」先起一个名字，随即进入登录；未登录的行点「登录」。登录时本机和远程设备都运行 `agy acp --login`，不检测或打开目标设备的浏览器：在当前桌面或手机复制链接或点「打开浏览器」，授权后粘贴授权码或完整回调地址并提交，成功后自动关闭并刷新。此入口只提供 Google 账号授权，不提供 Gemini Enterprise 登录。
-行上还可以「设为当前」（Litch 新建 Antigravity 会话默认选用它）、查看「额度」、「重命名」、「退出」、「删除」。手机上点一行弹出这些操作。
-升级后的原有登录、会话和历史在「默认账号」，它就是设备上 agy 原来的登录，与终端里的 `agy` 共用：只能退出，不能删除；退出会让终端里的 agy 一起退出。新账号的运行环境与会话目录分开，本机与远程设备的账号列表彼此独立。
-「退出」只清除这个账号在本设备上的登录凭据；「删除」同样只清登录，再把账号移出列表。两者都保留对话：会话库和数据目录不动，原会话仍可查看，重新登录同一 Google 账号后按原会话继续。删除后还有对话的账号仍列在表里（显示「已移除」和保留的对话数），点「重新登录」即可恢复。Litch 不提供删除会话历史的入口。
-邮箱读自 agy 自己写的日志，只用于显示，不用于核验身份；读不到时显示名字。如果相关会话正有回合、审批或后台任务，退出和删除要等它空闲。
-新建会话或经理时选择账号。经理派出 Antigravity 工作线时默认继承，也可以在派线设置指定另一账号。
-定时任务继续原会话时使用原账号，每次新建时固定使用保存的账号。选定账号失效、退出或额度耗尽时，不会自动换号或重发消息。
-普通会话用菜单中的「用另一账号继续」创建新会话，只发送你确认的交接摘要。经理从设置里的接班预检选择目标账号并确认，保留看板和工作线。
-检测到身份冲突时该账号不可用，需要重新登录原账号。独立账号没有自己的本地登录记录、也没有可核验身份时不可用。
-macOS 上新账号的环境看不到你的登录钥匙串，它的登录只存在自己的目录里；Linux 和 Windows 的系统钥匙串不随目录隔开，需要确认 OAuth 身份完全隔离时，请使用分开的执行设备或操作系统用户。
+Antigravity 订阅使用你安装的官方 `agy acp`。在桌面或手机打开 **设置 → 设备 → Antigravity → 账号**。
+账号列表显示 Google 邮箱或你起的名字；手机上点一行打开操作菜单。
 
-打开新建页时，设备向官方 ACP 查询当前账号的模型和思考强度。设备可在一分钟内复用查询结果；更新 agy 或在 Litch 中登录、退出会清除缓存。查询不会发送模型消息，也不会在会话历史中留下空会话。
+- **添加账号**：在当前桌面或手机打开授权链接，登录对应的 Google 账号，再把授权码或完整回调地址粘贴回 Litch。执行设备可以是本机或远程设备。成功后保存该账号，当前账号保持不变。
+- **切换到此账号**：已有有效登录时无需重新授权。普通会话、经理、工作线和定时任务在同一会话中使用新账号，额度与模型列表也一起切换。有回合或后台任务运行时，请在结束后重试。额度耗尽不会自动换号，也不会重发消息。
+- **默认账号**：使用设备原有的 agy 登录。列表里的「当前」只影响 Litch 启动的 agy。终端里的 agy 仍使用设备的登录；退出默认账号也会让它退出。
+- **退出或删除**：清除本设备保存的该账号登录，保留共享会话。账号过期、身份不符或当前 agy 版本不能确认文件凭据模式时，请使用原 Google 账号重新登录，或切回默认账号。
+- **从独立账号目录升级**：共享目录里的会话仍可继续；之前独立账号的会话保留原目录和备份。Litch 已记录的旧会话仍显示在列表中，只供查看；这些账号首次使用新版时需要重新登录。
 
-The Antigravity **Accounts** tab on desktop and phone is a single list with one row per account.
-Each row shows the Google email (or the name you gave it until the email is known), whether it is
-**Current**, and its status: available, verification required, signed out, identity conflict, or removed.
-**Add account** asks for a name and then starts sign-in; use **Sign in** on a signed-out row.
-Sign-in always runs `agy acp --login` on the local or remote device, without checking for a browser
-there. Copy the link or open it in a browser on the current desktop or phone, then paste the
-authorization code or callback URL and submit. The dialog closes and the list refreshes on success.
-This entry supports Google account authorization, not Gemini Enterprise sign-in.
-Each row also offers **Make current** (new Antigravity sessions in Litch use it by default),
-**Limits**, **Rename**, **Sign out**, and **Remove**. On the phone, tap a row to see these actions.
-Your existing sign-in and conversations stay under **Default account**. It is the device's own agy
-sign-in, shared with `agy` in the terminal: you can sign it out but not remove it, and signing out
-also signs out the terminal. Added accounts have separate launch environments and conversation
-stores. Each local or remote device has its own list.
-**Sign out** clears only that account's sign-in on this device. **Remove** does the same and takes the
-account off the list. Both keep conversations: the stores stay in place, old conversations stay readable,
-and signing in again with the same Google account continues them. A removed account that still has
-conversations stays listed as **Removed** with its conversation count; choose **Sign in again** to
-restore it. Litch has no option to delete conversation history.
-The email comes from agy's own log and is only displayed, never used to verify identity.
-Wait for running turns, approvals, and background tasks to finish before signing out or removing an account.
+The subscription integration uses your installed copy of official `agy acp`. On desktop or mobile,
+go to **Settings → Devices → Antigravity → Accounts**. The list shows each Google email or the name
+you gave the account. On mobile, tap a row for its actions.
 
-Select an account when starting a conversation or creating a manager. New Antigravity worklines
-inherit the manager account unless the user selects another. Scheduled tasks keep their original
-conversation account or the account saved for each new conversation. Litch does not switch accounts
-or replay a message after a session expires, signs out, or reaches a limit.
-For an ordinary conversation, choose **Continue with another account** and confirm the summary sent
-to the new conversation. For a manager, choose the target account in the handover review: the manager
-keeps its board and worklines. A detected identity conflict blocks the account until you sign in with
-the original Google account. An added account without its own local sign-in record is unavailable.
-On macOS an added account cannot see your login keychain, so its sign-in stays in its own directory.
-The Linux and Windows keyrings are not separated by directory; use separate devices or operating
-system users when you need independently verified OAuth isolation.
+- **Add account:** Open the authorization link on your desktop or phone, then paste the code or full
+  callback URL into Litch. This works on local and remote devices. The sign-in is saved and your current account stays active.
+- **Switch to account:** A valid saved sign-in needs no new authorization. Conversations, managers,
+  worklines, and scheduled tasks continue in the same sessions using the new account. Limits and model
+  choices switch too. If a turn or background task is running, try again when it finishes. Reaching a
+  limit never triggers an automatic switch or message replay.
+- **Default account:** Uses agy's existing device sign-in. The **Current** badge applies to agy started
+  by Litch. agy in your terminal keeps its device sign-in; signing out of the default account also
+  signs it out.
+- **Sign out or remove:** Clears that account's saved sign-in on this device and keeps shared conversations.
+  If a sign-in expires, the identity does not match, or the installed agy cannot confirm file credential
+  mode, sign in with the original Google account or switch to the default account.
+- **Upgrading from separate account folders:** Sessions in the shared folder continue as before. Old
+  account folders and backups stay on the device. Legacy conversations recorded by Litch remain in the
+  list as read-only history. Sign in again before using an old account with this version.
 
-The new conversation page queries the device's official ACP agent for the current account's models
-and reasoning options. The device can reuse the result for up to a minute. Updating agy or signing
-in or out in Litch clears that cache. The lookup neither sends a model message nor leaves an empty
-conversation in your history.
 agy 只在启动时读取登录状态。在 Litch 中登录、退出，或在终端另行登录后，设备在没有进行中的回合时改用新的 agy 进程，新建会话可选的模型与新建页一致。新建会话时选用的模型或思考强度当前账号不再提供（例如 agy 升级后改了名）时，会话改用 agy 的默认值创建，并在会话里提示一条说明。交出消息后 agy 90 秒内没有任何回应时，设备检查登录状态：未登录或登录已失效时停止该回合并提示到“账号”页登录；登录正常时不停止回合，只在会话里提示 agy 暂无回应（模型可能仍在思考或等待工具），需要时可手动停止，该回合结束后设备改用新的 agy 进程。
 
 agy reads its sign-in state only at startup. After you sign in or out in Litch, or sign in from a

@@ -33,7 +33,7 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
   const t = useT()
   const { c, font } = useTheme()
   const { roster, error, refresh } = useAgyAccounts(channel, deviceId, true)
-  const defaultAuth = useAcpAuth(channel, deviceId, 'agy', 'default')
+  const currentAuth = useAcpAuth(channel, deviceId, 'agy', roster?.current ?? 'default')
   const [menu, setMenu] = useState<AgyRow | null>(null)
   const [naming, setNaming] = useState<{ row: AgyRow | null; initial: string } | null>(null)
   const [asking, setAsking] = useState<{ kind: 'logout' | 'delete'; row: AgyRow } | null>(null)
@@ -54,11 +54,11 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
     )
   }
   const defaultName = t('agy.default')
-  const rows = agyRows(roster, defaultAuth.data)
+  const rows = agyRows(roster, currentAuth.data)
   const nameOf = (row: AgyRow) => agyRowName(row, defaultName)
   const changed = () => {
     changedAgyAccounts(channel, deviceId)
-    if (!defaultAuth.busy) void defaultAuth.run('read')
+    if (!currentAuth.busy) void currentAuth.run('read')
   }
   const work = async (job: () => Promise<unknown>) => {
     setBusy(true)
@@ -101,7 +101,7 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
       .filter(Boolean)
       .join(' · ')
   const active = rows.filter((row) => row.status !== 'removed').length
-  const issue = defaultAuth.data?.issue?.text
+  const issue = currentAuth.data?.issue?.text
   return (
     <ScrollView testID="hc:agy:accounts">
       <SectionLabel>{t('agy.accounts')}</SectionLabel>
@@ -156,7 +156,7 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
           kind="plain"
           label={t('hc.acp.refresh')}
           testID="hc:agy:refresh"
-          disabled={busy || defaultAuth.busy !== null}
+          disabled={busy || currentAuth.busy !== null}
           onPress={changed}
         />
       </View>

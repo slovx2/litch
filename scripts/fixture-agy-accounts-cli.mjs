@@ -2,7 +2,14 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -11,21 +18,36 @@ assert.ok(root?.startsWith('/tmp/laga-'))
 assert.ok(home && !relative(root, home).startsWith('..') && isAbsolute(binary ?? ''))
 assert.match(process.env.GOOGLE_GEMINI_BASE_URL ?? '', /^http:\/\/127\.0\.0\.1:\d+/)
 const args = process.argv.slice(2)
-const path = join(home, 'fixture-identity')
+const data = join(home, '.gemini', 'antigravity-cli')
+const forced = process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === 'true'
+const path = join(data, 'antigravity-oauth-token')
+const fakeLog = (identity) => {
+  const logs = join(data, 'log')
+  mkdirSync(logs, { recursive: true })
+  const mode = forced
+    ? 'Using file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set\n'
+    : ''
+  const email = identity
+    ? `applyAuthResult: email=${identity.toLowerCase()}@example.invalid, authMethod=consumer\n`
+    : ''
+  appendFileSync(join(logs, `acp-server-${process.pid}.log`), mode + email)
+}
 if (args.includes('--login')) {
   process.stdout.write('https://accounts.google.com/o/oauth2/auth?state=fixture\n')
   const input = createInterface({ input: process.stdin })
   const [code] = await once(input, 'line')
   input.close()
   assert.match(code, /^[ABC]$/)
+  mkdirSync(data, { recursive: true })
   writeFileSync(path, code, { mode: 0o600 })
   process.exit(0)
 }
 const identity = (() => {
+  if (!forced) return 'D'
   try {
     return readFileSync(path, 'utf8')
   } catch (error) {
-    if (error.code === 'ENOENT') return home === root ? 'D' : null
+    if (error.code === 'ENOENT') return null
     throw error
   }
 })()
@@ -69,6 +91,7 @@ const profile = `(version 1)
 (allow network-outbound (remote ip "localhost:*"))
 (allow network-outbound (remote unix-socket (subpath "${realpathSync(root)}")))
 (deny mach-lookup (global-name "com.apple.securityd" "com.apple.secd"))
+(deny file-read* file-write* (subpath "/Users"))
 (deny process-exec (literal "/usr/bin/open"))
 `
 const pathArg = (names, fallback) => {
@@ -139,6 +162,7 @@ if (args[0] !== 'acp') {
       } else send(initialized)
       return
     }
+    if (method === 'session/list') fakeLog(identity)
     if (method === 'session/list' && frame.result && identity)
       frame.result._meta = {
         antigravity: {

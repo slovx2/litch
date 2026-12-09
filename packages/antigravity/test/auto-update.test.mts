@@ -32,7 +32,7 @@ const dataDir = args[args.indexOf('--app-data-dir') + 1];
 const kind = args.includes('/usage') ? 'quota' : args.includes('--login') ? 'login'
   : args.includes('--app-data-dir') ? 'catalog' : 'session';
 appendFileSync(${JSON.stringify(log)}, JSON.stringify({
-  kind, home: process.env.HOME, disable: process.env.AGY_CLI_DISABLE_AUTO_UPDATE ?? null
+  kind, home: process.env.HOME, forced: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE ?? null, disable: process.env.AGY_CLI_DISABLE_AUTO_UPDATE ?? null
 }) + '\\n');
 if (kind === 'quota') process.stdout.write(${JSON.stringify(JSON.stringify(quota))});
 else if (kind === 'login') {
@@ -56,7 +56,13 @@ else if (kind === 'login') {
     };
     if (method === 'session/list') {
       if (kind === 'catalog') writeFileSync(join(process.env.HOME, '.gemini', dataDir, 'conversation_summaries.db'), 'fixture');
-      result = { sessions: [], _meta: { antigravity: { account: { id: process.env.HOME } } } };
+      const forced = process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === 'true';
+      if (forced && kind === 'session') {
+        const logs = join(process.env.HOME, '.gemini', 'antigravity-cli', 'log');
+        mkdirSync(logs, { recursive: true });
+        appendFileSync(join(logs, 'acp-server-' + process.pid + '.log'), 'Using file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set\\n');
+      }
+      result = { sessions: [], _meta: { antigravity: { account: { id: forced ? 'saved' : 'native' } } } };
     }
     if (method === 'session/new') result = {
       sessionId: 'fake-session',
@@ -119,9 +125,10 @@ else if (kind === 'login') {
         )
         assert.match((await call('thread/start', { cwd: home })).thread.id, /^agy:acp:/)
         await login()
-        const { account } = await call('litch/acp/accounts/add', { label: '独立账号' })
+        const { account } = await call('litch/acp/accounts/add', { label: '保存的账号' })
         const scope = { litchAgyAccountId: account.id }
         await login(scope, true)
+        await call('litch/acp/accounts/select', scope)
         assert.equal(
           (await call('account/rateLimits/read', scope)).rateLimitsByLimitId['agy:q'].primary
             .usedPercent,
@@ -132,7 +139,7 @@ else if (kind === 'login') {
             ({ id }: { id: string }) => id === 'fake-small',
           ),
         )
-        assert.match((await call('thread/start', { ...scope, cwd: home })).thread.id, /^agy:acp:@/)
+        assert.match((await call('thread/start', { ...scope, cwd: home })).thread.id, /^agy:acp:/)
         const launches = (await readFile(log, 'utf8'))
           .trim()
           .split('\n')
@@ -140,10 +147,10 @@ else if (kind === 'login') {
         const loginHomes = launches.filter((row) => row.kind === 'login').map((row) => row.home)
         assert.equal(loginHomes.length, 2)
         assert.equal(loginHomes[0], home)
-        assert.notEqual(loginHomes[1], home)
-        for (const accountHome of loginHomes) {
+        assert.equal(loginHomes[1], home)
+        for (const forced of [null, 'true']) {
           assert.deepEqual(
-            new Set(launches.filter((row) => row.home === accountHome).map((row) => row.kind)),
+            new Set(launches.filter((row) => row.forced === forced).map((row) => row.kind)),
             new Set(['quota', 'catalog', 'session', 'login']),
           )
         }

@@ -1,5 +1,5 @@
 // 构建 ACP、Antigravity 与设备后，显式给 TEST_AGY_CLI 指向隔离的官方 agy 1.5.25/1.5.26。
-// 模拟 OAuth、身份与额度；两个官方 CLI 进程在独立 HOME 向同一回环模型发请求。
+// 模拟 OAuth、身份与额度；官方 CLI 在同一个隔离 HOME 向同一回环模型发请求。
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
@@ -35,7 +35,7 @@ const upstream = join(root, 'agy.sock')
 mkdirSync(work)
 const requests = []
 const httpObservations = []
-const parallel = Promise.withResolvers()
+let gate
 const model = createServer(async (req, res) => {
   try {
     const chunks = []
@@ -47,12 +47,12 @@ const model = createServer(async (req, res) => {
       .map((row) => row.parts?.map((part) => part.text ?? '').join('\n') ?? '')
     const prompt = user.findLast((row) => row.includes('<USER_REQUEST>')) ?? user.at(-1) ?? ''
     const wire = req.headers['x-goog-api-key'] ?? req.url
-    const key = [
-      'fixture-account-a',
-      'fixture-account-b',
-      'fixture-account-c',
-      'fixture-device',
-    ].find((value) => wire.includes(value))
+    const key = Object.entries({
+      A: 'fixture-account-a',
+      B: 'fixture-account-b',
+      C: 'fixture-account-c',
+      default: 'fixture-device',
+    }).find(([, value]) => wire.includes(value))?.[0]
     httpObservations.push({
       key,
       prompt: prompt.slice(0, 180),
@@ -65,15 +65,9 @@ const model = createServer(async (req, res) => {
         prompt,
         managerTools: JSON.stringify(body.tools).includes('manager_summary'),
       })
-      if (prompt.includes('ACCOUNT_PARALLEL')) {
-        if (requests.filter((row) => row.prompt.includes('ACCOUNT_PARALLEL')).length === 2)
-          parallel.resolve()
-        await Promise.race([
-          parallel.promise,
-          sleep(12_000).then(() => {
-            throw new Error('并行回合未同时到达')
-          }),
-        ])
+      if (prompt.includes('ACCOUNT_HOLD') && gate) {
+        gate.started.resolve()
+        await gate.release.promise
       }
     }
     const result = JSON.stringify({
@@ -217,63 +211,22 @@ try {
   await waitDevice()
   const add = async (label) =>
     (await client.call('litch/acp/accounts/add', { harness: 'agy', label })).account.id
-  const [a, b] = await Promise.all([add('试验甲'), add('试验乙')])
-  await Promise.all([login(a, 'A'), login(b, 'B')])
-  const [ta, tb] = await Promise.all([start(a), start(b)])
-  assert.equal(agyAccountOf(ta), a)
-  assert.equal(agyAccountOf(tb), b)
-  await Promise.all([turn(ta, 'ACCOUNT_PARALLEL_A'), turn(tb, 'ACCOUNT_PARALLEL_B')])
-  expectKey('ACCOUNT_PARALLEL_A', 'fixture-account-a')
-  expectKey('ACCOUNT_PARALLEL_B', 'fixture-account-b')
-  const quotas = await Promise.all(
-    [a, b].map((id) => client.call('account/rateLimits/read', scope(id))),
-  )
-  assert.deepEqual(
-    quotas.map((quota) => quota.rateLimitsByLimitId['agy:model-5h'].primary.usedPercent),
-    [20, 70],
-  )
-  console.log('通过：两个真实 ACP 并发使用不同假 key；两份模拟额度同名窗口分别为 20% 和 70%。')
-
-  const duplicate = await add('冲突槽')
-  await assert.rejects(login(duplicate, 'A'), (error) =>
-    /身份.*不符|另一账号槽/.test(error.message),
-  )
-  assert.match(
-    (await client.fails('thread/start', { ...scope(duplicate), cwd: work })).message,
-    /身份冲突/,
-  )
-  await close()
-  await open()
-  await waitDevice()
-  await client.call('thread/resume', { threadId: ta })
-  await turn(ta, 'ACCOUNT_RESUME_A')
-  expectKey('ACCOUNT_RESUME_A', 'fixture-account-a')
-  assert.ok(
-    requests
-      .find((row) => row.prompt.includes('ACCOUNT_RESUME_A'))
-      .context.includes('ACCOUNT_PARALLEL_A'),
-  )
-  const result = await client.call('litch/session/agyAccountHandover', {
-    threadId: ta,
-    litchAgyAccountId: b,
-    summary: 'ACCOUNT_HANDOVER_ONLY',
-  })
-  assert.equal(agyAccountOf(result.threadId), b)
-  await until(
-    () => requests.some((row) => row.prompt.includes('ACCOUNT_HANDOVER_ONLY')),
-    '接班摘要',
-  )
-  expectKey('ACCOUNT_HANDOVER_ONLY', 'fixture-account-b')
-  assert.ok(
-    !requests
-      .find((row) => row.prompt.includes('ACCOUNT_HANDOVER_ONLY'))
-      .context.includes('ACCOUNT_PARALLEL_A'),
-  )
-  console.log('通过：串号报错；设备和路由重启后原槽恢复；普通会话交接只转给目标槽审核过的摘要。')
-
-  const created = await client.call('litch/manager/create', {
-    ...scope(a),
-    name: '多账号经理夹具',
+  const select = (id) => client.call('litch/acp/accounts/select', scope(id))
+  const a = await add('试验甲')
+  const b = await add('试验乙')
+  const quota = async (id, percent) => {
+    const value = await client.call('account/rateLimits/read', scope(id))
+    assert.equal(value.rateLimitsByLimitId['agy:model-5h'].primary.usedPercent, percent)
+  }
+  await login(a, 'A')
+  await select(a)
+  const ordinary = await start(a)
+  assert.equal(agyAccountOf(ordinary), 'default')
+  await turn(ordinary, 'ACCOUNT_FIRST_A')
+  await quota(a, 20)
+  const { manager } = await client.call('litch/manager/create', {
+    harness: 'agy',
+    name: '共享账号经理夹具',
     cwd: work,
     scope: '',
     rules: '',
@@ -285,126 +238,82 @@ try {
     contact: { ...MANAGER_DEFAULT_CONTACT },
     firstTask: 'ACCOUNT_MANAGER_A',
   })
-  const manager = created.manager
   await until(() => requests.some((row) => row.prompt.includes('ACCOUNT_MANAGER_A')), '经理首轮')
-  expectKey('ACCOUNT_MANAGER_A', 'fixture-account-a')
   await until(() => !dev.device.sessionTree.isActive(manager.threadId), '经理空闲')
-  const spawn = (marker, slot) =>
-    client.call('litch/session/start', {
-      parentThreadId: manager.threadId,
-      kind: 'fresh',
-      title: marker,
-      prompt: marker,
-      wakeParent: false,
-      ...(slot ? { litchAgyAccountId: slot } : {}),
-    })
-  const first = await spawn('ACCOUNT_LINE_INHERITS')
-  const second = await spawn('ACCOUNT_LINE_SELECTED', b)
-  assert.equal(agyAccountOf(first.threadId), a)
-  assert.equal(agyAccountOf(second.threadId), b)
-  await until(
-    () => requests.some((row) => row.prompt.includes('ACCOUNT_LINE_SELECTED')),
-    '指定账号工作线',
-  )
-  expectKey('ACCOUNT_LINE_INHERITS', 'fixture-account-a')
-  expectKey('ACCOUNT_LINE_SELECTED', 'fixture-account-b')
+  const line = await client.call('litch/session/start', {
+    parentThreadId: manager.threadId,
+    kind: 'fresh',
+    title: '首条工作线',
+    prompt: 'ACCOUNT_LINE_A',
+    wakeParent: false,
+  })
+  await until(() => requests.some((row) => row.prompt.includes('ACCOUNT_LINE_A')), '工作线首轮')
+  await until(() => !dev.device.sessionTree.isActive(line.threadId), '工作线空闲')
+  expectKey('ACCOUNT_MANAGER_A', 'A')
+  expectKey('ACCOUNT_LINE_A', 'A')
+
+  await login(b, 'B')
+  assert.equal((await client.call('litch/acp/accounts/list', { harness: 'agy' })).current, a)
+  await select(b)
+  await quota(b, 70)
+  gate = { started: Promise.withResolvers(), release: Promise.withResolvers() }
+  const held = turn(ordinary, 'ACCOUNT_HOLD_B')
+  try {
+    await Promise.race([
+      gate.started.promise,
+      sleep(15_000).then(() => assert.fail('回合未到回环')),
+    ])
+    await assert.rejects(select(a), (error) => /运行中的|进行中的/.test(error.message))
+  } finally {
+    gate.release.resolve()
+  }
+  await held
+  expectKey('ACCOUNT_HOLD_B', 'B')
+  const hasHistory = (marker, history) =>
+    requests.some((row) => row.prompt.includes(marker) && row.context.includes(history))
+  assert.ok(hasHistory('ACCOUNT_HOLD_B', 'ACCOUNT_FIRST_A'))
+  await turn(manager.threadId, 'ACCOUNT_MANAGER_B')
+  await turn(line.threadId, 'ACCOUNT_LINE_B')
+  expectKey('ACCOUNT_MANAGER_B', 'B')
+  expectKey('ACCOUNT_LINE_B', 'B')
+  assert.ok(hasHistory('ACCOUNT_MANAGER_B', 'ACCOUNT_MANAGER_A'))
+  assert.ok(hasHistory('ACCOUNT_LINE_B', 'ACCOUNT_LINE_A'))
 
   const { task } = await client.call('litch/task/create', {
-    name: '多账号定时夹具',
-    prompt: 'ACCOUNT_SCHEDULED_B',
+    name: '共享账号定时夹具',
+    prompt: 'ACCOUNT_TASK_B',
     schedule: { type: 'interval', minutes: 60 },
     timezone: 'UTC',
     target: {
       kind: 'newThread',
-      ...scope(b),
+      harness: 'agy',
       cwd: work,
       workspaceId: null,
       settings: { model: null, effort: null, permission: null },
     },
   })
-  const run = async () => (await client.call('litch/task/runNow', { id: task.id })).run
-  const findRun = async (id, status) =>
-    (await client.call('litch/task/runs/list', { taskId: task.id })).data.find(
-      (row) => row.id === id && row.status === status,
-    )
-  const firstRun = await run()
-  await until(() => findRun(firstRun.id, 'succeeded'), '定时任务成功')
-  assert.equal(agyAccountOf((await findRun(firstRun.id, 'succeeded')).threadId), b)
-  expectKey('ACCOUNT_SCHEDULED_B', 'fixture-account-b')
-  await until(() => !dev.device.sessionTree.isActive(second.threadId), '工作线空闲')
-  await until(() => !dev.device.sessionTree.isActive(manager.threadId), '经理接班前空闲')
-  const attached = (
-    await client.call('litch/task/create', {
-      name: '保留经理定时任务',
-      prompt: '仍然归经理',
-      schedule: { type: 'interval', minutes: 60 },
-      timezone: 'UTC',
-      status: 'paused',
-      target: { kind: 'thread', harness: 'agy', threadId: manager.threadId },
-    })
-  ).task
-  const preview = await client.call('litch/manager/reset/preview', {
-    managerId: manager.id,
-    target: { ...scope(b), model: null, effort: null, permission: 'acp:mode:default' },
-  })
-  assert.equal(preview.canSubmit, true, JSON.stringify(preview.reasons))
-  const escalation = await client.call('litch/manager/reset/preview', {
-    managerId: manager.id,
-    target: { ...preview.target, permission: ':danger-full-access' },
-  })
-  assert.equal(escalation.canSubmit, false)
-  await client.call('litch/manager/reset', {
-    managerId: manager.id,
-    target: preview.target,
-    requestId: 'account-takeover',
-    expectedSettingsHash: preview.expectedSettingsHash,
-    expectedThreadId: preview.expectedThreadId,
-  })
-  await until(() => {
-    const reset = dev.device.managers.manager(manager.id).reset
-    if (['failed', 'summaryFailed'].includes(reset?.phase)) assert.fail(JSON.stringify(reset))
-    return reset?.operation?.handover === 'accepted'
-  }, '经理跨账号接班')
-  const successor = dev.device.managers.manager(manager.id)
-  assert.equal(agyAccountOf(successor.threadId), b)
-  assert.ok(successor.historyThreadIds.includes(manager.threadId))
-  assert.equal(
-    (await client.call('litch/task/list')).data.find((row) => row.id === attached.id).target
-      .threadId,
-    successor.threadId,
+  const { run } = await client.call('litch/task/runNow', { id: task.id })
+  await until(
+    async () =>
+      (await client.call('litch/task/runs/list', { taskId: task.id })).data.some(
+        (row) => row.id === run.id && row.status === 'succeeded',
+      ),
+    '定时任务跟随 B',
   )
-  const handoverHistory = await client.call('thread/read', {
-    threadId: successor.threadId,
-    includeTurns: true,
-  })
-  assert.match(JSON.stringify(handoverHistory.thread.turns), /litch-manager-handover:/)
-  await until(() => !dev.device.sessionTree.isActive(successor.threadId), '接班后的经理空闲')
-  await turn(successor.threadId, 'ACCOUNT_MANAGER_B_AFTER_HANDOVER')
-  const received = requests.find((row) => row.prompt.includes('ACCOUNT_MANAGER_B_AFTER_HANDOVER'))
-  assert.equal(received?.key, 'fixture-account-b', JSON.stringify(httpObservations.slice(-15)))
-  assert.equal(received?.managerTools, true)
-  console.log('通过：经理跨账号接班保持 Default 权限、经理 ID、工具与定时任务，旧会话进入历史。')
-  await client.call('litch/acp/auth/logout', scope(b))
-  assert.match(
-    (await client.fails('turn/start', { threadId: tb, input: input('DO_NOT_SEND') })).message,
-    /未登录/,
-  )
-  await client.call('litch/acp/accounts/delete', scope(b))
-  const failedRun = await run()
-  await until(() => findRun(failedRun.id, 'failed'), '已移除账号的定时任务受阻')
-  assert.match((await findRun(failedRun.id, 'failed')).error.message, /已移除/)
-  assert.equal(
-    (await client.call('thread/read', { threadId: tb, includeTurns: true })).thread.id,
-    tb,
-  )
-  await turn(ta, 'ACCOUNT_A_STILL_AVAILABLE')
-  expectKey('ACCOUNT_A_STILL_AVAILABLE', 'fixture-account-a')
+  expectKey('ACCOUNT_TASK_B', 'B')
+  await select(a)
+  await quota(a, 20)
+  await client.call('thread/resume', { threadId: ordinary })
+  await turn(ordinary, 'ACCOUNT_BACK_A')
+  expectKey('ACCOUNT_BACK_A', 'A')
+  assert.ok(hasHistory('ACCOUNT_BACK_A', 'ACCOUNT_HOLD_B'))
+  assert.equal((await client.call('litch/acp/accounts/list', { harness: 'agy' })).current, a)
   console.log(
-    '通过：经理与默认工作线继承甲，指定工作线与定时任务使用乙；乙退出、删除后保留历史，阻止发送且不影响甲。',
+    '通过：共享原会话 ID；A → B → A 保留历史；忙碌回合拒绝切换；经理、工作线、定时任务与额度跟随。',
   )
 } finally {
+  gate?.release.resolve()
   await close()
-  model.closeAllConnections()
-  await new Promise((resolve) => model.close(resolve))
+  model.close()
   rmSync(root, { recursive: true, force: true })
 }

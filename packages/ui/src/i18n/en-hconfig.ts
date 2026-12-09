@@ -6,6 +6,10 @@ const plural = (n: string | number | undefined, one: string, many: string) =>
   `${n} ${Number(n) === 1 ? one : many}`
 
 export const enHconfig: Record<keyof typeof zhHconfig, Entry> = {
+  'agy.state.unavailable': 'Unavailable',
+  'agy.status.unavailable': 'Unavailable',
+  'agy.legacyReadOnly':
+    'This conversation is read-only because it belongs to a legacy account folder',
   'agy.account': 'Antigravity account',
   'agy.accounts': 'Accounts',
   'agy.default': 'Default account',
@@ -22,13 +26,13 @@ export const enHconfig: Record<keyof typeof zhHconfig, Entry> = {
   'agy.statusTip.default': 'The agy sign-in on this device, shared with agy in the terminal',
   'agy.statusTip.mismatch':
     'The Google account that signed in does not match this account. Sign in with the original account.',
-  'agy.statusTip.removed': (p) =>
-    `${p.count} ${Number(p.count) === 1 ? 'conversation' : 'conversations'} kept. Sign in with the same account to continue.`,
+  'agy.statusTip.removed': '{count} conversations kept as read-only history',
   'agy.current': 'Current',
-  'agy.currentTip': 'New Antigravity sessions in Litch use this account by default',
+  'agy.currentTip':
+    'This account applies to agy started by Litch. agy in your terminal keeps the device sign-in.',
   'agy.act.login': 'Sign in',
   'agy.act.relogin': 'Sign in again',
-  'agy.act.select': 'Make current',
+  'agy.act.select': 'Switch to account',
   'agy.act.quota': 'Limits',
   'agy.act.rename': 'Rename',
   'agy.act.logout': 'Sign out',
@@ -42,7 +46,7 @@ export const enHconfig: Record<keyof typeof zhHconfig, Entry> = {
   'agy.next': 'Next: sign in',
   'agy.delete.title': 'Remove {name}?',
   'agy.delete.note':
-    'Signs this account out and removes it from the list. Conversations are kept; sign in with the same account to continue them.',
+    'Removes the saved sign-in from this device. Shared conversations and read-only history are kept.',
   'agy.logout.title': 'Sign out of {name}?',
   'agy.logout.note': 'Clears this account’s sign-in on this device. Conversations are kept.',
   'agy.logout.noteDefault':

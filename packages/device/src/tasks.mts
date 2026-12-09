@@ -2,11 +2,6 @@
 // 和终端、工作区并列。任务和运行记录存在 tasks.sqlite（task-store.mts），按日程由 task-scheduler.mts 触发，
 // 一次运行怎么驱动引擎在 task-run.mts。这里是客户端的方法（litch/task/*）和通知，以及给 litch_tasks 工具用的那几样操作。
 import { randomUUID } from 'node:crypto'
-import {
-  AGY_ACCOUNTS,
-  AGY_DEFAULT_ACCOUNT,
-  isAgyAccountId,
-} from '../../protocol/src/agy-accounts.mjs'
 import { EXTENSION } from '../../protocol/src/device.mjs'
 import {
   DEVICE_TASK_CHANGED,
@@ -358,47 +353,11 @@ export class DeviceTasks {
         value.workspaceId == null ? null : requiredId(value.workspaceId, 'target.workspaceId')
       if (workspaceId !== null) this.requireWorkspace(workspaceId)
       const cwd = taskCwd(value.cwd)
-      let account = value.litchAgyAccountId
-      if (account !== undefined || harness === 'agy') {
-        if (harness !== 'agy' || (account !== undefined && !isAgyAccountId(account)))
-          throw badTarget(
-            'target.litchAgyAccountId',
-            'Choose a valid Antigravity subscription account',
-          )
-        const link = await this.options.openEngineLink(harness)
-        try {
-          if (
-            Array.isArray(link.runtime?.extensions) &&
-            link.runtime.extensions.includes(AGY_ACCOUNTS)
-          ) {
-            const roster = await link.request('litch/acp/accounts/list', {})
-            if (account === undefined && roster.subscription === true) account = AGY_DEFAULT_ACCOUNT
-            if (
-              account !== undefined &&
-              !roster.accounts.some(
-                (slot: { id: string; state: string }) =>
-                  slot.id === account && slot.state === 'ready',
-              )
-            )
-              throw badTarget(
-                'target.litchAgyAccountId',
-                'The Antigravity account is not available',
-              )
-          } else if (account !== undefined)
-            throw badTarget(
-              'target.litchAgyAccountId',
-              'Antigravity account selection is unavailable',
-            )
-        } finally {
-          link.close()
-        }
-      }
       const worktree = optionalWorktree(value.worktree)
       if (worktree) await this.requireRepo(cwd)
       return {
         kind: 'newThread',
         harness,
-        ...(isAgyAccountId(account) ? { litchAgyAccountId: account } : {}),
         cwd,
         workspaceId,
         settings: sessionSettings(value.settings),

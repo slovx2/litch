@@ -1,6 +1,5 @@
 import { AGY_ACCOUNT_HANDOVER } from '../../protocol/src/agy-accounts.mjs'
 import { isQuestionSourceId } from '../../protocol/src/pending-asks.mjs'
-import { agyAccountHandover } from './agy-account-handover.mjs'
 // 会话树里客户端发起的方法（litch/session/*、litch/sessionProposal/*，参数和应答见
 // packages/protocol/src/session-tree.mts）。只有聚合面有，由设备进程自己答，不转给引擎；
 // 设置里“会话编排”关着时一律回“不支持”（设备信息里这时也不列 sessionTree）。
@@ -133,7 +132,7 @@ export async function sessionTreeCall(
       )
     }
     case AGY_ACCOUNT_HANDOVER:
-      return agyAccountHandover(tree, fields)
+      throw new DeviceError('unsupported', '请在 Antigravity 账号页切换当前账号，原会话可继续')
     case SESSION_TREE_METHOD.start: {
       const wakeParent = fields.wakeParent
       if (typeof wakeParent !== 'boolean')

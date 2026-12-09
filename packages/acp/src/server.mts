@@ -263,12 +263,13 @@ export class AcpServer {
     env: NodeJS.ProcessEnv = process.env,
     timingLog: JsonlLog | null = turnTimingLog,
     agyThreadPrefix = 'agy:acp:',
+    historyOnly = false,
   ) {
     this.timingLog = timingLog
     this.agentId = agentId(env)
     this.agyDeviceSocket = env.LITCH_DEVICE_SOCKET ?? ''
     this.agyThreadPrefix = agyThreadPrefix
-    this.store = new AcpStore(home)
+    this.store = new AcpStore(home, historyOnly)
     this.projects = new ProjectStore(this.store.db, {
       find: (id) => this.thread(id),
       recency: (ids) => {
@@ -1032,6 +1033,9 @@ export class AcpServer {
   accountBusy(): boolean {
     return [...this.live.values()].some(
       (live) =>
+        !!this.shells
+          ?.collection(live.projection.thread.id)
+          .some((task) => task.status === 'running') ||
         !!live.running ||
         !!live.projection.active ||
         !!this.agyBackground?.tasks(live.projection.thread.id).length,
@@ -2522,7 +2526,7 @@ export class AcpServer {
     this.closed = true
     this.agyBackground?.close()
     for (const id of this.unsolicited.keys()) this.finishUnsolicited(id, true)
-    this.terminalLogin.close()
+    await this.terminalLogin.close()
     this.requests.reject(() => true, '适配器正在关闭')
     await this.shells?.close()
     for (const live of this.live.values()) {
@@ -2537,6 +2541,7 @@ export class AcpServer {
       this.agyManaged?.close(signalled),
       this.agyCatalog?.close(signalled),
     ])
+    this.agyCatalog?.flushRefresh()
     // agent 退出后，接回途中或正在收尾的回合仍可能写本地历史。
     await Promise.allSettled(
       [...this.live.values()].flatMap((live) => (live.running ? [live.running.done] : [])),

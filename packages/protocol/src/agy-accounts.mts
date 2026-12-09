@@ -1,4 +1,4 @@
-/** 官方 Antigravity ACP 账号槽。槽 ID 属于设备，显示名可改；从不包含凭据。 */
+/** 官方 Antigravity ACP 保存的账号。ID 属于设备，显示名可改；从不包含凭据。 */
 export const AGY_ACCOUNTS = 'litchAgyAccounts'
 export const AGY_DEFAULT_ACCOUNT = 'default'
 export const AGY_ACCOUNT_FIELD = 'litchAgyAccountId'
@@ -21,16 +21,16 @@ export function isAgyMode(value: unknown): value is string {
   return typeof value === 'string' && /^acp:mode:[a-zA-Z0-9_-]+$/.test(value)
 }
 
-export type AgyAccountState = 'ready' | 'signedOut' | 'mismatch' | 'deleted'
+export type AgyAccountState = 'ready' | 'signedOut' | 'mismatch' | 'unavailable' | 'deleted'
 export interface AgyAccount {
   id: string
   label: string | null
   state: AgyAccountState
   identityVerified: boolean
   verificationRequired?: true
-  /** 最近一次登录的 Google 邮箱，只作显示，不作身份核验。取自 agy 自己的日志，可能缺。 */
+  /** 最近一次已确认的 Google 邮箱，可能缺。 */
   email?: string
-  /** 槽数据目录里保留的 agy 会话数；默认槽不统计。没有时不给。 */
+  /** 旧独立目录保留的只读会话数，没有时不给。 */
   sessions?: number
 }
 

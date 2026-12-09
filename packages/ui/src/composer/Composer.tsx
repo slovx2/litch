@@ -195,9 +195,14 @@ export function Composer(props: ComposerProps) {
   const { channel, replica } = useServices()
   const accountId = agyAccountOf(sessionId ?? '')
   const { roster } = useAgyAccounts(channel, deviceId, !!accountId && !hostBlocked)
-  const slot = roster?.accounts.find((row) => row.id === accountId)
+  const slot = roster?.accounts.find((row) => row.id === roster.current)
   const blocked =
-    hostBlocked ?? (slot && slot.state !== 'ready' ? t(`agy.state.${slot.state}`) : null)
+    hostBlocked ??
+    (accountId && accountId !== 'default'
+      ? t('agy.legacyReadOnly')
+      : slot && slot.state !== 'ready'
+        ? t(`agy.state.${slot.state}`)
+        : null)
 
   /** 选中回答加的评论：按会话存在 drafts.ts 里，对话区也在看（原文上的标记） */
   const comments = useDraftComments(draftKey)
@@ -1176,7 +1181,6 @@ export function Composer(props: ComposerProps) {
                   ? {
                       deviceId,
                       harness: props.harness,
-                      account: props.agyAccount ?? agyAccountOf(props.sessionId ?? ''),
                     }
                   : undefined
               }

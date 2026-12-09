@@ -22,7 +22,6 @@ import { middlePath } from '../app/path-display.ts'
 import { useKey, useServices } from '../app/services.tsx'
 import { showToast } from '../app/toasts.tsx'
 import { useAssistant, warmManualDir } from '../assist/useAssistant.ts'
-import { AgyAccountSelect } from '../devices/hconfig/AgyAccountSelect.tsx'
 import { useAgyAccounts } from '../devices/hconfig/useAgyAccounts.ts'
 import { FailureNote, shownState, useReconnect } from '../devices/status.tsx'
 import { parseGoalCommand } from '../goal/logic.ts'
@@ -334,15 +333,7 @@ export function NewSession({ draft, onPlace, onCreated, onDevices, assist }: New
     deviceId,
     harnessId === 'agy' && device?.connection === 'online',
   )
-  const [pickedAccount, setPickedAccount] = useState<{
-    deviceId: string
-    account?: string | undefined
-  }>()
-  const account =
-    harnessId === 'agy' && roster?.subscription
-      ? ((pickedAccount?.deviceId === deviceId ? pickedAccount.account : undefined) ??
-        roster.current)
-      : undefined
+  const account = harnessId === 'agy' && roster?.subscription ? roster.current : undefined
   const accountBlocked =
     !!account && roster?.accounts.find((row) => row.id === account)?.state !== 'ready'
   const options = useComposeOptions(deviceId, harness?.id, undefined, account)
@@ -594,13 +585,6 @@ export function NewSession({ draft, onPlace, onCreated, onDevices, assist }: New
       <div className="dock-wrap">
         <div className="dock" style={wireStyle(device?.wire)}>
           <div className="dock-in">
-            {harnessId === 'agy' ? (
-              <AgyAccountSelect
-                roster={roster}
-                value={account}
-                onChange={(account) => setPickedAccount({ deviceId, account })}
-              />
-            ) : null}
             {permissionFallback ? <p role="status">{t('permission.project.fallback')}</p> : null}
             <Composer
               projectPermission={project}

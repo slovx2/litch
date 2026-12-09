@@ -29,7 +29,7 @@ export interface AcpAuthLogin {
 export interface AcpControlsRequests {
   'litch/acp/accounts/list': {
     params: { harness: 'agy' }
-    /** current：Litch 新建会话默认选用的账号槽 */
+    /** current：本设备所有 Litch Antigravity 订阅会话的生效账号 */
     result: { accounts: AgyAccount[]; subscription: boolean; current: string }
   }
   'litch/acp/accounts/select': {
