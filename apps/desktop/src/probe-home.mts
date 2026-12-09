@@ -505,9 +505,9 @@ export function judgeHome(probe: HomeProbe, real: boolean): string[] {
     ) {
       failed.push(`换了设备，项目的清单没有跟着换：${localSpaces}；${buildSpaces}；${nasSpaces}`)
     }
-    // 本机上的 Codex 没装：列着，选不了；另一台上五个都能选；第三台只有一个，不出选择器
+    // 模拟本机有 Antigravity，Codex 未安装但仍列出；build-01 有 OpenCode；nas 只有一个入口。
     if (
-      localHarness !== 'Claude Code|Pi|dsh|Codex' ||
+      localHarness !== 'Claude Code|Pi|dsh|Antigravity|Codex' ||
       buildHarness !== 'Claude Code|Pi|dsh|Codex|OpenCode' ||
       nasHarness !== '（没有）'
     ) {

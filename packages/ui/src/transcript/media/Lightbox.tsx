@@ -345,7 +345,7 @@ export function Lightbox({
         ) : null}
         <button
           type="button"
-          className="ibtn"
+          className="ibtn media-lightbox-close"
           title={t('viewer.close')}
           aria-label={t('viewer.close')}
           onClick={close}

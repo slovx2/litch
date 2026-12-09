@@ -95,21 +95,34 @@ export function DiagnosticsScreen() {
   const [records] = useState(() => diagnostics.records())
   const [selected, setSelected] = useState<string | null>(null)
   const record = records.find((one) => one.id === selected)
+  const dateTime = new Intl.DateTimeFormat(t.lang, {
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    second: 'numeric',
+  })
   return (
     <Screen title={t('diagnostics.title')} testID="diagnostics:history">
       <ScrollView contentContainerStyle={[styles.content, { paddingBottom: bottom + 20 }]}>
         {records.length ? (
-          records.map((item) => (
-            <Row
-              key={item.id}
-              title={t(item.kind === 'fatal' ? 'diagnostics.crashed' : 'diagnostics.renderFailed')}
-              meta={new Date(item.at).toLocaleString(t.lang)}
-              detail={item.message}
-              onPress={() => setSelected((id) => (id === item.id ? null : item.id))}
-              selected={item.id === selected}
-              testID="diagnostics:record"
-            />
-          ))
+          records.map((item) => {
+            const at = new Date(item.at).getTime()
+            return (
+              <Row
+                key={item.id}
+                title={t(
+                  item.kind === 'fatal' ? 'diagnostics.crashed' : 'diagnostics.renderFailed',
+                )}
+                meta={Number.isFinite(at) ? dateTime.format(at) : undefined}
+                detail={item.message}
+                onPress={() => setSelected((id) => (id === item.id ? null : item.id))}
+                selected={item.id === selected}
+                testID="diagnostics:record"
+              />
+            )
+          })
         ) : (
           <Empty title={t('diagnostics.empty')} />
         )}

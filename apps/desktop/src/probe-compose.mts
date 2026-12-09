@@ -595,6 +595,11 @@ export async function composeProbe(real: boolean): Promise<ComposeProbe> {
       ?.some(([, images]) => images.some((image) => image.url.startsWith('data:image/png')))
   )
     throw new Error('图片草稿未写入桌面应用数据目录')
+  const closeImage = (viewer: HTMLDialogElement) => {
+    const button = viewer.querySelector<HTMLButtonElement>('.media-lightbox-close')
+    if (!button) throw new Error('图片查看器缺少关闭按钮')
+    button.click()
+  }
   // 用户在发送前检查粘贴的图片；原 imageViewed 只覆盖已发送的消息气泡。
   const imageArea = await until('图片草稿输入框', area)
   write(imageArea, '查看图片时保留的草稿')
@@ -618,7 +623,7 @@ export async function composeProbe(real: boolean): Promise<ComposeProbe> {
     one<HTMLDialogElement>('dialog.media-lightbox[open]'),
   )
   // 共用灯箱的真实遮罩点击由媒体窗口验收覆盖；此处确认关闭后草稿焦点和选择区不变。
-  draftViewer.querySelector<HTMLButtonElement>('.media-lightbox-tools button:last-child')?.click()
+  closeImage(draftViewer)
   await until(
     '关闭共用草稿大图并回到输入框',
     () => !one('dialog.media-lightbox') && document.activeElement === area(),
@@ -647,7 +652,7 @@ export async function composeProbe(real: boolean): Promise<ComposeProbe> {
       one<HTMLDialogElement>('dialog.media-lightbox[open]'),
     )
     imageDraftViewed &&= shown.querySelector('img')?.alt === `${source}.png`
-    one<HTMLButtonElement>('.media-lightbox-tools button:last-child')?.click()
+    closeImage(shown)
     await until(
       `${source} 预览关闭`,
       () => !one('dialog.media-lightbox') && document.activeElement === imageArea,
@@ -706,7 +711,7 @@ export async function composeProbe(real: boolean): Promise<ComposeProbe> {
   const seen = Boolean(
     viewer.querySelector('img')?.getAttribute('src')?.startsWith('data:image/png'),
   )
-  one<HTMLButtonElement>('.media-lightbox-tools button:last-child')?.click()
+  closeImage(viewer)
   await until('大图关上', () => !one('dialog.media-lightbox'))
   const imageViewed = seen
   await until('带图的回合结束', () => !running() && !one('.tray-row'), 60_000)
