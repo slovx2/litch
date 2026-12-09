@@ -30,7 +30,13 @@ import { copyValue } from '../value.mjs'
 import { refreshClaudeContext, sampleClaude } from './sample-hc-claude.mjs'
 import { CODEX_CALLBACK_PORT, sampleCodex } from './sample-hc-codex.mjs'
 import { hashOf, type SampleHc, type SampleHome, t } from './sample-hc-kit.mjs'
-import { DSH_CALLBACK_PORT, sampleDsh, sampleOpencode, samplePi } from './sample-hc-others.mjs'
+import {
+  DSH_CALLBACK_PORT,
+  sampleAgy,
+  sampleDsh,
+  sampleOpencode,
+  samplePi,
+} from './sample-hc-others.mjs'
 
 export interface MockHarnessConfigHost {
   clock: Clock
@@ -73,6 +79,7 @@ const SAMPLES: Record<string, (home: SampleHome) => SampleHc> = {
   opencode: sampleOpencode,
   pi: samplePi,
   dsh: sampleDsh,
+  agy: sampleAgy,
 }
 
 /** 一个 harness 浏览器登录回调的端口（示例） */

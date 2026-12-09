@@ -340,7 +340,8 @@ export function NewSession({ draft, onPlace, onCreated, onDevices, assist }: New
   }>()
   const account =
     harnessId === 'agy' && roster?.subscription
-      ? ((pickedAccount?.deviceId === deviceId ? pickedAccount.account : undefined) ?? 'default')
+      ? ((pickedAccount?.deviceId === deviceId ? pickedAccount.account : undefined) ??
+        roster.current)
       : undefined
   const accountBlocked =
     !!account && roster?.accounts.find((row) => row.id === account)?.state !== 'ready'

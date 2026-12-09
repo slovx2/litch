@@ -150,6 +150,7 @@ test('示例数据：每种类型的设置都有，还有一项这一版不认�
       ['claude-code', 'listening'],
       ['pi', 'failed'],
       ['dsh', 'off'],
+      ['agy', 'off'],
       // codex 的入口没开；开了也起不来，它的运行时不在
       ['codex', 'off'],
     ],

@@ -216,6 +216,7 @@ test('完整模式的设备：一个 harness 不可用，说得出原因，设�
       ['claude-code', 'ready'],
       ['pi', 'ready'],
       ['dsh', 'ready'],
+      ['agy', 'ready'],
       ['codex', 'unavailable'],
     ],
   )

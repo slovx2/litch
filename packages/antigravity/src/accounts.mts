@@ -1,6 +1,16 @@
 import { randomUUID } from 'node:crypto'
-import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { homedir } from 'node:os'
+import { join, relative } from 'node:path'
 import {
   AGY_ACCOUNT_ID,
   AGY_DEFAULT_ACCOUNT,
@@ -12,7 +22,11 @@ import { resolveHostCli } from '../../shared/src/host-cli.mjs'
 import { ProtocolError } from '../../shared/src/protocol-contract.mjs'
 
 type Identity = Partial<Record<'subject' | 'id' | 'email', string>>
-type Slot = Omit<AgyAccount, 'identityVerified'> & { identity?: Identity }
+type Slot = Omit<AgyAccount, 'identityVerified' | 'sessions'> & {
+  identity?: Identity
+  /** Litch 新建会话默认选用的槽；最多一个 */
+  current?: true
+}
 
 const defaultSlot: Slot = { id: AGY_DEFAULT_ACCOUNT, label: null, state: 'ready' }
 const protectedDirectory = (path: string) => {
@@ -22,11 +36,8 @@ const protectedDirectory = (path: string) => {
     throw new ProtocolError(-32004, 'Antigravity 账号目录不能重定向')
 }
 const identityFields = ['subject', 'id', 'email'] as const
-
-function display(slot: Slot): AgyAccount {
-  const { id, label, state, identity } = slot
-  return { id, label, state, identityVerified: state === 'ready' && !!identity }
-}
+const isDirectory = (path: string) =>
+  lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true
 
 function labelOf(given: unknown): string {
   if (
@@ -69,8 +80,98 @@ export class AgyAccounts {
     this.slots = rows
   }
 
+  private display(slot: Slot): AgyAccount {
+    const { id, label, state, identity, email } = slot
+    const sessions = this.sessions(id)
+    return {
+      id,
+      label,
+      state,
+      identityVerified: state === 'ready' && !!identity,
+      ...(email ? { email } : {}),
+      ...(sessions ? { sessions } : {}),
+    }
+  }
+
   list(): AgyAccount[] {
-    return this.slots.map(display)
+    return this.slots.map((slot) => this.display(slot))
+  }
+
+  /** Litch 新建会话默认选用的槽；选中的槽不可用时回到默认槽 */
+  current(): string {
+    return (
+      this.slots.find((slot) => slot.current && slot.state === 'ready')?.id ?? AGY_DEFAULT_ACCOUNT
+    )
+  }
+
+  select(id: string): string {
+    const slot = this.assertPresent(id)
+    if (slot.state !== 'ready')
+      throw new ProtocolError(-32004, '请先登录这个 Antigravity 账号，再设为当前')
+    const rows = this.slots.map(({ current: _, ...row }) =>
+      row.id === id && id !== AGY_DEFAULT_ACCOUNT ? { ...row, current: true as const } : row,
+    )
+    if (JSON.stringify(rows) !== JSON.stringify(this.slots)) this.save(rows)
+    return this.current()
+  }
+
+  /** 槽的 agy 应用数据目录。默认槽用了自定义 ACP 参数时不猜路径 */
+  dataDir(id: string, base: NodeJS.ProcessEnv): string | undefined {
+    if (id !== AGY_DEFAULT_ACCOUNT) return join(this.root, id, 'home', '.gemini', 'antigravity-cli')
+    if (base.CHA_AGY_ARGS !== undefined && base.CHA_AGY_ARGS.trim() !== 'acp') return undefined
+    return join(base.HOME || homedir(), '.gemini', 'antigravity-cli')
+  }
+
+  /** 只作显示的登录邮箱；换了人就跟着换，退出后保留最后一次的 */
+  noteEmail(id: string, email: string | undefined): void {
+    if (email && this.find(id).email !== email) this.update(id, { email })
+  }
+
+  /** 独立槽数据目录里保留的 agy 会话数（conversations/<ID>.db）；默认槽不统计 */
+  sessions(id: string): number {
+    if (id === AGY_DEFAULT_ACCOUNT) return 0
+    const dir = join(this.root, id, 'home', '.gemini', 'antigravity-cli', 'conversations')
+    if (!isDirectory(dir)) return 0
+    try {
+      return readdirSync(dir).filter((name) => name.endsWith('.db')).length
+    } catch {
+      return 0
+    }
+  }
+
+  /** 删掉独立槽自己的登录凭据文件，不动会话库、设置和日志；不跟随符号链接 */
+  clearCredentials(id: string): void {
+    for (const path of this.credentialPaths(id)) unlinkSync(path)
+  }
+
+  assertCredentialPaths(id: string): void {
+    this.credentialPaths(id)
+  }
+
+  private credentialPaths(id: string): string[] {
+    if (id === AGY_DEFAULT_ACCOUNT) throw new Error('默认账号走官方退出')
+    this.find(id)
+    const redirected = () => new ProtocolError(-32004, 'Antigravity 账号目录不能重定向')
+    const checked = (path: string, kind: 'directory' | 'file'): string | undefined => {
+      const info = lstatSync(path, { throwIfNoEntry: false })
+      if (!info) return undefined
+      if (!(kind === 'directory' ? info.isDirectory() : info.isFile())) throw redirected()
+      const actual = realpathSync(path)
+      if (relative(path, actual) !== '') throw redirected()
+      return actual
+    }
+    // 从真实的设备状态目录开始，逐层拒绝重定向；两个目标都合规后才动文件。
+    let data = realpathSync(join(this.root, '..'))
+    for (const component of ['accounts', id, 'home', '.gemini', 'antigravity-cli']) {
+      const directory = checked(join(data, component), 'directory')
+      if (!directory) return []
+      data = directory
+    }
+    // 只清 agy 在本槽 HOME 内保存的这两项登录凭据。
+    const token = checked(join(data, 'antigravity-oauth-token'), 'file')
+    const cache = checked(join(data, 'cache'), 'directory')
+    const auth = cache ? checked(join(cache, 'acp-auth-state.json'), 'file') : undefined
+    return [token, auth].filter((path): path is string => path !== undefined)
   }
 
   liveBackends(): AgyAcpBackend[] {
@@ -90,7 +191,7 @@ export class AgyAccounts {
       throw new ProtocolError(-32004, '此设备最多启用 12 个 Antigravity 账号')
     const slot: Slot = { id: randomUUID(), label: labelOf(label), state: 'signedOut' }
     this.save([...this.slots, slot])
-    return display(slot)
+    return this.display(slot)
   }
 
   rename(id: string, label: unknown): AgyAccount {
@@ -101,7 +202,18 @@ export class AgyAccounts {
   assertPresent(id: string): Slot {
     const slot = this.find(id)
     if (slot.state === 'deleted')
-      throw new ProtocolError(-32004, '此会话的 Antigravity 账号已删除，历史仍可查看')
+      throw new ProtocolError(-32004, '此会话的 Antigravity 账号已移除，请重新登录后继续')
+    return slot
+  }
+
+  /** 已移除的槽可以重新登录恢复；恢复也占启用名额 */
+  assertCanSignIn(id: string): Slot {
+    const slot = this.find(id)
+    if (
+      slot.state === 'deleted' &&
+      this.slots.filter((row) => row.state !== 'deleted').length >= 12
+    )
+      throw new ProtocolError(-32004, '此设备最多启用 12 个 Antigravity 账号')
     return slot
   }
 
@@ -114,7 +226,14 @@ export class AgyAccounts {
   }
 
   change(id: string, state: AgyAccountState): AgyAccount {
-    return this.update(id, { state })
+    // 退出、移除的槽不再是“当前”
+    if (state === 'ready') return this.update(id, { state })
+    const before = this.find(id)
+    const { current: _, ...rest } = before
+    const slot: Slot = { ...rest, state }
+    if (JSON.stringify(before) !== JSON.stringify(slot))
+      this.save(this.slots.map((row) => (row.id === id ? slot : row)))
+    return this.display(slot)
   }
 
   private update(id: string, patch: Partial<Slot>): AgyAccount {
@@ -122,11 +241,11 @@ export class AgyAccounts {
     const slot = { ...current, ...patch }
     if (JSON.stringify(current) !== JSON.stringify(slot))
       this.save(this.slots.map((row) => (row.id === id ? slot : row)))
-    return display(slot)
+    return this.display(slot)
   }
 
   verify(id: string, raw: unknown): void {
-    const slot = this.assertPresent(id)
+    const slot = this.find(id)
     const identity: Identity = {}
     let conflictingReports = false
     if (raw && typeof raw === 'object') {

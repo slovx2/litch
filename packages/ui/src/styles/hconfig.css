@@ -423,3 +423,99 @@
 .hc-dialog-body .seg {
   align-self: flex-start;
 }
+
+/* ---------- Antigravity 订阅账号：一个列表，一行一个账号 ---------- */
+.agy-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 10px;
+}
+.agy-head h2 {
+  margin: 0;
+  min-width: 0;
+}
+.agy-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--raised);
+}
+.agy-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+.agy-row + .agy-row {
+  border-top: 1px solid var(--line-1);
+}
+.agy-row.current {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.agy-row[data-status="removed"] .agy-who b {
+  color: var(--ink-3);
+}
+.agy-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.agy-who {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.agy-who b {
+  font-size: calc(13px * var(--fs));
+  font-weight: 600;
+}
+.agy-note {
+  font-size: calc(11px * var(--fs));
+  line-height: round(calc(16px * var(--fs)), 1px);
+  color: var(--ink-3);
+}
+.agy-tags,
+.agy-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.agy-acts {
+  margin-left: auto;
+}
+.agy-acts .mini {
+  align-self: center;
+}
+.pill.agy-current {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.agy-issue {
+  margin: 0;
+}
+.agy-quota {
+  margin: 0;
+  padding: 6px 8px;
+  list-style: none;
+  border-radius: var(--r1);
+  background: var(--panel);
+  font-size: calc(12px * var(--fs));
+}
+.agy-quota li {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+.agy-quota li > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}

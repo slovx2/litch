@@ -67,6 +67,7 @@ import { settleAnswers } from '../projection/questions.mjs'
 import { reduceSession } from '../projection/reduce.mjs'
 import { spanOp } from '../projection/span.mjs'
 import { settleSteps, todoKey } from '../projection/todo.mjs'
+import { createMockAgyAccounts } from './mock-agy-accounts.mjs'
 import { createMockApprovals } from './mock-approvals.mjs'
 import { createMockOrganize } from './mock-arrange.mjs'
 import { createMockAutomation } from './mock-automation.mjs'
@@ -2176,6 +2177,7 @@ export function createMockCore(options: MockCoreOptions): MockCore {
   })
 
   // ---------- harness 详情设置（mock-harness-config.mts） ----------
+  const agyAccounts = createMockAgyAccounts()
   const harnessConfig = createMockHarnessConfig({
     clock,
     stepMs: chunkMs,
@@ -3144,6 +3146,8 @@ export function createMockCore(options: MockCoreOptions): MockCore {
         }
         return managed
       }
+      const agy = agyAccounts.command(name, params)
+      if (agy !== undefined) return agy
       const tuned = harnessConfig.command(name, params)
       if (tuned !== undefined) return tuned
       if (name === 'projectPermission.retry') return undefined

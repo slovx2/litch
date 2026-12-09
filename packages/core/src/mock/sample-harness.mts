@@ -55,6 +55,8 @@ const DECLARED: Record<string, HarnessAbilities> = {
     turnDiff: false,
     stopBackground: false,
   },
+  // Antigravity 官方 ACP：没有回退和压缩
+  agy: { ...ALL, rollback: false, compact: false, turnDiff: false },
   // 原生 codex 的消息一开始就带着准的阶段值：最终回答一开始活动区就收。
   // 它的 mention 不是给文件用的：提到的文件写进正文
   codex: {
@@ -79,6 +81,7 @@ const KNOWN: Record<string, [name: string, badge: string, version: string]> = {
   codex: ['Codex', 'CX', '0.160.0'],
   opencode: ['OpenCode', 'OC', '1.18.33'],
   gemini: ['Gemini CLI', 'GE', '0.42.0'],
+  agy: ['Antigravity', 'AG', '1.5.25'],
 }
 
 export interface SampleHarnessOptions {

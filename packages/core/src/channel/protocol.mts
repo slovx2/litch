@@ -1687,6 +1687,13 @@ export interface Commands
     >
     result: AcpControlsRequests['litch/acp/accounts/delete']['result']
   }
+  'agy.accounts.select': {
+    params: { deviceId: string } & Omit<
+      AcpControlsRequests['litch/acp/accounts/select']['params'],
+      'harness'
+    >
+    result: AcpControlsRequests['litch/acp/accounts/select']['result']
+  }
   'agy.accounts.quota': {
     params: { deviceId: string; litchAgyAccountId: string }
     result: GetAccountRateLimitsResponse

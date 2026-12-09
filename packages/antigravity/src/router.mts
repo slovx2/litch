@@ -5,6 +5,7 @@ import {
   AGY_ACCOUNT_FIELD,
   AGY_ACCOUNTS,
   AGY_DEFAULT_ACCOUNT,
+  type AgyAccount,
 } from '../../protocol/src/agy-accounts.mjs'
 import type { HarnessDeclaration } from '../../protocol/src/harness-capabilities.mjs'
 import { HARNESS_IDENTITY } from '../../protocol/src/harness-identity.mjs'
@@ -22,6 +23,7 @@ import {
 import type { RpcPeer, WireMessage } from '../../shared/src/types.mjs'
 import { AccountQuota, emptyQuota, queryQuota } from './account-limits.mjs'
 import { AgyAccounts } from './accounts.mjs'
+import { loggedEmail } from './agy-email.mjs'
 import { type Backend, loadAcp } from './backend-loader.mjs'
 import { declaration } from './declaration.mjs'
 import {
@@ -252,6 +254,7 @@ export class AntigravityRouter implements Backend {
     if (view.issue?.kind === 'verificationRequired') this.verifyingAccounts.add(id)
     else this.verifyingAccounts.delete(id)
     if (view.status === 'signedIn') {
+      this.noteEmail(id)
       try {
         this.accounts.verify(id, identity)
         // 已有设备登录沿用原入口。新槽不能仅凭会话列表可读就认定拥有独立登录。
@@ -270,6 +273,9 @@ export class AntigravityRouter implements Backend {
           return { ...view, status: 'signedOut' }
         }
         if (this.pendingVerification.delete(id)) this.accounts.change(id, 'ready')
+        // 默认槽跟着设备上 agy 的真实登录走：在终端重新登录后这里也恢复可用
+        else if (id === AGY_DEFAULT_ACCOUNT && this.accounts.find(id).state === 'signedOut')
+          this.accounts.change(id, 'ready')
       } catch (error) {
         this.pendingVerification.delete(id)
         this.quotas.get(id)?.invalidate()
@@ -309,8 +315,13 @@ export class AntigravityRouter implements Backend {
     return attempt
   }
 
+  private noteEmail(id: string): void {
+    const dir = this.accounts.dataDir(id, this.options.env ?? process.env)
+    if (dir) this.accounts.noteEmail(id, loggedEmail(dir))
+  }
+
   private async changeAccount<T>(id: string, action: (server: Backend) => Promise<T>): Promise<T> {
-    this.accounts.assertPresent(id)
+    this.accounts.find(id)
     if (this.lockedAccounts.has(id) || this.work.has(id))
       throw new ProtocolError(-32004, 'Antigravity 账号正在使用，请在会话空闲后重试')
     this.lockedAccounts.add(id)
@@ -324,9 +335,12 @@ export class AntigravityRouter implements Backend {
     }
   }
 
-  private async manageAccount(method: string, params: any): Promise<unknown> {
-    if (method === 'litch/acp/accounts/list')
+  private async manageAccount(peer: RpcPeer, method: string, params: any): Promise<unknown> {
+    if (method === 'litch/acp/accounts/list') {
+      for (const account of this.accounts.list())
+        if (account.state === 'ready' && !account.email) this.noteEmail(account.id)
       return {
+        current: this.accounts.current(),
         accounts: this.accounts
           .list()
           .map((account) =>
@@ -338,28 +352,59 @@ export class AntigravityRouter implements Backend {
           ),
         subscription: this.settings.mode() === 'subscription',
       }
+    }
     if (method === 'litch/acp/accounts/add') return { account: this.accounts.add(params.label) }
     const id = this.accountId(params)
     if (method === 'litch/acp/accounts/rename')
       return { account: this.accounts.rename(id, params.label) }
+    if (method === 'litch/acp/accounts/select') return { current: this.accounts.select(id) }
     if (method !== 'litch/acp/accounts/delete')
       throw new ProtocolError(-32601, '未知 Antigravity 账号操作')
     if (id === AGY_DEFAULT_ACCOUNT) throw new ProtocolError(-32602, '默认账号可以退出，不能删除')
+    this.accounts.assertPresent(id)
+    // 删除 = 退出并移出列表：只清本槽登录凭据，会话库和目录保留，重新登录同一账号可按原 ID 恢复
+    return { account: await this.signOut(id, peer, 'deleted') }
+  }
+
+  /**
+   * 退出一个槽。默认槽走官方 ACP logout（清设备上 agy 的登录，和终端共用）。
+   * 独立槽在 macOS 上也先走官方 logout：该槽的 HOME 下看不到用户登录钥匙串，官方退出只能清到本槽；
+   * 其他系统的钥匙串不随 HOME 隔开，官方退出可能清掉别的槽，只删本槽的凭据文件。会话库一律不动。
+   */
+  private async signOut(
+    id: string,
+    peer: RpcPeer,
+    state: 'signedOut' | 'deleted',
+  ): Promise<AgyAccount> {
     if (this.loginAttempt(id)) throw new ProtocolError(-32004, '请先结束账号登录')
-    // 删槽不需要运行官方 CLI。目录保留，仅用于读取原来的历史。
-    if (!this.acp.has(backendFor(id)) && !this.lockedAccounts.has(id) && !this.work.has(id)) {
-      this.accounts.assertPresent(id)
-      return { account: this.accounts.change(id, 'deleted') }
+    const slot = this.accounts.find(id)
+    const official =
+      slot.state === 'ready' && (id === AGY_DEFAULT_ACCOUNT || process.platform === 'darwin')
+    const idle = !this.acp.has(backendFor(id)) && !this.lockedAccounts.has(id) && !this.work.has(id)
+    if (!official && idle) {
+      if (id !== AGY_DEFAULT_ACCOUNT) this.accounts.clearCredentials(id)
+      this.quotas.get(id)?.invalidate()
+      return this.accounts.change(id, state)
     }
     return this.changeAccount(id, async () => {
+      if (id !== AGY_DEFAULT_ACCOUNT) this.accounts.assertCredentialPaths(id)
+      if (official) {
+        const done = this.call(backendFor(id), peer, 'litch/acp/auth/logout', {})
+        // 独立槽随后自己删凭据文件，官方退出失败也不影响清理
+        if (id === AGY_DEFAULT_ACCOUNT) await done
+        else await done.catch(() => {})
+      }
       await this.discard(id)
-      return { account: this.accounts.change(id, 'deleted') }
+      if (id !== AGY_DEFAULT_ACCOUNT) this.accounts.clearCredentials(id)
+      return this.accounts.change(id, state)
     })
   }
 
   private async auth(peer: RpcPeer, method: string, params: any): Promise<unknown> {
     const id = this.accountId(params)
-    const slot = this.accounts.assertPresent(id)
+    // 已移除的槽可以读状态、重新登录恢复；退出只对还在列表里的槽
+    if (method === 'litch/acp/auth/logout') this.accounts.assertPresent(id)
+    if (method === 'litch/acp/auth/authenticate') this.accounts.assertCanSignIn(id)
     const backend = backendFor(id)
     switch (method) {
       case 'litch/acp/auth/read': {
@@ -427,7 +472,8 @@ export class AntigravityRouter implements Backend {
             this.accounts.change(id, 'ready')
             return {}
           } catch (error) {
-            if (method.endsWith('/continue') && this.accounts.find(id).state !== 'mismatch')
+            const left = this.accounts.find(id).state
+            if (method.endsWith('/continue') && left !== 'mismatch' && left !== 'deleted')
               this.accounts.change(id, 'signedOut')
             throw error
           } finally {
@@ -437,18 +483,8 @@ export class AntigravityRouter implements Backend {
       }
       case 'litch/acp/auth/logout':
         if (this.loginAttempt(id)) throw new ProtocolError(-32004, '请先结束账号登录')
-        return this.changeAccount(id, async () => {
-          // 原设备槽保留原有的 ACP logout。命名槽只从本设备退出，不能清 OS 共用的钥匙串。
-          if (
-            id === AGY_DEFAULT_ACCOUNT &&
-            params[AGY_ACCOUNT_FIELD] === undefined &&
-            slot.state === 'ready'
-          )
-            await this.call(backend, peer, method, {})
-          await this.discard(id)
-          this.accounts.change(id, 'signedOut')
-          return {}
-        })
+        await this.signOut(id, peer, 'signedOut')
+        return {}
       default:
         throw new ProtocolError(-32601, '未知 Antigravity 登录操作')
     }
@@ -624,7 +660,7 @@ export class AntigravityRouter implements Backend {
       this.requireAccounts(peer)
       if (!this.peers.get(peer.id)?.extensions.has('acpControls'))
         throw new ProtocolError(-32602, 'acpControls 扩展未声明')
-      return this.manageAccount(method, params)
+      return this.manageAccount(peer, method, params)
     }
     if (method === 'account/rateLimits/read') {
       if (params[AGY_ACCOUNT_FIELD] === undefined) {
