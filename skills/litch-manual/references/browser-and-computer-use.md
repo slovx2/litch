@@ -255,6 +255,11 @@ use screenshot coordinates only when there is no element. Actions return accessi
 use those new numbers, and request another state if information is missing or a fresh screenshot is
 needed. After a window change, old coordinates are invalid. A snapshot can change during animation.
 
+On macOS, a floating panel can be the current window even when it has no title. Get a fresh
+screenshot after it opens or closes. A floating menu may have its own screenshot while the
+accessibility tree still describes the window underneath. If the helper cannot identify a unique visible window,
+bring the intended window forward or move overlapping windows apart, then observe again.
+
 A running app without a capturable window still exposes menus and window status. Use a menu item or
 press_key (for example cmd+n) to create a window, or Escape to dismiss an ordinary Open panel.
 System permission and login prompts still require the user. The agent does not launch a stopped app.

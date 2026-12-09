@@ -74,6 +74,8 @@ node apps/computer-use/probes/integration/handshake.mjs
 
 ```sh
 node apps/computer-use/probes/integration/build-driver.mjs
+# 无标题浮动对话框：截图窗口号、像素点击归属、文本/物理键码、组字和旧坐标失效。
+node apps/computer-use/probes/integration/capture-check.mjs /tmp/litch-cu-popup-evidence --popup
 # 三次冷启动；可选第二个目录让每次启动后立即点击自有 AppKit 按钮，复验自测竞态。
 node apps/computer-use/probes/integration/startup.mjs \
   /tmp/litch-cu-startup /tmp/litch-cu-fixtures

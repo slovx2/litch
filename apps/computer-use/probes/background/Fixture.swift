@@ -63,14 +63,67 @@ menu.addItem(editItem)
 app.mainMenu = menu
 window.orderFront(nil)
 
+// 第 0 层的两个普通窗口和浮动层的无标题对话框同时可见。
+var extraWindow: NSWindow?
+var popup: NSWindow?
+let popupButton = NSButton(title: "弹窗计数按钮", target: action, action: #selector(ButtonAction.clicked))
+var popupClickCount = 0
+final class PopupAction: NSObject {
+  @objc func clicked() { popupClickCount += 1 }
+}
+let popupAction = PopupAction()
+final class PopupTextView: NSTextView {
+  let suggestions = NSPopover()
+  private(set) var suggestionClicks = 0
+
+  @objc func chooseSuggestion() {
+    suggestionClicks += 1
+    suggestions.close()
+  }
+
+  override func keyDown(with event: NSEvent) {
+    super.keyDown(with: event)
+    // 模拟以物理键码触发的候选菜单；注入 Unicode "@" 本身不等于按下 Shift+2。
+    guard event.keyCode == 19, event.modifierFlags.contains(.shift) else { return }
+    let controller = NSViewController()
+    controller.view = NSButton(title: "测试候选人", target: self, action: #selector(chooseSuggestion))
+    suggestions.contentViewController = controller
+    suggestions.contentSize = NSSize(width: 140, height: 32)
+    suggestions.animates = false
+    suggestions.show(relativeTo: bounds, of: self, preferredEdge: .maxY)
+  }
+}
+let popupText = PopupTextView(frame: NSRect(x: 20, y: 102, width: 260, height: 30))
+if role == "popup" {
+  let extra = NSWindow(contentRect: NSRect(x: 160, y: 160, width: 510, height: 320),
+    styleMask: [.titled, .closable], backing: .buffered, defer: false)
+  extra.title = "另一扇普通窗口"
+  extra.orderFront(nil)
+  extraWindow = extra
+
+  let dialog = NSWindow(contentRect: NSRect(x: 240, y: 190, width: 300, height: 150),
+    styleMask: [.titled, .closable], backing: .buffered, defer: false)
+  dialog.level = .floating
+  dialog.setAccessibilitySubrole(.dialog)
+  popupButton.target = popupAction
+  popupButton.action = #selector(PopupAction.clicked)
+  popupButton.frame = NSRect(x: 70, y: 55, width: 160, height: 40)
+  dialog.contentView?.addSubview(popupButton)
+  dialog.contentView?.addSubview(popupText)
+  dialog.makeFirstResponder(popupText)
+  dialog.makeKeyAndOrderFront(nil)
+  dialog.makeMain()
+  popup = dialog
+}
+
 func point(_ view: NSView, local: NSPoint? = nil) -> [String: Double] {
   let local = local ?? NSPoint(x: view.bounds.midX, y: view.bounds.midY)
-  let screen = window.convertPoint(toScreen: view.convert(local, to: nil))
+  let screen = (view.window ?? window).convertPoint(toScreen: view.convert(local, to: nil))
   let top = NSScreen.screens.first?.frame.maxY ?? 0
   return ["x": screen.x, "y": top - screen.y]
 }
 func save() {
-  let body: [String: Any] = [
+  var body: [String: Any] = [
     "kind": "appkit", "pid": getpid(), "role": role, "windowId": window.windowNumber,
     "bundleId": Bundle.main.bundleIdentifier ?? "", "active": app.isActive,
     "keyWindow": window.isKeyWindow, "text": text.string, "clicks": buttonCount,
@@ -83,6 +136,22 @@ func save() {
               "width": window.frame.width, "height": window.frame.height],
     "events": events, "commandID": commandID,
   ]
+  if let popup {
+    let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
+      as? [[String: Any]] ?? []
+    let ownRows = rows.filter { $0[kCGWindowOwnerPID as String] as? pid_t == getpid() }
+    let suggestionID = popupText.suggestions.contentViewController?.view.window?.windowNumber ?? 0
+    let suggestionFrame = ownRows.first { $0[kCGWindowNumber as String] as? Int == suggestionID }?[kCGWindowBounds as String]
+    body["popup"] = ["id": popup.windowNumber, "title": popup.title, "clicks": popupClickCount,
+      "text": popupText.string, "suggestions": popupText.suggestions.isShown,
+      "suggestionWindowId": suggestionID, "suggestionFrame": suggestionFrame ?? [:],
+      "suggestionClicks": popupText.suggestionClicks,
+      "marked": popupText.hasMarkedText(),
+      "point": point(popupButton), "frame": [
+        "x": popup.frame.minX, "y": (NSScreen.screens.first?.frame.maxY ?? 0) - popup.frame.maxY,
+        "width": popup.frame.width, "height": popup.frame.height]]
+    body["visibleWindowLayers"] = ownRows.compactMap { $0[kCGWindowLayer as String] as? Int }
+  }
   if let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) {
     try? data.write(to: folder.appendingPathComponent("state.json"), options: .atomic)
   }
@@ -111,6 +180,12 @@ var timer: Timer? = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) 
       text.string = ""; buttonCount = 0; events.removeAll()
       scroll.contentView.scroll(to: .zero); scroll.reflectScrolledClipView(scroll.contentView)
     case "focusText": window.makeFirstResponder(text)
+    case "focusPopupText": popup?.makeFirstResponder(popupText)
+    case "startPopupComposition":
+      popupText.setMarkedText("ce", selectedRange: NSRange(location: 2, length: 0),
+        replacementRange: NSRange(location: NSNotFound, length: 0))
+    case "finishPopupComposition": popupText.unmarkText()
+    case "closePopup": popup?.orderOut(nil); window.makeKeyAndOrderFront(nil)
     case "quit": app.terminate(nil)
     default: break
     }

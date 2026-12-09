@@ -4,43 +4,6 @@ import ApplicationServices
 import Darwin
 import LitchComputerUseCore
 
-struct NativeWindow {
-  let pid: pid_t
-  let id: CGWindowID
-  let frame: CGRect
-  let element: AXUIElement
-
-  static func resolve(_ pid: pid_t) throws -> NativeWindow {
-    guard let element = AXReader.keyWindow(AXReader.appElement(pid)),
-      let ax = AXReader.frame(of: element) else {
-      throw RPCError(.notFound, "The app has no accessible window.")
-    }
-    let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
-      as? [[String: Any]] ?? []
-    let matches = rows.filter { row in
-      guard row[kCGWindowOwnerPID as String] as? Int32 == pid,
-        row[kCGWindowLayer as String] as? Int == 0,
-        let bounds = row[kCGWindowBounds as String] as? [String: Double] else { return false }
-      return abs((bounds["X"] ?? .infinity) - ax.origin.x) < 2 &&
-        abs((bounds["Y"] ?? .infinity) - ax.origin.y) < 2 &&
-        abs((bounds["Width"] ?? .infinity) - ax.size.width) < 2 &&
-        abs((bounds["Height"] ?? .infinity) - ax.size.height) < 2
-    }
-    guard matches.count == 1, let id = matches[0][kCGWindowNumber as String] as? UInt32 else {
-      throw RPCError(.stale, "The visible window could not be identified uniquely. Call get_app_state again.")
-    }
-    return NativeWindow(pid: pid, id: id, frame: CGRect(x: ax.origin.x, y: ax.origin.y,
-      width: ax.size.width, height: ax.size.height), element: element)
-  }
-
-  func validate() throws {
-    let now = try NativeWindow.resolve(pid)
-    guard now.id == id, now.frame == frame else {
-      throw RPCError(.stale, "The target window moved or changed. Call get_app_state again.")
-    }
-  }
-}
-
 enum BackgroundMouse {
   typealias Location = @convention(c) (CGEvent, CGPoint) -> Void
   typealias Field = @convention(c) (CGEvent, UInt32, Int64) -> Void
