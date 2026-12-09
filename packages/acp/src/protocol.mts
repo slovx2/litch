@@ -3,6 +3,7 @@ import { EXTENSION } from '../../protocol/src/device.mjs'
 import { IDLE_COMPACT_READ } from '../../protocol/src/manager-idle-compact.mjs'
 import { RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
 import { backgroundTerminalsPage, withBackground } from '../../shared/src/background-report.mjs'
+import { AGY_MANAGED_SHELL_FIELD } from '../../shared/src/device-github-environment.mjs'
 import { gitDiffToRemote } from '../../shared/src/git-diff-remote.mjs'
 import { declaredExtensions } from '../../shared/src/harness-declaration.mjs'
 import { applyNotificationOptOut } from '../../shared/src/notification-opt-out.mjs'
@@ -327,7 +328,12 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
       dynamicToolSpecs(p.dynamicTools)
       if (p.litchAcp != null && !s.declared.get(peer.id)?.has(EXTENSION.acpControls))
         throw new ProtocolError(-32602, 'litchAcp 需要声明 acpControls')
-      const live = await s.create(cwd, p.dynamicTools, p.litchAcp)
+      const live = await s.create(
+        cwd,
+        p.dynamicTools,
+        p.litchAcp,
+        p[AGY_MANAGED_SHELL_FIELD] === true,
+      )
       const { thread } = live.projection
       s.subscribe(peer, thread.id)
       // 记着的模型、强度这个 agent 已经不给了（升级改名、换账号）：用它的默认建，告诉用户一声

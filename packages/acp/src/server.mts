@@ -19,9 +19,12 @@ import {
   backgroundShellEnabled,
   formatShellEvent,
   type ShellTask,
+  shellEnv,
   withStopNotice,
 } from '../../shared/src/background-shell.mjs'
 import {
+  AGY_ACP_SHELL_ENVIRONMENT,
+  deviceAgyShellScope,
   deviceGithubConfigured,
   deviceGithubInjected,
   THREAD_ID_FILE_VARIABLE,
@@ -206,8 +209,11 @@ export class AcpServer {
   // 临时线程（客户端生成标题、摘要时用）：只在内存里，没有 agent 会话，无人订阅即卸载。
   readonly ephemeral = new Map<string, LiveThread>()
   readonly runtime: AcpRuntime
+  private readonly agyManaged: AcpRuntime | null
+  private readonly agyDeviceSocket: string
+  private readonly agyThreadPrefix: string
   private readonly agyCatalog: AgyCatalog | null
-  private agyVerification?: { generation: number; text: string }
+  private readonly agyVerification = new Map<number, string>()
   /** 会话自己的 agent 进程（只用于 Gemini：新会话的第一回合和已注入的会话，见 session-agents.mts） */
   readonly agents: SessionAgents
   readonly terminals: Terminals
@@ -256,9 +262,12 @@ export class AcpServer {
     home: string,
     env: NodeJS.ProcessEnv = process.env,
     timingLog: JsonlLog | null = turnTimingLog,
+    agyThreadPrefix = 'agy:acp:',
   ) {
     this.timingLog = timingLog
     this.agentId = agentId(env)
+    this.agyDeviceSocket = env.LITCH_DEVICE_SOCKET ?? ''
+    this.agyThreadPrefix = agyThreadPrefix
     this.store = new AcpStore(home)
     this.projects = new ProjectStore(this.store.db, {
       find: (id) => this.thread(id),
@@ -272,12 +281,14 @@ export class AcpServer {
       },
     })
     this.queue = new QueueStore(this.store.db)
-    this.terminals = new Terminals((sessionId, terminalId, delta) =>
-      this.live
-        .get(sessionId)
-        ?.projection.terminalOutput(terminalId, delta, (method, params) =>
-          this.notify(sessionId, method, params),
-        ),
+    this.terminals = new Terminals(
+      (sessionId, terminalId, delta) =>
+        this.live
+          .get(sessionId)
+          ?.projection.terminalOutput(terminalId, delta, (method, params) =>
+            this.notify(sessionId, method, params),
+          ),
+      this.agentId === 'agy' ? env : process.env,
     )
     this.shells =
       BACKGROUND_SHELL_AGENTS.has(this.agentId) && backgroundShellEnabled(env)
@@ -286,6 +297,15 @@ export class AcpServer {
             {
               changed: (threadId) => this.publishBackground(threadId),
               finished: (threadId, tasks) => this.shellFinished(threadId, tasks),
+              ...(this.agentId === 'agy'
+                ? {
+                    environment: (threadId: string) => ({
+                      ...shellEnv(threadId),
+                      [AGY_ACP_SHELL_ENVIRONMENT]:
+                        this.currentAgyAgent(threadId)?.managedAgyShell === false ? 'host' : '1',
+                    }),
+                  }
+                : {}),
             },
             Date.now,
             this.agentId === 'agy'
@@ -415,7 +435,12 @@ export class AcpServer {
       ...(this.agentId === 'agy' ? { account: () => this.agyCatalog?.account() ?? '' } : {}),
     })
     const generations = { value: 0 }
-    this.runtime = new AcpRuntime(home, events(false), env, generations)
+    this.runtime = new AcpRuntime(home, events(this.agentId === 'agy'), env, generations)
+    // 原生 run_command 继承进程环境，但不带会话号。同一账号的普通会话与经理树各共用一个进程。
+    this.agyManaged =
+      this.agentId === 'agy'
+        ? new AcpRuntime(home, events(true), env, generations, false, true)
+        : null
     this.agyCatalog =
       this.agentId === 'agy'
         ? new AgyCatalog(home, env, (agent, error) => this.failure(agent, error))
@@ -983,7 +1008,10 @@ export class AcpServer {
         return null
       }
       case 'terminal/create':
-        return this.terminals.create(params, this.agentId === 'agy')
+        return this.terminals.create(
+          params,
+          this.agentId === 'agy' ? (agent.managedAgyShell ? '1' : 'host') : undefined,
+        )
       case 'terminal/output':
         return this.terminals.output(params)
       case 'terminal/wait_for_exit':
@@ -1027,20 +1055,32 @@ export class AcpServer {
    * 不换的话目录（新进程探测）给的是新账号的模型，会话（旧进程）却只认旧账号的，新建会话报“没有模型”
    */
   accountChanged(): void {
-    delete this.agyVerification
+    this.agyVerification.clear()
     this.agyCatalog?.invalidate()
     this.runtime.retire()
+    this.agyManaged?.retire()
   }
 
   private noteAgyVerification(agent: AgentHandle, text: string): void {
-    if (this.runtime.isCurrentAccount(agent))
-      this.agyVerification = { generation: agent.generation, text }
+    if (this.agyRuntime(agent).isCurrentAccount(agent))
+      this.agyVerification.set(agent.generation, text)
   }
 
   verificationFor(agent: AgentHandle): string | undefined {
-    const issue = this.agyVerification
-    if (issue?.generation === agent.generation && this.runtime.isCurrentAccount(agent))
-      return issue.text
+    if (this.agyRuntime(agent).isCurrentAccount(agent))
+      return this.agyVerification.get(agent.generation)
+  }
+
+  private agyRuntime(agent: AgentHandle): AcpRuntime {
+    return agent.managedAgyShell && this.agyManaged ? this.agyManaged : this.runtime
+  }
+
+  private currentAgyAgent(threadId: string): AgentHandle | null {
+    const generation = this.live.get(threadId)?.generation
+    const managed = this.agyManaged?.current()
+    if (managed && managed.generation === generation) return managed
+    const host = this.runtime.current()
+    return host?.generation === generation ? host : null
   }
 
   /** 这个 agent 进程里没有在跑的回合、没有看着的后台任务：换掉它不影响谁 */
@@ -1060,6 +1100,7 @@ export class AcpServer {
 
   // agent 进程退出了：在跑的回合按失败收尾，会话都要重新接上（下一回合时，见 attach）
   private agentClosed(error: Error, agent: AgentHandle, own: boolean): void {
+    this.agyVerification.delete(agent.generation)
     if (!own) void this.terminals.closeAll()
     for (const [id, live] of this.live) {
       if (live.generation !== agent.generation) continue
@@ -1140,7 +1181,7 @@ export class AcpServer {
       listed = this.known.get(id)
     }
     if (!listed) throw new ThreadNotFound(id)
-    const agent = await this.runtime.agent()
+    const agent = await (this.agyManaged ? await this.pickAgyRuntime(id) : this.runtime).agent()
     const live = this.fresh({ ...listed })
     if (agent.caps.loadSession) {
       // 回放出历史；回放完会话就在这个 agent 进程里接上了
@@ -1187,7 +1228,10 @@ export class AcpServer {
     let agent: AgentHandle
     try {
       if (this.closed) throw new Error('适配器正在关闭')
-      const runtime = await this.agents.pick(live.projection.thread.id, spoken(live))
+      const id = live.projection.thread.id
+      const runtime = this.agyManaged
+        ? await this.pickAgyRuntime(id)
+        : await this.agents.pick(id, spoken(live))
       // pick 可能在等待前一个进程退出；关闭开始后不再启动 agent。
       if (this.closed) throw new Error('适配器正在关闭')
       agent = await runtime.agent()
@@ -1236,6 +1280,25 @@ export class AcpServer {
     for (const update of this.early.get(thread.id) ?? []) this.apply(live, update)
     this.early.delete(thread.id)
     return agent
+  }
+
+  private async pickAgyRuntime(id: string): Promise<AcpRuntime> {
+    if (!this.agyManaged) return this.runtime
+    const previous = this.currentAgyAgent(id)
+    // 原生子会话由父 agent 管理，必须留在父会话的进程里。
+    const child = this.children.get(id)
+    if (child) return previous ? this.agyRuntime(previous) : this.agyManaged
+    const scope = await deviceAgyShellScope(`${this.agyThreadPrefix}${id}`, this.agyDeviceSocket)
+    // 新会话在设备登记之前，沿用创建路径给的范围；设备失联时不放开受管入口。
+    const managed = scope === 'pending' ? (previous?.managedAgyShell ?? true) : scope !== 'host'
+    const runtime = managed ? this.agyManaged : this.runtime
+    if (previous && this.agyRuntime(previous) !== runtime && previous.caps.close) {
+      await this.ask(previous, 'session/close', { sessionId: id })
+      await this.terminals.closeAll(id)
+      const live = this.live.get(id)
+      if (live?.generation === previous.generation) live.generation = 0
+    }
+    return runtime
   }
 
   /**
@@ -1309,7 +1372,7 @@ export class AcpServer {
     if (this.agentId !== 'agy' || live.projection.thread.ephemeral) return
     this.store.setMeta(AGY_COMMANDS_META, live.projection.thread.id, {
       commands: live.projection.commands,
-      build: this.runtime.known?.agentInfo?.version ?? null,
+      build: this.agyBuild(live.projection.thread.id),
     })
   }
 
@@ -1461,13 +1524,21 @@ export class AcpServer {
   }
 
   /** thread/start：agent 那边建一个会话（session/new），在这个进程里接上；带了动态工具的挂上 MCP 桥 */
-  async create(cwd: string, dynamicTools: unknown, options?: unknown): Promise<LiveThread> {
+  async create(
+    cwd: string,
+    dynamicTools: unknown,
+    options?: unknown,
+    managedAgyShell = false,
+  ): Promise<LiveThread> {
     dynamicTools = this.clientTools.withAgyExternal(dynamicTools)
     // 设备开着注入时，Gemini 的新会话先在自己的进程里建（session-agents.mts）
     const incubated = await this.agents.incubate()
     let agent: AgentHandle
     try {
-      agent = await incubated.runtime.agent()
+      agent = await (managedAgyShell && this.agyManaged
+        ? this.agyManaged
+        : incubated.runtime
+      ).agent()
     } catch (error) {
       await incubated.discard()
       throw new ProtocolError(-32603, error instanceof Error ? error.message : String(error))
@@ -1534,7 +1605,7 @@ export class AcpServer {
 
   /** thread/fork：只从会话末尾分（ACP 的 session/fork 不带位置），已经结束的回合照抄过去 */
   async fork(source: LiveThread): Promise<LiveThread> {
-    const agent = await this.attachable()
+    const agent = this.agyManaged ? await this.attach(source) : await this.attachable()
     if (!agent.caps.fork)
       throw new ProtocolError(
         -32004,
@@ -1694,9 +1765,15 @@ export class AcpServer {
 
   private hasAgyCompact(id: string): boolean {
     const advertised = this.store.getMeta(AGY_COMMANDS_META, id)
+    return advertised?.build === this.agyBuild(id) && hasCompactCommand(advertised?.commands)
+  }
+
+  private agyBuild(id: string): string | null {
     return (
-      advertised?.build === (this.runtime.known?.agentInfo?.version ?? null) &&
-      hasCompactCommand(advertised?.commands)
+      this.currentAgyAgent(id)?.caps.agentInfo?.version ??
+      this.runtime.known?.agentInfo?.version ??
+      this.agyManaged?.known?.agentInfo?.version ??
+      null
     )
   }
 
@@ -1857,7 +1934,7 @@ export class AcpServer {
       }
       if (!quiet()) return
       // 换进程只在它闲下来以后（idleIn：没有已交出提示词的回合）
-      this.runtime.retire()
+      this.agyRuntime(agent).retire()
       if (signedOut) {
         agent.connection.notify('session/cancel', { sessionId: threadId })
         watch.error = new Error(signedOut)
@@ -1886,7 +1963,6 @@ export class AcpServer {
   ): void {
     const { projection } = live
     const threadId = projection.thread.id
-    const seenVerification = this.agyVerification
     const notify = (method: string, value: any) => this.notify(threadId, method, value)
     const timing = new TurnTiming(this.timingLog, {
       harness: this.agentId,
@@ -1916,6 +1992,7 @@ export class AcpServer {
         if (running.stopped || projection.active !== turn) return
         timing.mark('attach.started')
         const agent = await this.attach(live)
+        const seenVerification = this.agyVerification.get(agent.generation)
         timing.mark('attach.ended', { generation: agent.generation })
         timing.mark('flush.started')
         await this.flush(live, agent)
@@ -1971,10 +2048,9 @@ export class AcpServer {
           else if (
             endedNormally &&
             turn.status === 'completed' &&
-            seenVerification === this.agyVerification &&
-            seenVerification?.generation === agent.generation
+            seenVerification === this.agyVerification.get(agent.generation)
           )
-            delete this.agyVerification
+            this.agyVerification.delete(agent.generation)
         }
       } catch (error) {
         if (projection.active === turn)
@@ -2236,7 +2312,10 @@ export class AcpServer {
   }
 
   agentName(): string {
-    return this.runtime.current()?.resolved.spec.displayName ?? this.agentId
+    return (
+      (this.runtime.current() ?? this.agyManaged?.current())?.resolved.spec.displayName ??
+      this.agentId
+    )
   }
 
   /** 记下的设置交给 agent（会话已经接上） */
@@ -2290,7 +2369,8 @@ export class AcpServer {
   /** 改设置：会话接上着就立刻交给 agent，没接上的等下一回合 */
   async updateSettings(live: LiveThread, params: any): Promise<void> {
     this.applySettings(live, params, false)
-    const agent = this.agents.host(live.projection.thread.id).current()
+    const id = live.projection.thread.id
+    const agent = this.agyManaged ? this.currentAgyAgent(id) : this.agents.host(id).current()
     if (
       !live.projection.thread.ephemeral &&
       agent &&
@@ -2304,13 +2384,15 @@ export class AcpServer {
     this.agyBackground?.stop(id)
     this.stoppedUnsolicited.add(id)
     if (this.unsolicited.has(id)) {
-      this.agents.host(id).current()?.connection.notify('session/cancel', { sessionId: id })
+      this.currentAgyAgent(id)?.connection.notify('session/cancel', { sessionId: id })
       this.requests.reject((threadId) => threadId === id, TURN_STOPPED)
       this.finishUnsolicited(id, true)
     }
     const child = this.children.get(id)
     if (child) {
-      const agent = this.agents.host(child.parent).current()
+      const agent = this.agyManaged
+        ? this.currentAgyAgent(child.parent)
+        : this.agents.host(child.parent).current()
       if (!child.cancel || agent?.generation !== child.generation)
         throw new ProtocolError(-32004, 'agent 没有授权取消这个子会话')
       this.requests.reject((threadId) => threadId === id, TURN_STOPPED)
@@ -2323,7 +2405,7 @@ export class AcpServer {
     running.stopped = true
     // 挂着的审批撤回（回 agent “取消”，见 approvals.mts）
     this.requests.reject((threadId) => threadId === id, TURN_STOPPED)
-    const agent = this.agents.host(id).current()
+    const agent = this.agyManaged ? this.currentAgyAgent(id) : this.agents.host(id).current()
     if (running.sent && agent && live.generation === agent.generation)
       agent.connection.notify('session/cancel', { sessionId: id })
     await within(running.done, INTERRUPT_WAIT_MS)
@@ -2352,7 +2434,7 @@ export class AcpServer {
       live.generation = 0
       await this.agents.drop(id)
     }
-    const agent = this.runtime.current()
+    const agent = this.agyManaged ? this.currentAgyAgent(id) : this.runtime.current()
     if (
       !live ||
       live.running ||
@@ -2376,7 +2458,9 @@ export class AcpServer {
   }
 
   async deleteSession(id: string): Promise<void> {
-    const agent = await this.runtime.agent()
+    const agent =
+      this.currentAgyAgent(id) ??
+      (await (this.agyManaged ? await this.pickAgyRuntime(id) : this.runtime).agent())
     if (!agent.caps.delete) throw new ProtocolError(-32601, 'ACP agent 没有声明 session/delete')
     await this.interrupt(id)
     if (this.live.get(id)?.running)
@@ -2450,6 +2534,7 @@ export class AcpServer {
     await Promise.all([
       this.agents.close(signalled),
       this.runtime.close(signalled),
+      this.agyManaged?.close(signalled),
       this.agyCatalog?.close(signalled),
     ])
     // agent 退出后，接回途中或正在收尾的回合仍可能写本地历史。

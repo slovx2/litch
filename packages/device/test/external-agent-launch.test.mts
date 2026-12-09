@@ -105,7 +105,8 @@ function launcher(managerHarness: string, lines: Record<string, string>, root = 
           index: {
             archived: () => false,
             lookup: (threadId: string) =>
-              lines[threadId] ?? (threadId === 'ordinary' ? 'codex' : null),
+              lines[threadId] ??
+              (threadId === 'ordinary' ? 'codex' : threadId === 'agy:acp:ordinary' ? 'agy' : null),
           },
         },
       },
@@ -174,6 +175,19 @@ function launcher(managerHarness: string, lines: Record<string, string>, root = 
     },
   }
 }
+
+test('agy shell 范围按经理和各级工作线分类，与 GitHub 凭据注入开关无关', async () => {
+  const root = 'agy:acp:manager'
+  const line = 'agy:acp:line'
+  const grandchild = 'agy:acp:@12345678-1234-1234-1234-123456789abc:grandchild'
+  const { raw, set } = launcher('agy', { [line]: 'agy', [grandchild]: 'agy' }, root)
+  set({ inject: false })
+  const scope = (threadId: string) => raw({ action: 'agy-shell-scope', threadId })
+  for (const id of [root, line, grandchild]) assert.deepEqual(await scope(id), { scope: 'managed' })
+  assert.deepEqual(await scope('agy:acp:ordinary'), { scope: 'host' })
+  assert.deepEqual(await scope('agy:acp:starting'), { scope: 'pending' })
+  assert.deepEqual(await scope('agy:sdk:ordinary'), {})
+})
 
 test('Claude/Codex 的 gh 经理评论：指定仓库和当前仓库均执行门禁；工作线和只读放行', async (t) => {
   if (process.platform === 'win32') return t.skip('Unix CLI 夹具')

@@ -43,6 +43,7 @@ import {
   type SessionProposal,
 } from '../../protocol/src/session-tree.mjs'
 import { proposalSummary, shortObjectId } from '../../protocol/src/suggestion-summary.mjs'
+import { AGY_MANAGED_SHELL_FIELD } from '../../shared/src/device-github-environment.mjs'
 import type { DeviceToolCall } from './device-tools.mjs'
 import { DEVICE_EXTERNAL_MANAGER_TOOLS } from './external/device-manager-tools.mjs'
 import type { DeviceExternalService } from './external/device-service.mjs'
@@ -936,6 +937,7 @@ export class DeviceManagers {
     const tools = this.bundle(manager, link.native)
     const created = await link.request('thread/start', {
       cwd: params.cwd,
+      ...(params.harness === 'agy' ? { [AGY_MANAGED_SHELL_FIELD]: true } : {}),
       ...(params.litchAgyAccountId ? { litchAgyAccountId: params.litchAgyAccountId } : {}),
       ...(permission ? { permissions: permission } : {}),
       ...(params.model ? { model: params.model } : {}),

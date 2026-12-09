@@ -71,30 +71,38 @@ interface Terminal {
 export class Terminals {
   private readonly terminals = new Map<string, Terminal>()
   private readonly onOutput: (sessionId: string, terminalId: string, delta: string) => void
+  private readonly baseEnv: NodeJS.ProcessEnv
 
-  constructor(onOutput: (sessionId: string, terminalId: string, delta: string) => void) {
+  constructor(
+    onOutput: (sessionId: string, terminalId: string, delta: string) => void,
+    baseEnv = process.env,
+  ) {
     this.onOutput = onOutput
+    this.baseEnv = baseEnv
   }
 
   soFar(terminalId: string): string {
     return this.terminals.get(terminalId)?.output ?? ''
   }
 
-  create(params: any, agyShell = false): { terminalId: string } {
+  create(params: any, agyShell?: '1' | 'host'): { terminalId: string } {
     if (typeof params?.command !== 'string' || !params.command)
       throw new HandlerError(-32602, 'command 必须是非空字符串')
     const args: string[] = Array.isArray(params.args) ? params.args.map(String) : []
-    const env = { ...process.env }
+    const env = { ...this.baseEnv }
     for (const entry of Array.isArray(params.env) ? params.env : [])
       if (
         typeof entry?.name === 'string' &&
-        !(process.env[GITHUB_GUARD_ENVIRONMENT] === '1' && isGithubGuardedSetting(entry.name))
+        !(
+          (agyShell || this.baseEnv[GITHUB_GUARD_ENVIRONMENT] === '1') &&
+          isGithubGuardedSetting(entry.name)
+        )
       )
         env[entry.name] = String(entry.value ?? '')
     // 会话号交给命令（litch-machine 按它把确认卡片放进这个会话）：这里的会话号就是 ACP 的 sessionId。
     // 只有经客户端终端跑的命令有；agent 自己起的 shell 不经这里，给不了
     const sessionId = typeof params.sessionId === 'string' ? params.sessionId : ''
-    if (agyShell) env.LITCH_AGY_ACP_SHELL = '1'
+    if (agyShell) env.LITCH_AGY_ACP_SHELL = agyShell
     if (sessionId) env.LITCH_THREAD_ID = sessionId
     else delete env.LITCH_THREAD_ID
     const cwd = typeof params.cwd === 'string' && isAbsolute(params.cwd) ? params.cwd : undefined
