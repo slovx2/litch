@@ -8,11 +8,13 @@ import {
   type HtmlPart,
   isHtmlBlock,
 } from '../../../../../packages/ui/src/transcript/markdown-html'
+import { isMath } from '../../../../../packages/ui/src/transcript/markdown-math'
 import { useT } from '../../ui/i18n'
 import { Caret } from '../../ui/kit/Icon'
 import { useTheme } from '../../ui/theme'
 import { useWebLinkMenu } from '../../ui/WebLinkMenu'
 import { HtmlTable } from './HtmlTable'
+import { MathFlow } from './MathFlow'
 
 interface Renderers {
   props: Omit<EnrichedMarkdownTextProps, 'markdown'>
@@ -101,45 +103,72 @@ function Flow({
   const { c } = useTheme()
   const base = render.props.markdownStyle?.paragraph
   const children: ReactNode[] = []
-  let run: ReactNode[] = []
+  let run: HtmlPart[] = []
   let hasText = false
   const flush = () => {
-    if (hasText)
+    if (!hasText) {
+      run = []
+      return
+    }
+    const fallback = (
+      <Text
+        key={children.length}
+        selectable={render.props.selectable}
+        style={[
+          {
+            color: base?.color ?? c.ink,
+            fontSize: base?.fontSize ?? 15,
+            fontFamily: base?.fontFamily,
+            lineHeight: base?.lineHeight ?? 22,
+          },
+          style,
+        ]}
+      >
+        {run.map((part, index) => inline(part, index, render))}
+      </Text>
+    )
+    if (!render.props.selectable && run.some(hasFormula)) {
       children.push(
-        <Text
+        <MathFlow
           key={children.length}
-          selectable={render.props.selectable}
-          style={[
-            {
-              color: base?.color ?? c.ink,
-              fontSize: base?.fontSize ?? 15,
-              fontFamily: base?.fontFamily,
-              lineHeight: base?.lineHeight ?? 22,
-            },
-            style,
-          ]}
-        >
-          {run}
-        </Text>,
+          parts={run}
+          fallback={fallback}
+          color={String(style?.color ?? base?.color ?? c.ink)}
+          accent={c.accent}
+          mark={c.sel}
+          monoBackground={c.press}
+          size={style?.fontSize ?? base?.fontSize ?? 15}
+          lineHeight={base?.lineHeight ?? 22}
+          align={style?.textAlign}
+          bold={style?.fontWeight === '600' || style?.fontWeight === '700'}
+          onOpen={render.open}
+          onMenu={render.menu}
+        />,
       )
+    } else children.push(fallback)
     run = []
     hasText = false
   }
   for (const part of parts) {
     if (
-      part.kind === 'markdown' ||
+      (part.kind === 'markdown' && !isMath(part.token)) ||
       isHtmlBlock(part) ||
       (part.kind === 'element' && part.tag === 'img')
     ) {
       flush()
       children.push(<Block key={children.length} part={part} render={render} />)
     } else {
-      run.push(inline(part, run.length, render))
+      run.push(part)
       hasText ||= part.kind !== 'text' || Boolean(part.text.trim())
     }
   }
   flush()
   return <>{children}</>
+}
+
+function hasFormula(part: HtmlPart): boolean {
+  if (part.kind === 'markdown') return isMath(part.token)
+  return part.kind === 'element' && part.children.some(hasFormula)
 }
 
 function Details({ part, render }: { part: HtmlElement; render: Renderers }) {

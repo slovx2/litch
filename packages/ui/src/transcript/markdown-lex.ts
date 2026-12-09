@@ -1,6 +1,7 @@
 // 回答的 Markdown 切成记号（marked 的 GFM），Markdown.tsx 再把记号变成 React 元素
 import { Marked, type MarkedExtension, type Token } from 'marked'
 import markedCjkFriendly from 'marked-cjk-friendly'
+import { mathExtensions } from './markdown-math.ts'
 
 /**
  * 删除线只认两个波浪号。marked 的 GFM 也认一个的（~删~），中文里“147~155级”“25~30级”这样写范围时，
@@ -12,6 +13,7 @@ const cjkEmphasis = cjk.tokenizer?.emStrong
 // 扩展只改解析器的定界符规则，不改原文；代码、链接和原文选区仍由原解析器处理。
 const options: MarkedExtension = {
   gfm: true,
+  extensions: mathExtensions,
   tokenizer: {
     emStrong(src, maskedSrc, prevChar) {
       const token = cjkEmphasis?.call(this, src, maskedSrc, prevChar)

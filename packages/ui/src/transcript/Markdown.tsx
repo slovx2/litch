@@ -3,6 +3,7 @@
 // 流式输出时文本每帧都在变，但变的只有结尾：解析只重做最后一块，前面已经稳定的块不重新解析也不重画。
 // HTML 经白名单转成数据树，与 Markdown 一样逐个渲染为 React 元素。
 import { repairStreamingMarkdown } from '@litch/core'
+import 'katex/dist/katex.min.css'
 import type { Token, Tokens } from 'marked'
 import { createElement, memo, type ReactNode, useContext, useRef } from 'react'
 import { CodeBlock } from './CodeBlock.tsx'
@@ -18,7 +19,9 @@ import {
 import { MermaidBlock } from './Mermaid.tsx'
 import { type HtmlAttrs, type HtmlPart, htmlParts, isHtmlBlock } from './markdown-html.ts'
 import { lex } from './markdown-lex.ts'
+import type { MathToken } from './markdown-math.ts'
 import { MarkdownPolicyContext } from './markdown-policy.ts'
+import { formulaHtml } from './math-html.ts'
 import { MessageImages, TranscriptImage } from './media/Images.tsx'
 import { AnswerMentions, HAS_MENTION } from './SessionMentions.tsx'
 
@@ -103,6 +106,8 @@ function renderPart(
 
 function inlineToken(token: Token, key: number, inLink: boolean): ReactNode {
   switch (token.type) {
+    case 'mathInline':
+      return <Formula key={key} token={token as MathToken} />
     case 'strong':
       return <strong key={key}>{inline((token as Tokens.Strong).tokens, inLink)}</strong>
     case 'em':
@@ -143,6 +148,21 @@ function inlineToken(token: Token, key: number, inLink: boolean): ReactNode {
       // 转义字符和以后新出的类型按原文显示
       return 'text' in token ? (token as { text: string }).text : token.raw
   }
+}
+
+function Formula({ token }: { token: MathToken }) {
+  const html = formulaHtml(token)
+  return html ? (
+    <span
+      className={token.display ? 'md-math md-math-display' : 'md-math'}
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: KaTeX 关闭 trust，不接受 HTML 与外链。
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  ) : (
+    <span className={token.display ? 'md-math-source md-math-display' : undefined}>
+      {token.raw}
+    </span>
+  )
 }
 
 function PolicyText({ text }: { text: string }) {
@@ -250,6 +270,12 @@ const fenceClosed = (raw: string): boolean => /\n {0,3}(`{3,}|~{3,})[ \t]*\n*$/.
 function block(token: Token, key: number, anchor?: string, open = false): ReactNode {
   const mark = anchor ? { 'data-anchor': anchor } : {}
   switch (token.type) {
+    case 'mathBlock':
+      return (
+        <div key={key} {...mark}>
+          <Formula token={token as MathToken} />
+        </div>
+      )
     case 'paragraph': {
       const parts = htmlParts((token as Tokens.Paragraph).tokens)
       const Tag = parts.some(isHtmlBlock) ? 'div' : 'p'

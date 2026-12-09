@@ -1182,6 +1182,22 @@ export function createMockCore(options: MockCoreOptions): MockCore {
       reply(view, turnId, OUTSIDE_FILE_REPLY)
       return turnId
     }
+    if (message.text === 'markdown math fixture') {
+      reply(
+        view,
+        turnId,
+        [
+          '单件费用为 $D_p$，折算 $0.49 \\times (D_c + D_p)$。',
+          '',
+          '- 估算 **$$H_c(D_p) \\approx 2 \\cdot \\left(\\frac{D_c + D_p}{1 + \\sqrt{D_p}}\\right) \\cdot \\left(\\frac{D_c+D_p+D_s+D_t}{A_1 + A_2 + A_3}\\right) + \\overbrace{\\alpha + \\beta + \\gamma + \\delta + \\epsilon + \\zeta}^{\\text{人承担}} + \\Omega_{\\text{终点}}$$**，其余条件不变。',
+          '',
+          '价格 $5 或 $10，变量 $HOME，代码 `$x$`。',
+          '',
+          '公式核对完毕。',
+        ].join('\n'),
+      )
+      return turnId
+    }
     if (message.text === 'markdown html fixture') {
       reply(
         view,

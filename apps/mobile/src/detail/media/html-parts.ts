@@ -1,4 +1,4 @@
-// 只有遇到 HTML 的 Markdown 块才转成这棵树；其它块保留原生 Markdown 的字号、复制和选择。
+// 只有遇到受限 HTML 或公式的 Markdown 块才展开；其它块继续用原生 Markdown。
 import { repairStreamingMarkdown } from '@litch/core'
 import type { Token, Tokens } from 'marked'
 import {
@@ -10,6 +10,7 @@ import {
   htmlParts,
 } from '../../../../../packages/ui/src/transcript/markdown-html'
 import { lex } from '../../../../../packages/ui/src/transcript/markdown-lex'
+import { isMath } from '../../../../../packages/ui/src/transcript/markdown-math'
 
 const node = (tag: HtmlTag, children: HtmlPart[], attrs: HtmlAttrs = {}): HtmlElement => ({
   kind: 'element',
@@ -45,10 +46,13 @@ function expand(part: HtmlPart): HtmlPart[] {
       return [node(token.type, [])]
     case 'paragraph':
     case 'blockquote':
+    case 'heading':
       return [
         node(
           token.type === 'blockquote' ? 'blockquote' : 'p',
-          inside((token as Tokens.Paragraph).tokens),
+          token.type === 'heading'
+            ? [node('strong', inside((token as Tokens.Heading).tokens))]
+            : inside((token as Tokens.Paragraph).tokens),
         ),
       ]
     case 'list': {
@@ -93,27 +97,28 @@ function expand(part: HtmlPart): HtmlPart[] {
   }
 }
 
-function containsHtml(tokens: readonly Token[]): boolean {
+function containsRich(tokens: readonly Token[]): boolean {
   if (hasHtml(tokens)) return true
   return tokens.some((token) => {
+    if (isMath(token)) return true
     if (token.type === 'table') {
       const table = token as Tokens.Table
       return [table.header, ...table.rows].some((row) =>
-        row.some((cell) => containsHtml(cell.tokens)),
+        row.some((cell) => containsRich(cell.tokens)),
       )
     }
     if (token.type === 'list') {
-      return (token as Tokens.List).items.some((item) => containsHtml(item.tokens))
+      return (token as Tokens.List).items.some((item) => containsRich(item.tokens))
     }
-    return 'tokens' in token && Array.isArray(token.tokens) && containsHtml(token.tokens)
+    return 'tokens' in token && Array.isArray(token.tokens) && containsRich(token.tokens)
   })
 }
 
 /** null 表示保持整段走原生组件。顶层 HTML 可以包住空行分隔的 Markdown 段落。 */
 export function richMarkdown(source: string, streaming = false): HtmlPart[] | null {
-  if (!source.includes('<')) return null
+  if (!/[<$]/u.test(source)) return null
   const tokens = lex(streaming ? repairStreamingMarkdown(source) : source, streaming)
-  if (!containsHtml(tokens)) return null
+  if (!containsRich(tokens)) return null
   // 在 HTML 外面的块交给原组件：它们可能有引用式链接和原生图片。
   const definitions = tokens
     .filter((token) => token.type === 'def')
@@ -122,7 +127,7 @@ export function richMarkdown(source: string, streaming = false): HtmlPart[] | nu
   return htmlParts(tokens).flatMap((part): HtmlPart[] => {
     if (part.kind !== 'markdown') return expand(part)
     if (part.token.type === 'space' || part.token.type === 'def') return []
-    if (containsHtml([part.token])) return expand(part)
+    if (containsRich([part.token])) return expand(part)
     return definitions
       ? [{ ...part, token: { ...part.token, raw: `${part.token.raw}\n\n${definitions}` } }]
       : [part]

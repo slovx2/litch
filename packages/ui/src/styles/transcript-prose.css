@@ -102,6 +102,30 @@
   color: var(--accent);
   cursor: pointer;
 }
+.md-math {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  vertical-align: middle;
+  overscroll-behavior-x: contain;
+}
+.md-math .katex {
+  white-space: nowrap;
+}
+.md-math-display {
+  display: block;
+  margin-block: 0.4em;
+}
+.md-math-display .katex-display {
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+}
+.md-math-source {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .md-table {
   overflow-x: auto;
 }

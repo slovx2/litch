@@ -309,6 +309,7 @@ const MarkdownBody = memo(function MarkdownBody({ row }: Props<'md'>) {
   const freeze =
     !whole ||
     markdown.includes('![') ||
+    markdown.includes('$') ||
     /<\/?[a-z][\w-]*(?:[\s/>]|$)/i.test(row.text) ||
     row.open ||
     height !== null ||

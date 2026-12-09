@@ -33,6 +33,13 @@ const say = (prompt: string) =>
 
 export const SCENES: Scene[] = [
   {
+    id: 'markdown-math',
+    group: '对话',
+    name: '数学公式',
+    note: '短公式在文字行内，长公式在列表项内单独占一行并可横滑，金额和代码保留原文。',
+    steps: [say('markdown math fixture')],
+  },
+  {
     id: 'manager-issues-v2',
     group: '经理',
     name: 'issue 列表（第二版）',

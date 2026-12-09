@@ -589,6 +589,8 @@ explain it:
 - **远程文件另存到本地电脑**：远程设备的文件树右键菜单、当前预览的右键菜单及标题栏、附件卡片均可选择“另存到本地…”。系统保存对话框的目标属于运行客户端的这台电脑，默认使用原文件名，重名确认由系统处理。传输显示进度并可取消；完成后可打开文件或显示所在文件夹。只支持单个普通文件，需要设备服务提供 `fileDownload`；不支持时提示升级，不回退整文件读取。大文件按 256 KiB 分块读取和落盘；来源变化会停止，完成前不覆盖目标。手机文件页提供“另存到手机”，逐块传输后交给系统保存或分享。
 - **回答中的 HTML（桌面和手机）**：回复和看板正文支持有限的 HTML，包括表格单元格内的 `<br>`、基础文字格式、表格及可点击展开的 `<details>`。代码中的标签仍按原文显示。脚本、网页嵌入、表单与自定义样式不会生效；HTML 链接沿用 Markdown 的打开方式，外网 HTML 图片需点击才加载。
 - **HTML in replies (desktop and phone)**: Replies and board text support a limited set of HTML, including `<br>` inside table cells, basic formatting, tables and expandable `<details>`. Tags in code are shown verbatim. Scripts, embedded pages, forms and custom styles are ignored. HTML links open like Markdown links, and external HTML images load when clicked.
+- **对话中的数学公式（桌面和手机）**：`$…$` 在正文行内显示，`$$…$$` 单独占一行，即使写在列表或加粗文字里。较长的公式可横向滚动。代码和未写完的公式按原文显示；复制 Markdown 保留原始公式和美元符号。
+- **Math in conversations (desktop and phone)**: `$…$` renders inline and `$$…$$` displays on its own line, including inside lists and bold text. Scroll long formulas sideways. Code and unfinished formulas show as written. Copy Markdown preserves the original formulas and dollar signs.
 - **Images in replies (desktop and phone)**: `![description](path-or-url)` displays a thumbnail.
   Relative paths use the conversation's working directory; absolute paths may point anywhere on
   its device. Paths containing `..` and network shares are rejected. The device probes content before
