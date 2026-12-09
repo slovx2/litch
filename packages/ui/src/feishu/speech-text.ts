@@ -22,9 +22,11 @@ export function actingLabel(t: Translator, preview: ReviewSpeechPreview): string
     : t('feishu.review.actingAs.user', { name: preview.actingAs.name || preview.actingAs.openId })
 }
 
-/** @ 到的人，用顿号连起来；没有名字的用 open_id */
+/** @ 到的人，用顿号连起来；没有名字时用该来源的成员标识 */
 export function mentionNames(preview: Pick<ReviewSpeechPreview, 'mentions'>): string {
-  return preview.mentions.map((one) => one.name.trim() || one.openId).join('、')
+  return preview.mentions
+    .map((one) => one.name.trim() || ('userId' in one ? one.userId : one.openId))
+    .join('、')
 }
 
 /** 剩余时间一句：剩 3 天 / 剩 5 小时 / 剩 12 分钟 */

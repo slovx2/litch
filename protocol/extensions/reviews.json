@@ -1,6 +1,6 @@
 {
   "extension": "litchReviews",
-  "description": "通用审批：Agent 要做、但得先由人批的动作。设备把要执行的内容冻结下来、算哈希，建一条审批；批准后设备照冻结的内容原样执行。目前只有一种：经理在审批发言的飞书群里发言（kind=speech，provider=feishu）。类型与形状检查在 packages/protocol/src/reviews.mts。",
+  "description": "通用审批：Agent 要做、但得先由人批的动作。设备把要执行的内容冻结下来、算哈希，建一条审批；批准后设备照冻结的内容原样执行。发言审批支持飞书与钉钉（kind=speech，provider=feishu 或 dingtalk）。类型与形状检查在 packages/protocol/src/reviews.mts。",
   "appliesTo": "设备聚合面。设备通过 runtime/info.device.extensions 声明；客户端按连接在 initialize 中声明。",
   "declaration": {
     "where": "initialize.params.capabilities.litchExtensions",
@@ -138,7 +138,7 @@
       ],
       "properties": {
         "kind": { "const": "speech" },
-        "provider": { "const": "feishu" },
+        "provider": { "enum": ["feishu", "dingtalk"] },
         "appId": { "type": "string", "maxLength": 128 },
         "appName": { "type": "string", "maxLength": 256 },
         "target": {
@@ -147,7 +147,7 @@
           "required": ["kind", "id", "name"],
           "properties": {
             "kind": { "enum": ["chat", "user"] },
-            "id": { "type": "string", "maxLength": 128 },
+            "id": { "type": "string", "maxLength": 256 },
             "name": { "type": "string", "maxLength": 256 }
           }
         },
@@ -183,7 +183,20 @@
         "mentions": {
           "type": "array",
           "maxItems": 50,
-          "items": { "$ref": "#/definitions/Person" }
+          "items": {
+            "oneOf": [
+              { "$ref": "#/definitions/Person" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "userId"],
+                "properties": {
+                  "name": { "type": "string", "maxLength": 256 },
+                  "userId": { "type": "string", "maxLength": 256 }
+                }
+              }
+            ]
+          }
         },
         "parts": {
           "type": "array",
@@ -246,7 +259,7 @@
           "additionalProperties": false,
           "required": ["via"],
           "properties": {
-            "via": { "enum": ["litch", "feishu"] },
+            "via": { "enum": ["litch", "feishu", "dingtalk"] },
             "who": { "type": "string", "maxLength": 128 }
           }
         },

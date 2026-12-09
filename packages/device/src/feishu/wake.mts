@@ -8,6 +8,13 @@ import { randomUUID } from 'node:crypto'
 import type { FeishuInboxEntry } from '../../../protocol/src/feishu.mjs'
 import type { Manager } from '../../../protocol/src/manager.mjs'
 import { formatSessionEvent } from '../../../protocol/src/session-tree.mjs'
+import {
+  IM_WAKE_RATE_LIMIT,
+  IM_WAKE_RATE_WINDOW,
+  type ImSendResult,
+  type ImWakeHost,
+  imWakeAt,
+} from '../im-wake-policy.mjs'
 import { FEISHU_SPEECH_PROVIDER, type FeishuChats } from './chats.mjs'
 import { escapeExternal, FEISHU_DATA_NOTE, messageLine } from './format.mjs'
 import type { FeishuInbox } from './inbox.mjs'
@@ -15,10 +22,6 @@ import type { ImMessages } from './messages.mjs'
 import type { SpeechPolicies } from './speech-policy.mjs'
 import type { FeishuStore } from './store.mjs'
 
-const QUIET = 20
-const MAX_WAIT = 60
-const RATE_WINDOW = 900
-const RATE_LIMIT = 10
 const PER_CHAT = 50
 const TRIGGER_TEXT = {
   mention: 'mentioned the bot',
@@ -26,36 +29,7 @@ const TRIGGER_TEXT = {
   p2p: 'direct message',
 } as const
 
-export interface Prepared {
-  text: string
-  eventId: string
-}
-
-export type FeishuSendResult =
-  | { outcome: 'confirmed'; turnId: string }
-  | { outcome: 'not_sent' | 'unknown' }
-
 type QueuedStats = ReturnType<FeishuInbox['queuedStats']>
-
-export interface FeishuWakeHost {
-  manager(managerId: string): Manager | null
-  /** 能投时返回 null，否则给出不含消息内容的原因代码 */
-  deliveryBlock(manager: Manager): string | null
-  /** 经理会话里装没装飞书工具 */
-  toolsInstalled(manager: Manager): boolean
-  /**
-   * 没装时自动排一次原地刷新装上：pending 表示刷新在排队或进行中，这次先不投、等装好再送；
-   * unavailable（要换会话的引擎、上次重置失败）照常投递，正文里提示经理请用户重置
-   */
-  installTools(manager: Manager): 'pending' | 'unavailable'
-  /** 引擎发出前同步调用 beforeSend，返回 false 则取消 */
-  send(input: {
-    manager: Manager
-    prepare(): Prepared | null
-    beforeSend(prepared: Prepared): boolean
-    onBlocked(reason: string): void
-  }): Promise<FeishuSendResult>
-}
 
 export interface FeishuWakeOptions {
   store: FeishuStore
@@ -80,7 +54,7 @@ export interface FeishuSendOutcomes {
 
 export class FeishuWake {
   private readonly options: FeishuWakeOptions
-  host: FeishuWakeHost | null = null
+  host: ImWakeHost | null = null
   outcomes: FeishuSendOutcomes | null = null
   /** 私聊会话（私聊绑定挂进来）：对方名字和绑定时间（秒） */
   direct: (
@@ -171,10 +145,10 @@ export class FeishuWake {
   private rateLimitedUntil(appId: string, now: number): number | null {
     const rows = this.db
       .prepare('SELECT at FROM feishu_deliveries WHERE app_id=? AND at>? ORDER BY at')
-      .all(appId, now - RATE_WINDOW)
+      .all(appId, now - IM_WAKE_RATE_WINDOW)
       .map((row) => Number(row.at))
-    if (rows.length < RATE_LIMIT) return null
-    return (rows[rows.length - RATE_LIMIT] ?? now) + RATE_WINDOW
+    if (rows.length < IM_WAKE_RATE_LIMIT) return null
+    return (rows[rows.length - IM_WAKE_RATE_LIMIT] ?? now) + IM_WAKE_RATE_WINDOW
   }
 
   private async attempt(managerId: string): Promise<void> {
@@ -193,7 +167,7 @@ export class FeishuWake {
     const at = now()
     const first = Math.min(...entries.map((entry) => entry.receivedAt))
     const last = Math.max(...entries.map((entry) => entry.receivedAt))
-    if (at < Math.min(last + QUIET, first + MAX_WAIT)) return
+    if (at < imWakeAt(first, last)) return
     if (!app.enabled) return block('appUnavailable')
     if (this.rateLimitedUntil(app.appId, at) !== null) {
       const fresh = entries.filter((entry) => entry.note !== 'rate_limited')
@@ -285,7 +259,7 @@ export class FeishuWake {
           return accepted
         },
       })
-      .catch((): FeishuSendResult => ({ outcome: 'unknown' }))
+      .catch((): ImSendResult => ({ outcome: 'unknown' }))
     const sent = submitted as {
       inboxIds: string[]
       cursors: Map<string, number>

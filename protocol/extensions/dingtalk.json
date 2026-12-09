@@ -1,0 +1,114 @@
+{
+  "extension": "litchDingtalk",
+  "description": "设备上的钉钉企业内部机器人。查询设备设置、绑定成员、批准内部群和读取覆盖状态。应用凭据只写。",
+  "appliesTo": "设备聚合面；设备在 runtime/info.device.extensions 声明，客户端在 initialize 中按连接声明。",
+  "declaration": {
+    "where": "initialize.params.capabilities.litchExtensions",
+    "schema": { "type": "array", "items": { "type": "string" }, "contains": { "const": "litchDingtalk" } }
+  },
+  "undeclared": "不提供钉钉方法及通知。",
+  "rules": [
+    "仅设备管理员能更新。查询不返回应用凭据、临时回传 URL 和附件换码字段。",
+    "覆盖时间戳是 UTC epoch 毫秒。断线处不补历史。发言审批走 litchReviews。",
+    "类型定义和写入校验见 packages/protocol/src/dingtalk.mts。"
+  ],
+  "parts": [
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/state",
+      "params": { "type": "object", "additionalProperties": false },
+      "result": { "$ref": "#/definitions/State" }
+    },
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/update",
+      "params": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["action", "appKey", "appSecret", "robotCode", "corpId", "managerId"],
+            "properties": {
+              "action": { "const": "configure" },
+              "appKey": { "$ref": "#/definitions/Id" },
+              "appSecret": { "type": "string", "pattern": "^[!-~]{1,512}$" },
+              "robotCode": { "$ref": "#/definitions/Id" },
+              "corpId": { "$ref": "#/definitions/Id" },
+              "managerId": { "$ref": "#/definitions/Id" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["action", "enabled"],
+            "properties": { "action": { "const": "enable" }, "enabled": { "type": "boolean" } }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["action", "userId", "name"],
+            "properties": {
+              "action": { "const": "member" },
+              "userId": { "$ref": "#/definitions/UserId" },
+              "name": { "$ref": "#/definitions/Name" },
+              "remove": { "type": "boolean" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["action", "id", "name", "mode"],
+            "properties": {
+              "action": { "const": "group" },
+              "id": { "$ref": "#/definitions/Id" },
+              "name": { "$ref": "#/definitions/Name" },
+              "mode": { "$ref": "#/definitions/Mode" },
+              "remove": { "type": "boolean" }
+            }
+          }
+        ]
+      },
+      "result": { "$ref": "#/definitions/State" }
+    },
+    { "kind": "Notification", "name": "litch/dingtalk/changed", "params": { "type": "object", "additionalProperties": false } }
+  ],
+  "definitions": {
+    "Id": { "type": "string", "pattern": "^[A-Za-z0-9_=:+./$-]{1,256}$" },
+    "UserId": { "allOf": [{"$ref":"#/definitions/Id"}, {"not":{"pattern":"^\\$:"}}] },
+    "Name": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "\\S" },
+    "Mode": { "enum": ["approval", "free"] },
+    "Time": { "type": ["number", "null"] },
+    "State": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["admin", "configured", "enabled", "corpId", "managerId", "members", "groups", "managers", "connection", "connectedAt", "gaps", "limited", "pendingChecks"],
+      "properties": {
+        "admin": { "type": "boolean" },
+        "configured": { "type": "boolean" },
+        "enabled": { "type": "boolean" },
+        "corpId": { "type": "string" },
+        "managerId": { "type": "string" },
+        "members": { "type": "array", "items": {
+          "type": "object", "required": ["userId", "name"], "additionalProperties": false,
+          "properties": { "userId": { "$ref": "#/definitions/UserId" }, "name": { "$ref": "#/definitions/Name" } }
+        } },
+        "groups": { "type": "array", "items": {
+          "type": "object", "required": ["id", "name", "mode"], "additionalProperties": false,
+          "properties": { "id": { "$ref": "#/definitions/Id" }, "name": { "$ref": "#/definitions/Name" }, "mode": { "$ref": "#/definitions/Mode" } }
+        } },
+        "managers": { "type": "array", "items": {
+          "type": "object", "required": ["id", "name"], "additionalProperties": false,
+          "properties": { "id": { "$ref": "#/definitions/Id" }, "name": { "type": "string" } }
+        } },
+        "connection": { "enum": ["disabled", "connecting", "online", "offline", "authentication", "rateLimited"] },
+        "connectedAt": { "$ref": "#/definitions/Time" },
+        "gaps": { "type": "array", "items": {
+          "type": "object", "required": ["from", "to"], "additionalProperties": false,
+          "properties": { "from": { "type": "number" }, "to": { "$ref": "#/definitions/Time" } }
+        } },
+        "limited": { "type": "boolean" },
+        "pendingChecks": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

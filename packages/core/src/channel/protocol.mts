@@ -19,6 +19,7 @@ import type {
 import type { TurnRecovery } from '../../../protocol/src/turn-recovery.mjs'
 import type { ProjectPermissionView } from '../device/project-permissions.mjs'
 import type { ManagerIssueV2Commands } from '../model-manager-issue-v2.mjs'
+import type { DingTalkCommands, DingTalkTopic, DingTalkView } from '../projection/dingtalk.mjs'
 // 界面与核心之间那条通道的约定：有哪些主题、增量长什么样、有哪些命令、线上发什么消息。
 // 通道只有两种用法：命令（一问一答，可取消）和订阅（先快照，后增量）。
 
@@ -191,6 +192,7 @@ import type { SkippingOutput } from '../text/output-cap.mjs'
 export type Topic =
   | ExternalDeviceTopic
   | FeishuTopic
+  | DingTalkTopic
   | { kind: 'fileChanges'; deviceId: string; root: string; path: string; directory?: boolean }
   | { kind: 'automationPreview'; deviceId: string; sessionId: string; observeOnly?: boolean }
   | { kind: 'app' }
@@ -293,6 +295,7 @@ export interface TopicData {
   externalInbox: ExternalInboxView
   externalOutbox: ExternalOutboxView
   feishuDevice: FeishuDeviceView
+  dingtalk: DingTalkView
   feishuRegistration: FeishuRegistrationView
   feishuChats: FeishuChatsView
   feishuInbox: FeishuInboxView
@@ -456,6 +459,7 @@ export type WorktreesOp = { op: 'worktrees.set'; view: WorktreesTopicView }
 export interface TopicOp {
   externalDevice: never
   feishuDevice: never
+  dingtalk: never
   feishuRegistration: never
   feishuChats: never
   feishuInbox: never
@@ -501,6 +505,7 @@ export interface TopicOp {
 export interface Commands
   extends ExternalCommands,
     FeishuCommands,
+    DingTalkCommands,
     ReviewsCommands,
     ManagerIssueV2Commands {
   /** 条目页（决策、请你做、建议、报告）：第二版设备上可带 issue 筛选与 groupBy，旧设备上核心去掉这两项 */

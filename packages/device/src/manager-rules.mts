@@ -1,3 +1,4 @@
+import { DINGTALK_TOOLS } from '../../protocol/src/client-tools-dingtalk.mjs'
 // 工具形状和可重拼的规则：参数放在规则末尾的 JSON 注释中，避免从自然语言反解范围和派活设置。
 
 import { createHash } from 'node:crypto'
@@ -58,9 +59,10 @@ export function managerBundle(
   taskCards = true,
   external?: readonly ClientToolFunctionSpec[],
   feishu = false,
+  dingtalk = false,
 ) {
   return [
-    ...managerTools(manager, taskCards, external, feishu),
+    ...managerTools(manager, taskCards, external, feishu, dingtalk),
     ...(native ? [] : [PRESENTATION_SPEC]),
   ]
 }
@@ -119,6 +121,7 @@ export function managerTools(
   external?: readonly ClientToolFunctionSpec[],
   /** 经理绑了飞书应用：多装 litch_feishu */
   feishu = false,
+  dingtalk = false,
 ): ClientToolNamespaceSpec[] {
   return [
     {
@@ -156,6 +159,7 @@ export function managerTools(
     },
     REPOSITORY_TOOLS,
     ...(feishu ? [FEISHU_TOOLS] : []),
+    ...(dingtalk ? [DINGTALK_TOOLS] : []),
   ]
 }
 export function managerInstructions(

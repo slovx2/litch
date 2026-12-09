@@ -13,6 +13,7 @@ import type {
   DeviceSettingsReadResponse,
   DeviceSettingsSnapshot,
 } from '../../../protocol/src/device-settings.mjs'
+import { DINGTALK_EXTENSION } from '../../../protocol/src/dingtalk.mjs'
 import {
   isMachinePhoneAnswer,
   MACHINE_APPROVAL_METHOD as MACHINE,
@@ -56,6 +57,7 @@ import { assertArchiveChildrenStopped } from '../archive.mjs'
 import type { TitleSearchResult } from '../search/model.mjs'
 import { matchTitles } from '../search/titles.mjs'
 import { createAcpAuth } from './acp-auth.mjs'
+import { createDingTalkDevice, type DingTalkDevice } from './dingtalk.mjs'
 import { abilitiesOf } from './harness.mjs'
 import { createProjectPermissions, type ProjectPermissions } from './project-permissions.mjs'
 import type { SavedToolSwitches, ToolSwitchChange } from './remote.mjs'
@@ -511,6 +513,7 @@ export interface Device {
   readonly tasks: Tasks
   readonly external: ExternalDevice
   readonly feishu: FeishuDevice
+  readonly dingtalk: DingTalkDevice
   /** 设备上的普通待处理建议。 */
   readonly suggestions: Suggestions
   /** 设备上的经理列表与按需订阅的看板。 */
@@ -758,6 +761,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
   let schedulable = false
   let externalSourcesSupported = false
   let feishuSupported = false
+  let dingtalkSupported = false
   let reviewsSupported = false
   let autostartSupported = false
   let suggestionsOn = false
@@ -992,6 +996,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     modelRanking: modelRankingSupported,
     externalSources: externalSourcesSupported,
     feishu: feishuSupported,
+    dingtalk: dingtalkSupported,
     ...(remoteChrome && online ? { remoteChrome } : {}),
     service,
     upgrade,
@@ -2228,6 +2233,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
         externalSourcesSupported =
           info.device.extensions?.includes(EXTERNAL_SOURCES_EXTENSION) === true
         feishuSupported = info.device.extensions?.includes(FEISHU_EXTENSION) === true
+        dingtalkSupported = info.device.extensions?.includes(DINGTALK_EXTENSION) === true
         reviewsSupported = info.device.extensions?.includes(REVIEWS_EXTENSION) === true
         autostartSupported = info.device.extensions?.includes(DEVICE_AUTOSTART_EXTENSION) === true
         suggestionsOn = info.device.extensions?.includes(EXTENSION.suggestionInbox) === true
@@ -2299,6 +2305,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
         schedulable = false
         externalSourcesSupported = false
         feishuSupported = false
+        dingtalkSupported = false
         reviewsSupported = false
         autostartSupported = false
         suggestionsOn = false
@@ -2411,6 +2418,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     tasks.resync()
     external.connectionChanged()
     feishu.connectionChanged()
+    dingtalk.connectionChanged()
     suggestions.resync()
     projectPermissions.resync()
     timedApprovals.resync()
@@ -2474,6 +2482,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       tasks.offline()
       external.connectionChanged()
       feishu.connectionChanged()
+      dingtalk.connectionChanged()
       suggestions.offline()
       projectPermissions.resync()
       timedApprovals.resync()
@@ -2577,7 +2586,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       if (timedApprovals.notification(method, params)) return
       if (managers.notification(method, params)) return
       if (external.notification(method, params)) return
-      if (feishu.notification(method, params)) return
+      if (feishu.notification(method, params) || dingtalk.notification(method)) return
       if (tasks.notification(method, params)) return
       // 扫码绑定手机：配对的状态、已绑定的手机
       if (pairing.notification(method, params)) return
@@ -3138,6 +3147,13 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     now: options.clock.now,
     sourcesSupported: () => externalSourcesSupported,
     autostartSupported: () => autostartSupported,
+    request: (method, params, requestOptions) => link.request(method, params, requestOptions),
+    fail,
+  })
+  const dingtalk = createDingTalkDevice({
+    online: () => online,
+    now: options.clock.now,
+    supported: () => dingtalkSupported,
     request: (method, params, requestOptions) => link.request(method, params, requestOptions),
     fail,
   })
@@ -3842,6 +3858,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     tasks,
     external,
     feishu,
+    dingtalk,
     suggestions,
     projectPermissions,
     timedApprovals,

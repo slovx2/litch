@@ -1,3 +1,4 @@
+import { DINGTALK_EXTENSION, type DingTalkRequests } from '../../../protocol/src/dingtalk.mjs'
 // 连接层的中间一层：一台设备的一条连接。
 // 负责开传输、握手、断了之后按退避重连，并把状态变化报出去。连上之后的事（问设备信息、取目录）不归它管。
 
@@ -122,6 +123,7 @@ export interface Link {
       | keyof TimedApprovalRequests
       | keyof PathPickerRequests
       | keyof ExternalWireRequests
+      | keyof DingTalkRequests
       | keyof FeishuRequests
       | keyof ReviewsRequests,
   >(
@@ -132,6 +134,7 @@ export interface Link {
       TimedApprovalRequests &
       PathPickerRequests &
       ExternalWireRequests &
+      DingTalkRequests &
       FeishuRequests &
       ReviewsRequests)[M]['params'],
     options?: RpcRequestOptions,
@@ -142,6 +145,7 @@ export interface Link {
       TimedApprovalRequests &
       PathPickerRequests &
       ExternalWireRequests &
+      DingTalkRequests &
       FeishuRequests &
       ReviewsRequests)[M]['result']
   >
@@ -293,6 +297,7 @@ export function createLink(options: LinkOptions): Link {
                 EXTERNAL_SOURCES_EXTENSION,
                 DEVICE_AUTOSTART_EXTENSION,
                 FEISHU_EXTENSION,
+                DINGTALK_EXTENSION,
                 REVIEWS_EXTENSION,
                 EXTENSION.manager,
                 EXTENSION.managerResetTarget,

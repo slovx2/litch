@@ -11,6 +11,7 @@ import { useNow } from '../app/clock.ts'
 import { stampFull } from '../app/format.ts'
 import { Caret, Check, Close, Icon } from '../app/icons.tsx'
 import { useServices } from '../app/services.tsx'
+import { useDingTalk } from '../dingtalk/model.ts'
 import { byteSize } from '../files/lines.ts'
 import { Stamp } from '../transcript/Stamp.tsx'
 import { useFeishuDevice, useReviews } from './data.ts'
@@ -242,7 +243,7 @@ function Detail({
           <span data-feishu-review-decided>
             {t('feishu.review.detail.decided')} {t(`feishu.review.state.${state}`)}
             {review.decidedBy ? ` · ${t(`feishu.review.decidedBy.${review.decidedBy.via}`)}` : ''}
-            {review.decidedBy?.via === 'feishu' && review.decidedBy.who ? (
+            {review.decidedBy && review.decidedBy.via !== 'litch' && review.decidedBy.who ? (
               <span className="mono"> {review.decidedBy.who}</span>
             ) : null}{' '}
             · <Stamp at={review.decidedAt * 1000} />
@@ -290,7 +291,8 @@ export function Reviews({
   const now = useNow()
   const view = useReviews(manager.deviceId, manager.id)
   const feishu = useFeishuDevice(manager.deviceId)
-  const block = writeBlock(online, feishu?.admin)
+  const dingtalk = useDingTalk(channel, manager.deviceId, feishu?.admin == null)
+  const block = writeBlock(online, feishu?.admin ?? dingtalk.view?.value?.admin)
   const [open, setOpen] = useState<string | null>(null)
   /** 命令结果或冲突后重读到的审批：比快照新才用（快照随设备的变更通知随后跟上） */
   const [fresh, setFresh] = useState<Record<string, Review>>({})

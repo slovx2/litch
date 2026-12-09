@@ -1,3 +1,5 @@
+import { DINGTALK_EXTENSION } from '../../protocol/src/dingtalk.mjs'
+import type { DeviceDingTalkService } from './dingtalk/service.mjs'
 // 聚合面上的一条客户端连接：握手、路由、它专属的那一组上游连接。
 
 import { randomUUID } from 'node:crypto'
@@ -246,6 +248,7 @@ export interface SessionHost {
   autostart?: DeviceAutostart
   external?: DeviceExternalRpc
   feishu?: DeviceFeishuRpc
+  dingtalk?: DeviceDingTalkService
   reviews?: DeviceReviewsRpc
   /** 由设备进程自己执行的 litch_ 命名空间：替每条上游连接声明，调用落到哪条上就在那里拦（device-tools.mts） */
   deviceTools: DeviceTools
@@ -780,6 +783,13 @@ export class ClientSession implements ClientToolPeer {
             throw new DeviceError('unsupported', 'External sources are unavailable')
           return this.host.external.call(method, frame.params, {
             declared: this.declared.has(EXTERNAL_SOURCES_EXTENSION),
+            admin: this.deviceAdmin,
+          })
+        }
+        if (method.startsWith('litch/dingtalk/')) {
+          if (!this.host.dingtalk) throw new DeviceError('unsupported', 'DingTalk is unavailable')
+          return this.host.dingtalk.call(method, frame.params, {
+            declared: this.declared.has(DINGTALK_EXTENSION),
             admin: this.deviceAdmin,
           })
         }

@@ -1,4 +1,5 @@
 import { zhCNPathPicker } from '../path-picker/messages.ts'
+import { zhCNDingTalk } from './zh-CN-dingtalk.ts'
 import { zhModelRanking } from './zh-CN-model-ranking.ts'
 import { zhSearch } from './zh-CN-search.ts'
 // 中文文案。这一份是“有哪些句子”的依据：键的集合以这里为准，别的语言必须一句不少。
@@ -94,6 +95,7 @@ export const zhCN = {
   ...zhManager,
   ...zhExternal,
   ...zhFeishu,
+  ...zhCNDingTalk,
   ...zhManagerIssues,
   ...zhCNPathPicker,
   ...zhPreviewDocx,

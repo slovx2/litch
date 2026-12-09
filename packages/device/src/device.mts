@@ -1,9 +1,11 @@
 import { homedir } from 'node:os'
+import { DINGTALK_TOOLS_NAMESPACE } from '../../protocol/src/client-tools-dingtalk.mjs'
 import { FEISHU_TOOLS_NAMESPACE } from '../../protocol/src/client-tools-feishu.mjs'
 import {
   deviceMachineEnabled,
   deviceToolSwitches,
 } from '../../protocol/src/client-tools-settings.mjs'
+import { DINGTALK_EXTENSION } from '../../protocol/src/dingtalk.mjs'
 import { MANAGER_NOTIFICATION } from '../../protocol/src/manager.mjs'
 import { MODEL_RANKING_ENABLED } from '../../protocol/src/model-ranking.mjs'
 import { PATH_PICKER_EXTENSION } from '../../protocol/src/path-picker.mjs'
@@ -11,6 +13,9 @@ import { THREAD_READ_STATE } from '../../protocol/src/thread-read-state.mjs'
 import { protectedAttachmentOwners } from './attachment-active.mjs'
 import { AttachmentRetention } from './attachment-retention.mjs'
 import { registerAutomationGuide } from './automation-guide.mjs'
+import { DeviceDingTalkService, type DingTalkOptions } from './dingtalk/service.mjs'
+import { DingTalkTools } from './dingtalk/tools.mjs'
+import type { ImWakeHost } from './im-wake-policy.mjs'
 import { DeviceModelRanking } from './model-ranking.mjs'
 import { ResumeTools } from './resume-tools.mjs'
 import { reserveSessionWork } from './session-capacity.mjs'
@@ -149,6 +154,7 @@ export interface DeviceOptions {
   external?: Pick<DeviceExternalOptions, 'deviceSocket' | 'fixture'>
   /** 飞书来源；生产与 external 同时开，测试经 fixture 指向回环假服务端 */
   feishu?: Pick<DeviceFeishuOptions, 'fixture' | 'cliBinary'>
+  dingtalk?: Pick<DingTalkOptions, 'fixture'>
   managerIdleCompactClock?: () => number
   /** 隔离验收的附件主目录；生产取系统 home。 */
   attachmentHome?: string
@@ -362,7 +368,8 @@ export class DeviceServer {
   readonly managers: DeviceManagers
   readonly external: DeviceExternalService | null
   readonly feishu: DeviceFeishuService | null
-  /** 通用审批：目前只有飞书审批发言用，跟飞书一起开 */
+  readonly dingtalk: DeviceDingTalkService | null
+  /** 外部发言的审批；由来源冻结动作，审批结果在经理库里一起提交。 */
   readonly reviews: DeviceReviews | null
   private readonly stopAutostartWatch: () => void
   /** 原生 codex 会话的自动起名 */
@@ -784,14 +791,19 @@ export class DeviceServer {
       : null
     this.managers.external = this.external
     if (this.external) info.extensions.push(EXTERNAL_SOURCES_EXTENSION)
-    this.reviews = options.feishu
-      ? new DeviceReviews({
-          managers: this.managers.store,
-          now: options.feishu.fixture?.now ?? managerNow,
-          log,
-          announce: (method, params) => this.announce(method, params, REVIEWS_EXTENSION),
-        })
-      : null
+    this.reviews =
+      options.feishu || options.dingtalk
+        ? new DeviceReviews({
+            managers: this.managers.store,
+            now:
+              options.feishu?.fixture?.now ??
+              (options.dingtalk?.fixture?.now
+                ? () => Math.floor((options.dingtalk?.fixture?.now?.() ?? Date.now()) / 1000)
+                : managerNow),
+            log,
+            announce: (method, params) => this.announce(method, params, REVIEWS_EXTENSION),
+          })
+        : null
     this.feishu = options.feishu
       ? new DeviceFeishuService({
           ...options.feishu,
@@ -802,6 +814,17 @@ export class DeviceServer {
           announce: (method, params) => this.announce(method, params, FEISHU_EXTENSION),
         })
       : null
+    this.dingtalk =
+      options.dingtalk && this.reviews
+        ? new DeviceDingTalkService({
+            ...options.dingtalk,
+            stateDirectory: options.stateDir,
+            managers: this.managers.store,
+            reviews: this.reviews,
+            log,
+            announce: (method, params) => this.announce(method, params, DINGTALK_EXTENSION),
+          })
+        : null
     if (this.external?.agent || this.feishu) {
       const feishu = this.feishu
       const feishuTools =
@@ -838,7 +861,9 @@ export class DeviceServer {
         { harness: 'agy' },
       )
     }
-    if (this.feishu) info.extensions.push(FEISHU_EXTENSION, REVIEWS_EXTENSION)
+    if (this.feishu) info.extensions.push(FEISHU_EXTENSION)
+    if (this.dingtalk) info.extensions.push(DINGTALK_EXTENSION)
+    if (this.reviews) info.extensions.push(REVIEWS_EXTENSION)
     const autostart = new DeviceAutostart(this.control, log)
     if (this.control) info.extensions.push(DEVICE_AUTOSTART_EXTENSION)
     this.stopAutostartWatch = autostart.watch(options.stateDir, (params) =>
@@ -868,6 +893,7 @@ export class DeviceServer {
     this.deviceTools.register(CLIENT_TOOL_NAMESPACE.manager, (call) => this.managers.tool(call))
     this.deviceTools.register(REPOSITORY_NAMESPACE, new RepositoryTools(this.managers).handle)
     if (this.feishu) this.wireFeishu(this.feishu)
+    if (this.dingtalk) this.wireDingTalk(this.dingtalk)
     // 以前删会话时没删它带的动态工具（每个几十 KB）：设备不认识的会话的那一行清一次。
     // 索引是空的（device.sqlite 刚建、刚换过）时分不出哪些会话还在，留到下次启动
     const sessionStore = this.sessionTree.store
@@ -1102,6 +1128,7 @@ export class DeviceServer {
       managers: this.managers,
       ...(this.external ? { external: new DeviceExternalRpc(this.external, autostart) } : {}),
       ...(this.feishu ? { feishu: new DeviceFeishuRpc(this.feishu) } : {}),
+      ...(this.dingtalk ? { dingtalk: this.dingtalk } : {}),
       ...(this.reviews ? { reviews: new DeviceReviewsRpc(this.reviews) } : {}),
       autostart,
       deviceTools: this.deviceTools,
@@ -1154,6 +1181,7 @@ export class DeviceServer {
     void this.restart.recover()
     this.external?.start()
     this.feishu?.start()
+    this.dingtalk?.start()
     if (!this.control) this.tasks?.begin()
     else if (this.control.state) this.tasks?.begin(taskSettings(this.control.state))
     else if (this.tasks) {
@@ -1405,20 +1433,39 @@ export class DeviceServer {
       agent.feishu = feishu.cli
       feishu.cli.current = (actor) => agent.current(actor)
     }
+    const { bound, host } = this.imWakeHost(FEISHU_TOOLS_NAMESPACE)
+    feishu.managerBound = bound
+    feishu.wake.host = host
+    const tools = new FeishuManagerTools(feishu, {
+      issueWrites: managers.issueWrites,
+      manager: (call) => {
+        const manager = managers.store.forThread(call.threadId)
+        return manager?.threadId === call.threadId &&
+          manager.harness === call.harness &&
+          manager.status === 'active'
+          ? manager
+          : null
+      },
+    })
+    // 经理空下来由叫醒的定时检查接着送，不另挂回合结束的钩子
+    this.deviceTools.register(FEISHU_TOOLS_NAMESPACE, tools.handle)
+  }
+
+  private imWakeHost(namespace: string) {
+    const managers = this.managers
     const installed = (managerId: string) => {
       const manager = managers.store.manager(managerId)
       return (
         !!manager &&
         (managers.tree.store.tools(manager.threadId) ?? []).some(
-          (spec) => isObject(spec) && spec.name === FEISHU_TOOLS_NAMESPACE,
+          (spec) => isObject(spec) && spec.name === namespace,
         )
       )
     }
-    // 绑上应用后经理空下来就自动原地刷新、装上飞书工具（Claude）；要换会话的引擎仍由用户确认后重置
-    feishu.managerBound = (managerId) => {
+    const bound = (managerId: string) => {
       if (!installed(managerId)) managers.resets.autoRefresh(managerId)
     }
-    feishu.wake.host = {
+    const host: ImWakeHost = {
       manager: (managerId) => managers.store.manager(managerId),
       deliveryBlock: (manager) => managers.tree.externalDeliveryBlock(manager.threadId, true),
       toolsInstalled: (manager) => installed(manager.id),
@@ -1440,19 +1487,32 @@ export class DeviceServer {
         return turnId ? { outcome: 'confirmed', turnId } : { outcome: 'unknown' }
       },
     }
-    const tools = new FeishuManagerTools(feishu, {
-      issueWrites: managers.issueWrites,
-      manager: (call) => {
-        const manager = managers.store.forThread(call.threadId)
-        return manager?.threadId === call.threadId &&
-          manager.harness === call.harness &&
-          manager.status === 'active'
-          ? manager
-          : null
+    return { bound, host }
+  }
+
+  private wireDingTalk(service: DeviceDingTalkService): void {
+    const managers = this.managers
+    managers.dingtalk = service
+    const { bound, host } = this.imWakeHost(DINGTALK_TOOLS_NAMESPACE)
+    service.host = host
+    service.managerBound = bound
+    const attachedLine = (managerId: string, threadId: string) => {
+      const line = managers.lines.mark(threadId)
+      return line?.managerId === managerId && line.role === 'line' && !this.index.archived(threadId)
+    }
+    service.attachedLine = attachedLine
+    const tools = new DingTalkTools(service, {
+      attachedLine,
+      actor: (call) => {
+        if (!this.sessionTree.isCurrentExternalTurn(call.threadId, call.turnId)) return null
+        const mark = managers.lines.mark(call.threadId)
+        const manager = mark && managers.store.manager(mark.managerId)
+        if (!mark || manager?.status !== 'active') return null
+        if (mark.role === 'manager' && manager.threadId !== call.threadId) return null
+        return { managerId: manager.id, role: mark.role }
       },
     })
-    // 经理空下来由叫醒的定时检查接着送，不另挂回合结束的钩子
-    this.deviceTools.register(FEISHU_TOOLS_NAMESPACE, tools.handle)
+    this.deviceTools.register(DINGTALK_TOOLS_NAMESPACE, tools.handle)
   }
 
   async openEngineLink(
@@ -1733,6 +1793,7 @@ export class DeviceServer {
     this.stopAutostartWatch()
     const externalClose = this.external?.close()
     const feishuClose = this.feishu?.close()
+    this.dingtalk?.close()
     this.resumeTools.close()
     this.restart.close()
     this.nativeBackground.close()

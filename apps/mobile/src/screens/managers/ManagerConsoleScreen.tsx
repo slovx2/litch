@@ -211,7 +211,10 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
   // 飞书页签：设备支持飞书、且这个经理绑了应用时才有
   const feishu = useManagerFeishuApp(deviceId, managerId, device?.feishu === true) !== null
   // 对话和审批页签共用由所属经理可见的本机操作卡。
-  const reviewsSummary = useReviewsSummary(manager, device?.feishu === true)
+  const reviewsSummary = useReviewsSummary(
+    manager,
+    device?.feishu === true || device?.dingtalk === true,
+  )
   const machineCards = useConversationMachineApprovals(deviceId, manager.threadId)
   const reviews = reviewsSummary.available || machineCards.length > 0
   const reviewsPending = reviewsSummary.pending + machineCards.length

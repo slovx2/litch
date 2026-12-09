@@ -16,6 +16,7 @@ import {
   EXTERNAL_RESULT_REPLY_MIGRATION,
 } from '../../src/external-result-replies.mjs'
 import { openManagerDatabase } from '../../src/manager-store.mjs'
+import { stripDingTalkSchema } from './dingtalk-schema.mjs'
 
 const { before } = managerIssueV2Samples
 const V2_TABLES = [
@@ -33,6 +34,7 @@ export const MANAGER_ISSUE_V1_SCHEMA_VERSION = 21
 
 /** 夹具从当前空表退回 issue 改版之前；回复表也恢复成当时按 issue 的主键。 */
 export function restoreManagerV1Schema(db: DatabaseSync): void {
+  stripDingTalkSchema(db)
   for (const table of V2_TABLES) db.exec(`DROP TABLE ${table}`)
   db.exec('DROP TABLE external_result_replies')
   db.exec(EXTERNAL_RESULT_REPLY_MIGRATION + EXTERNAL_ISSUE_STATUS_MIGRATION)

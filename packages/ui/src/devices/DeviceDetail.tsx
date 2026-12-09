@@ -16,6 +16,7 @@ import { reasonOf } from '../app/errors.ts'
 import { Back, Close } from '../app/icons.tsx'
 import { SetupDialog } from '../app/SetupDialog.tsx'
 import { useKey, useServices } from '../app/services.tsx'
+import { DingTalkSettings } from '../dingtalk/Settings.tsx'
 import { UnattendedPage } from '../external/UnattendedPage.tsx'
 import { UnattendedSection } from '../external/UnattendedSection.tsx'
 import { AppPage as FeishuAppPage } from '../feishu/AppPage.tsx'
@@ -387,6 +388,7 @@ export function DeviceDetail({ deviceId, section = null, onBack, onClose }: Devi
           <PhonesSection device={device} />
           <UnattendedSection device={device} onOpen={() => setUnattended(true)} />
           <FeishuSection device={device} onOpen={setFeishuApp} />
+          <DingTalkSettings device={device} />
           {managed ? (
             <ManagePanel
               device={device}

@@ -7,6 +7,7 @@ import {
 } from '../src/external/outbox.mjs'
 import { ExternalStore } from '../src/external-store.mjs'
 import { ManagerStore, openManagerDatabase } from '../src/manager-store.mjs'
+import { stripDingTalkSchema } from './fixtures/dingtalk-schema.mjs'
 import {
   actor,
   bot,
@@ -121,6 +122,7 @@ for (const replied of [false, true])
     }
     const raw = f.store.manager.issue(actor.managerId, f.request.issueId) as Record<string, unknown>
     f.store.manager.saveIssue(actor.managerId, f.request.issueId, { ...raw, status: 'resolved' })
+    stripDingTalkSchema(f.store.manager.db)
     f.store.manager.db.exec(
       'DROP TABLE manager_chat_messages; DROP TABLE manager_chat_pending_items; DROP TABLE manager_idle_compact; DROP TABLE external_result_replies; DROP TABLE feishu_apps; DROP TABLE feishu_operations; DROP TABLE feishu_audit; DROP TABLE feishu_chats; DROP TABLE speech_policies; DROP TABLE feishu_inbox; DROP TABLE feishu_context_cursor; DROP TABLE feishu_deliveries; DROP TABLE reviews; DROP TABLE feishu_outbox; DROP TABLE feishu_bindings; DROP TABLE feishu_pairings; DROP TABLE feishu_review_notices; DROP TABLE feishu_user_grants; DROP TABLE issue_members; DROP TABLE issue_events; DROP TABLE issue_state; DROP TABLE issue_deliveries; DROP TABLE issue_v2_pending; DROP TABLE feishu_issue_threads; DROP TABLE feishu_issue_events; PRAGMA user_version=11',
     )

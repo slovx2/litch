@@ -1,4 +1,4 @@
-// 通用审批（litchReviews 扩展）：Agent 要做、但得先由人批的动作。目前只有一种：经理在要审批的飞书群里发言。
+// 通用审批（litchReviews 扩展）：Agent 要做、但得先由人批的动作。经理在要审批的外部群里发言时使用。
 // 和手机批准（clientApprovals）、限时授权都不是一回事：审批批的是设备冻结好的那份内容（按哈希核对），批完由设备照原样执行。
 // 时间用 UTC epoch 秒。
 
@@ -25,6 +25,8 @@ export const REVIEW_REASON_MAX = 500
 
 export type ReviewState = 'pending' | 'approved' | 'rejected' | 'canceled' | 'expired'
 export type ReviewKind = 'speech'
+export type ReviewDecisionSource = 'litch' | 'feishu' | 'dingtalk'
+export type ReviewMention = { name: string; openId: string } | { name: string; userId: string }
 
 /** 发言的一条（长消息会分成几条发） */
 export interface ReviewSpeechPart {
@@ -39,13 +41,13 @@ export interface ReviewSpeechPart {
 /** 发言审批的预览：发到哪、以谁的身份、@ 了谁、内容 */
 export interface ReviewSpeechPreview {
   kind: 'speech'
-  provider: 'feishu'
+  provider: 'feishu' | 'dingtalk'
   appId: string
   appName: string
   target: { kind: 'chat' | 'user'; id: string; name: string }
   replyTo?: { messageId: string; text?: string }
   actingAs: { type: 'bot' } | { type: 'user'; openId: string; name: string }
-  mentions: { openId: string; name: string }[]
+  mentions: ReviewMention[]
   parts: ReviewSpeechPart[]
   /** 经 lark-cli 发的：原始请求的方法、打码后的路径、动作 */
   cli?: { method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; action: string }
@@ -67,7 +69,7 @@ export interface Review {
   payloadHash: string
   state: ReviewState
   /** litch：在 Litch 里批的（who 是连接类型）；feishu：在飞书卡片上批的（who 是 open_id） */
-  decidedBy?: { via: 'litch' | 'feishu'; who?: string }
+  decidedBy?: { via: ReviewDecisionSource; who?: string }
   decidedAt?: number
   reason?: string
   /** 批准后设备照办失败（比如飞书发送被拒）：原因代码（同发件行的 error）和时间。只出现在 approved 上 */

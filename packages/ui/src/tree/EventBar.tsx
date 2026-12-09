@@ -34,6 +34,7 @@ const HEAD_TEXT: Partial<Record<string, MessageKey>> = {
   'manager-end': 'manager.event.end',
   'manager-rules': 'manager.event.rules',
   'manager-feishu': 'manager.event.feishu',
+  'manager-dingtalk': 'manager.event.dingtalk',
 } as const
 
 const NOTE_MARK: Record<SessionNoteView['status'], string> = {

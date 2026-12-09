@@ -48,6 +48,7 @@ export function classify(method: string, params: unknown): Route {
   if (method.startsWith('litch/timedApproval/')) return { kind: 'device' }
   if (method.startsWith('litch/manager/')) return { kind: 'device' }
   if (method.startsWith('litch/external/')) return { kind: 'device' }
+  if (method.startsWith('litch/dingtalk/')) return { kind: 'device' }
   if (method.startsWith('litch/feishu/')) return { kind: 'device' }
   if (method.startsWith('litch/reviews/')) return { kind: 'device' }
   if (method.startsWith('litch/machineApproval/')) return { kind: 'device' }
