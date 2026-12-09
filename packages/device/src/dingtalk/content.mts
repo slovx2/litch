@@ -66,7 +66,11 @@ function parseContent(p: Record<string, unknown>, group: boolean): Content {
     if (kind === 'picture' || kind === 'file' || kind === 'audio' || kind === 'video')
       attach(content, kind)
   } else if (!kind || kind === 'text') {
-    text = string(object(p.text).content ?? p.text, 8000)
+    // 原生引用的文字可能在被引消息的 content.text。
+    text = string(
+      object(p.text).content ?? (typeof p.text === 'string' ? p.text : content.text),
+      8000,
+    )
   }
   return { text, attachments }
 }

@@ -95,6 +95,27 @@ test('持久化失败发送失败 ACK；原生引用与编号有歧义时完整�
   assert.ok(record)
   assert.equal(requestDetails(dt, record).quote, '同群本地原文')
   assert.deepEqual(requestDetails(dt, record).continues, ['DT-1', 'DT-2'])
+  assert.equal(
+    (
+      await fake.push(
+        configureGroup('group-remote-quote', '请看引用', {
+          originalMsgId: 'group-unseen',
+          text: {
+            content: '请看引用',
+            repliedMsg: {
+              msgType: 'text',
+              msgId: 'group-unseen',
+              content: { text: '平台随引用携带的原文' },
+            },
+          },
+        }),
+      )
+    ).code,
+    200,
+  )
+  const remoteQuote = store.request(scope, 'DT-5')
+  assert.ok(remoteQuote)
+  assert.equal(requestDetails(dt, remoteQuote).quote, '平台随引用携带的原文')
 
   await until(() => pi.running(threadId), '经理回合')
   const child = await startChild(
