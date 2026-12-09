@@ -18,7 +18,7 @@ export function buildRecoveryGraph(path, jobs, readWorkflow) {
   assert.equal(actual.size, jobs.length, '实际job名不能重复')
   const nodes = new Map()
   const documents = {}
-  function visit(file, prefix = '', ancestry = []) {
+  function visit(file, prefix = '', ancestry = [], fullGateInputs) {
     assert.match(file, /^\.github\/workflows\/[a-z0-9-]+\.yml$/)
     assert.ok(!ancestry.includes(file) && ancestry.length < 8, 'workflow调用环或过深')
     const source = readWorkflow(file)
@@ -38,9 +38,30 @@ export function buildRecoveryGraph(path, jobs, readWorkflow) {
         assert.match(spec.uses, /^\.\/\.github\/workflows\/[a-z0-9-]+\.yml$/)
         assert.equal(spec.strategy, undefined, '可复用workflow矩阵尚未审查')
         const placeholder = actual.get(name)
+        const expand = () =>
+          visit(
+            spec.uses.slice(2),
+            `${name} / `,
+            [...ancestry, file],
+            file === '.github/workflows/full.yml' && key === 'gate' ? spec.with : undefined,
+          )
         if (placeholder) {
           assert.equal(placeholder.conclusion, 'skipped', '仅允许整组跳过占位')
-          const children = visit(spec.uses.slice(2), `${name} / `, [...ancestry, file])
+          // 只认已绑定的 Full → CI 布尔输入及这一条条件，并用作业快照印证整组未执行。
+          // 否则继续展开：只看到 skipped 也可能是上游失败，恢复后仍会执行。
+          const inactive =
+            file === '.github/workflows/ci.yml' &&
+            key === 'browser' &&
+            fullGateInputs?.['include-browser'] === false &&
+            workflow.on?.workflow_call?.inputs?.['include-browser']?.type === 'boolean' &&
+            spec.if === "${{ toJSON(inputs.include-browser) != 'false' }}" &&
+            placeholder.status === 'completed' &&
+            [null, ''].includes(placeholder.runner_name) &&
+            [null, 0].includes(placeholder.runner_id) &&
+            Array.isArray(placeholder.steps) &&
+            placeholder.steps.length === 0 &&
+            !jobs.some((job) => job.name.startsWith(`${name} / `))
+          const children = inactive ? [] : expand()
           members = [...children, name]
           nodes.set(name, {
             name,
@@ -51,7 +72,7 @@ export function buildRecoveryGraph(path, jobs, readWorkflow) {
             actual: placeholder,
           })
         } else {
-          members = visit(spec.uses.slice(2), `${name} / `, [...ancestry, file])
+          members = expand()
         }
       } else {
         const matrix = spec.strategy?.matrix
