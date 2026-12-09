@@ -34,10 +34,7 @@ final class PreviewStream: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     Task {
       do {
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        guard let target = content.windows.first(where: { $0.windowID == window.id && $0.owningApplication?.processID == window.pid }) else {
-          throw RPCError(.notFound, "Preview window is not visible.")
-        }
+        let target = try await Capture.shareableWindow(window)
         let filter = SCContentFilter(desktopIndependentWindow: target)
         let config = SCStreamConfiguration()
         let scale = min(Double(filter.pointPixelScale), 1280 / max(window.frame.width, window.frame.height))

@@ -69,8 +69,7 @@ final class PreviewHub {
       "width": .number(entry.window.frame.width), "height": .number(entry.window.frame.height)]
   }
 
-  func observe(session: String, app: NSRunningApplication) {
-    guard let window = try? NativeWindow.resolve(app.processIdentifier) else { return }
+  func observe(session: String, app: NSRunningApplication, window: NativeWindow) {
     lock.lock(); defer { lock.unlock() }
     guard !ended.contains(session) else { return }
     let was = entries[session]
@@ -83,9 +82,8 @@ final class PreviewHub {
     if selected == session { start(session) }
   }
 
-  func action(session: String, app: NSRunningApplication, actionId: String, state: String,
+  func action(session: String, actionId: String, state: String,
     kind: String, point: CGPoint?, foreground: Bool) {
-    observe(session: session, app: app)
     lock.lock(); defer { lock.unlock() }
     guard var entry = entries[session] else { return }
     entry.seq += 1
@@ -145,7 +143,9 @@ final class PreviewHub {
       if self.pinned == session { self.floating.state(reason) }
       self.emit(["event": "status", "session": .string(session), "status": .string(reason)])
       // 窗口几何改变时创建新版本/新流；不可见时不把旧帧当成实时画面。
-      if reason == "interrupted" { self.observe(session: session, app: entry.app) }
+      if reason == "interrupted", let current = try? NativeWindow.resolve(entry.app.processIdentifier) {
+        self.observe(session: session, app: entry.app, window: current)
+      }
     })
     stream = value
     value.start()

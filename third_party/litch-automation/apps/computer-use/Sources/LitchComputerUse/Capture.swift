@@ -22,8 +22,8 @@ enum Capture {
   private static let pendingLock = NSLock()
   private static var pendingCapture = false
 
-  /// 截 pid 的 AX 窗口，位置和大小必须唯一匹配。
-  static func window(pid: pid_t, axFrame: Rect) throws -> Screenshot {
+  /// 只截观察时已确定的原生窗口。
+  static func window(_ window: NativeWindow) throws -> Screenshot {
     let admitted = pendingLock.withLock {
       if pendingCapture { return false }
       pendingCapture = true; return true
@@ -35,7 +35,7 @@ enum Capture {
     let task = Task.detached {
       defer { pendingLock.withLock { pendingCapture = false } }
       do {
-        box.set(.success(try await capture(pid: pid, axFrame: axFrame)))
+        box.set(.success(try await capture(window)))
       } catch {
         box.set(.failure(error))
       }
@@ -77,27 +77,19 @@ enum Capture {
     }
   }
 
-  private static func capture(pid: pid_t, axFrame: Rect) async throws -> Screenshot {
-    let content: SCShareableContent
-    do {
-      content = try await SCShareableContent.excludingDesktopWindows(
-        true, onScreenWindowsOnly: true)
-    } catch {
-      throw CaptureAccess.error(error)
+  static func shareableWindow(_ window: NativeWindow) async throws -> SCWindow {
+    let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+    guard let target = content.windows.first(where: {
+      $0.owningApplication?.processID == window.pid && $0.windowID == window.id
+        && $0.frame == window.frame
+    }) else {
+      throw RPCError(.stale, "The observed window is no longer available for capture. Call get_app_state again.")
     }
-    let candidates = content.windows.filter {
-      $0.owningApplication?.processID == pid && $0.windowLayer == 0 && $0.frame.width > 1
-        && $0.frame.height > 1
-    }
-    let frames = candidates.map { Rect(x: $0.frame.minX, y: $0.frame.minY,
-      width: $0.frame.width, height: $0.frame.height) }
-    guard let index = Geometry.matchingWindowIndex(frames: frames, target: axFrame) else {
-      throw RPCError(
-        .stale,
-        "The accessibility window has no unique visible screenshot match (it may be minimized, moved or overlapped by an identical window). No other window was captured. Call get_app_state again; if this repeats, ask the user to show the intended window."
-      )
-    }
-    let target = candidates[index]
+    return target
+  }
+
+  private static func capture(_ window: NativeWindow) async throws -> Screenshot {
+    let target = try await shareableWindow(window)
     let filter = SCContentFilter(desktopIndependentWindow: target)
     let configuration = SCStreamConfiguration()
     let frame = target.frame

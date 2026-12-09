@@ -14,7 +14,8 @@ extension Engine {
     let epoch = actionEpoch(params["session"]?.stringValue ?? "")
     let (session, app, key) = try prepare(params)
     let axWindow = AXReader.keyWindow(AXReader.appElement(app.processIdentifier))
-    let window = try? NativeWindow.resolve(app.processIdentifier)
+    let window = try? NativeWindow.resolve(app.processIdentifier, element: axWindow,
+      axFrame: axWindow.flatMap { AXReader.frame(of: $0) })
     try withState(session, key) { state in
       try state.observation.require(window?.id)
       let same = axWindow.map { current in state.observedAXWindow.map { CFEqual(current, $0) } ?? false }
@@ -35,9 +36,10 @@ extension Engine {
           throw RPCError(.stopped, "The action was cancelled or its input ownership ended.")
         }
       }, notice: { state, kind, point, foreground in
-        self.preview.action(session: session, app: app, actionId: actionId,
+        self.preview.action(session: session, actionId: actionId,
           state: state, kind: kind, point: point, foreground: foreground)
       })
+    if let window { preview.observe(session: session, app: app, window: window) }
     context.window = window
     context.accessibleWindow = axWindow
     let done: String
@@ -58,8 +60,9 @@ extension Engine {
     var text = done + context.foregroundNote
     do {
       let read = try AXReader().read(pid: app.processIdentifier)
-      let current = try? NativeWindow.resolve(app.processIdentifier)
-      let observedID = current.flatMap { native in read.window.flatMap { CFEqual(native.element, $0) ? native.id : nil } }
+      let current = try? NativeWindow.resolve(app.processIdentifier, element: read.window, axFrame: read.windowFrame)
+      let observedID = current?.id
+      if let current { preview.observe(session: session, app: app, window: current) }
       let diff = withState(session, key) { state -> String in
         state.observation.observe(observedID)
         state.observedAXWindow = read.window
@@ -123,22 +126,9 @@ extension Engine {
         "(\(Int(x)), \(Int(y))) is outside the screenshot, which is \(Int(shot.image.width))x\(Int(shot.image.height)) pixels."
       )
     }
-    guard let window = AXReader.keyWindow(AXReader.appElement(context.pid)),
-      let now = AXReader.frame(of: window)
-    else { throw RPCError(.stale, "The window is gone. Call get_app_state.") }
-    guard abs(now.size.width - shot.axFrame.size.width) < 1,
-      abs(now.size.height - shot.axFrame.size.height) < 1
-    else {
-      throw RPCError(
-        .stale, "The window changed size since the screenshot. Call get_app_state again.")
-    }
-    let moved = Rect(
-      x: shot.windowFrame.origin.x + now.origin.x - shot.axFrame.origin.x,
-      y: shot.windowFrame.origin.y + now.origin.y - shot.axFrame.origin.y,
-      width: shot.windowFrame.size.width, height: shot.windowFrame.size.height)
     guard
       let result = Geometry.screenPoint(
-        imagePoint: point, image: shot.image, capturedWindow: shot.windowFrame.size, window: moved)
+        imagePoint: point, image: shot.image, capturedWindow: shot.windowFrame.size, window: Rect(window.frame))
     else { throw RPCError(.stale, "Call get_app_state again.") }
     return CGPoint(x: result.x, y: result.y)
   }

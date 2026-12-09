@@ -91,7 +91,8 @@ final class ActionContext {
   func mouse(kind: String, point: CGPoint, body: (NativeWindow?) throws -> Void) throws {
     try checkBase()
     try BackgroundMouse.waitForSelfTest { try self.checkBase() }
-    window = try NativeWindow.resolve(pid)
+    guard let window else { throw RPCError(.stale, "No verified window for mouse input. Call get_app_state again.") }
+    try check()
     notice("planned", kind, point, false)
     if InputPolicy.needsForeground(action: kind, chromium: chromium, mouseReady: BackgroundMouse.available) {
       // 不在真实目标上试点后再盲目重发；在派发前选路，防止重复副作用。
@@ -99,7 +100,6 @@ final class ActionContext {
       try inForeground(kind: kind, point: point) { try body(nil) }
     } else {
       try check()
-      try window?.validate()
       notice("dispatched", kind, point, false)
       try body(window)
     }
