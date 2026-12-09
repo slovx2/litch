@@ -502,6 +502,9 @@ explain it:
   mid-turn; Antigravity takes messages and images mid-turn (agy adds them after its current step);
   other ACP agents (Gemini, Qwen and the generic ACP entry) take no messages mid-turn. "Send now"
   on a queued message puts it into the running turn. With nothing typed the button is Stop, which interrupts the turn.
+  If an Antigravity system message starts a turn just before you send, **Send now** joins that turn.
+  If the turn ends before it can take your message, the message starts the next turn. **Queue** waits
+  for the running turn to finish.
   Pressing Enter again while the previous message is still being sent is accepted too (desktop and
   phone): it goes in order, queued or into the running turn per the setting. On the new-conversation
   page the next message waits until the conversation has been created; anything still in the composer
@@ -509,6 +512,7 @@ explain it:
   new-conversation page starts empty next time.
   发送刚开始、设备尚未返回回合号时也能停止：先暂停待发，回合号到达后停止该回合。此时提交的立即插话先保留在待发中，停止后不再自动插入。
   插话或停止遇到活动回合已变化时，会先核实服务端状态，再按当前回合补发一次。回合已经结束则更新为空闲；仍无法核实或再次冲突时保留待发，不循环重试或重复提交原文。
+  如果 Antigravity 的系统消息抢先开启回合，“立即发送”会把你的消息插入该回合；若该回合已收尾，消息会在下一回合发送。“排队”仍会等当前回合结束。
   正常完成后按顺序发送排队消息；上一回合迟到的空闲通知不会阻塞后续队列。
   停止或回合失败后，本客户端尚未发送的消息暂停，不会自动开启下一回合。桌面和手机输入框上方一行头
   “⏸ N 条待发 · 全部发送”，下面每条一行，行尾是图标按钮：发送（↑）、编辑回输入框（✎）、移除（✕），
