@@ -422,6 +422,11 @@ function closingSteerTurn(error: unknown): boolean {
   )
 }
 
+/** ACP 在接纳输入之前拒绝了新回合；只有这个明确的拒绝可安全换成插话或重试。 */
+function agyStartConflict(error: unknown): boolean {
+  return error instanceof RpcError && error.code === -32009 && error.message === '会话已有活动回合'
+}
+
 const UNSUPPORTED = '对方不支持此操作'
 
 export function createLiveSessions(host: LiveHost): LiveSessions {
@@ -1504,7 +1509,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
   }
 
   /** 重新载入会话。返回的承诺在载入完（或放弃）时落定，不会失败 */
-  const load = (live: Live): Promise<void> => {
+  const load = (live: Live, autoPump = true): Promise<void> => {
     const managerRevision = live.managerRevision
     cancelPage(live)
     for (const [clientId, entry] of live.steered) {
@@ -1592,7 +1597,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
           void load(live)
           return
         }
-        pump(live)
+        if (autoPump) pump(live)
         if (host.recoverySupported?.()) {
           const revision = live.recoveryRevision
           void host
@@ -1705,7 +1710,8 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
     live: Live,
     message: OutgoingMessage,
     clientId: string | null = null,
-  ): Promise<void> => {
+    reserveOnConflict = false,
+  ): Promise<boolean> => {
     if (live.configuring) await live.configuring
     const viewId = `local:${++localSeq}`
     const userKey = `${viewId}:user`
@@ -1757,29 +1763,57 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
         if (live.pending[key] === sent[key]) delete live.pending[key]
       }
       // 通知可能比应答先到，那时已经对上了；没对上就在这里对
-      if (!live.view?.turns.some((entry) => entry.id === viewId)) return
+      if (!live.view?.turns.some((entry) => entry.id === viewId)) return true
       const notified = serverTurn(live, viewId)
       if (notified && notified !== turn.id) {
         // 首条未知通知也可能是迟到的旧回合；启动应答才是本次请求的权威标识。
         // 重载以分开已混入的历史条目，不能只换 alias 后把两轮正文拼在一起。
         await load(live)
         host.touched(live.id, bodyOf(message, mentions))
-        return
+        return true
       }
       bind(live, turn.id)
       // 回合在应答到达之前就结束了的极端情况：以应答里的状态为准
       if (turn.status !== 'inProgress') putTurn(live, turn)
       host.touched(live.id, bodyOf(message, mentions))
+      return true
     } catch (error) {
       resolve(null)
       if (live.starting === viewId) live.starting = null
       live.echo.delete(viewId)
       emit(live, [{ op: 'turn.remove', turnId: viewId }])
+      if (reserveOnConflict && ownerOf(live) === 'agy' && agyStartConflict(error)) return false
       throw failure(error)
     } finally {
       resolve(null)
       live.startingInput.delete(viewId)
     }
+  }
+
+  const retriedStarts = new WeakSet<QueuedMessage>()
+
+  /** 活动回合抢先开始了。重新载入还会拆开被暂时认作本地回合的系统通知。 */
+  const recoverAgyStart = async (
+    live: Live,
+    message: QueuedMessage,
+    now: boolean,
+    pauseRevision: number,
+  ): Promise<void> => {
+    const paused = live.paused || pauseRevision !== live.pauseRevision
+    live.queued = [paused ? { ...message, delivery: 'held' } : message, ...live.queued]
+    if (now && !paused) live.immediate.add(message.id)
+    emit(live, [{ op: 'queue.set', queued: live.queued }])
+    if (live.loading || live.stale || !reachable(live)) return
+    const before = live.view
+    const previous = before?.turns.at(-1)?.id
+    const retried = retriedStarts.has(message)
+    retriedStarts.add(message)
+    await load(live, false)
+    if (!live.view || live.view === before || sessions.get(live.id) !== live) return
+    // 新快照已经替换失败启动留下的占位，手里的真实回合可以直接使用。
+    live.needsTurnCheck = false
+    // 没看到任何新回合却再次被拒绝时，等后续通知再送，避免在矛盾状态下循环重发。
+    if (!retried || isRunning(live.view) || live.view.turns.at(-1)?.id !== previous) pump(live)
   }
 
   const setNote = (live: Live, note: SessionView['note']) => {
@@ -2048,7 +2082,8 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
     if (awaitingSteer(live)) return
     const next = live.queued.find((entry) => !entry.delivery)
     if (!next) return
-    live.immediate.delete(next.id)
+    const now = live.immediate.delete(next.id)
+    const pauseRevision = live.pauseRevision
     const clientId = `litch-${host.deviceId}-${runMark}-${++localSeq}`
     const dispatch = { ...next, clientId, delivery: 'unknown' as const }
     live.dispatching.push(dispatch)
@@ -2063,9 +2098,13 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
       return
     }
     emit(live, [{ op: 'queue.set', queued: live.queued }])
-    startTurn(live, next, clientId).then(
-      () => {
+    startTurn(live, next, clientId, true).then(
+      (accepted) => {
         live.dispatching = live.dispatching.filter((entry) => entry !== dispatch)
+        if (!accepted) {
+          void recoverAgyStart(live, next, now, pauseRevision)
+          return
+        }
         persistInputs(live)
         if (live.view?.note) setNote(live, null)
         pump(live)
@@ -2823,7 +2862,15 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
         pump(live)
         return
       }
-      await startTurn(live, message)
+      if (!(await startTurn(live, message, null, true))) {
+        await recoverAgyStart(
+          live,
+          { id: `q${++localSeq}`, ...message },
+          Boolean(now),
+          pauseRevision,
+        )
+        return
+      }
       if (live.view.note) setNote(live, null)
     },
 
@@ -2996,7 +3043,11 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
               setNote(live, null)
               // 核实后的回合只补发一次；第二次拒绝保留待发，不递归恢复。
               await attempt(false)
-            } else if (closing && current?.id === running.id && !live.paused) {
+            } else if (
+              (closing || harness === 'agy') &&
+              current?.id === running.id &&
+              !live.paused
+            ) {
               // 同一个回合还在收尾，明确未受理的消息留在队首，结束通知会恢复发送。
               return
             } else {
