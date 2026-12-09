@@ -113,7 +113,7 @@ const batch = (...actions) => call('run_actions', { actions })
 async function zeroWindows() {
   await delay(1000)
   const state = await call('get_app_state', { full: true })
-  assert.match(state, /Visible windows: 0; accessible window: none/)
+  assert.match(state, /Visible ordinary windows: 0; accessible window: none/)
   assert.equal(inspect().windowOwners.length, 0)
 }
 function quitOwned() {

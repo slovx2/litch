@@ -286,7 +286,7 @@ test('无窗口应用返回菜单和下一步，仍可直接发送新建快捷�
   const state = await executor.call(invocation('get_app_state', { app: 'TextEdit' }), ctx)
   assert.equal(state.success, true)
   assert.equal(state.contentItems.length, 1)
-  assert.match(textOf(state), /Visible windows: 0/)
+  assert.match(textOf(state), /Visible ordinary windows: 0; accessible window: none/)
   assert.match(textOf(state), /foreground app: Finder/)
   assert.match(textOf(state), /cmd\+n/)
   assert.match(textOf(state), /MenuBarItem/)
