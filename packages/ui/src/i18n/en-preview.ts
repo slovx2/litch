@@ -5,6 +5,7 @@ export const enPreview: Record<keyof typeof zhPreview, string> = {
   'media.enlarge': 'Enlarge image: {name}',
   'media.previous': 'Previous image',
   'media.next': 'Next image',
+  'media.zoom': 'Zoom',
   'media.fit': 'Fit',
   'media.copy': 'Copy image',
   'media.menu.title': 'Image actions',

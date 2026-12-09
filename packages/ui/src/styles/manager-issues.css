@@ -632,6 +632,22 @@ fieldset.mg-issue-status {
 .mg-issue-compose textarea {
   min-height: calc(52px * var(--fs));
 }
+/* 没有“评论 / 问经理”切换行时（完整讨论里的决策），问号直接在输入区里：
+   不能占掉自动排位的第一格，否则输入框被挤进窄列。输入框占左列两行，问号在右上、发送在右下 */
+.mg-issue-compose:has(> .info-q) > textarea {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+.mg-issue-compose > .info-q {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+  justify-self: center;
+}
+.mg-issue-compose:has(> .info-q) > .mg-post-send {
+  grid-column: 2;
+  grid-row: 2;
+}
 
 /* ---------- 新建表单 ---------- */
 .mg-issue-form {

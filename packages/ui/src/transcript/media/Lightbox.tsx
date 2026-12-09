@@ -268,40 +268,48 @@ export function Lightbox({
             </button>
           </>
         ) : null}
-        <button
-          type="button"
-          className="ibtn"
-          title={t('preview.zoomOut')}
-          aria-label={t('preview.zoomOut')}
-          onClick={() => zoom(0.8)}
-        >
-          <Icon name="minus" />
-        </button>
-        <button type="button" className="mini" aria-pressed={scale === null} onClick={reset}>
-          {t('media.fit')}
-        </button>
-        <button
-          type="button"
-          className="mini"
-          aria-pressed={scale === 1}
-          title={t('preview.actual')}
-          aria-label={t('preview.actual')}
-          onClick={() => {
-            setScale(1)
-            setOffset({ x: 0, y: 0 })
-          }}
-        >
-          100%
-        </button>
-        <button
-          type="button"
-          className="ibtn"
-          title={t('preview.zoomIn')}
-          aria-label={t('preview.zoomIn')}
-          onClick={() => zoom(1.25)}
-        >
-          <Icon name="plus" />
-        </button>
+        {/* 缩小、适应窗口 / 原始尺寸、放大是一组：同一个框里，两个尺寸档是二选一的切换 */}
+        <fieldset className="media-lightbox-zoom" aria-label={t('media.zoom')}>
+          <button
+            type="button"
+            className="ibtn"
+            title={t('preview.zoomOut')}
+            aria-label={t('preview.zoomOut')}
+            onClick={() => zoom(0.8)}
+          >
+            <Icon name="minus" />
+          </button>
+          <button
+            type="button"
+            className="media-lightbox-step"
+            aria-pressed={scale === null}
+            onClick={reset}
+          >
+            {t('media.fit')}
+          </button>
+          <button
+            type="button"
+            className="media-lightbox-step"
+            aria-pressed={scale === 1}
+            title={t('preview.actual')}
+            aria-label={t('preview.actual')}
+            onClick={() => {
+              setScale(1)
+              setOffset({ x: 0, y: 0 })
+            }}
+          >
+            100%
+          </button>
+          <button
+            type="button"
+            className="ibtn"
+            title={t('preview.zoomIn')}
+            aria-label={t('preview.zoomIn')}
+            onClick={() => zoom(1.25)}
+          >
+            <Icon name="plus" />
+          </button>
+        </fieldset>
         <span className="grow" />
         <button
           type="button"

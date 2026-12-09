@@ -78,6 +78,10 @@ export interface ShellBridge {
   onLeaveAsk?(handler: () => void): () => void
   /** 问完了可以走（保存成了或者放弃了）：外壳接着关窗口、退出 */
   leaveGo?(): void
+  /** 告诉外壳现在有没有浮层：有的话菜单的“关闭窗口”（Cmd/Ctrl+W）改成发 overlay.close，先关浮层 */
+  setOverlay?(open: boolean): void
+  /** 关掉这个窗口（收到 overlay.close 时浮层刚好已经没了，照原样关窗口） */
+  closeWindow?(): void
 }
 
 /** 一份能在应用里看的许可文本 */

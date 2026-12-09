@@ -2,6 +2,7 @@ import { setBoardLayout } from '../manager/board-layout.ts'
 import { TitleSearch } from '../search/TitleSearch.tsx'
 import { SuggestionsPage } from '../tree/SuggestionsPage.tsx'
 import { useT } from './appearance.ts'
+import { installCloseLayers } from './close-layer.ts'
 import '../styles/suggestions.css'
 import { ManagerTitleBar } from '../manager/ManagerTitleBar.tsx'
 import '../styles/manager.css'
@@ -339,6 +340,9 @@ export function App() {
     const summary = replica.store.get<SessionSummary>(keys.summary(deviceId, sessionId))
     compose({ deviceId, workspaceId: summary?.workspaceId ?? null })
   }, [picked, replica, compose])
+
+  // Cmd/Ctrl+W 先关最上层的浮层（图片查看器、对话框、完整讨论页），没有浮层才关窗口：只在桌面外壳里
+  useEffect(() => installCloseLayers(), [])
 
   // 设置页的入口：侧栏底部的“设置”（走 openPage）、“外观”弹层里的“更多外观设置”（走 requestSettings）、Cmd/Ctrl+逗号、应用菜单里的“设置…”和“关于”。
   // 在桌面外壳里这个键是菜单的加速键，按了走的是菜单那条路；页面自己也认它，在普通浏览器里一样能用

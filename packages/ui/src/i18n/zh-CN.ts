@@ -1151,7 +1151,7 @@ export const zhCN = {
   'keys.zoomOut': '缩小',
   'keys.zoomReset': '重置缩放',
   'keys.fullscreen': '切换全屏',
-  'keys.closeWindow': '关闭窗口',
+  'keys.closeWindow': '关闭弹窗、查看器或窗口',
   'keys.minimize': '最小化',
   'keys.hide': '隐藏 Litch',
   'keys.hideOthers': '隐藏其他应用',

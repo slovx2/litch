@@ -98,6 +98,7 @@ import {
 import { MANUAL_SET_ENABLED, MANUAL_STATUS } from './manual-ipc.mjs'
 import { createManualSkill } from './manual-skill.mjs'
 import { installContextMenu, installMenu, type MenuLang } from './menu.mjs'
+import { closeTopmost, installOverlayClose, trackOverlays } from './overlay-close.mjs'
 import { readPreferences, writePreference } from './preferences.mjs'
 import {
   askServiceBeforeQuit,
@@ -553,6 +554,8 @@ function createWindow(): BrowserWindow {
   if (!smoke) window.once('ready-to-show', () => window.show())
   // 界面上有没保存的改动时，关窗口之前先请界面问
   guardWindow(window)
+  // Cmd/Ctrl+W 先关界面上的浮层
+  trackOverlays(window)
   installContextMenu(
     window.webContents,
     () => menuLang ?? (app.getLocale().startsWith('zh') ? 'zh-CN' : 'en'),
@@ -563,6 +566,10 @@ function createWindow(): BrowserWindow {
 
 // 界面报有没保存的改动、问完了可以走：只认界面自己的主框架
 installLeaveGuard(
+  (sender, frame) => !!frame && frame === sender.mainFrame && isUiUrl(sender.mainFrame.url),
+)
+// 界面报有没有浮层、浮层已经没了请关窗口：同样只认界面自己的主框架
+installOverlayClose(
   (sender, frame) => !!frame && frame === sender.mainFrame && isUiUrl(sender.mainFrame.url),
 )
 
@@ -1113,6 +1120,10 @@ function refreshMenu(): void {
     zoom(step) {
       const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
       window?.webContents.send(MENU, `zoom.${step}`)
+    },
+    closeWindow() {
+      const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+      if (window) closeTopmost(window)
     },
     checkUpdates:
       updater && updatePlatform()

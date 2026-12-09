@@ -59,8 +59,61 @@
   box-shadow: var(--shadow);
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 40px;
+  gap: 4px;
+  height: calc(32px * var(--fs) + 12px);
+}
+/* 顶栏图标按钮：图标大小不变，点击区放到正常的图标按钮大小 */
+.media-lightbox-tools .ibtn {
+  width: calc(32px * var(--fs));
+  height: calc(32px * var(--fs));
+  border-radius: var(--r2);
+}
+.media-lightbox-tools .ibtn:active:not(:disabled),
+.media-lightbox-step:active {
+  background: var(--press);
+  color: var(--ink);
+}
+.media-lightbox-tools .ibtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.media-lightbox-tools .ibtn:disabled:hover {
+  background: none;
+  color: var(--ink-3);
+}
+.media-lightbox-tools > span:not(.grow) {
+  padding-inline: 4px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+/* 缩放一组：一个框里放缩小、两个尺寸档和放大，内部按钮同高、同一条中线 */
+.media-lightbox-zoom {
+  margin: 0;
+  min-inline-size: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--sunken);
+}
+.media-lightbox-zoom .ibtn {
+  width: calc(28px * var(--fs));
+  height: calc(28px * var(--fs));
+  border-radius: var(--r1);
+}
+.media-lightbox-step {
+  height: calc(28px * var(--fs));
+  padding: 0 10px;
+  border-radius: var(--r1);
+  font-size: calc(12px * var(--fs));
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.media-lightbox-step:hover {
+  background: var(--hover);
+  color: var(--ink);
 }
 .media-lightbox-stage {
   height: calc(100% - 48px);
@@ -80,8 +133,10 @@
   object-fit: contain;
   user-select: none;
 }
-/* 适应窗口、100%：按下的那一个看得出来 */
-.media-lightbox-tools .mini[aria-pressed="true"] {
-  background: var(--sel);
+/* 适应窗口、100%：选中的那一档像抬起的一块，自由缩放时两档都不选 */
+.media-lightbox-step[aria-pressed="true"] {
+  background: var(--raised);
   color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--line-2);
 }

@@ -171,7 +171,9 @@ macOS, Ctrl elsewhere): Mod+, settings; Mod+N new session; Mod+Shift+B sidebar; 
 macOS); Mod+Alt+B side panel; Mod+= / Mod+- / Mod+0 zoom; Enter send, Shift+Enter new line; Cmd+← / Cmd+→ (Home / End on
 Windows and Linux) start or end of the line in the composer; in approval
 cards Enter approves and Esc declines; Esc leaves the Devices, Archived and Settings pages, and
-restores an expanded file preview.
+restores an expanded file preview. Mod+W first closes whatever is on top (image viewer, dialog, or a
+full-page discussion on the manager board, which returns to the list) and closes the window only when
+nothing is open.
 
 ## Composer commands
 
@@ -187,5 +189,6 @@ macOS 使用 `Cmd+[` / `Cmd+]`，Windows/Linux 使用 `Alt+←` / `Alt+→`，�
 历史包含主窗口访问的对话、新建页、经理页和归档预览，保留到本次应用关闭。
 后退后打开新位置会清除前进分支；归档或删除的活动会话在历史中跳过。
 设置、建议、定时任务以应用内模态窗口打开，阻塞主界面；关闭回到原位置。建议、定时任务窗口按内容定高（内容少时变矮，空状态居中），设置窗口大小固定。用鼠标打开时初始项不画焦点框，键盘打开或按键后照常显示。
+`Cmd+W`（Windows/Linux 为 `Ctrl+W`）先关最上层：图片查看器、对话框，或经理看板上的完整讨论页（回到列表）；都没开时才关窗口。
 桌面窗口较窄时，标题栏上“N 个命令 · N 项待处理”缩成图标加数字，悬停可看完整文字。设备列表、设备详情和 harness 详情都属于设置窗口，左侧设置导航保留。
 窗口里的设置立即生效；点“打开对话”等链接会先关窗口，再进入主窗口并记录历史。手机行为不变。

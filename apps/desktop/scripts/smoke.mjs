@@ -74,6 +74,7 @@ const probe = useRemote
           'manager',
           'manager-issues',
           'manager-issue-v2',
+          'close-layers',
           'navigation',
           'tasks',
           'tree',
