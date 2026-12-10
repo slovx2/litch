@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { dropNativeChildren, keepSessions, keptAnyway } from '../src/sidebar/filter.ts'
+import { sessionMark } from '../src/sidebar/session-mark.ts'
 import { kidsShown, MAX_DEPTH, treeUnread, unreadIn, withAncestors } from '../src/sidebar/tree.ts'
 
 const groups = { stoneage: ['child', 'ordinary'], wind: ['parent'] }
@@ -81,4 +82,15 @@ test('环和超过列表深度上限的项不制造无法点开的未读', () =>
   assert.deepEqual(treeUnread({ a: ids }, lineage, [ids[MAX_DEPTH]]), { a: 1 })
   assert.deepEqual(treeUnread({ a: ['a', 'b'] }, { a: ['b'], b: ['a'] }, ['a', 'b']), {})
   assert.deepEqual([...withAncestors(['a'], { a: ['b'], b: ['a'] })].sort(), ['a', 'b'])
+})
+
+test('侧栏状态记号按运行、等后台、未读依次呈现，并随后台结束退回未读', () => {
+  const bg = { tasks: [], running: 1, wakesOnFinish: true }
+  assert.equal(sessionMark({ status: 'running', background: bg, unread: true }), 'run')
+  assert.equal(sessionMark({ status: 'idle', background: bg, unread: true }), 'bg')
+  assert.equal(
+    sessionMark({ status: 'idle', background: { ...bg, running: 0 }, unread: true }),
+    'unread',
+  )
+  assert.equal(sessionMark({ status: 'idle', background: null, unread: false }), '')
 })

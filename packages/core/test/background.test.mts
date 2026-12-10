@@ -677,3 +677,52 @@ test('空后台集合保留原生工具状态，区分旧版本、未知版本�
   assert.equal(projectBackground({ tasks: [], wakesOnFinish: false }), null)
   assert.equal(projectBackground({ tasks: [], nativeWake: { enabled: true } }), null)
 })
+
+test('BG-CORE-010 收到不含后台集合的 thread/settings/updated 时保留运行中后台状态', async () => {
+  const agy = harness('agy', {
+    declaration: { features: features({ backgroundTasks: true }) },
+    threads: [
+      thread({
+        id: 'agy:acp:s1',
+        updatedAt: 1_700_000_300,
+        turns: [turn('t1', [userText('u1', '跑后台')])],
+        litchBackground: {
+          tasks: [
+            { id: 'shell-1', kind: 'shell', title: 'sleep 30', status: 'running', startedAt: 1 },
+          ],
+          wakesOnFinish: true,
+        },
+      } as never),
+    ],
+  })
+  const world = deviceWorld([agy])
+  world.core.start()
+  for (let i = 0; i < 4; i++) await settle()
+  assert.equal(world.side.sessions.get('agy:acp:s1')?.background?.running, 1)
+
+  const watched = watchSession(world.core, 'agy:acp:s1')
+  await settle()
+  assert.equal(watched.seen.view?.can.backgroundTasks, true)
+
+  world.peer.last().notify('thread/settings/updated', {
+    threadId: 'agy:acp:s1',
+    threadSettings: {
+      thread: thread({ id: 'agy:acp:s1', updatedAt: 1_700_000_305 }),
+      model: 'gemini-3-pro',
+    },
+  })
+  await settle()
+  assert.equal(world.side.sessions.get('agy:acp:s1')?.background?.running, 1)
+  assert.equal(
+    world.traces.some((entry) => entry.event === 'background.drop'),
+    false,
+  )
+
+  world.peer.last().notify('litch/thread/background/changed', {
+    threadId: 'agy:acp:s1',
+    tasks: [],
+    wakesOnFinish: false,
+  })
+  await settle()
+  assert.equal(world.side.sessions.get('agy:acp:s1')?.background, null)
+})

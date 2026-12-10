@@ -211,6 +211,8 @@ export class SessionTree {
   private readonly unsubscribing = new Map<string, Promise<void>>()
   /** 在跑的回合：会话 → 回合 */
   private readonly active = new Map<string, string>()
+  /** 通过 thread/resume 快照或 thread/status/changed 观测到处于 active 的会话（可能尚未收到 turn/started） */
+  private readonly activeStatus = new Set<string>()
   /**
    * 上一个回合被打断、出错的会话：不唤醒它，等用户先说话（同 Claude 桌面端的 lastTurnCutShort）。
    * 下一个回合正常做完、用户又发了话时去掉
@@ -337,6 +339,7 @@ export class SessionTree {
         link.onClose(() => {
           this.questions.clear()
           this.pending.closed(link)
+          for (const id of threads) this.activeStatus.delete(id)
           if (this.links.get(harness) === pending) this.links.delete(harness)
           if (this.subscribed.get(harness) === threads) this.subscribed.delete(harness)
           // 订阅跟着连接没了：这个 harness 上在跑的子会话要重新盯上，不然收不到它们的回合结束
@@ -352,6 +355,11 @@ export class SessionTree {
       this.links.set(harness, opened)
     }
     return pending
+  }
+
+  /** 返回该 harness 已经建立的常驻引擎连接（不主动建新连接），供只读补查复用。 */
+  existingLink(harness: string): Promise<EngineLink> | null {
+    return this.links.get(harness) ?? null
   }
 
   /** 这条连接订阅着这个会话了（新建、分叉出来的，或者刚恢复过） */
@@ -371,6 +379,10 @@ export class SessionTree {
     // 未读观察与编排可能同时订阅；复用正在进行的恢复，不能发两次 thread/resume。
     const work = link.request('thread/resume', { threadId, excludeTurns: true }).then((result) => {
       this.noteSubscribed(harness, threadId)
+      const thread = isObject(result) && isObject(result.thread) ? result.thread : null
+      const status = isObject(thread?.status) ? thread.status : null
+      if (status?.type === 'active') this.activeStatus.add(threadId)
+      else if (status) this.activeStatus.delete(threadId)
       return isObject(result) ? result : null
     })
     this.watching.set(key, work)
@@ -411,6 +423,7 @@ export class SessionTree {
     if (!threads?.has(threadId) || !pending) return
     if (
       this.active.has(threadId) ||
+      this.activeStatus.has(threadId) ||
       this.backgroundOwed.has(threadId) ||
       this.pendingRequests(threadId).length > 0 ||
       this.host.continuationPending?.(threadId) ||
@@ -581,7 +594,14 @@ export class SessionTree {
     const threadId = typeof params.threadId === 'string' ? params.threadId : null
     if (method === 'turn/started' || method === 'turn/completed')
       this.turnEvent(harness, method, params)
-    else if (method === 'item/started' || method === 'item/completed') this.itemEvent(params)
+    else if (method === 'thread/status/changed' && threadId && isObject(params.status)) {
+      if (params.status.type === 'active') {
+        this.activeStatus.add(threadId)
+        this.keep(threadId)
+      } else if (this.activeStatus.delete(threadId)) {
+        this.releaseLater(harness, threadId)
+      }
+    } else if (method === 'item/started' || method === 'item/completed') this.itemEvent(params)
     // 别处（官方桌面端等直连引擎的客户端）归档、删掉的，只能从引擎的通知上看到
     else if (method === 'thread/archived' && threadId) {
       this.store.dropDirectStarts(threadId)
@@ -859,8 +879,10 @@ export class SessionTree {
       if (this.ended.size >= ENDED_LIMIT) this.ended.clear()
       this.ended.add(key)
       if (this.active.get(threadId) === turn.id) this.active.delete(threadId)
+      this.activeStatus.delete(threadId)
       this.pending.ended(threadId, turn.id)
       if (!this.idleCompacts.has(threadId)) this.recheckParentReports(threadId)
+      this.releaseLater(harness, threadId)
       return
     }
     // 计划中断不是工作的终点，不产生失败回报、经理收尾或用户停止屏障。
@@ -870,9 +892,11 @@ export class SessionTree {
       if (this.ended.size >= ENDED_LIMIT) this.ended.clear()
       this.ended.add(key)
       if (this.active.get(threadId) === turn.id) this.active.delete(threadId)
+      this.activeStatus.delete(threadId)
       this.pending.ended(threadId, turn.id)
       this.clientTurns.delete(`${harness}\u0000${turn.id}`)
       this.wrapped.delete(key)
+      this.releaseLater(harness, threadId)
       return
     }
     // 定时任务的回合超时、出错不算（不是用户打断的，也不是父会话自己走岔了）
@@ -883,6 +907,7 @@ export class SessionTree {
     this.turnEndedAt.set(threadId, Date.now())
     this.managers?.idleCompact.activity(harness, threadId, turn.completedAt)
     if (this.active.get(threadId) === turn.id) this.active.delete(threadId)
+    this.activeStatus.delete(threadId)
     this.managers?.endings.completed(threadId, turn.id)
     this.pending.ended(threadId, turn.id)
     const userDriven = this.clientTurns.delete(`${harness}\u0000${turn.id}`)
@@ -2414,6 +2439,7 @@ export class SessionTree {
 
   /** 会话删掉了：它带的动态工具、记下的速度跟着删 */
   deleted(threadId: string): void {
+    this.activeStatus.delete(threadId)
     this.setCutShort(threadId, false)
     this.turnEndChecks.discard(threadId)
     for (const proposal of this.store.pending(threadId))
@@ -2590,7 +2616,8 @@ export class SessionTree {
    * 发来的消息）没人订阅时，引擎按 anyThread 把设备工具的调用交给它
    */
   clientLeft(harnesses: readonly string[]): void {
-    for (const threadId of this.active.keys()) this.follow(threadId)
+    for (const threadId of new Set([...this.active.keys(), ...this.activeStatus]))
+      this.follow(threadId)
     for (const harness of harnesses)
       this.link(harness).catch((error: unknown) =>
         this.host.log(`留一条到 ${harness} 的连接没成：${String(error)}`),
@@ -2619,6 +2646,7 @@ export class SessionTree {
   close(): void {
     this.suggestions.close()
     this.closed = true
+    this.activeStatus.clear()
     this.turnEndChecks.clear()
     this.wakeSkips.clear()
     if (this.expiry) clearTimeout(this.expiry)

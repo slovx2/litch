@@ -407,21 +407,29 @@ export class DeviceServer {
     )
     this.readStates.log = options.log ?? (() => {})
     this.readStates.latest = async (harness, threadId) => {
+      const params = {
+        threadId,
+        limit: 20,
+        sortDirection: 'desc',
+        itemsView: 'summary',
+      }
+      // 优先复用会话树现成的常驻引擎连接，省掉新开连接握手（如 agy 的 runtime/info）的超时风险。
+      const existing = this.sessionTree.existingLink(harness)
+      if (existing) {
+        try {
+          const link = await existing
+          if (!link.closed)
+            return await link.request('thread/turns/list', params, { timeoutMs: 15000 })
+        } catch {
+          // 现成连接刚断或不可用时退回临时连接
+        }
+      }
       const link = await this.openEngineLink(harness, {
-        handshakeTimeoutMs: 5000,
+        handshakeTimeoutMs: 15000,
         observeSnapshots: false,
       })
       try {
-        return await link.request(
-          'thread/turns/list',
-          {
-            threadId,
-            limit: 20,
-            sortDirection: 'desc',
-            itemsView: 'summary',
-          },
-          { timeoutMs: 5000 },
-        )
+        return await link.request('thread/turns/list', params, { timeoutMs: 15000 })
       } finally {
         link.close()
       }

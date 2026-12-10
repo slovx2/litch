@@ -9,7 +9,7 @@ import { openDeviceStore } from '../src/store.mjs'
 import { ThreadIndex } from '../src/thread-index.mjs'
 import { ThreadReadStates } from '../src/thread-read-state.mjs'
 import { FakeUpstream } from './fake-upstream.mjs'
-import { rig, tempDir } from './helpers.mjs'
+import { rig, settle, tempDir } from './helpers.mjs'
 
 const completion = (threadId: string, id: string) => ({
   threadId,
@@ -140,6 +140,72 @@ test('桌面和手机协议冒烟：能力隔离、同步、新回合、重新�
       false,
     )
     link.close()
+  } finally {
+    await env.close()
+  }
+})
+
+test('无人订阅的运行中回合超过退订延迟仍保持跟踪并推进未读，结束后再退订', async () => {
+  const upstream = new FakeUpstream('agy')
+  upstream.threads = [
+    { id: 'agy:acp:bg-1', updatedAt: 100, status: { type: 'active', activeFlags: [] }, turns: [] },
+  ]
+  const subscribed = new Set<any>()
+  upstream.handlers['thread/resume'] = (params, connection) => {
+    if (params.threadId === 'agy:acp:bg-1') subscribed.add(connection)
+    return {
+      thread: upstream.threads[0],
+      model: 'gemini-3-pro',
+    }
+  }
+  upstream.handlers['thread/unsubscribe'] = (params, connection) => {
+    if (params.threadId === 'agy:acp:bg-1') subscribed.delete(connection)
+    return { status: 'unsubscribed' }
+  }
+  // 模拟 agy 回合收尾期间补读慢/不可用，验证不能依赖兜底补读，必须保持订阅直接收到 turn/completed
+  upstream.handlers['thread/turns/list'] = () => {
+    throw new Error('模拟补读超时')
+  }
+  const env = rig({ agy: upstream }, { releaseMs: 30 })
+  try {
+    const desktop = env.connect()
+    await desktop.initialize(['harness', 'threadReadState'])
+    // 让设备知道这个会话属于 agy，但不订阅它
+    await desktop.call('thread/list', {})
+    const broadcaster = upstream.live.at(-1)
+    assert.ok(broadcaster)
+    // 广播回合开始（例如后台任务唤醒，没有客户端订阅）
+    broadcaster.send({
+      method: 'thread/status/changed',
+      params: { threadId: 'agy:acp:bg-1', status: { type: 'active', activeFlags: [] } },
+    })
+    // 等待超过 releaseMs（30ms）：设备 follow 拿到的 thread/resume 状态为 active，不得提前退订
+    await settle(120)
+    assert.ok(subscribed.size > 0, '回合仍在进行时设备不应提前退订')
+    // 回合结束：turn/completed 仅发给订阅者，status/changed 广播
+    upstream.threads[0]!.status = { type: 'idle' }
+    for (const connection of [...subscribed]) {
+      connection.send({
+        method: 'turn/completed',
+        params: completion('agy:acp:bg-1', 'wake-turn-1'),
+      })
+    }
+    broadcaster.send({
+      method: 'thread/status/changed',
+      params: { threadId: 'agy:acp:bg-1', status: { type: 'idle' } },
+    })
+    const notice = await desktop.waitFor(
+      (n) =>
+        n.method === RPC.changed &&
+        (n.params as ThreadReadState).threadId === 'agy:acp:bg-1' &&
+        (n.params as ThreadReadState).turnId === 'wake-turn-1',
+      1500,
+    )
+    const state = notice.params as ThreadReadState
+    assert.ok(state.completedSequence > state.readSequence)
+    // 回合结束后过 releaseMs 应自动退订释放
+    await settle(120)
+    assert.equal(subscribed.size, 0, '回合结束后设备应自动退订')
   } finally {
     await env.close()
   }
