@@ -26,6 +26,14 @@ const channelIds = new WeakMap<CoreChannel, number>()
 let channelSeq = 0
 const storeKeys = new WeakMap<SessionStore, string>()
 let viewCache: ViewCache | null = null
+let progressThoughts = false
+
+/** 同步全局开关到当前所有缓存会话和后续新打开的会话 */
+export function setProgressThoughts(on: boolean): void {
+  if (progressThoughts === on) return
+  progressThoughts = on
+  for (const entry of entries.values()) entry.store.setProgressThoughts(on)
+}
 
 /** 应用启动时装上（App.tsx）；单元测试里不装就不留 */
 export function setViewCache(cache: ViewCache | null): void {
@@ -62,7 +70,7 @@ export function acquireStore(
   let entry = entries.get(key)
   if (!entry) {
     entry = {
-      store: new SessionStore(channel, deviceId, sessionId),
+      store: new SessionStore(channel, deviceId, sessionId, progressThoughts),
       users: 0,
       timer: null,
       leftAt: 0,

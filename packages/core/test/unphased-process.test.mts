@@ -10,6 +10,7 @@ import {
   projectItem,
   projectThread,
   visibleProcessParts,
+  workingShown,
 } from '../src/index.mjs'
 import { agyThoughtThread } from './agy-thought-fixture.mjs'
 import { agentText, thread, turn } from './fixtures.mjs'
@@ -81,8 +82,8 @@ test('插话切段：未知阶段正文不改变其他段的原生 commentary �
   )
 })
 
-test('agy 思考按过程说明保留在两组工具间，实时和历史都不当作最终回答', () => {
-  const expected = [
+test('agy 思考受全局开关控制：默认按步骤折叠；开启后进行中按正文显示，回合结束自动收起', () => {
+  const expanded = [
     'tools:t:cmd-0',
     't:thought-0',
     'tools:t:cmd-1',
@@ -101,16 +102,48 @@ test('agy 思考按过程说明保留在两组工具间，实时和历史都不�
       assert.ok(item)
       return item
     })
-    const inputs = ordered.map((item) => blockInput(item.id, item))
-    assert.deepEqual(visible(inputs), harness === 'agy' ? expected : ['t:a'], harness)
-    assert.equal(answerOf(inputs.slice(0, -1)), undefined, `只有思考的回合没有最终回答：${harness}`)
-    assert.equal(answerOf(inputs), 't:a')
-    const tally = processTally(ordered.slice(1, -1))
-    assert.equal(tally.notes, harness === 'agy' ? 2 : 0, harness)
-    assert.equal(tally.steps, 3)
     const live = projectItem(raw, true, harness)
-    assert.deepEqual(blockInput(live.id, live), {
-      ...inputs.find((item) => item.id === 't:thought-0'),
+
+    // 默认关闭：agy 思考和其他 harness 一样归入步骤组，不计入过程说明。
+    const offInputs = ordered.map((item) => blockInput(item.id, item))
+    assert.deepEqual(visible(offInputs, true), ['t:a'], `${harness} 关闭时回合结束收起`)
+    assert.deepEqual(
+      visible(offInputs, false),
+      ['tools:t:cmd-0,t:thought-0,t:cmd-1,t:thought-1,t:cmd-2', 't:a'],
+      `${harness} 关闭时思考与命令合并为步骤组`,
+    )
+    const offTally = processTally(ordered.slice(1, -1))
+    assert.equal(offTally.notes, 0, `${harness} 关闭时不计入说明`)
+    assert.equal(offTally.steps, 3)
+    assert.equal(workingShown(true, [live], 0), true, `${harness} 关闭时思考中仍显示正在工作`)
+
+    // 开启开关：仅 agy 思考按过程说明展示，进行中展开，回合结束随过程自动收起。
+    const on = { progressThoughts: true }
+    const onInputs = ordered.map((item) => blockInput(item.id, item, on))
+    assert.deepEqual(visible(onInputs, true), ['t:a'], `${harness} 开启时回合结束必须自动收起`)
+    assert.deepEqual(
+      visible(onInputs, false),
+      harness === 'agy'
+        ? expanded
+        : ['tools:t:cmd-0,t:thought-0,t:cmd-1,t:thought-1,t:cmd-2', 't:a'],
+      `${harness} 开启时展开顺序`,
+    )
+    assert.equal(
+      answerOf(onInputs.slice(0, -1)),
+      undefined,
+      `只有思考的回合没有最终回答：${harness}`,
+    )
+    assert.equal(answerOf(onInputs), 't:a')
+    const onTally = processTally(ordered.slice(1, -1), null, on)
+    assert.equal(onTally.notes, harness === 'agy' ? 2 : 0, harness)
+    assert.equal(onTally.steps, 3)
+    assert.equal(
+      workingShown(true, [live], 0, on),
+      harness !== 'agy',
+      `${harness} 开启时仅 agy 思考出字让开正在工作`,
+    )
+    assert.deepEqual(blockInput(live.id, live, on), {
+      ...onInputs.find((item) => item.id === 't:thought-0'),
       id: live.id,
     })
   }

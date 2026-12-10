@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, Linking, Platform, StyleSheet, Text, useColorScheme, View } from 'react-native'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
-import { keepAllViews, setViewCache } from './core/store-cache'
+import { keepAllViews, setProgressThoughts, setViewCache } from './core/store-cache'
 import { createViewCache } from './core/view-cache'
 import { MermaidHost } from './detail/mermaid/MermaidHost'
 import { diagnostics } from './diagnostics'
@@ -83,6 +83,9 @@ export default function App() {
   useEffect(() => {
     if (Platform.OS === 'android') setBackgroundMinutes(prefs.backgroundDisconnectMinutes)
   }, [prefs.backgroundDisconnectMinutes])
+  useEffect(() => {
+    setProgressThoughts(prefs.agyThoughtAsProse)
+  }, [prefs.agyThoughtAsProse])
   const setPrefs = useCallback((patch: Partial<Prefs>) => {
     setPrefsState((current) => {
       const next = { ...current, ...patch }

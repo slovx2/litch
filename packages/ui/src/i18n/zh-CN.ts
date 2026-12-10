@@ -1040,6 +1040,9 @@ export const zhCN = {
     '立即发送会插入正在进行的回合，harness 不支持时自动排队；排队的消息在回合结束后发出。对所有设备和 harness 生效。',
   'settings.chat.mode.now': '立即发送',
   'settings.chat.mode.queue': '排队',
+  'settings.chat.agyThoughtAsProse': 'Antigravity 思考按正文显示',
+  'settings.chat.agyThoughtAsProse.note':
+    '开启后，Antigravity 的思考过程在回合进行中按过程说明正文显示，回合结束后随过程自动收起。关闭时按常规思考步骤折叠。',
   'settings.devices.open': '前往设备页',
   'settings.about.tagline': '把多台设备、多个 harness 的会话放在一处',
   'settings.about.version': '版本 {version}',

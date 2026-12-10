@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { growingRows, SessionStore } from '../src/core/session-store.ts'
-import { acquireStore, releaseStore } from '../src/core/store-cache.ts'
+import { acquireStore, releaseStore, setProgressThoughts } from '../src/core/store-cache.ts'
 import { mockChannel, until } from './helpers.mjs'
 
 const cleanup = []
@@ -326,4 +326,39 @@ test('待答题忽略后只关闭当前题，后来的手机订阅快照保持�
   await until(() => second.getMeta()?.pendingQuestions.length === 2, {
     what: '新的订阅保留忽略状态',
   })
+})
+
+test('切换 agy 思考正文开关立即刷新已缓存会话，并支持复制思考全文', async (t) => {
+  const { projectThread } = await import('../../../packages/core/src/projection/session.mts')
+  const { agyThoughtThread } = await import('../../../packages/core/test/agy-thought-fixture.mts')
+  const view = projectThread(agyThoughtThread, { deviceId: 'local', harness: 'agy' })
+  const channel = {
+    subscribe(_topic, receiver) {
+      receiver.snapshot(view)
+      return () => {}
+    },
+    command: async () => {
+      throw new Error('不应调用命令')
+    },
+  }
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const store = acquireStore(channel, 'local', view.sessionId)
+  cleanup.push(() => {
+    setProgressThoughts(false)
+    releaseStore(store)
+    t.mock.timers.tick(60_001)
+  })
+  // snapshot 后 schedule 用 requestAnimationFrame（测试里走 setTimeout），推进时钟立即发布
+  t.mock.timers.tick(50)
+  const processRow = () => store.getSnapshot().rows.find((row) => row.type === 'process')
+  assert.equal(processRow()?.notes, 0)
+  assert.equal(processRow()?.expanded, false)
+
+  setProgressThoughts(true)
+  assert.equal(processRow()?.notes, 2)
+  assert.equal(processRow()?.expanded, false)
+  assert.match(store.copyText('t:thought-0', () => '') ?? '', /最初的清单漏了几项发布前的验证。/)
+
+  setProgressThoughts(false)
+  assert.equal(processRow()?.notes, 0)
 })

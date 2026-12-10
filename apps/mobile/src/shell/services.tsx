@@ -25,6 +25,10 @@ import {
 } from 'react'
 import { AppState, Platform } from 'react-native'
 import type { SendMode } from '../../../../packages/ui/src/composer/send-mode-logic.ts'
+import {
+  agyThoughtAsProseOf,
+  DEFAULT_AGY_THOUGHT_AS_PROSE,
+} from '../../../../packages/ui/src/transcript/thought-prose-logic.ts'
 import { sendModeOf } from '../detail/composer/send-mode'
 import { backgroundMinutes } from '../platform/background'
 import { consentChannel } from '../privacy/consent'
@@ -53,6 +57,8 @@ export interface Prefs {
   nativeChildren: boolean
   /** 回合进行中发的消息立即插进去还是排队（src/detail/composer/send-mode.ts），照桌面默认立即发送 */
   sendMode: SendMode
+  /** Antigravity 思考是否按过程说明正文显示（默认关闭，回合结束后随过程收起） */
+  agyThoughtAsProse: boolean
 }
 
 const DEFAULT_PREFS: Prefs = {
@@ -64,6 +70,7 @@ const DEFAULT_PREFS: Prefs = {
   autoUpdate: true,
   nativeChildren: false,
   sendMode: sendModeOf(null),
+  agyThoughtAsProse: DEFAULT_AGY_THOUGHT_AS_PROSE,
 }
 const prefsFile = jsonFile<Partial<Prefs>>('prefs.json')
 
@@ -78,6 +85,7 @@ export function loadPrefs(): Prefs {
     ...DEFAULT_PREFS,
     ...saved,
     sendMode: sendModeOf(saved.sendMode),
+    agyThoughtAsProse: agyThoughtAsProseOf(saved.agyThoughtAsProse),
     backgroundDisconnectMinutes: backgroundMinutes(saved.backgroundDisconnectMinutes),
   }
 }

@@ -85,6 +85,7 @@ import {
 } from './state.ts'
 import { useSystemRuns } from './system-runs.ts'
 import { TodoCard } from './Todo.tsx'
+import { useAgyThoughtAsProse } from './thought-prose.ts'
 import { FIRST_TURNS, growWindow, restoreWindow, WINDOWED_TURNS } from './turn-window.ts'
 import { useTranscriptView } from './view.ts'
 
@@ -114,11 +115,12 @@ function useBlocks(
   status: TurnView['status'] | undefined,
 ): TurnBlocks {
   const { store } = useServices().replica
+  const progressThoughts = useAgyThoughtAsProse()
   return useMemo(() => {
     const inputs = []
     for (const id of itemIds) {
       const item = store.get<ItemView>(keys.item(deviceId, sessionId, id))
-      if (item) inputs.push(blockInput(id, item))
+      if (item) inputs.push(blockInput(id, item, { progressThoughts }))
     }
     const blocks = bucketItems(inputs, { turnRunning: status === 'running' })
     return {
@@ -127,7 +129,7 @@ function useBlocks(
       answerIds: blocks.filter((block) => block.type === 'answer').map((block) => block.itemId),
       segments: processSegments(blocks),
     }
-  }, [store, deviceId, sessionId, itemIds, status])
+  }, [store, deviceId, sessionId, itemIds, status, progressThoughts])
 }
 
 /**
@@ -173,6 +175,7 @@ function useSettled(
  */
 function useWorking(ref: SessionRef, running: boolean, itemIds: string[]): boolean {
   const { store } = useServices().replica
+  const progressThoughts = useAgyThoughtAsProse()
   const { deviceId, sessionId } = ref
   const itemKeys = useMemo(
     () => itemIds.map((itemId) => keys.item(deviceId, sessionId, itemId)),
@@ -197,6 +200,7 @@ function useWorking(ref: SessionRef, running: boolean, itemIds: string[]): boole
         running,
         itemKeys.map((key) => store.get<ItemView>(key)),
         store.get<RequestView[]>(requestsKey)?.length ?? 0,
+        { progressThoughts },
       ),
   )
 }

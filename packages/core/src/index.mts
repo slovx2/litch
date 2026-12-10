@@ -518,6 +518,7 @@ export {
   type ProcessPart,
   type ProcessSegment,
   type ProcessTally,
+  type ProgressThoughtOptions,
   processDuration,
   processFolded,
   processItemIds,

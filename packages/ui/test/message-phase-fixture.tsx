@@ -15,6 +15,7 @@ import { agyThoughtThread } from '../../core/test/agy-thought-fixture.mts'
 import type { Thread, ThreadItem } from '../../protocol/src/index.mts'
 import { ServicesProvider } from '../src/app/services.tsx'
 import { Transcript } from '../src/transcript/Transcript.tsx'
+import { setAgyThoughtAsProse } from '../src/transcript/thought-prose.ts'
 import { setTranscriptView } from '../src/transcript/view.ts'
 import '../src/styles/index.css'
 
@@ -25,8 +26,12 @@ const clock: Clock = {
     return () => clearTimeout(timer)
   },
 }
-const scenario = new URLSearchParams(location.search).get('scenario') ?? 'claude'
-const scroll = new URLSearchParams(location.search).has('scroll')
+const params = new URLSearchParams(location.search)
+const scenario = params.get('scenario') ?? 'claude'
+const scroll = params.has('scroll')
+const agyRunning = params.get('running') === '1'
+if (params.has('thoughtProse')) setAgyThoughtAsProse(params.get('thoughtProse') === '1')
+else setAgyThoughtAsProse(false)
 const message = (id: string, text: string, phase: string | null) => ({
   id,
   type: 'agentMessage',
@@ -60,7 +65,11 @@ const items = [
 ] as ThreadItem[]
 const source =
   scenario === 'agy'
-    ? structuredClone(agyThoughtThread)
+    ? (() => {
+        const cloned = structuredClone(agyThoughtThread)
+        if (agyRunning && cloned.turns[0]) cloned.turns[0].status = 'inProgress'
+        return cloned
+      })()
     : ({
         id: `message-phase-${scenario}`,
         cwd: '/',
@@ -112,6 +121,9 @@ Object.assign(window, {
     },
     verbose(value: boolean) {
       setTranscriptView(`local:${view.sessionId}`, value ? 'verbose' : 'compact')
+    },
+    thoughtAsProse(value: boolean) {
+      setAgyThoughtAsProse(value)
     },
   },
 })

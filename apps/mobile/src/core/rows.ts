@@ -373,6 +373,21 @@ export class RowBuilder {
   private shapeAgents: SessionView['agents'] | undefined
   /** 上一次排各回合的行时它的收起块的样子：变了（块开合、条目变了）就重排它 */
   private readonly runSigs = new Map<string, string>()
+  private progressThoughts: boolean
+
+  constructor(options?: { progressThoughts?: boolean }) {
+    this.progressThoughts = options?.progressThoughts === true
+  }
+
+  /** 切换是否把 agy 思考按过程说明正文显示；变化时清空行与分块缓存。 */
+  setProgressThoughts(on: boolean): boolean {
+    if (this.progressThoughts === on) return false
+    this.progressThoughts = on
+    this.turnRows.clear()
+    this.shapes.clear()
+    this.runSigs.clear()
+    return true
+  }
 
   /**
    * 展开或收起一样东西。key 是整段过程那一行（`回合:process`、`回合:process:段`）或系统回合收起块的标题行
@@ -452,7 +467,7 @@ export class RowBuilder {
         return cached.shape
       const items = turn.itemIds.flatMap((id) => view.items[id] ?? [])
       const blocks = bucketItems(
-        items.map((item) => blockInput(item.id, item)),
+        items.map((item) => blockInput(item.id, item, { progressThoughts: this.progressThoughts })),
         { turnRunning: turn.status === 'running' },
       )
       const shape = foldTurnOf(
@@ -480,9 +495,9 @@ export class RowBuilder {
       const item = view.items[id]
       return item ? [item] : []
     })
-    // 分块和桌面端共用：说明、步骤组、启动子代理按时间排。agy 思考按说明显示，其他思考仍是步骤。
+    // 分块和桌面端共用：说明、步骤组、启动子代理按时间排。开启开关时 agy 思考按说明显示，关闭时仍是步骤。
     const blocks = bucketItems(
-      items.map((item) => blockInput(item.id, item)),
+      items.map((item) => blockInput(item.id, item, { progressThoughts: this.progressThoughts })),
       { turnRunning: running },
     )
     const first = items[0]
@@ -633,7 +648,11 @@ export class RowBuilder {
     // 回合最下方的收尾区：收尾留的问题（最后一个）在前，收尾带的建议卡片在后（核心等回合结束才排进来）
     const tail = blocks.find((block) => block.type === 'tail')
     if (tail) out.push(...this.tail(view, turn, tail.itemIds))
-    const working = running && workingShown(running, items, view.requests.length)
+    const working =
+      running &&
+      workingShown(running, items, view.requests.length, {
+        progressThoughts: this.progressThoughts,
+      })
     const above = out.at(-1)
     const merged =
       !remind &&
@@ -796,6 +815,7 @@ export class RowBuilder {
     const tally = processTally(
       run.itemIds.flatMap((id) => view.items[id] ?? []),
       view.agents,
+      { progressThoughts: this.progressThoughts },
     )
     return this.keep({
       type: 'process',
@@ -829,7 +849,7 @@ export class RowBuilder {
       const item = view.items[id]
       return item ? [item] : []
     })
-    const tally = processTally(values, view.agents)
+    const tally = processTally(values, view.agents, { progressThoughts: this.progressThoughts })
     // 回合中途插进来的系统消息收在过程里：末尾写“· 1 条回报”这些
     const messages = systemMessageCounts(values)
     return this.keep({
@@ -869,7 +889,7 @@ export class RowBuilder {
       const item = view.items[part.itemId]
       if (
         item?.kind === 'agentMessage' ||
-        (item?.kind === 'reasoning' && item.progress && thoughtShown(item))
+        (this.progressThoughts && item?.kind === 'reasoning' && item.progress && thoughtShown(item))
       )
         out.push(...this.markdown(turn.id, item.id, item.text, item.status === 'inProgress', false))
       return

@@ -4,7 +4,7 @@
 // 几项里选一项的设置都是一行“名字　现在的值 ›”，点了出单选的选择单（Pick），和“后台断开连接”同一个样子。
 import type { NativeStackScreenProps } from '@react-navigation/native-stack'
 import { type ReactNode, useState } from 'react'
-import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Linking, Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { SEND_MODES } from '../../../../../packages/ui/src/composer/send-mode-logic.ts'
 import type { RootStackParamList } from '../../nav/routes'
@@ -167,6 +167,19 @@ export function SettingsScreen({ navigation }: Props) {
               label: t(`settings.chat.mode.${mode}`),
             }))}
             onPick={(sendMode) => setPrefs({ sendMode })}
+          />
+          <Row
+            title={t('settings.chat.agyThoughtAsProse')}
+            testID="settings:agyThoughtAsProse:row"
+            right={
+              <Switch
+                testID="settings:agyThoughtAsProse"
+                accessibilityLabel={t('settings.chat.agyThoughtAsProse')}
+                value={prefs.agyThoughtAsProse}
+                onValueChange={(agyThoughtAsProse) => setPrefs({ agyThoughtAsProse })}
+                trackColor={{ true: c.accent, false: c.line2 }}
+              />
+            }
           />
         </Group>
 

@@ -667,7 +667,7 @@ export interface ReasoningItem {
   kind: 'reasoning'
   text: string
   status: ItemStatus
-  /** agy 的思考是进度说明，在过程里按正文显示。 */
+  /** agy 的思考可作为过程说明按正文显示，是否启用由客户端全局开关控制。 */
   progress?: true
 }
 

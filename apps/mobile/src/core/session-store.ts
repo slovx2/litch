@@ -181,7 +181,7 @@ export class SessionStore {
   private todo: LatestTodo | null = null
   private readonly todoListeners = new Set<() => void>()
   private todoDirty = false
-  private readonly builder = new RowBuilder()
+  private readonly builder: RowBuilder
   private readonly listeners = new Set<() => void>()
   private readonly itemTurn = new Map<string, string>()
   private dirty: Set<string> | 'all' = new Set()
@@ -197,7 +197,10 @@ export class SessionStore {
     private readonly channel: CoreChannel,
     readonly deviceId: string,
     readonly sessionId: string,
-  ) {}
+    progressThoughts = false,
+  ) {
+    this.builder = new RowBuilder({ progressThoughts })
+  }
 
   start(): void {
     noteOpenStage('subscribe')
@@ -272,6 +275,13 @@ export class SessionStore {
     this.publish()
   }
 
+  /** 切换是否把 agy 思考按过程说明正文显示；有视图时立即重算全部回合 */
+  setProgressThoughts(on: boolean): void {
+    if (!this.builder.setProgressThoughts(on)) return
+    this.dirty = 'all'
+    if (this.view) this.publish()
+  }
+
   /** 一个回合开头的那条用户消息（分叉、回退、复制用）。回合不在了或者没有就是 null */
   userMessage(turnId: string): UserMessageItem | null {
     const turn = this.view?.turns.find((each) => each.id === turnId)
@@ -338,7 +348,9 @@ export class SessionStore {
   /** 从原条目取全文，不能拿列表里切出来的一块当整条消息。 */
   copyText(itemId: string, attachmentName: Parameters<typeof messageCopyText>[1]): string | null {
     const item = this.view?.items[itemId]
-    return item?.kind === 'agentMessage' || item?.kind === 'userMessage'
+    return item?.kind === 'agentMessage' ||
+      item?.kind === 'userMessage' ||
+      (item?.kind === 'reasoning' && item.progress)
       ? messageCopyText(item, attachmentName)
       : null
   }

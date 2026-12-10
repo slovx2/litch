@@ -68,6 +68,12 @@ scripts/litch chat send-mode now
 This setting chooses delivery; the “Added to this turn” label and segmented activity are
 transcript behavior, described in `sessions-and-projects.md`.
 
+### Antigravity thoughts as prose
+
+Settings → Conversation also provides **Show Antigravity thoughts as prose** (off by default, stored locally on desktop and phone). When off, Antigravity thoughts fold inside step groups like ordinary thoughts. When on, they appear as full progress notes while a turn runs and fold automatically with the turn's activity when the turn completes; expanding the activity summary reveals the full notes again.
+
+设置 → 对话中还提供“Antigravity 思考按正文显示”开关（默认关闭，桌面与手机各自本地保存）。关闭时按常规思考步骤折叠；开启后回合进行中按过程说明正文显示，回合结束后随过程自动收起，展开过程摘要可再次查看。
+
 ## Notifications
 
 Open Settings → Notifications. `scripts/litch notify get` reads all three preferences below.

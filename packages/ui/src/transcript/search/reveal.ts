@@ -11,6 +11,7 @@ import {
   type TurnView,
 } from '@litch/core'
 import { expandForSearch, runFoldId } from '../state.ts'
+import { agyThoughtAsProse } from '../thought-prose.ts'
 
 export function revealSearchParents(
   store: Replica['store'],
@@ -28,9 +29,10 @@ export function revealSearchParents(
     ids.add(`search-todo:${turnId}`)
     for (const prefix of ['u', 'i', 'asked', 'ask', 'wrap']) ids.add(`${prefix}:${itemId}`)
     const turn = store.get<TurnView>(keys.turn(deviceId, sessionId, turnId))
+    const progressThoughts = agyThoughtAsProse()
     const items = (turn?.itemIds ?? []).flatMap((id) => {
       const item = store.get<ItemView>(keys.item(deviceId, sessionId, id))
-      return item ? [blockInput(id, item)] : []
+      return item ? [blockInput(id, item, { progressThoughts })] : []
     })
     const blocks = bucketItems(items, { turnRunning: turn?.status === 'running' })
     const segments = processSegments(blocks)

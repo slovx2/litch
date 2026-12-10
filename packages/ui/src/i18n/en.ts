@@ -1093,6 +1093,9 @@ export const en: Record<MessageKey, Entry> = {
     'Send now adds the message to the running turn, or queues it if the harness doesn’t support that. Queued messages are sent when the turn ends. Applies to all devices and harnesses.',
   'settings.chat.mode.now': 'Send now',
   'settings.chat.mode.queue': 'Queue',
+  'settings.chat.agyThoughtAsProse': 'Show Antigravity thoughts as prose',
+  'settings.chat.agyThoughtAsProse.note':
+    'When on, Antigravity thoughts appear as full progress notes during a turn and fold with activity when the turn ends. When off, they fold like ordinary thought steps.',
   'settings.devices.open': 'Open Devices',
   'settings.about.tagline': 'Sessions from many devices and many harnesses, in one place',
   'settings.about.version': 'Version {version}',

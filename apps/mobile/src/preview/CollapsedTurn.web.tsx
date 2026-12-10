@@ -46,6 +46,8 @@ export function CollapsedTurnPreview({ params }: { params: URLSearchParams }) {
     lang: params.get('lang') ?? 'zh-CN',
   })
   const [, setExpanded] = useState(false)
+  const [running, setRunning] = useState(params.get('running') === '1')
+  const [thoughtProse, setThoughtProse] = useState(params.get('thoughtProse') === '1')
   const [booted, setBooted] = useState<Booted | null>(null)
   useEffect(() => {
     let stopped = false
@@ -67,10 +69,24 @@ export function CollapsedTurnPreview({ params }: { params: URLSearchParams }) {
   })
   const zh = look.lang !== 'en'
   const theme = makeTheme(look.skin, look.theme === 'dark')
-  const [builder] = useState(() => new RowBuilder())
+  const [builder] = useState(() => new RowBuilder({ progressThoughts: thoughtProse }))
+  builder.setProgressThoughts(thoughtProse)
+  Object.assign(window, {
+    phaseFixture: {
+      finish: () => setRunning(false),
+      thoughtAsProse: (value: boolean) => setThoughtProse(value),
+    },
+  })
   const agy = params.get('harness') === 'agy'
-  const view = agy
-    ? projectThread(agyThoughtThread, { deviceId: 'local', harness: 'agy' })
+  const agySource = agy
+    ? (() => {
+        const cloned = structuredClone(agyThoughtThread)
+        if (running && cloned.turns[0]) cloned.turns[0].status = 'inProgress'
+        return cloned
+      })()
+    : null
+  const view = agySource
+    ? projectThread(agySource, { deviceId: 'local', harness: 'agy' })
     : midTurnFixture()
   const rows = builder.build(view, 'all')
   if (!booted) return null

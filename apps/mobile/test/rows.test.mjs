@@ -1059,24 +1059,57 @@ test('思考是步骤组里的一步：不把组拆开、不算步数；在想�
   assert.deepEqual(types(new RowBuilder().build(plain, 'all')), ['user', 'reasoning', 'status'])
 })
 
-test('agy 手机过程：说明按 Markdown 插在工具摘要间，过程开合后仍在原处', () => {
-  const view = projectThread(agyThoughtThread, { deviceId: 'local', harness: 'agy' })
-  const builder = new RowBuilder()
-  const rows = builder.build(view, 'all')
+test('agy 手机过程：默认按思考步骤折叠；开启开关后进行中按正文显示，回合结束自动收起且可手动开合', () => {
+  const completed = projectThread(agyThoughtThread, { deviceId: 'local', harness: 'agy' })
+  const runningThread = structuredClone(agyThoughtThread)
+  runningThread.turns[0].status = 'inProgress'
+  const running = projectThread(runningThread, { deviceId: 'local', harness: 'agy' })
   const sequence = (rows) =>
     rows
       .filter((row) => row.type === 'md' || row.type === 'group')
       .map((row) => (row.type === 'md' ? row.itemId : row.ids))
       .filter((id, index, ids) => id !== ids[index - 1])
+
+  // 默认关闭：不当正文显示，思考合并在步骤组内，回合结束自动收起且不计入说明数
+  const offBuilder = new RowBuilder()
+  const offRunning = offBuilder.build(running, 'all')
+  assert.deepEqual(sequence(offRunning), ['t:cmd-0 t:thought-0 t:cmd-1 t:thought-1 t:cmd-2', 't:a'])
+  const offDone = offBuilder.build(completed, 'all')
+  const offHead = offDone.find((row) => row.type === 'process')
+  assert.ok(offHead)
+  assert.equal(offHead.expanded, false)
+  assert.equal(offHead.notes, 0)
+  assert.deepEqual(sequence(offDone), ['t:a'])
+  offBuilder.toggle(offHead.key, 't')
+  const offExpanded = offBuilder.build(completed, 'all')
+  const offGroup = offExpanded.find((row) => row.type === 'group')
+  assert.ok(offGroup)
+  offBuilder.toggle(offGroup.key, 't')
+  assert.ok(offBuilder.build(completed, 'all').some((row) => row.type === 'reasoning'))
+
+  // 开启开关：进行中展开按 Markdown 插在工具间，回合结束后自动收起，手动点开恢复全文
+  const onBuilder = new RowBuilder({ progressThoughts: true })
   const expected = ['t:cmd-0', 't:thought-0', 't:cmd-1', 't:thought-1', 't:cmd-2', 't:a']
-  assert.deepEqual(sequence(rows), expected)
-  const head = rows.find((row) => row.type === 'process')
-  assert.ok(head)
-  assert.equal(head.expanded, false)
-  builder.toggle(head.key, 't')
-  const expanded = builder.build(view, 'all')
-  assert.deepEqual(sequence(expanded), expected)
-  assert.ok(!expanded.some((row) => row.type === 'reasoning'))
+  assert.deepEqual(sequence(onBuilder.build(running, 'all')), expected)
+  const onDone = onBuilder.build(completed, 'all')
+  const onHead = onDone.find((row) => row.type === 'process')
+  assert.ok(onHead)
+  assert.equal(onHead.expanded, false)
+  assert.equal(onHead.notes, 2)
+  assert.deepEqual(sequence(onDone), ['t:a'], '回合结束后 agy 思考过程自动收起')
+  onBuilder.toggle(onHead.key, 't')
+  const onExpanded = onBuilder.build(completed, 'all')
+  assert.deepEqual(sequence(onExpanded), expected)
+  assert.ok(!onExpanded.some((row) => row.type === 'reasoning'))
+  onBuilder.toggle(onHead.key, 't')
+  assert.deepEqual(sequence(onBuilder.build(completed, 'all')), ['t:a'])
+
+  // 动态切换开关：即使未标记脏回合也清空缓存立即生效
+  assert.equal(onBuilder.setProgressThoughts(false), true)
+  const switched = onBuilder.build(completed, new Set())
+  const switchedHead = switched.find((row) => row.type === 'process')
+  assert.ok(switchedHead)
+  assert.equal(switchedHead.notes, 0)
 })
 
 test('过程收起：回合结束整段收成一行；说明段在过程里；用户展开过、子代理没做完时不自动收；点那一行开合', () => {

@@ -121,26 +121,16 @@ try {
   }
   for (const mobile of mobileUrl ? [false, true] : [false]) {
     const platform = mobile ? 'mobile' : 'desktop'
-    const url = mobile
-      ? new URL('/?app=1&scene=collapsed-turn&harness=agy&lang=zh-CN', mobileUrl).href
-      : `${base}test/message-phase-fixture.html?lang=zh-CN&scenario=agy`
+    const urlFor = (query) =>
+      mobile
+        ? new URL(`/?app=1&scene=collapsed-turn&harness=agy&lang=zh-CN${query}`, mobileUrl).href
+        : `${base}test/message-phase-fixture.html?lang=zh-CN&scenario=agy${query}`
     await cdp.call('Emulation.setDeviceMetricsOverride', {
       width: mobile ? 412 : 900,
       height: 850,
       deviceScaleFactor: 1,
       mobile: false,
     })
-    await cdp.call('Page.navigate', { url })
-    try {
-      await until(
-        () => evaluate('document.body.innerText.includes("检查完成，可以准备发布。")'),
-        platform,
-        60_000,
-      )
-    } catch (error) {
-      console.error(await evaluate('document.body.innerText.slice(0, 1000)'), errors)
-      throw error
-    }
     const processHead = mobile ? '[data-testid="process-head"]' : '.proc-head'
     const group = mobile ? '[data-testid="process-toggle"]' : '.steps-head'
     const body = mobile ? '[data-testid="answer"]' : '.proc-body .agent-message'
@@ -159,42 +149,82 @@ try {
         () => evaluate(`!!${action(processHead)} && (${openState}) === ${open}`),
         `${platform} ${open ? '展开' : '收起'}过程`,
       )
-    await expanded(false)
-    if (baseline) {
-      assert.equal(await has(first), false)
-      await click(processHead)
-      await until(() => evaluate(`!!${action(group)}`), `${platform} 步骤组`)
-      await click(group)
-      await until(() => has(mobile ? last : first), `${platform} 展开后才看到思考`)
-      assert.equal(await has(mobile ? first : last), false, '旧版单行只展示一段')
-    } else {
-      await until(() => has(last), `${platform} 收起时直接显示第二段`)
-      const rows = () =>
-        evaluate(`[...document.querySelectorAll(${JSON.stringify(body)})]
-        .map(e=>({text:e.innerText, lines:e.getBoundingClientRect().height, style:getComputedStyle(e).fontStyle}))`)
-      const thoughts = (await rows()).filter(
-        ({ text }) => text.includes(first) || text.includes(last),
+
+    // 1. 默认开关关闭：思考不按正文显示，回合结束收起，展开步骤组才见常规单行思考。
+    await cdp.call('Page.navigate', { url: urlFor('') })
+    try {
+      await until(
+        () => evaluate('document.body.innerText.includes("检查完成，可以准备发布。")'),
+        `${platform} 默认关闭`,
+        60_000,
       )
-      assert.ok(thoughts.some(({ text }) => text.includes(first)))
-      assert.ok(
-        thoughts.some(
-          ({ text, lines, style }) => text.includes(last) && lines > 18 && style === 'normal',
-        ),
-      )
-      assert.ok(await has('类型检查已经通过。'), '第二条思考也直接可见')
-      await click(processHead)
-      await expanded(true)
-      assert.ok(await has(last), '展开过程仍显示全文')
-      await click(processHead)
-      await expanded(false)
-      assert.ok(await has(last), '再次收起过程仍显示全文')
+    } catch (error) {
+      console.error(await evaluate('document.body.innerText.slice(0, 1000)'), errors)
+      throw error
     }
-    const shot = await cdp.call('Page.captureScreenshot', { format: 'png' })
-    writeFileSync(
-      join(artifacts, `${platform}-${baseline ? 'before' : 'after'}.png`),
-      Buffer.from(shot.data, 'base64'),
+    await expanded(false)
+    assert.equal(await has(first), false, `${platform} 默认关闭时思考不露在外面`)
+    await click(processHead)
+    await expanded(true)
+    await until(() => evaluate(`!!${action(group)}`), `${platform} 步骤组`)
+    await click(group)
+    await until(() => has(mobile ? last : first), `${platform} 展开步骤组后看到单行思考`)
+    assert.equal(await has(mobile ? first : last), false, `${platform} 关闭时按常规单行思考展示`)
+    const offShot = await cdp.call('Page.captureScreenshot', { format: 'png' })
+    writeFileSync(join(artifacts, `${platform}-agy-off.png`), Buffer.from(offShot.data, 'base64'))
+
+    if (baseline) {
+      console.log(`${platform} agy 思考：默认关闭常规折叠验证通过`)
+      continue
+    }
+
+    // 2. 开启开关：回合进行中展开按正文输出完整思考，回合结束后自动收起，点击过程摘要可手动展开。
+    await cdp.call('Page.navigate', { url: urlFor('&running=1&thoughtProse=1') })
+    await until(
+      () =>
+        evaluate('!!window.phaseFixture && document.body.innerText.includes("类型检查已经通过。")'),
+      `${platform} 开启开关运行中显示完整思考`,
+      60_000,
     )
-    console.log(`${platform} agy 思考：${baseline ? '旧版折叠及截断复现' : '过程收起仍显示全文'}`)
+    const rows = () =>
+      evaluate(`[...document.querySelectorAll(${JSON.stringify(body)})]
+        .map(e=>({text:e.innerText, lines:e.getBoundingClientRect().height, style:getComputedStyle(e).fontStyle}))`)
+    const thoughts = (await rows()).filter(
+      ({ text }) => text.includes(first) || text.includes(last),
+    )
+    assert.ok(thoughts.some(({ text }) => text.includes(first)))
+    assert.ok(
+      thoughts.some(
+        ({ text, lines, style }) => text.includes(last) && lines > 18 && style === 'normal',
+      ),
+    )
+    const liveShot = await cdp.call('Page.captureScreenshot', { format: 'png' })
+    writeFileSync(join(artifacts, `${platform}-agy-live.png`), Buffer.from(liveShot.data, 'base64'))
+
+    // 回合结束：必须自动收起过程，不再露出思考正文。
+    await evaluate('window.phaseFixture.finish()')
+    await expanded(false)
+    await until(
+      async () => !(await has(first)) && !(await has(last)),
+      `${platform} 回合结束自动收起思考`,
+    )
+    assert.equal(await has('类型检查已经通过。'), false, `${platform} 第二条思考随过程收起`)
+    const foldedShot = await cdp.call('Page.captureScreenshot', { format: 'png' })
+    writeFileSync(
+      join(artifacts, `${platform}-agy-folded.png`),
+      Buffer.from(foldedShot.data, 'base64'),
+    )
+
+    // 手动展开过程：完整思考正文可见；再次点击收起：再次隐藏。
+    await click(processHead)
+    await expanded(true)
+    await until(() => has(last), `${platform} 手动展开后看到完整思考`)
+    assert.ok(await has(first), `${platform} 手动展开后第一段可见`)
+    assert.ok(await has('类型检查已经通过。'), `${platform} 手动展开后第二条思考可见`)
+    await click(processHead)
+    await expanded(false)
+    await until(async () => !(await has(last)), `${platform} 再次收起隐藏思考`)
+    console.log(`${platform} agy 思考：默认关闭、开启进行中正文、回合结束自动收起与手动开合均通过`)
   }
   assert.deepEqual(errors, [])
 } finally {

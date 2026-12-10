@@ -27,6 +27,7 @@ import { ToolImageGroup, ToolImageStrip, ToolImageSummary } from './media/ToolIm
 import { AgentAnswer, UserMessage } from './messages.tsx'
 import { usePin } from './scroll.ts'
 import { processSummary } from './steps-text.ts'
+import { useAgyThoughtAsProse } from './thought-prose.ts'
 
 interface SessionRef {
   deviceId: string
@@ -79,13 +80,15 @@ export const ProcessHead = memo(function ProcessHead({
   const values = useKeys<ItemView>(itemKeys)
   // 失败的子代理以子线程为准，不看派出时那份快照
   const agents = useAgents(deviceId, sessionId)
+  const progressThoughts = useAgyThoughtAsProse()
   const tally = useMemo(
     () =>
       processTally(
         values.filter((value): value is ItemView => value !== undefined),
         agents,
+        { progressThoughts },
       ),
-    [values, agents],
+    [values, agents, progressThoughts],
   )
   const ended = turn.status === 'failed' || turn.status === 'interrupted' ? turn.status : null
   const ms = processDuration(
@@ -173,7 +176,11 @@ export const RunHead = memo(function RunHead({
     [values],
   )
   const agents = useAgents(deviceId, sessionId)
-  const tally = useMemo(() => processTally(items, agents), [items, agents])
+  const progressThoughts = useAgyThoughtAsProse()
+  const tally = useMemo(
+    () => processTally(items, agents, { progressThoughts }),
+    [items, agents, progressThoughts],
+  )
   const time = run.durationMs ? duration(run.durationMs, t) : null
   const { plain, bad } = processSummary(tally, time, t, null, run.messages)
   const background = useSessionBackground(deviceId, sessionId)

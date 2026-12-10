@@ -17,10 +17,12 @@ import {
 } from '@litch/core'
 import { useCallback, useRef, useSyncExternalStore } from 'react'
 import { useServices } from '../app/services.tsx'
+import { useAgyThoughtAsProse } from './thought-prose.ts'
 
 interface Cached {
   turn: TurnView
   agents: AgentThreadView[] | undefined
+  progressThoughts: boolean
   shape: FoldTurn
 }
 
@@ -33,6 +35,7 @@ export function useSystemRuns(
   turnIds: readonly string[] | undefined,
 ): ReadonlyMap<string, SystemRun> {
   const { store } = useServices().replica
+  const progressThoughts = useAgyThoughtAsProse()
   const cache = useRef({
     shapes: new Map<string, Cached>(),
     runs: NO_RUNS,
@@ -61,7 +64,12 @@ export function useSystemRuns(
       const turn = store.get<TurnView>(keys.turn(deviceId, sessionId, id))
       if (!turn) continue
       const old = cache.current.shapes.get(id)
-      if (old && old.turn === turn && old.agents === agents) {
+      if (
+        old &&
+        old.turn === turn &&
+        old.agents === agents &&
+        old.progressThoughts === progressThoughts
+      ) {
         next.set(id, old)
         shapes.push(old.shape)
         continue
@@ -69,12 +77,13 @@ export function useSystemRuns(
       const items = turn.itemIds.map(read)
       const inputs = items.flatMap((item, index) => {
         const itemId = turn.itemIds[index]
-        return item && itemId ? [blockInput(itemId, item)] : []
+        return item && itemId ? [blockInput(itemId, item, { progressThoughts })] : []
       })
       const blocks = bucketItems(inputs, { turnRunning: turn.status === 'running' })
       const shape = foldTurnOf(turn, blocks, read, agentsUnfinished(items, agents))
       // 条目还没到齐时不缓存，到齐后回合对象不变也要重算
-      if (inputs.length === turn.itemIds.length) next.set(id, { turn, agents, shape })
+      if (inputs.length === turn.itemIds.length)
+        next.set(id, { turn, agents, progressThoughts, shape })
       shapes.push(shape)
     }
     cache.current.shapes = next

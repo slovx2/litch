@@ -35,6 +35,7 @@ import { usePin } from './scroll.ts'
 import { SearchCodeContext } from './search/context.ts'
 import { useSmoothText, useToggle } from './state.ts'
 import { TurnActions } from './TurnActions.tsx'
+import { useAgyThoughtAsProse } from './thought-prose.ts'
 import { UserText } from './UserText.tsx'
 
 export interface ItemRef {
@@ -290,8 +291,11 @@ export const AgentAnswer = memo(function AgentAnswer({
   ...ref
 }: ItemRef & { footerCopy?: boolean }) {
   const item = useItem<AgentMessageItem | ReasoningItem>(ref)
+  const progressThoughts = useAgyThoughtAsProse()
   const [searchCode] = useToggle(sessionKeyOf(ref), `search-code:${ref.itemId}`, false)
-  const prose = item?.kind === 'agentMessage' || (item?.kind === 'reasoning' && item.progress)
+  const prose =
+    item?.kind === 'agentMessage' ||
+    (progressThoughts && item?.kind === 'reasoning' && item.progress)
   const { text, revealing } = useSmoothText(prose ? item.text : '')
   if (!prose || (item.kind === 'reasoning' && !text.trim())) return null
   // 条目已经定稿但字还没放完时，继续按“输出中”画，放完那一刻才换成定稿的样子，中间没有跳变
