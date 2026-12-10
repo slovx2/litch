@@ -5,6 +5,28 @@ The project is still private in `package.json`; this file tracks release notes
 for maintainers preparing the next public release and does not change package
 versioning or publishing metadata.
 
+## 0.59.0（2026-12-10）
+
+### 中文
+
+- 支持接入钉钉企业内部机器人，可将钉钉消息转发到经理收件箱，并读取引用正文与 HTTPS 附件。
+- Antigravity 多账号共享会话历史：在账号页一键切换当前账号后直接沿用原会话，不再需要新建接班会话。
+- 修复 Antigravity 系统回合抢先导致的发送插话失败，以及经理跨引擎切入 Antigravity 时的工具初始化超时。
+- 经理换会话接班改为设备侧生成结构化交接包，不再等待旧摘要回合；经理可按需向前翻页读取完整历史。接班失败告警在新经理成功回复后自动清除，也可在桌面和手机端手动重试或忽略。
+- 设置中新增 Antigravity 思考过程按正文显示的全局开关，思考内容在回合结束后自动收起。
+- 修复 macOS 电脑操作中浮动窗口、弹窗及未取得辅助功能焦点的浮动菜单的识别、截图与输入归属。
+- Antigravity 经理和工作线的受控 Git 与 GitHub 工具支持原生参数透传，同时保持设备安全边界与机器人身份校验。
+
+### English
+
+- Added DingTalk enterprise bot inbound support, routing DingTalk messages to the manager inbox along with quoted text and HTTPS attachments.
+- Multiple Antigravity accounts now share session history: switching the active account from the Accounts screen continues the current session without starting a handover session.
+- Fixed Antigravity message sends failing when a system turn preempts input, and resolved tool-initialization timeouts when a manager switches into Antigravity from another harness.
+- Manager session resets now pass a device-built structured handover package instead of waiting on a summary turn, and managers can page backward through earlier conversation history on demand. Failed-handover banners clear automatically once the new manager completes a turn, with manual retry and dismiss actions on desktop and mobile.
+- Added a global setting to display Antigravity thinking inline with responses, automatically collapsing it when a turn finishes.
+- Fixed macOS Computer Use detection, capture, and input routing for floating windows, popups, and floating menus without accessibility focus.
+- Upgraded the controlled Git and GitHub tools for Antigravity managers and worklines to native argument pass-through while preserving device safety guards and bot identity checks.
+
 ## 0.58.0（2026-12-09）
 
 ### 中文
