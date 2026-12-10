@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { Projection } from '../src/projection.mjs'
 import { AcpServer } from '../src/server.mjs'
-import { client, dispose, scene, text, turn } from './client.mjs'
+import { client, dispose, isolate, scene, text, turn } from './client.mjs'
 
 // 注入的后台 shell 在通用 ACP 入口（acp）上：经会话的 MCP 桥交给 agent、入口自己执行；命令在回合结束后跑完，
 // 入口把结果作为一句话交给 agent，另开一轮，记成后台任务唤醒的。gemini、qwen 不带。
@@ -250,6 +251,309 @@ test('ACP：后台 shell 运行中触发 thread/settings/updated 时仅向声明
       (p) => p.threadId === thread.id && p.threadSettings?.thread?.id === thread.id,
     )
     assert.equal(withoutExt.threadSettings.thread.litchBackground, undefined)
+  } finally {
+    await dispose(s)
+  }
+})
+
+const AGY_COMMANDS = JSON.stringify([
+  { name: 'compact', description: 'Compact the conversation now.' },
+])
+
+async function agySteerScene(extra: Record<string, string> = {}) {
+  const isolated = await isolate({
+    CHA_ACP_AGENT: 'agy',
+    FAKE_ACP_STEER: '1',
+    ...extra,
+  })
+  isolated.env.CHA_AGY_CLI = isolated.env.CHA_ACP_CLI
+  isolated.env.CHA_AGY_ARGS = isolated.env.CHA_ACP_ARGS
+  const server = new AcpServer(isolated.home, isolated.env)
+  const desktop = client(server)
+  await desktop.call('initialize', {
+    clientInfo: { name: 'litch', version: '0' },
+    capabilities: { litchExtensions: ['backgroundTasks', 'threadCapabilities'] },
+  })
+  return { ...isolated, server, desktop }
+}
+
+test('agy：活跃回合进行中后台 shell 退出直接插话注入，不另起 backgroundTask 回合且不生成用户气泡', async () => {
+  const s = await agySteerScene()
+  try {
+    const { thread } = await s.desktop.call('thread/start', {
+      cwd: s.cwd,
+      permissions: ':danger-full-access',
+    })
+    const { turn: active } = await s.desktop.call('turn/start', {
+      threadId: thread.id,
+      input: text('wait'),
+    })
+    await s.desktop.until('item/agentMessage/delta', (p) => p.delta === '等着')
+    s.server.shells?.start(
+      thread.id,
+      {
+        command: 'printf live-steer-ok',
+        title: '活跃看护',
+        wakeOnExit: true,
+        purpose: 'check live steer',
+      },
+      s.cwd,
+    )
+    const done = (await s.desktop.until('turn/completed', (p) => p.turn.id === active.id)).turn
+    assert.equal(done.status, 'completed')
+    assert.equal(done.litchOrigin, undefined)
+    const users = done.items.filter((item: any) => item.type === 'userMessage')
+    assert.equal(users.length, 1, '不能把后台事件画成用户气泡')
+    assert.equal(users[0].content[0].text, 'wait')
+    const messages = done.items.filter((item: any) => item.type === 'agentMessage')
+    assert.equal(messages.length, 2, '插话前应分段收尾原正文')
+    assert.equal(messages[0].text, '等着')
+    assert.equal(messages[0].phase, 'commentary')
+    assert.match(messages[1].text, /<litch-background-event>/)
+    assert.match(messages[1].text, /live-steer-ok/)
+    assert.equal(messages[1].phase, 'final_answer')
+    await sleep(300)
+    const completed = s.desktop.notifications.filter((m: any) => m.method === 'turn/completed')
+    assert.equal(completed.length, 1, '不能在活跃回合结束后另起第二个 backgroundTask 回合')
+    const prompts = (await s.received()).filter((m: any) => m.method === 'session/prompt')
+    assert.equal(prompts.length, 2)
+    assert.match(prompts[1].params.prompt[0].text, /live-steer-ok/)
+  } finally {
+    await dispose(s)
+  }
+})
+
+test('agy：/compact 活跃回合不插话，压完后安全回落到新开 backgroundTask 回合', async () => {
+  const s = await agySteerScene({
+    FAKE_ACP_COMMANDS: AGY_COMMANDS,
+    FAKE_ACP_COMPACT_MS: '400',
+  })
+  try {
+    const { thread } = await s.desktop.call('thread/start', {
+      cwd: s.cwd,
+      permissions: ':danger-full-access',
+    })
+    await turn(s, thread.id, text('hello'))
+    await s.desktop.call('thread/compact/start', { threadId: thread.id })
+    const compactStarted = (
+      await s.desktop.until(
+        'item/started',
+        (p) => p.threadId === thread.id && p.item?.type === 'contextCompaction',
+      )
+    ).turnId as string
+    s.server.shells?.start(
+      thread.id,
+      {
+        command: 'printf after-compact',
+        title: '压完后唤醒',
+        wakeOnExit: true,
+      },
+      s.cwd,
+    )
+    const compactDone = (
+      await s.desktop.until('turn/completed', (p) => p.turn.id === compactStarted)
+    ).turn
+    assert.equal(compactDone.status, 'completed')
+    assert.equal(
+      compactDone.items.some((item: any) => item.type === 'agentMessage'),
+      false,
+      '压缩回合内不得插话',
+    )
+    const wakeDone = (
+      await s.desktop.until('turn/completed', (p) => p.turn.litchOrigin === 'backgroundTask')
+    ).turn
+    assert.equal(wakeDone.status, 'completed')
+    assert.equal(
+      wakeDone.items.some((item: any) => item.type === 'userMessage'),
+      false,
+    )
+    assert.match(
+      wakeDone.items.find((item: any) => item.type === 'agentMessage')?.text ?? '',
+      /after-compact/,
+    )
+  } finally {
+    await dispose(s)
+  }
+})
+
+test('agy：活跃回合被中断后不插话也不新开回合，挂起的后台唤醒按 shellWakeBlocked 取消', async () => {
+  const s = await agySteerScene()
+  try {
+    const { thread } = await s.desktop.call('thread/start', {
+      cwd: s.cwd,
+      permissions: ':danger-full-access',
+    })
+    const { turn: active } = await s.desktop.call('turn/start', {
+      threadId: thread.id,
+      input: text('wait'),
+    })
+    await s.desktop.until('item/agentMessage/delta', (p) => p.delta === '等着')
+    const task = s.server.shells?.start(
+      thread.id,
+      {
+        command: 'sleep 0.3; printf after-interrupt',
+        title: '中断后退出',
+        wakeOnExit: true,
+      },
+      s.cwd,
+    )
+    assert.ok(task)
+    await s.desktop.call('turn/interrupt', { threadId: thread.id })
+    const interrupted = (await s.desktop.until('turn/completed', (p) => p.turn.id === active.id))
+      .turn
+    assert.equal(interrupted.status, 'interrupted')
+    const deadline = Date.now() + 3000
+    while (task.continuation?.state === 'registered' && Date.now() < deadline) await sleep(30)
+    assert.equal(task.continuation?.state, 'cancelled')
+    const prompts = (await s.received()).filter((m: any) => m.method === 'session/prompt')
+    assert.equal(prompts.length, 1, '中断后不得再发任何后台唤醒 prompt')
+    const completed = s.desktop.notifications.filter((m: any) => m.method === 'turn/completed')
+    assert.equal(completed.length, 1)
+  } finally {
+    await dispose(s)
+  }
+})
+
+test('agy：退出后已被消费的后台任务在活跃回合内不发多余 prompt', async () => {
+  const s = await agySteerScene()
+  try {
+    const { thread } = await s.desktop.call('thread/start', {
+      cwd: s.cwd,
+      permissions: ':danger-full-access',
+    })
+    const { turn: active } = await s.desktop.call('turn/start', {
+      threadId: thread.id,
+      input: text('wait'),
+    })
+    await s.desktop.until('item/agentMessage/delta', (p) => p.delta === '等着')
+    const task = s.server.shells?.start(
+      thread.id,
+      {
+        command: 'printf already-read',
+        title: '已读任务',
+        wakeOnExit: true,
+      },
+      s.cwd,
+    )
+    assert.ok(task)
+    // 模拟模型在 read/cancel/stop 里先消费了接续
+    s.server.shells?.cancelWake(thread.id, task.id)
+    await s.server.wake(thread.id, [task])
+    await sleep(300)
+    const prompts = (await s.received()).filter((m: any) => m.method === 'session/prompt')
+    assert.equal(prompts.length, 1, '已消费的任务不应注入额外 session/prompt')
+    await s.desktop.call('turn/interrupt', { threadId: thread.id })
+    await s.desktop.until('turn/completed', (p) => p.turn.id === active.id)
+  } finally {
+    await dispose(s)
+  }
+})
+
+test('agy：活跃回合内多个 shell 连续退出与并发重入 agyShellWake 无丢事件且无重复投递', async () => {
+  const s = await agySteerScene()
+  try {
+    const { thread } = await s.desktop.call('thread/start', {
+      cwd: s.cwd,
+      permissions: ':danger-full-access',
+    })
+    // 延迟 attach，使多个 shell 在首条 prompt 交出前并发进入同一个 agyShellWake 队列
+    const originalAttach = (s.server as any).attach.bind(s.server)
+    let releaseAttach: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      releaseAttach = resolve
+    })
+    let gated = true
+    ;(s.server as any).attach = async (live: any) => {
+      if (gated) {
+        gated = false
+        await gate
+      }
+      return originalAttach(live)
+    }
+    const { turn: active } = await s.desktop.call('turn/start', {
+      threadId: thread.id,
+      input: text('wait'),
+    })
+    const first = s.server.shells?.start(
+      thread.id,
+      { command: 'printf first-shell', wakeOnExit: true },
+      s.cwd,
+    )
+    const second = s.server.shells?.start(
+      thread.id,
+      { command: 'sleep 0.4; printf second-shell', wakeOnExit: true },
+      s.cwd,
+    )
+    assert.ok(first && second)
+    // 等第一个先退出进入 agyShellWake、第二个跨越 settle 窗口后并发重入同一个队列，再放行首条 prompt
+    const deadline = Date.now() + 3000
+    while ((first.status === 'running' || second.status === 'running') && Date.now() < deadline)
+      await sleep(30)
+    await sleep(400)
+    releaseAttach()
+    const done = (await s.desktop.until('turn/completed', (p) => p.turn.id === active.id)).turn
+    assert.equal(done.status, 'completed')
+    const prompts = (await s.received()).filter((m: any) => m.method === 'session/prompt')
+    const wakeTexts = prompts.slice(1).map((m: any) => String(m.params.prompt?.[0]?.text ?? ''))
+    assert.equal(
+      wakeTexts.filter((t: string) => t.includes('first-shell')).length,
+      1,
+      'first-shell 应恰好投递一次',
+    )
+    assert.equal(
+      wakeTexts.filter((t: string) => t.includes('second-shell')).length,
+      1,
+      'second-shell 应恰好投递一次',
+    )
+    assert.equal(
+      done.items.filter((item: any) => item.type === 'userMessage').length,
+      1,
+      '并发多 shell 注入也不应生成额外用户气泡',
+    )
+    await sleep(300)
+    const completed = s.desktop.notifications.filter((m: any) => m.method === 'turn/completed')
+    assert.equal(completed.length, 1, '不应另起多余回合')
+  } finally {
+    await dispose(s)
+  }
+})
+
+test('agy：活跃回合内两个 shell 错时连续退出（先插话、后回落新开回合）均不丢事件且不重复投递', async () => {
+  const s = await agySteerScene()
+  try {
+    const { thread } = await s.desktop.call('thread/start', {
+      cwd: s.cwd,
+      permissions: ':danger-full-access',
+    })
+    const { turn: active } = await s.desktop.call('turn/start', {
+      threadId: thread.id,
+      input: text('wait'),
+    })
+    await s.desktop.until('item/agentMessage/delta', (p) => p.delta === '等着')
+    s.server.shells?.start(thread.id, { command: 'printf seq-first', wakeOnExit: true }, s.cwd)
+    s.server.shells?.start(
+      thread.id,
+      { command: 'sleep 0.9; printf seq-second', wakeOnExit: true },
+      s.cwd,
+    )
+    const firstTurn = (await s.desktop.until('turn/completed', (p) => p.turn.id === active.id)).turn
+    assert.equal(firstTurn.status, 'completed')
+    assert.match(
+      firstTurn.items.filter((item: any) => item.type === 'agentMessage').at(-1)?.text ?? '',
+      /seq-first/,
+    )
+    const secondTurn = (
+      await s.desktop.until('turn/completed', (p) => p.turn.litchOrigin === 'backgroundTask')
+    ).turn
+    assert.equal(secondTurn.status, 'completed')
+    assert.match(
+      secondTurn.items.find((item: any) => item.type === 'agentMessage')?.text ?? '',
+      /seq-second/,
+    )
+    const prompts = (await s.received()).filter((m: any) => m.method === 'session/prompt')
+    const wakeTexts = prompts.slice(1).map((m: any) => String(m.params.prompt?.[0]?.text ?? ''))
+    assert.equal(wakeTexts.filter((t: string) => t.includes('seq-first')).length, 1)
+    assert.equal(wakeTexts.filter((t: string) => t.includes('seq-second')).length, 1)
   } finally {
     await dispose(s)
   }

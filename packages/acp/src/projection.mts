@@ -298,8 +298,8 @@ export class Projection {
     return item
   }
 
-  // 收尾正在流的那一段。话后面还有别的（工具、思考）是过程说明，回合结束时还开着的是最终回答。
-  private closeCurrent(notify: Notify, final: boolean): void {
+  // 收尾正在流的那一段。话后面还有别的（工具、思考、插话）是过程说明，回合结束时还开着的是最终回答。
+  closeCurrent(notify: Notify, final: boolean): void {
     const current = this.current
     this.current = null
     const turn = this.active

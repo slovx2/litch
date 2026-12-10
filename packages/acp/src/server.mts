@@ -2148,8 +2148,9 @@ export class AcpServer {
   }
 
   /**
-   * 后台 shell 自己结束了（shared/src/background-shell.mts）：把结果作为一句话交给 agent，另开一轮，
-   * 记成后台任务唤醒的（不画成用户的话）。正在跑一轮的等它收尾再开（ACP 回合中途不能插话）
+   * 后台 shell 自己结束了（shared/src/background-shell.mts）：空闲时把结果作为一句话交给 agent，另开一轮并记成
+   * 后台任务唤醒（不画成用户的话）。agy 存在可插话的活跃回合时直接走 session/prompt 并入当前回合；其余情况
+   * （非 agy、正在 /compact 或回合已停）仍等回合收尾后再处理。
    */
   private shellFinished(threadId: string, tasks: ShellTask[]): void {
     if (this.closed) return
@@ -2175,6 +2176,72 @@ export class AcpServer {
       })
   }
 
+  /**
+   * agy 活跃回合内将后台 shell 退出事件直接作为插话注入当前回合（分段输出、不生成用户消息气泡）。
+   * 返回 true 表示当前这批已处理（已插话或均已被消费）；返回 false 表示不可插话或状态已变，留待外层回落。
+   */
+  private async steerShellWake(
+    live: LiveThread,
+    busy: Running,
+    tasks: ShellTask[],
+  ): Promise<boolean> {
+    const threadId = live.projection.thread.id
+    const canSteer = () =>
+      !this.closed &&
+      !this.shellWakeBlocked(threadId) &&
+      live.running === busy &&
+      !busy.stopped &&
+      live.projection.active === busy.turn &&
+      !live.projection.compacting()
+    if (!canSteer()) return false
+    if (!(await busy.accepted) || !canSteer() || !busy.agent) return false
+    const isPending = (task: ShellTask) =>
+      !task.stoppedBy && task.continuation?.state === 'registered'
+    const dropProcessed = (handled: ReadonlySet<ShellTask>) => {
+      for (let i = tasks.length - 1; i >= 0; i--) {
+        const task = tasks[i]
+        if (task && (handled.has(task) || !isPending(task))) tasks.splice(i, 1)
+      }
+    }
+    for (;;) {
+      const seen = new Set<string>()
+      const snapshot: ShellTask[] = []
+      for (const task of tasks) {
+        if (!isPending(task) || seen.has(task.id)) continue
+        seen.add(task.id)
+        snapshot.push(task)
+      }
+      if (!snapshot.length) {
+        dropProcessed(new Set())
+        return true
+      }
+      const eventText = await formatShellEvent(snapshot)
+      if (!canSteer() || !busy.agent) return false
+      if (snapshot.some((task) => !isPending(task))) {
+        dropProcessed(new Set())
+        continue
+      }
+      const batch = this.shells?.claimWake(threadId, snapshot) ?? []
+      dropProcessed(new Set(snapshot))
+      if (!batch.length) continue
+      const agent = busy.agent
+      const notify = (method: string, value: any) => this.notify(threadId, method, value)
+      const text = withStopNotice(eventText, this.shells?.takeStopNotice(threadId) ?? null)
+      live.projection.closeCurrent(notify, false)
+      this.save(live, true)
+      busy.agyModelError = undefined
+      const prompt = this.ask(agent, 'session/prompt', {
+        sessionId: threadId,
+        prompt: [{ type: 'text', text }],
+      })
+      // 前面那条还在等时这条先失败：由 drive 的循环取到，这里只防未处理的拒绝
+      prompt.catch(() => {})
+      busy.prompt = prompt
+      busy.timing.mark('shellWake.steered', { generation: agent.generation })
+      return true
+    }
+  }
+
   async wake(threadId: string, tasks: ShellTask[]): Promise<void> {
     const managed = this.agentId === 'agy'
     for (let attempt = 0; attempt < 600; attempt++) {
@@ -2186,6 +2253,16 @@ export class AcpServer {
       const live = await this.load(threadId)
       const busy = live.running
       if (busy) {
+        if (managed) {
+          if (await this.steerShellWake(live, busy, tasks)) return
+          if (this.closed) return
+          if (this.shellWakeBlocked(threadId)) {
+            for (const task of tasks.splice(0)) this.shells?.cancelWake(threadId, task.id)
+            return
+          }
+          if (live.running === busy) await busy.done.catch(() => {})
+          continue
+        }
         await busy.done.catch(() => {})
         continue
       }
