@@ -98,6 +98,32 @@
     },
     {
       "job": "gate / tests / native / checks",
+      "test": "client:browser:persistence",
+      "status": "active",
+      "events": [
+        {
+          "runId": 48490235105,
+          "attempt": 1,
+          "jobId": 148967165816,
+          "sha": "56dac77629d1a18596af1ef289290f8e44a11338",
+          "date": "2026-12-10T07:05:27Z",
+          "trigger": "workflow_dispatch",
+          "url": "https://github.com/slovx2/litch/actions/runs/48490235105/job/148967165816",
+          "failure": "client:browser:persistence（check-browser-persistence.mjs）前 7 阶段通过，第 8 阶段 crash 耗时 10.68s 超出 10s 加载限时失败：LITCH_COOKIE_STATE {\"step\":\"两个站点登录\",\"ok\":false,\"kind\":\"AssertionError\",\"at\":\"\"}。",
+          "evidence": {
+            "kind": "same-sha-pass",
+            "runId": 48490235105,
+            "attempt": 2,
+            "jobId": 148990318446,
+            "sha": "56dac77629d1a18596af1ef289290f8e44a11338",
+            "reference": "https://github.com/slovx2/litch/actions/runs/48490235105/job/148990318446",
+            "note": "同一 Prepare run 48490235105 仅重跑失败作业，同 checkout SHA 56dac77629d1a18596af1ef289290f8e44a11338 在 attempt 2 / job 148990318446 的 mac-native-proof-2 确认全部 40 项（含 client:browser:persistence）通过；另同 SHA 本机 macOS arm64 / Node 24.21.0 原样执行 check-browser-persistence.mjs 全部 9 阶段一次通过。未修改用例或断言。"
+          }
+        }
+      ]
+    },
+    {
+      "job": "gate / tests / native / checks",
       "test": "工作区：建、读、改、重排、删都在设备层，变了通知所有连接，一个请求都不转给引擎",
       "status": "active",
       "events": [
