@@ -79,9 +79,20 @@ test('经理读超大子线用分页；坏页断链不影响新线读取、订�
     const read = resultOf(
       (await env.pi.callTool(threadId, SESSIONS, 'read', { thread_id: 'large', turns: 1 }))?.answer,
     )
+    const windowPages = calls.filter((c) => c.method === 'thread/turns/list')
     assert.equal(read.turns.length, 1)
-    assert.equal(calls.filter((c) => c.method === 'thread/turns/list').length, 12)
-    assert.equal(connections[1]?.closed, true, '读完释放历史连接')
+    assert.equal(read.has_more, true)
+    assert.equal(windowPages.length, 1)
+    assert.ok(windowPages[0]?.params.limit <= 10)
+    assert.equal(connections[1]?.closed, true, '按需窗口读完释放历史连接')
+
+    const beforeFull = calls.length
+    const full = await tree.read('large', true)
+    const fullPages = calls.slice(beforeFull).filter((c) => c.method === 'thread/turns/list')
+    assert.equal((full.thread.turns as unknown[]).length, 120)
+    assert.equal(fullPages.length, 12)
+    assert.ok(fullPages.every((c) => c.params.limit <= 10))
+    assert.equal(connections[2]?.closed, true, '全量分页读完释放历史连接')
     broken = true
     const bad = assert.rejects(tree.read('large', true), /100 MiB/)
     while (!releaseBad) await new Promise((resolve) => setImmediate(resolve))
