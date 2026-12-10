@@ -3,6 +3,7 @@
 // 这里只管和引擎打交道；运行记录怎么存、什么时候开始、跑完任务怎么变，在 tasks.mts。
 import { existsSync, statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
+import type { LitchBackgroundTask } from '../../protocol/src/background-tasks.mjs'
 import { PRESENTATION_SPEC } from '../../protocol/src/client-tools-presentation.mjs'
 import { TASKS_TOOLS } from '../../protocol/src/client-tools-tasks.mjs'
 import { EXTENSION } from '../../protocol/src/device.mjs'
@@ -62,10 +63,10 @@ export interface RunOutcome {
   status: 'succeeded' | 'failed'
   summary: string | null
   error: TaskError | null
-  /** 回合结束时仍在运行的后台任务数。回合照常结束，回报注明该数量；为 0 时省略此字段 */
+  /** 本次运行启动且回合结束时仍在运行的后台任务数。为 0 时省略此字段 */
   backgroundTasks?: number
-  /** 有后台任务在跑时留下来的连接：调度器记完结果后接着盯（task-follow.mts），不用了由它关 */
-  follow?: { threadId: string; link: EngineLink }
+  /** 本次运行有归属后台任务在跑时留下来的连接与归属任务 ID：调度器记完结果后接着盯（task-follow.mts） */
+  follow?: { threadId: string; link: EngineLink; taskIds: string[] }
 }
 
 export class RunFailure extends Error {
@@ -103,8 +104,8 @@ export interface RunHost {
    * 开不了抛 EngineUnavailable。设备进程退出时它替我们关掉
    */
   openEngineLink(harness: string): Promise<EngineLink>
-  /** 会话里还有几个后台任务在跑（background.mts） */
-  backgroundRunning(threadId: string): number
+  /** 会话当前的后台任务快照（background.mts） */
+  backgroundTasks(threadId: string): readonly LitchBackgroundTask[]
   /** 记下任务发起的回合（会话树认出它们，不拿来唤醒父会话） */
   turns: TaskTurns
   /** 会话树的接应，没有是 null */
@@ -279,6 +280,7 @@ export async function executeRun(
   // 任务回合在跑的这段（turn/start 发出去到回合结束），回合里的审批由设备进程接管
   let guarded: GuardedTurn | null = null
   host.guardApprovals(link, initial, () => guarded)
+  const resumedRunning = new Set<string>()
   try {
     if (run.threadId === null && target.kind === 'newThread') {
       // 每次在新工作树里跑：先建工作树，会话开在里面；会话没建成就删掉它
@@ -339,8 +341,17 @@ export async function executeRun(
       }
       const status = isObject(thread.status) ? thread.status : null
       if (status?.type === 'active') await waitIdle(host, link, threadId)
+      const bg = isObject(thread.litchBackground) ? thread.litchBackground : null
+      if (Array.isArray(bg?.tasks))
+        for (const item of bg.tasks)
+          if (isObject(item) && item.status === 'running' && typeof item.id === 'string')
+            resumedRunning.add(item.id)
     }
     const threadId = run.threadId as string
+    // 启动本轮之前采集既有运行中任务 ID，用于不带 turnId 的引擎排除常驻后台任务
+    const preExisting = new Set<string>(resumedRunning)
+    for (const item of host.backgroundTasks(threadId))
+      if (item.status === 'running') preExisting.add(item.id)
     const effort = target.kind === 'newThread' ? target.settings.effort : null
     const prompt = [{ type: 'text', text: taskPrompt(task, run, Math.floor(host.now() / 1000)) }]
     // 对准已有会话的：排着的子会话回报放在前面一起交出去（新建的会话没有回报）
@@ -374,10 +385,23 @@ export async function executeRun(
     host.hooks?.ended(run.harness, threadId, result.turnId, result.status)
     if (result.status === 'timedOut') host.log(`任务 ${task.id} 的回合超过了时限，打断了`)
     const outcome = outcomeOf(result)
-    const background = host.backgroundRunning(threadId)
-    if (background === 0) return outcome
+    const ownedTaskIds = host
+      .backgroundTasks(threadId)
+      .filter(
+        (item) =>
+          item.status === 'running' &&
+          (typeof item.turnId === 'string' && item.turnId.length > 0
+            ? item.turnId === result.turnId
+            : !preExisting.has(item.id)),
+      )
+      .map((item) => item.id)
+    if (ownedTaskIds.length === 0) return outcome
     kept = true
-    return { ...outcome, backgroundTasks: background, follow: { threadId, link } }
+    return {
+      ...outcome,
+      backgroundTasks: ownedTaskIds.length,
+      follow: { threadId, link, taskIds: ownedTaskIds },
+    }
   } catch (error) {
     return lostOrRethrow(error)
   } finally {

@@ -568,7 +568,7 @@ export class DeviceServer {
       // harness 正在起（比如服务刚重启、错过的运行正要补跑）时等它一会儿
       openEngineLink: (harness) =>
         this.openEngineLink(harness, { waitMs: taskTiming.harnessWaitMs }),
-      backgroundRunning: (threadId) => this.background.running(threadId),
+      backgroundTasks: (threadId) => this.background.tasks(threadId),
       backgroundWakes: (threadId) => this.background.wakes(threadId),
       heldTarget: (threadId) => this.managers?.resets.holdsTaskTarget(threadId) ?? false,
       continuationPending: (threadId) => this.nativeBackground?.pending(threadId) ?? false,

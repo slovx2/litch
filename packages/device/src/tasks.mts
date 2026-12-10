@@ -2,6 +2,7 @@
 // 和终端、工作区并列。任务和运行记录存在 tasks.sqlite（task-store.mts），按日程由 task-scheduler.mts 触发，
 // 一次运行怎么驱动引擎在 task-run.mts。这里是客户端的方法（litch/task/*）和通知，以及给 litch_tasks 工具用的那几样操作。
 import { randomUUID } from 'node:crypto'
+import type { LitchBackgroundTask } from '../../protocol/src/background-tasks.mjs'
 import { EXTENSION } from '../../protocol/src/device.mjs'
 import {
   DEVICE_TASK_CHANGED,
@@ -76,8 +77,8 @@ export interface DeviceTasksOptions {
   maxTimerMs?: number
   /** 开一条内部连接（DeviceServer.openEngineLink）：跑任务、核对会话在不在 */
   openEngineLink(harness: string): Promise<EngineLink>
-  /** 会话里还有几个后台任务在跑（background.mts）。不给当 0 */
-  backgroundRunning?(threadId: string): number
+  /** 会话当前的后台任务快照（background.mts）。不给当空 */
+  backgroundTasks?(threadId: string): readonly LitchBackgroundTask[]
   /** 后台任务跑完了引擎会不会自己接着做。不给当不会 */
   backgroundWakes?(threadId: string): boolean
   continuationPending?(threadId: string): boolean
@@ -134,7 +135,7 @@ export class DeviceTasks {
       timing: this.timing,
       maxTimerMs: options.maxTimerMs ?? MAX_TIMER_MS,
       openEngineLink: (harness) => options.openEngineLink(harness),
-      backgroundRunning: (threadId) => options.backgroundRunning?.(threadId) ?? 0,
+      backgroundTasks: (threadId) => options.backgroundTasks?.(threadId) ?? [],
       backgroundWakes: (threadId) => options.backgroundWakes?.(threadId) ?? false,
       continuationPending: (threadId) => options.continuationPending?.(threadId) ?? false,
       heldTarget: (threadId) => options.heldTarget?.(threadId) ?? false,

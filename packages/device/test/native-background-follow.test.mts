@@ -27,7 +27,7 @@ test('NATIVE-WAKE-FOLLOW 等待接续撤销旧收尾计时器，续跑摘要写�
       now: Date.now,
       limitMs: 2000,
       settleMs: 10,
-      backgroundRunning: () => 0,
+      backgroundTasks: () => [],
       backgroundWakes: () => wakes,
       continuationPending: () => pending,
       summaryOf: (text) => text,
@@ -35,6 +35,7 @@ test('NATIVE-WAKE-FOLLOW 等待接续撤销旧收尾计时器，续跑摘要写�
     },
     link,
     'thread',
+    ['cmd-1'],
     (patch) => patches.push(patch),
   )
   try {

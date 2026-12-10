@@ -8,6 +8,7 @@
 // 定时器不按固定间隔轮询，只等到最近的那个 nextRunAt；但最长等 maxTimerMs 就醒来看一眼墙钟：
 // 机器睡眠时单调时钟停着，到点的定时器会晚，醒来时比预期晚很多就当作睡眠醒来，按错过合并。
 import { randomUUID } from 'node:crypto'
+import type { LitchBackgroundTask } from '../../protocol/src/background-tasks.mjs'
 import type { DeviceTaskRun, TaskRunApproval } from '../../protocol/src/device-tasks.mjs'
 import { countTaskRuns, nextTaskRun } from '../../protocol/src/task-schedule.mjs'
 import type { EngineLink } from './engine-link.mjs'
@@ -74,8 +75,8 @@ export interface SchedulerHost {
   maxTimerMs: number
   /** 开一条内部连接（见 RunHost.openEngineLink） */
   openEngineLink(harness: string): Promise<EngineLink>
-  /** 见 RunHost.backgroundRunning */
-  backgroundRunning(threadId: string): number
+  /** 见 RunHost.backgroundTasks */
+  backgroundTasks(threadId: string): readonly LitchBackgroundTask[]
   /** 后台任务跑完了引擎会不会自己接着做（background.mts 的 wakes） */
   backgroundWakes(threadId: string): boolean
   continuationPending?(threadId: string): boolean
@@ -112,8 +113,8 @@ export class TaskScheduler {
   private readonly queue = new Set<string>()
   /** 正在跑的运行（含设备进程重启后接着等的） */
   private readonly executing = new Map<string, Promise<void>>()
-  /** 结束后还在盯着后台任务的运行（停下的办法） */
-  private readonly follows = new Set<() => void>()
+  /** 结束后还在盯着后台任务的运行（按 taskId 索引，同一任务只保留一个活跃 follow） */
+  private readonly follows = new Map<string, () => void>()
   private closed = false
   private started = false
 
@@ -159,9 +160,9 @@ export class TaskScheduler {
     if (this.started && !this.closed) this.arm()
   }
 
-  /** 这个任务删了：排着的那一次不跑了（记录已经随任务删掉） */
+  /** 这个任务删了：排着的那一次不跑了，遗留的后台 follow 也立刻停掉 */
   forget(taskId: string, runs: readonly string[]): void {
-    void taskId
+    this.stopFollow(taskId)
     for (const id of runs) this.queue.delete(id)
     this.reschedule()
   }
@@ -185,7 +186,8 @@ export class TaskScheduler {
     this.closed = true
     if (this.timer !== null) this.host.clock.clearTimer(this.timer)
     this.timer = null
-    for (const stop of [...this.follows]) stop()
+    for (const stop of [...this.follows.values()]) stop()
+    this.follows.clear()
   }
 
   private newRun(
@@ -244,7 +246,7 @@ export class TaskScheduler {
       born: host.born,
       worktrees: () => host.worktrees(),
       openEngineLink: (harness) => host.openEngineLink(harness),
-      backgroundRunning: (threadId) => host.backgroundRunning(threadId),
+      backgroundTasks: (threadId) => host.backgroundTasks(threadId),
       turns: host.turns,
       hooks: host.hooks,
       guardApprovals: (link, run, turn) =>
@@ -274,6 +276,7 @@ export class TaskScheduler {
   private begin(run: RunRow): void {
     const task = this.host.store.task(run.taskId)
     if (!task) return
+    this.stopFollow(run.taskId)
     const work = executeRun(this.runHost(), task, publicRun(run)).then(
       (outcome) => this.finish(run.id, outcome),
       (error) => this.finish(run.id, failure(error)),
@@ -368,18 +371,40 @@ export class TaskScheduler {
     this.host.runChanged(run)
     this.host.taskChanged(run.taskId)
     this.reschedule()
-    if (outcome.follow) this.follow(id, outcome.follow.threadId, outcome.follow.link)
+    this.stopFollow(run.taskId)
+    if (outcome.follow)
+      this.follow(
+        run.taskId,
+        id,
+        outcome.follow.threadId,
+        outcome.follow.link,
+        outcome.follow.taskIds,
+      )
   }
 
-  /** 运行结束时还有后台任务在跑：接着盯，续跑的回合、跑完都更新这次运行（task-follow.mts） */
-  private follow(id: string, threadId: string, link: EngineLink): void {
+  private stopFollow(taskId: string): void {
+    const prev = this.follows.get(taskId)
+    if (!prev) return
+    this.follows.delete(taskId)
+    prev()
+  }
+
+  /** 运行结束时还有归属后台任务在跑：接着盯，续跑的回合、跑完都更新这次运行（task-follow.mts） */
+  private follow(
+    taskId: string,
+    id: string,
+    threadId: string,
+    link: EngineLink,
+    taskIds: readonly string[],
+  ): void {
+    this.stopFollow(taskId)
     const { host } = this
     const stop = followBackground(
       {
         now: () => host.clock.now(),
         limitMs: host.timing.turnTimeoutMs,
         settleMs: host.timing.followSettleMs,
-        backgroundRunning: (thread) => host.backgroundRunning(thread),
+        backgroundTasks: (thread) => host.backgroundTasks(thread),
         backgroundWakes: (thread) => host.backgroundWakes(thread),
         continuationPending: (thread) => host.continuationPending?.(thread) ?? false,
         summaryOf,
@@ -387,10 +412,13 @@ export class TaskScheduler {
       },
       link,
       threadId,
+      taskIds,
       (patch) => this.followUp(id, patch),
     )
-    this.follows.add(stop)
-    link.onClose(() => this.follows.delete(stop))
+    this.follows.set(taskId, stop)
+    link.onClose(() => {
+      if (this.follows.get(taskId) === stop) this.follows.delete(taskId)
+    })
   }
 
   /** 后台任务有了下文：改这次运行的摘要和后台任务数，标成没看过 */
