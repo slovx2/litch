@@ -1,4 +1,4 @@
-// ACP 只交工具参数；设备用真实回合、仓库和经理关系选择身份。
+// ACP 只交工具参数；设备用真实回合、目录边界和经理关系选择身份并实施安全护栏。
 import { execFile } from 'node:child_process'
 import { isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
@@ -13,10 +13,34 @@ import { GITHUB_TOKEN_KEYS } from '../../../shared/src/device-github-environment
 import type { DeviceToolHandler } from '../device-tools.mjs'
 import type { SessionTree } from '../session-tree.mjs'
 import { isObject } from '../wire.mjs'
+import {
+  AgyExternalRejected,
+  assertAllowedKeys,
+  assertManagedGithubTargets,
+  assertNewPathInsideSession,
+  classifyRemoteUrl,
+  extractGitRemoteSpec,
+  GIT_SAFE_OPTIONS,
+  type GitRemoteSpec,
+  parseCommandInput,
+  rejectExternal,
+  resolveSessionDirectory,
+  validateGitArgv,
+  validateGithubArgv,
+} from './agy-external-guards.mjs'
 import { executableOnPath, prepareGithubCommandEnvironment } from './device-agent-command.mjs'
 import type { DeviceAgentLaunch } from './device-agent-launch.mjs'
 import { redactGithubSecrets } from './github/write-api.mjs'
-import { GITHUB_INBOX_REPLY, githubCommentTarget } from './github-comment-target.mjs'
+import { GITHUB_INBOX_REPLY, ghCommentTarget } from './github-comment-target.mjs'
+
+export {
+  classifyRemoteUrl,
+  extractGitRemoteSpec,
+  parseCommandInput,
+  resolveSessionDirectory,
+  validateGitArgv,
+  validateGithubArgv,
+}
 
 const exec = promisify(execFile)
 const success = (value: unknown): ClientToolCallResponse => ({
@@ -24,87 +48,13 @@ const success = (value: unknown): ClientToolCallResponse => ({
   contentItems: [{ type: 'inputText', text: JSON.stringify(value) }],
 })
 
-class Rejected extends Error {}
-function reject(message: string): never {
-  throw new Rejected(message)
-}
-
-const string = (value: unknown, valid: RegExp, field: string, max = 255): string => {
-  if (typeof value !== 'string' || value.length > max || !valid.test(value))
-    return reject(`Invalid ${field}.`)
-  return value
-}
-
-const branch = (value: unknown) =>
-  string(
-    value,
-    /^(?!.*(?:\.\.|\.lock(?:\/|$)|\/\.|\/\/|\/$|\.$))[a-zA-Z0-9][a-zA-Z0-9_./-]*$/,
-    'branch',
-  )
-
-function keys(args: Record<string, unknown>, allowed: string[]): void {
-  if (Object.keys(args).some((key) => !allowed.includes(key)))
-    reject('Unknown arguments. Use the structured fields in the tool schema.')
-}
-
-export function githubArguments(args: Record<string, unknown>): string[] {
-  const operation = typeof args.operation === 'string' ? args.operation : ''
-  const [kind = '', verb = '', ...rest] = operation.split('_')
-  if (
-    rest.length ||
-    !['pr', 'issue'].includes(kind) ||
-    !['list', 'view', 'create', 'comment'].includes(verb)
-  )
-    return reject('Unknown GitHub operation.')
-  const repo = string(args.repo, /^[a-zA-Z0-9][a-zA-Z0-9-]*\/[a-zA-Z0-9_][a-zA-Z0-9._-]*$/, 'repo')
-  const result = [kind, verb, '--repo', repo]
-  const base = ['operation', 'repo']
-  if (verb === 'list') {
-    keys(args, base)
-    return [...result, '--limit', '30', '--json', 'number,title,state,url']
-  }
-  if (verb === 'view' || verb === 'comment') {
-    keys(args, [...base, 'number', ...(verb === 'comment' ? ['body'] : [])])
-    if (!Number.isSafeInteger(args.number) || (args.number as number) < 1) reject('Invalid number.')
-    result.splice(2, 0, String(args.number))
-    return verb === 'view'
-      ? [...result, '--json', 'number,title,state,url,body']
-      : [...result, `--body=${string(args.body, /^[^\0]+$/, 'body', 16_384)}`]
-  }
-  keys(args, [...base, 'title', 'body', ...(kind === 'pr' ? ['base', 'head'] : [])])
-  const fields = [
-    `--title=${string(args.title, /^[^\r\n\0]+$/, 'title')}`,
-    `--body=${string(args.body, /^[^\0]*$/, 'body', 16_384)}`,
-  ]
-  if (kind === 'pr') fields.push(`--base=${branch(args.base)}`, `--head=${branch(args.head)}`)
-  return [...result, ...fields]
-}
-
-export function gitArguments(args: Record<string, unknown>): {
-  operation: 'fetch' | 'pull' | 'push'
-  remote: string
-  branch?: string
-} {
-  keys(args, ['operation', 'remote', 'branch'])
-  const operation = args.operation
-  if (operation !== 'fetch' && operation !== 'pull' && operation !== 'push')
-    return reject('Unknown Git operation.')
-  return {
-    operation,
-    remote: string(
-      args.remote ?? 'origin',
-      /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/,
-      'configured remote name',
-    ),
-    ...(args.branch === undefined ? {} : { branch: branch(args.branch) }),
-  }
-}
-
-function output(text: string, env: NodeJS.ProcessEnv): string {
+export function redactCommandOutput(text: string, ...envs: NodeJS.ProcessEnv[]): string {
   let clean = redactGithubSecrets(text)
-  for (const key of GITHUB_TOKEN_KEYS) {
-    const token = env[key]
-    if (token && token.length >= 8) clean = clean.replaceAll(token, '[credential removed]')
+  for (const env of envs) {
+    for (const key of GITHUB_TOKEN_KEYS) {
+      const token = env[key]
+      if (token && token.length >= 8) clean = clean.replaceAll(token, '[credential removed]')
+    }
   }
   return clean
     .replace(/(https?:\/\/)[^\s/@]+@/gi, '$1[credential removed]@')
@@ -123,12 +73,172 @@ function baseEnvironment(): NodeJS.ProcessEnv {
   )
 }
 
+function cleanLocalEnvironment(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const cleaned = Object.fromEntries(
+    Object.entries(base).filter(
+      ([key]) => !GITHUB_TOKEN_KEYS.some((name) => name === key.toUpperCase()),
+    ),
+  )
+  return { ...cleaned, GIT_TERMINAL_PROMPT: '0' }
+}
+
 const feishuActions = new Map([
   ['chats', FEISHU_TOOL.chats],
   ['send', FEISHU_TOOL.send],
   ['send_get', FEISHU_TOOL.sendGet],
   ['send_cancel', FEISHU_TOOL.sendCancel],
 ])
+
+interface ExecFailure {
+  code?: unknown
+  killed?: boolean
+  stdout?: string
+  stderr?: string
+}
+
+async function resolveGitRemoteEnvironment(
+  spec: Extract<GitRemoteSpec, { kind: 'remotes' }>,
+  executable: string,
+  workDir: string,
+  localEnv: NodeJS.ProcessEnv,
+  managed: boolean,
+  signal: AbortSignal,
+  current: () => void,
+): Promise<boolean> {
+  const probe = async (args: string[]): Promise<string | null> => {
+    current()
+    try {
+      const { stdout } = await exec(executable, [...GIT_SAFE_OPTIONS, ...args], {
+        cwd: workDir,
+        env: localEnv,
+        timeout: 15_000,
+        maxBuffer: 64 * 1024,
+        signal,
+        windowsHide: true,
+      })
+      return stdout
+    } catch {
+      return null
+    }
+  }
+
+  let hasNetworkRemote = false
+  const checkUrl = (url: string) => {
+    if (classifyRemoteUrl(url, managed) === 'remote') hasNetworkRemote = true
+  }
+
+  const assertRemoteConfigSafe = async (remoteName: string) => {
+    const upload = (await probe(['config', '--get', `remote.${remoteName}.uploadpack`]))?.trim()
+    const receive = (await probe(['config', '--get', `remote.${remoteName}.receivepack`]))?.trim()
+    if (upload || receive)
+      rejectExternal(`Configured remote "${remoteName}" overrides uploadpack/receivepack.`)
+  }
+
+  const remoteUrls = async (remoteName: string): Promise<string[] | null> => {
+    const out = await probe([
+      'remote',
+      'get-url',
+      '--all',
+      ...(spec.mode === 'push' ? ['--push'] : []),
+      '--',
+      remoteName,
+    ])
+    if (out === null) return null
+    const urls = out
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+    if (!urls.length) rejectExternal(`Configured remote "${remoteName}" has no usable URL.`)
+    await assertRemoteConfigSafe(remoteName)
+    return urls
+  }
+
+  const defaultRemote = async (): Promise<string> => {
+    const branch = (await probe(['symbolic-ref', '--short', 'HEAD']))?.trim()
+    if (spec.mode === 'push') {
+      const candidates = [
+        ...(branch ? [`branch.${branch}.pushRemote`] : []),
+        'remote.pushDefault',
+        ...(branch ? [`branch.${branch}.remote`] : []),
+      ]
+      for (const key of candidates) {
+        const value = (await probe(['config', '--get', key]))?.trim()
+        if (value) return value
+      }
+      return 'origin'
+    }
+    if (branch) {
+      const value = (await probe(['config', '--get', `branch.${branch}.remote`]))?.trim()
+      if (value) return value
+    }
+    return 'origin'
+  }
+
+  const namedRemotes = new Set<string>()
+  if (spec.useAllRemotes) {
+    const list = (await probe(['remote'])) ?? ''
+    for (const line of list.split(/\r?\n/)) {
+      const name = line.trim()
+      if (name) namedRemotes.add(name)
+    }
+  }
+  if (spec.useDefaultRemote) namedRemotes.add(await defaultRemote())
+  if (spec.remoteGroups?.length) {
+    for (const group of spec.remoteGroups) {
+      const expanded = (await probe(['config', '--get', `remotes.${group}`]))?.trim()
+      if (expanded) {
+        for (const item of expanded.split(/\s+/)) if (item) namedRemotes.add(item)
+      } else {
+        namedRemotes.add(group)
+      }
+    }
+  }
+
+  for (const name of namedRemotes) {
+    const urls = await remoteUrls(name)
+    if (!urls) rejectExternal(`Configured remote "${name}" is not available.`)
+    for (const url of urls) checkUrl(url)
+  }
+
+  for (const target of spec.explicit) {
+    const urls = await remoteUrls(target)
+    if (urls) {
+      for (const url of urls) checkUrl(url)
+    } else {
+      checkUrl(target)
+    }
+  }
+
+  if (spec.checkSubmoduleConfig) {
+    const submoduleUrls: string[] = []
+    for (const configArgs of [
+      ['config', '--file', '.gitmodules', '--get-regexp', '^submodule\\..*\\.url$'],
+      ['config', '--get-regexp', '^submodule\\..*\\.url$'],
+    ]) {
+      const out = await probe(configArgs)
+      if (!out) continue
+      for (const line of out.split(/\r?\n/)) {
+        const space = line.indexOf(' ')
+        const url = space > 0 ? line.slice(space + 1).trim() : ''
+        if (url) submoduleUrls.push(url)
+      }
+    }
+    let hasRelativeSubmodule = false
+    for (const url of submoduleUrls) {
+      if (url.startsWith('./') || url.startsWith('../')) {
+        hasRelativeSubmodule = true
+        continue
+      }
+      checkUrl(url)
+    }
+    if (hasRelativeSubmodule || submoduleUrls.length === 0) {
+      const fallback = await remoteUrls(await defaultRemote())
+      if (fallback) for (const url of fallback) checkUrl(url)
+    }
+  }
+
+  return hasNetworkRemote
+}
 
 export const agyExternalTool =
   (
@@ -142,7 +252,7 @@ export const agyExternalTool =
     const current = () => {
       signal.throwIfAborted()
       if (!tree.isCurrentExternalTurn(threadId, turnId))
-        reject('This operation requires the current active session turn.')
+        rejectExternal('This operation requires the current active session turn.')
     }
     try {
       if (
@@ -156,13 +266,13 @@ export const agyExternalTool =
           'This tool requires a verified Antigravity ACP session.',
         )
       current()
-      if (!isObject(call.arguments)) reject('Expected structured arguments.')
+      if (!isObject(call.arguments)) rejectExternal('Expected structured arguments.')
       const args = call.arguments
       if (call.tool === 'feishu') {
         const tool = feishuActions.get(String(args.operation))
-        if (!tool) reject('Unknown Feishu operation.')
+        if (!tool) rejectExternal('Unknown Feishu operation.')
         const { operation: _, ...input } = args
-        keys(
+        assertAllowedKeys(
           input,
           tool === FEISHU_TOOL.send
             ? ['chat', 'user', 'text', 'replyTo', 'operationId']
@@ -174,152 +284,147 @@ export const agyExternalTool =
           tool === FEISHU_TOOL.send &&
           (typeof input.text !== 'string' || input.text.length > 16_384)
         )
-          reject('A message of at most 16384 characters is required.')
+          rejectExternal('A message of at most 16384 characters is required.')
         return feishu(
           { ...call, namespace: AGY_EXTERNAL_NAMESPACE, tool, arguments: input },
           context,
         )
       }
-      const git = call.tool === 'git' ? gitArguments(args) : null
-      const ghArgs = call.tool === 'github' ? githubArguments(args) : null
-      if (!git && !ghArgs) reject('Unknown Antigravity external tool.')
+      if (call.tool !== 'git' && call.tool !== 'github')
+        rejectExternal('Unknown Antigravity external tool.')
+
+      const input = parseCommandInput(args)
+      const parsedGit = call.tool === 'git' ? validateGitArgv(input.argv) : null
+      const parsedGh = call.tool === 'github' ? validateGithubArgv(input.argv) : null
+
       const launcher = agent()
       if (!launcher)
         return clientToolFailure('disabled', 'The device external command service is unavailable.')
       const { thread } = await tree.read(threadId, false)
       const cwd = typeof thread.cwd === 'string' && isAbsolute(thread.cwd) ? thread.cwd : null
-      if (!cwd || thread.ephemeral) reject('This session has no eligible working directory.')
+      if (!cwd || thread.ephemeral)
+        rejectExternal('This session has no eligible working directory.')
       current()
-      const comment =
-        ghArgs &&
-        githubCommentTarget({
-          action: args.operation,
-          repo: args.repo,
-          number: String(args.number),
-        })
-      if (comment && !launcher.agyGithubCommentAllowed(threadId, comment))
-        return clientToolFailure(
-          'forbidden',
-          GITHUB_INBOX_REPLY,
-          LITCH_TOOL_REASON.githubInboxReply,
-        )
+
+      const workDir = resolveSessionDirectory(cwd, input.directory)
       const base = baseEnvironment()
+      const localEnv = cleanLocalEnvironment(base)
+
+      if (parsedGh) {
+        const comment = await ghCommentTarget(
+          input.argv,
+          base,
+          workDir,
+          executableOnPath('git', base),
+        )
+        if (comment && !launcher.agyGithubCommentAllowed(threadId, comment))
+          return clientToolFailure(
+            'forbidden',
+            GITHUB_INBOX_REPLY,
+            LITCH_TOOL_REASON.githubInboxReply,
+          )
+      }
+
       return await launcher.withAgyGithub(threadId, base, current, async (scope) => {
         const env = { ...scope.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' }
-        const run = (bin: string, argv: string[], runEnv: NodeJS.ProcessEnv = env) => {
+        if (scope.managed) prepareGithubCommandEnvironment(env, scope.ghPath, base, false)
+        const redactionEnvs = [base, scope.env, env]
+
+        const run = async (
+          bin: string,
+          argv: string[],
+          runEnv: NodeJS.ProcessEnv,
+        ): Promise<{ stdout: string; stderr: string } | ClientToolCallResponse> => {
           current()
-          return exec(bin, argv, {
-            cwd,
-            env: runEnv,
-            timeout: 90_000,
-            maxBuffer: 128 * 1024,
-            signal,
-            windowsHide: true,
+          try {
+            return await exec(bin, argv, {
+              cwd: workDir,
+              env: runEnv,
+              timeout: 90_000,
+              maxBuffer: 256 * 1024,
+              signal,
+              windowsHide: true,
+            })
+          } catch (error) {
+            if (signal.aborted)
+              return clientToolFailure(
+                'failed',
+                'The turn ended before the tool returned. Check the remote before retrying a write.',
+              )
+            const failure = error as ExecFailure
+            if (typeof failure.code === 'number') {
+              const combined = [failure.stdout ?? '', failure.stderr ?? '']
+                .filter(Boolean)
+                .join('\n')
+              const clean = redactCommandOutput(combined, ...redactionEnvs)
+              return clientToolFailure(
+                'failed',
+                clean
+                  ? `Command exited with status ${failure.code}:\n${clean}`
+                  : `Command exited with status ${failure.code}.`,
+              )
+            }
+            if (failure.killed || failure.code === 'ETIMEDOUT')
+              return clientToolFailure(
+                'failed',
+                'The command timed out. Check the remote before retrying a write.',
+              )
+            throw error
+          }
+        }
+
+        if (parsedGh) {
+          assertManagedGithubTargets(parsedGh, scope.managed)
+          const executable = scope.managed ? scope.ghPath : executableOnPath('gh', base)
+          if (!executable) rejectExternal('GitHub CLI is not available on this device.')
+          const prefix = scope.managed ? (scope.ghArgs ?? []) : []
+          const result = await run(
+            prefix.length ? process.execPath : executable,
+            [...prefix, ...input.argv],
+            env,
+          )
+          if ('success' in result) return result
+          const cleanOut = redactCommandOutput(result.stdout, ...redactionEnvs)
+          const cleanErr = redactCommandOutput(result.stderr, ...redactionEnvs)
+          return success({
+            exit_code: 0,
+            output: cleanOut || cleanErr,
+            ...(cleanOut && cleanErr ? { stderr: cleanErr } : {}),
           })
         }
-        if (scope.managed) prepareGithubCommandEnvironment(env, scope.ghPath, base, false)
-        // HTTP 跳转、Git hooks 和隐式子模块不能扩大一次调用的范围。
-        if (ghArgs) {
-          const executable = scope.managed ? scope.ghPath : executableOnPath('gh', base)
-          if (!executable) reject('GitHub CLI is not available on this device.')
-          const prefix = scope.managed ? (scope.ghArgs ?? []) : []
-          const result = await run(prefix.length ? process.execPath : executable, [
-            ...prefix,
-            ...ghArgs,
-          ])
-          return success({ output: output(result.stdout, base) })
-        }
-        if (!git) return reject('Unknown operation.')
+
+        if (!parsedGit) rejectExternal('Unknown operation.')
         const executable = executableOnPath('git', base)
-        if (!executable) reject('Git is not available on this device.')
-        const { operation, remote } = git
-        const options = [
-          '-c',
-          `core.hooksPath=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`,
-          '-c',
-          'protocol.ext.allow=never',
-          '-c',
-          'http.followRedirects=false',
-        ]
-        // 只取仓库已配置的远端。用解析后的地址发给 Git，避开 remote.<name> 的任意命令设置。
-        const resolved = (
-          await run(executable, [
-            'remote',
-            'get-url',
-            '--all',
-            ...(operation === 'push' ? ['--push'] : []),
-            remote,
-          ])
-        ).stdout.trim()
-        if (!resolved || /[\r\n\0]/.test(resolved))
-          return reject('The configured remote has no single usable URL.')
-        let target: URL | null = null
-        try {
-          if (!isAbsolute(resolved)) target = new URL(resolved)
-        } catch {
-          /* scp: 路径和本地绝对路径由 Git 解析 */
-        }
-        const local = isAbsolute(resolved) || target?.protocol === 'file:'
-        if (
-          (!local && !target && !/^git@[a-zA-Z0-9.-]+:[a-zA-Z0-9_./-]+$/.test(resolved)) ||
-          (target && !['https:', 'http:', 'ssh:', 'file:'].includes(target.protocol)) ||
-          target?.password ||
-          (target?.username && !(target.protocol === 'ssh:' && target.username === 'git'))
-        )
-          return reject(
-            'The remote must use HTTPS, SSH, or a local repository without embedded credentials.',
+        if (!executable) rejectExternal('Git is not available on this device.')
+        const remoteSpec = extractGitRemoteSpec(parsedGit.subcommand, parsedGit.subArgs)
+        let useManagedEnv = false
+        if (remoteSpec.kind === 'remotes') {
+          if (remoteSpec.cloneTargetDir)
+            assertNewPathInsideSession(cwd, workDir, remoteSpec.cloneTargetDir)
+          useManagedEnv = await resolveGitRemoteEnvironment(
+            remoteSpec,
+            executable,
+            workDir,
+            localEnv,
+            scope.managed,
+            signal,
+            current,
           )
-        if (
-          scope.managed &&
-          !local &&
-          (target?.protocol !== 'https:' || target.hostname !== 'github.com' || target.port)
-        )
-          return reject('Managed GitHub identity can be used only with HTTPS to github.com.')
-        const selected =
-          git.branch ??
-          (operation === 'fetch'
-            ? undefined
-            : branch(
-                (await run(executable, ['symbolic-ref', '--short', 'HEAD'], base)).stdout.trim(),
-              ))
-        const ref = selected ? `refs/heads/${selected}` : undefined
-        const parameters =
-          operation === 'push'
-            ? ['push', '--no-verify', '--no-recurse-submodules', '--', resolved, `${ref}:${ref}`]
-            : operation === 'pull'
-              ? [
-                  'pull',
-                  '--ff-only',
-                  '--no-rebase',
-                  '--no-recurse-submodules',
-                  '--',
-                  resolved,
-                  ...(ref ? [ref] : []),
-                ]
-              : [
-                  'fetch',
-                  '--no-recurse-submodules',
-                  '--',
-                  resolved,
-                  ref
-                    ? `+${ref}:refs/remotes/${remote}/${selected}`
-                    : `+refs/heads/*:refs/remotes/${remote}/*`,
-                ]
-        // 本地 bare 仓库不需要凭据，服务器侧钩子不继承租约或宿主令牌。
-        const localEnv = Object.fromEntries(
-          Object.entries(base).filter(
-            ([key]) => !GITHUB_TOKEN_KEYS.some((name) => name === key.toUpperCase()),
-          ),
-        )
+        }
         const result = await run(
           executable,
-          [...options, ...parameters],
-          local ? { ...localEnv, GIT_TERMINAL_PROMPT: '0' } : env,
+          [...GIT_SAFE_OPTIONS, ...input.argv],
+          useManagedEnv ? env : localEnv,
         )
-        return success({ output: output(`${result.stdout}\n${result.stderr}`, base) })
+        if ('success' in result) return result
+        const combined = [result.stdout, result.stderr].filter(Boolean).join('\n')
+        return success({
+          exit_code: 0,
+          output: redactCommandOutput(combined, ...redactionEnvs),
+        })
       })
     } catch (error) {
-      if (error instanceof Rejected) return clientToolFailure('invalid', error.message)
+      if (error instanceof AgyExternalRejected) return clientToolFailure('invalid', error.message)
       const code =
         error instanceof Error && /^github_[a-z_]+$/.test(error.message) ? error.message : ''
       return clientToolFailure(

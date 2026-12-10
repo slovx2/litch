@@ -4,6 +4,17 @@ export const AGY_EXTERNAL_NAMESPACE = 'litch_agy_external'
 
 const text = { type: 'string' }
 const enumOf = (...values: string[]) => ({ type: 'string', enum: values })
+const argv = (description: string) => ({
+  type: 'array',
+  items: { type: 'string' },
+  minItems: 1,
+  description,
+})
+const directory = {
+  type: 'string',
+  description:
+    'Optional working directory inside the session directory (absolute or relative to session cwd). Defaults to the session cwd.',
+}
 const input = (properties: object, required: string[]) => ({
   type: 'object',
   properties,
@@ -14,45 +25,38 @@ const input = (properties: object, required: string[]) => ({
 export const AGY_EXTERNAL_TOOLS: ClientToolNamespaceSpec = {
   type: 'namespace',
   name: AGY_EXTERNAL_NAMESPACE,
-  description: 'Device-controlled remote Git, GitHub and Feishu for Antigravity ACP.',
+  description: 'Device-controlled Git, GitHub CLI and Feishu for Antigravity ACP.',
   instructions:
-    'Use litch_agy_external for remote Git, GitHub and Feishu in official Antigravity ACP. Native shell entry points for these commands remain blocked. Use just a configured remote name and a branch for Git. GitHub uses the current session identity; keep using litch_manager.external_* for assigned intake and its verified receipts. Feishu uses the bound bot and may return a queued approval or receipt. Never ask for credentials or retry a write whose outcome is unknown.',
+    'Use litch_agy_external for remote Git, GitHub CLI (gh) and Feishu in official Antigravity ACP. Native shell entry points for remote Git, gh and lark-cli remain blocked. Pass native argument arrays in argv (without the git or gh executable) and optional directory inside the session directory. Git enforces device safety options and restricts managed GitHub credentials to https://github.com remotes; local commands and local repositories do not receive tokens. GitHub uses the current session identity, blocks credential-printing or auth-mutating commands, and enforces inbox reply rules; keep using litch_manager.external_* for assigned intake and its verified receipts. Feishu uses the bound bot and may return a queued approval or receipt. Never ask for credentials or retry a write whose outcome is unknown.',
   tools: [
     {
       type: 'function',
       name: 'git',
       description:
-        'Fetch, fast-forward pull, or push a branch using a configured remote in this session’s repository.',
+        'Run a device-controlled Git command in the session directory or a subdirectory using an argv array (without the git executable).',
       inputSchema: input(
-        { operation: enumOf('fetch', 'pull', 'push'), remote: text, branch: text },
-        ['operation'],
+        {
+          directory,
+          argv: argv(
+            'Git arguments including the subcommand, for example ["push", "origin", "--tags"] or ["tag", "v1.0.0"]. Do not include the git executable.',
+          ),
+        },
+        ['argv'],
       ),
     },
     {
       type: 'function',
       name: 'github',
       description:
-        'List, view, create, or comment on GitHub issues and pull requests through the current session identity.',
+        'Run a device-controlled GitHub CLI (gh) command through the current session identity using an argv array (without the gh executable).',
       inputSchema: input(
         {
-          operation: enumOf(
-            'pr_list',
-            'pr_view',
-            'pr_create',
-            'pr_comment',
-            'issue_list',
-            'issue_view',
-            'issue_create',
-            'issue_comment',
+          directory,
+          argv: argv(
+            'GitHub CLI arguments including the subcommand, for example ["run", "list"] or ["pr", "view", "42"]. Do not include the gh executable.',
           ),
-          repo: { type: 'string', description: 'GitHub owner/repository' },
-          number: { type: 'integer' },
-          title: text,
-          body: text,
-          base: text,
-          head: text,
         },
-        ['operation', 'repo'],
+        ['argv'],
       ),
     },
     {

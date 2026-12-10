@@ -443,7 +443,7 @@ export async function checkExternal({ fixture, device, manager, remote, wait, re
     )
     if (process.env.LITCH_AGY_EXTERNAL_TOOLS === '1') {
       await turn('AGY_CONTROLLED_CREDENTIAL_REVOKED', [
-        call('agy_external_github', { operation: 'issue_list', repo: 'example/demo' }),
+        call('agy_external_github', { argv: ['issue', 'list', '--repo', 'example/demo'] }),
       ])
       assert.match(
         toolResponse('AGY_CONTROLLED_CREDENTIAL_REVOKED', 'agy_external_github')?.error ?? '',

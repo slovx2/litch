@@ -309,7 +309,7 @@ test('Antigravity 经理评论走同一道门禁，只有放行的调用才会�
     () => f.launch,
     async () => ({ success: true, contentItems: [] }),
   )
-  const call = (threadId: string, operation: string, number: number) =>
+  const call = (threadId: string, argv: string[]) =>
     tool(
       {
         harness: 'agy',
@@ -318,25 +318,35 @@ test('Antigravity 经理评论走同一道门禁，只有放行的调用才会�
         callId: 'call',
         namespace: 'litch_agy_external',
         tool: 'github',
-        arguments: {
-          operation,
-          repo: 'Example/Repo',
-          number,
-          ...(operation.endsWith('_comment') ? { body: '不出现在日志' } : {}),
-        },
+        arguments: { argv },
       },
       { signal: new AbortController().signal },
     )
-  for (const action of ['issue_comment', 'pr_comment']) {
-    const rejected = await call(root, action, 1569)
-    assert.equal(rejected.success, false)
+  for (const argv of [
+    ['issue', 'comment', '1569', '--repo', 'Example/Repo', '--body', '不出现在日志'],
+    ['pr', 'comment', '1569', '--repo', 'Example/Repo', '--body', '不出现在日志'],
+    ['pr', 'review', '1569', '--repo', 'Example/Repo', '--comment', '--body', '不出现在日志'],
+    ['api', 'repos/Example/Repo/issues/1569/comments', '-f', 'body=不出现在日志'],
+    ['api', '-X', 'POST', '/repos/Example/Repo/pulls/1569/reviews', '--field', 'event=COMMENT'],
+  ]) {
+    const rejected = await call(root, argv)
+    assert.equal(rejected.success, false, JSON.stringify(argv))
     assert.match(JSON.stringify(rejected.contentItems), /githubInboxReply.*external_write/)
   }
   assert.equal(run.mock.callCount(), 0)
-  assert.equal((await call(root, 'pr_comment', 1570)).success, true)
-  assert.equal((await call(line, 'issue_comment', 1569)).success, true)
-  assert.equal((await call(root, 'issue_view', 1569)).success, true)
-  assert.equal(run.mock.callCount(), 3)
+  assert.equal(
+    (await call(root, ['pr', 'comment', '1570', '-R', 'Example/Repo', '-b', '不出现在日志']))
+      .success,
+    true,
+  )
+  assert.equal(
+    (await call(line, ['issue', 'comment', '1569', '-R', 'Example/Repo', '-b', '不出现在日志']))
+      .success,
+    true,
+  )
+  assert.equal((await call(root, ['issue', 'view', '1569', '-R', 'Example/Repo'])).success, true)
+  assert.equal((await call(root, ['api', 'repos/Example/Repo/issues/1569/comments'])).success, true)
+  assert.equal(run.mock.callCount(), 4)
   assert.equal(f.logs.length, 1)
   assert.match(
     f.logs[0]!,

@@ -71,10 +71,7 @@ export async function checkAgyControlledTools({
     // 绑定的无人值守经理保持 Default，原生 MCP 审批须被拦下，不应创建 PR 或 issue。
     const declined = await turn(threadId, 'AGY_CONTROLLED_DEFAULT', [
       tool('agy_external_github', {
-        operation: 'issue_create',
-        repo,
-        title: 'Must not send',
-        body: 'Fixture',
+        argv: ['issue', 'create', '--repo', repo, '--title', 'Must not send', '--body', 'Fixture'],
       }),
     ])
     assert.ok(!fixture.github.controlledWrites?.some(({ title }) => title === 'Must not send'))
@@ -85,10 +82,10 @@ export async function checkAgyControlledTools({
 
     const lineMarker = 'AGY_CONTROLLED_WORKLINE'
     remote.script(lineMarker, [
-      tool('agy_external_git', { operation: 'push', remote: 'sandbox', branch: 'fixture-branch' }),
-      tool('agy_external_git', { operation: 'fetch', remote: 'sandbox', branch: 'fixture-branch' }),
-      tool('agy_external_git', { operation: 'pull', remote: 'sandbox', branch: 'fixture-branch' }),
-      tool('agy_external_github', { operation: 'issue_list', repo }),
+      tool('agy_external_git', { argv: ['push', 'sandbox', 'fixture-branch'] }),
+      tool('agy_external_git', { argv: ['fetch', 'sandbox', 'fixture-branch'] }),
+      tool('agy_external_git', { argv: ['pull', '--ff-only', 'sandbox', 'fixture-branch'] }),
+      tool('agy_external_github', { argv: ['issue', 'list', '--repo', repo] }),
       tool('agy_external_feishu', { operation: 'chats' }),
     ])
     await turn(threadId, 'AGY_CONTROLLED_DISPATCH', [
@@ -156,10 +153,7 @@ export async function checkAgyControlledTools({
     fixture.github.states.disconnectWrite = false
     await turn(threadId, 'AGY_CONTROLLED_MANAGER_WRITE', [
       tool('agy_external_github', {
-        operation: 'issue_comment',
-        repo,
-        number: 7,
-        body: 'AGY_CONTROLLED_REPLY',
+        argv: ['issue', 'comment', '7', '--repo', repo, '--body', 'AGY_CONTROLLED_REPLY'],
       }),
       tool('agy_external_feishu', {
         operation: 'send',
@@ -200,21 +194,17 @@ export async function checkAgyControlledTools({
 
     await turn(threadId, 'AGY_CONTROLLED_REJECTED', [
       tool('agy_external_git', {
-        operation: 'push',
-        remote: '--receive-pack=fixture',
-        branch: 'fixture-branch',
+        argv: ['push', '--receive-pack=fixture', 'sandbox', 'fixture-branch'],
       }),
       tool('agy_external_github', {
-        operation: 'issue_view',
-        repo: 'https://example.invalid/team/repo',
-        number: 7,
+        argv: ['auth', 'token'],
       }),
       tool('agy_external_feishu', {
         operation: 'send',
         chat: 'oc_never_granted',
         text: 'Must not go out',
       }),
-      tool('agy_external_github', { operation: 'issue_view', repo, number: 7 }),
+      tool('agy_external_github', { argv: ['issue', 'view', '7', '--repo', repo] }),
     ])
     assert.equal(
       results(remote, 'AGY_CONTROLLED_REJECTED').filter(({ response }) => response.error).length,
@@ -238,11 +228,9 @@ export async function checkAgyControlledTools({
       ).thread
       assert.match(plain.id, /^agy:acp:/)
       await turn(plain.id, 'AGY_CONTROLLED_UNBOUND', [
-        tool('agy_external_github', { operation: 'issue_list', repo }),
+        tool('agy_external_github', { argv: ['issue', 'list', '--repo', repo] }),
         tool('agy_external_git', {
-          operation: 'fetch',
-          remote: 'sandbox',
-          branch: 'fixture-branch',
+          argv: ['fetch', 'sandbox', 'fixture-branch'],
         }),
         tool('agy_external_feishu', { operation: 'chats' }),
       ])
