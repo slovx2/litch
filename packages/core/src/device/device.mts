@@ -1428,6 +1428,14 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     )
   }
 
+  const keepKnownBackground = (thread: Thread): Thread => {
+    const known = threads.get(thread.id) as { litchBackground?: LitchBackground } | undefined
+    const carried = thread as Thread & { litchBackground?: LitchBackground }
+    return known?.litchBackground && !carried.litchBackground
+      ? ({ ...thread, litchBackground: known.litchBackground } as Thread)
+      : thread
+  }
+
   const upsertThread = (thread: Thread) => {
     if (archivedSnapshot(thread)) {
       shelve(thread.id, thread)
@@ -1876,18 +1884,10 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
         void fetchThread(state.threadId)
     },
     'litch/thread/turn/notice': (notice) => peeks.receive(notice),
-    // 已在列表里的会话再收到一次（比如 Claude 入口重扫原生会话后重发）：通知里的会话对象只在集合不空时带
-    // litchBackground，没带不等于空了（空了另有 litch/thread/background/changed），沿用已知的那份，
-    // 免得输入框上方那一行在后台任务还在跑时没了
-    'thread/started': ({ thread }) => {
-      const known = threads.get(thread.id) as { litchBackground?: LitchBackground } | undefined
-      const carried = thread as Thread & { litchBackground?: LitchBackground }
-      adopt(
-        known?.litchBackground && !carried.litchBackground
-          ? ({ ...thread, litchBackground: known.litchBackground } as Thread)
-          : thread,
-      )
-    },
+    // 已在列表里的会话再收到一次（比如 Claude 入口重扫原生会话后重发，或 thread/settings/updated 带回的会话对象）：
+    // 通知里的会话对象只在集合不空时带 litchBackground，没带不等于空了（空了另有 litch/thread/background/changed），
+    // 沿用已知的那份，免得侧栏呼吸记号和输入框上方那一行在后台任务还在跑时没了
+    'thread/started': ({ thread }) => adopt(keepKnownBackground(thread)),
     'thread/status/changed': ({ threadId, status }) => {
       live.notification('thread/status/changed', { threadId, status })
       // 未订阅对话时可能只有状态广播，没有 turn/completed；原生资源仍须收尾。
@@ -2758,7 +2758,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
         updatedAt: Math.floor(options.clock.now() / 1000),
       })
     },
-    started: (thread) => upsertThread(thread),
+    started: (thread) => upsertThread(keepKnownBackground(thread)),
     turnStateChanged(sessionId, running) {
       const known = threads.get(sessionId)
       if (!known || (known.status?.type === 'active') === running) return

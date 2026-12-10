@@ -230,3 +230,27 @@ test('ACP：回放历史时，接在用户的话后面的“被用户停了”�
   assert.deepEqual(user.content, [{ type: 'text', text: '接着', text_elements: [] }])
   assert.equal(user.clientId, 'c1')
 })
+
+test('ACP：后台 shell 运行中触发 thread/settings/updated 时仅向声明连接附带 litchBackground', async () => {
+  const s = await scene(ON)
+  try {
+    const peer = await litch(s.server)
+    const { thread } = await peer.call('thread/start', { cwd: s.cwd })
+    await s.desktop.call('thread/resume', { threadId: thread.id })
+    await turn(s, thread.id, start({ command: 'sleep 30', title: '长任务' }))
+    await peer.call('thread/settings/update', { threadId: thread.id })
+    const withExt = await peer.until(
+      'thread/settings/updated',
+      (p) => p.threadId === thread.id && p.threadSettings?.thread?.id === thread.id,
+    )
+    assert.equal(withExt.threadSettings.thread.litchBackground?.tasks[0]?.status, 'running')
+    assert.equal(withExt.threadSettings.thread.litchBackground?.tasks[0]?.title, '长任务')
+    const withoutExt = await s.desktop.until(
+      'thread/settings/updated',
+      (p) => p.threadId === thread.id && p.threadSettings?.thread?.id === thread.id,
+    )
+    assert.equal(withoutExt.threadSettings.thread.litchBackground, undefined)
+  } finally {
+    await dispose(s)
+  }
+})

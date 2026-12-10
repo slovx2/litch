@@ -12,6 +12,7 @@ import {
 } from '../../protocol/src/manager-idle-compact.mjs'
 import {
   type BackgroundReport,
+  notificationWithBackground,
   notificationWithOrigin,
 } from '../../shared/src/background-report.mjs'
 import {
@@ -627,8 +628,12 @@ export class AcpServer {
         (threadId !== null &&
           this.subscribers(threadId).some((subscriber) => subscriber.id === peer.id))
       ) {
-        // 回合的来历只给声明了 backgroundTasks 的连接（另拷一份）
-        const shaped = notificationWithOrigin(this.report, peer.id, threadId, method, params)
+        // 回合的来历与内嵌会话对象的后台任务只给声明了 backgroundTasks 的连接（另拷一份）
+        const shaped = notificationWithBackground(
+          this.report,
+          peer.id,
+          notificationWithOrigin(this.report, peer.id, threadId, method, params),
+        )
         peer.send({
           method,
           params: this.shape(peer.id, threadId ? { threadId, ...shaped } : shaped),

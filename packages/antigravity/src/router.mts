@@ -228,7 +228,7 @@ export class AntigravityRouter implements Backend {
       const active = this.swap?.target ?? this.accounts.current()
       const account = id === 'acp' ? active : accountFor(id)
       if (id === 'acp' && account === AGY_DEFAULT_ACCOUNT) this.defaultObservation = this.observe()
-      server = Promise.resolve()
+      const created: Promise<Backend> = Promise.resolve()
         .then(() => {
           if (this.options.acp) return this.options.acp(account, this.environment(account))
           const archived = id === 'acp' ? undefined : this.accounts.archive(account)?.state
@@ -243,15 +243,24 @@ export class AntigravityRouter implements Backend {
             !!archived,
           )
         })
+        .then((resolved) => {
+          // 活跃 ACP 后端首次启动或切换账号重建后，把所有已握手的连接都挂上，
+          // 避免未重新发 ACP 请求的客户端或设备编排连接收不到状态与后台任务广播。
+          if (id === 'acp' && !this.closed && this.acp.get('acp') === created)
+            for (const entry of this.peers.values())
+              this.attachAcpPeer(resolved, created, entry.peer)
+          return resolved
+        })
         .catch((error) => {
-          this.acp.delete(id)
+          if (this.acp.get(id) === created) this.acp.delete(id)
           if (error instanceof ProtocolError) throw error
           throw new ProtocolError(
             -32004,
             '官方 Antigravity ACP 后端不可用；请安装支持 agy 的 Litch 版本并配置 agy CLI',
           )
         })
-      this.acp.set(id, server)
+      this.acp.set(id, created)
+      server = created
     }
     return server
   }
@@ -712,8 +721,7 @@ export class AntigravityRouter implements Backend {
       })
     })
   }
-  private async call(backend: BackendId, peer: RpcPeer, method: string, params: any): Promise<any> {
-    const server = await this.backend(backend)
+  private ensureConnection(backend: BackendId, server: Backend, peer: RpcPeer) {
     const key = `${backend}:${peer.id}`
     let connection = this.connections.get(key)
     if (!connection) {
@@ -733,10 +741,30 @@ export class AntigravityRouter implements Backend {
         'initialize',
         original.initialize,
       ).catch((error) => {
-        this.connections.delete(key)
+        if (this.connections.get(key) === connection) this.connections.delete(key)
         throw error
       })
     }
+    return connection
+  }
+  private attachAcpPeer(server: Backend, owner: Promise<Backend>, peer: RpcPeer): void {
+    if (this.closed || !this.peers.has(peer.id) || this.acp.get('acp') !== owner) return
+    const key = `acp:${peer.id}`
+    if (this.connections.has(key)) return
+    const connection = this.ensureConnection('acp', server, peer)
+    void connection.initializing.then(
+      () => {
+        if (this.closed || !this.peers.has(peer.id) || this.acp.get('acp') !== owner) {
+          if (this.connections.get(key) === connection) this.connections.delete(key)
+          server.closePeer(connection.peer)
+        }
+      },
+      () => {},
+    )
+  }
+  private async call(backend: BackendId, peer: RpcPeer, method: string, params: any): Promise<any> {
+    const server = await this.backend(backend)
+    const connection = this.ensureConnection(backend, server, peer)
     if (method === 'initialize') return connection.initializing
     await connection.initializing
     return this.raw(backend, server, connection.peer, method, params)
@@ -800,7 +828,13 @@ export class AntigravityRouter implements Backend {
       if (this.peers.has(peer.id)) throw new ProtocolError(-32600, '连接已经初始化')
       applyNotificationOptOut(peer, params)
       this.peers.set(peer.id, { peer, initialize: params, extensions: declaredExtensions(params) })
-      // 外壳握手不加载任何后端，未配置 API key 和 SDK 时订阅用户仍能进入。
+      // 外壳握手不加载任何后端，未配置 API key 和 SDK 时订阅用户仍能进入；
+      // 仅当活跃 ACP 后端已在运行时顺带挂上，让新连接立即可收广播通知。
+      const activeAcp = this.acp.get('acp')
+      if (activeAcp)
+        void activeAcp
+          .then((resolved) => this.attachAcpPeer(resolved, activeAcp, peer))
+          .catch(() => {})
       return {
         userAgent: codexUserAgent(
           params.clientInfo?.name ?? 'codex-app',

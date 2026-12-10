@@ -11,6 +11,7 @@ import { AntigravityRouter } from '../src/router.mjs'
 
 class FakeBackend implements Backend {
   readonly calls: Array<{ method: string; params: any }> = []
+  readonly peers = new Map<string, RpcPeer>()
   closed = false
   constructor(readonlyId: 'sdk' | 'acp') {
     this.backendId = readonlyId
@@ -23,6 +24,7 @@ class FakeBackend implements Backend {
       return
     }
     this.peer = peer
+    this.peers.set(peer.id, peer)
     const p = message.params as any
     this.calls.push({ method: message.method, params: p })
     const thread = {
@@ -53,7 +55,12 @@ class FakeBackend implements Backend {
       result = { groups: [], settings: [], values: {}, files: [], actions: [], version: '1' }
     peer.send({ jsonrpc: '2.0', id: message.id, result })
   }
-  closePeer(): void {}
+  closePeer(peer: RpcPeer): void {
+    this.peers.delete(peer.id)
+  }
+  broadcast(method: string, params: unknown): void {
+    for (const peer of this.peers.values()) peer.send({ method, params } as WireMessage)
+  }
   async close(): Promise<void> {
     this.closed = true
   }
@@ -312,5 +319,117 @@ test('插话按会话前缀交给 ACP 后端，回合号与输入原样', async 
     )
   } finally {
     await f.close()
+  }
+})
+
+test('ACP 启动与重建后，所有已握手连接都会收到状态与后台任务广播', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'agy-router-broadcast-'))
+  const backends: FakeBackend[] = []
+  const router = new AntigravityRouter(home, {
+    sdk: new FakeBackend('sdk'),
+    acp: async () => {
+      const next = new FakeBackend('acp')
+      backends.push(next)
+      return next
+    },
+  })
+  const makePeer = (id: string) => {
+    const messages: any[] = []
+    let seq = 0
+    const peer: RpcPeer = {
+      id,
+      close() {},
+      send(message) {
+        messages.push(message)
+      },
+    }
+    const call = async (method: string, params: any = {}) => {
+      const request = ++seq
+      await router.handle(peer, { id: request, method, params })
+      const response = messages.find((message) => message.id === request && !message.method)
+      if (response.error) throw new Error(response.error.message)
+      return response.result
+    }
+    return { peer, messages, call }
+  }
+  try {
+    const peerA = makePeer('peer-a')
+    const peerB = makePeer('peer-b')
+    await peerA.call('initialize', {
+      capabilities: { litchExtensions: ['acpControls', 'backgroundTasks'] },
+    })
+    await peerB.call('initialize', {
+      capabilities: { litchExtensions: ['acpControls', 'backgroundTasks'] },
+    })
+    assert.equal(backends.length, 0, '仅外壳握手时不提前启动 ACP 后端')
+
+    // 只有 peerA 触发 ACP 后端启动，已握手的 peerB 也必须挂上并收到广播
+    await peerA.call('thread/start')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const first = backends[0]
+    assert.ok(first)
+    first.broadcast('thread/status/changed', { threadId: 'same', status: { type: 'active' } })
+    first.broadcast('litch/thread/background/changed', {
+      threadId: 'same',
+      tasks: [{ id: 's1', kind: 'shell', title: 'wait', status: 'running' }],
+      wakesOnFinish: true,
+    })
+    assert.ok(
+      peerB.messages.some(
+        (m) => m.method === 'thread/status/changed' && m.params.threadId === 'agy:acp:same',
+      ),
+    )
+    assert.ok(
+      peerB.messages.some(
+        (m) =>
+          m.method === 'litch/thread/background/changed' && m.params.threadId === 'agy:acp:same',
+      ),
+    )
+
+    // 登出触发 discardActive() 重建后端后，peerA 重新拉起新后端，peerB 仍应收到广播
+    await peerA.call('litch/acp/auth/logout')
+    peerB.messages.length = 0
+    await peerA.call('thread/start')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const second = backends[1]
+    assert.ok(second)
+    second.broadcast('thread/status/changed', { threadId: 'same', status: { type: 'idle' } })
+    second.broadcast('litch/thread/background/changed', {
+      threadId: 'same',
+      tasks: [{ id: 's2', kind: 'shell', title: 'wait2', status: 'running' }],
+      wakesOnFinish: true,
+    })
+    assert.ok(
+      peerB.messages.some(
+        (m) => m.method === 'thread/status/changed' && m.params.threadId === 'agy:acp:same',
+      ),
+    )
+    assert.ok(
+      peerB.messages.some(
+        (m) =>
+          m.method === 'litch/thread/background/changed' && m.params.threadId === 'agy:acp:same',
+      ),
+    )
+
+    // ACP 已在运行时，新接入且仅完成外壳握手的 peerC 也立即可收广播
+    const peerC = makePeer('peer-c')
+    await peerC.call('initialize', {
+      capabilities: { litchExtensions: ['acpControls', 'backgroundTasks'] },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    second.broadcast('litch/thread/background/changed', {
+      threadId: 'same',
+      tasks: [{ id: 's3', kind: 'shell', title: 'wait3', status: 'running' }],
+      wakesOnFinish: true,
+    })
+    assert.ok(
+      peerC.messages.some(
+        (m) =>
+          m.method === 'litch/thread/background/changed' && m.params.threadId === 'agy:acp:same',
+      ),
+    )
+  } finally {
+    await router.close()
+    await rm(home, { force: true, recursive: true })
   }
 })

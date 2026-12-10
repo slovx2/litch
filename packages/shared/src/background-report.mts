@@ -74,6 +74,40 @@ export function notificationWithOrigin(
   return origin ? { ...params, turn: { ...params.turn, litchOrigin: origin } } : params
 }
 
+/** 通知里嵌着会话对象（如 thread/settings/updated、thread/started）时，给声明过扩展的连接另拷一份挂上 litchBackground */
+export function notificationWithBackground(
+  report: BackgroundReport,
+  peerId: string,
+  params: any,
+): any {
+  if (!report.declared(peerId) || !params || typeof params !== 'object') return params
+  const attach = (thread: any) => {
+    if (!thread || typeof thread.id !== 'string' || thread.litchBackground) return thread
+    const tasks = report.tasks(thread.id)
+    if (!tasks.length) return thread
+    return {
+      ...thread,
+      litchBackground: {
+        tasks,
+        wakesOnFinish: report.wakesFor?.(thread.id) ?? report.wakes,
+      },
+    }
+  }
+  const thread = attach(params.thread)
+  const settingsThread =
+    params.threadSettings && typeof params.threadSettings === 'object'
+      ? attach(params.threadSettings.thread)
+      : params.threadSettings?.thread
+  if (thread === params.thread && settingsThread === params.threadSettings?.thread) return params
+  return {
+    ...params,
+    ...(thread !== params.thread ? { thread } : {}),
+    ...(settingsThread !== params.threadSettings?.thread
+      ? { threadSettings: { ...params.threadSettings, thread: settingsThread } }
+      : {}),
+  }
+}
+
 /**
  * thread/backgroundTerminals/list 的一页（照 Codex 0.163.0：cursor 是上一页最后一条的 processId，
  * 已经不在列表里时给空页；limit 省略是全部）
