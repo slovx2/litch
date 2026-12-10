@@ -43,7 +43,7 @@ export const enManager = {
   'manager.resetRefresh':
     'Keeps the conversation and full history. Only the current turn needs to finish; background tasks can keep running. New capabilities take effect on the next turn.',
   'manager.resetReplace':
-    'Waits for the manager turn, background tasks and questions to finish, then creates a new session. The old conversation remains read-only; only the handover summary and board carry over. Cancellation is unavailable once summarizing starts.',
+    'Waits for the manager turn, background tasks and questions to finish, then creates a new session. The old conversation remains read-only; the incoming manager receives the board index and recent transcript excerpts, and can page earlier history on demand. Cancellation is unavailable once switching starts.',
   'manager.resetSummaryFailed': 'The handover summary failed. Continue using only the board?',
   'manager.resetBoardOnly': 'Use board only',
 
@@ -56,17 +56,20 @@ export const enManager = {
   'manager.resetPermission': 'Permissions (fixed)',
   'manager.resetFixed': 'Device, working directory and current permissions stay the same.',
   'manager.resetTargetNote':
-    'You can cancel while waiting; sending a message cancels the wait. Once summarizing starts, cancellation is unavailable. The reset uses this device’s current manager tools and instructions.',
+    'You can cancel while waiting; sending a message cancels the wait. Once switching starts, cancellation is unavailable. The reset uses this device’s current manager tools and instructions.',
   'manager.resetTargetReplace':
-    'Creates a new session after the manager’s turn, background tasks and temporary questions finish. The previous conversation becomes read-only history. The board remains and worklines keep running. The incoming manager receives a handover summary and work index, with access to previous history. Details outside the summary and board do not carry over automatically.',
+    'Creates a new session after the manager’s turn, background tasks and temporary questions finish. The previous conversation becomes read-only history. The board remains and worklines keep running. The incoming manager receives the board index, recent transcript excerpts and history list, and can page earlier turns on demand.',
   'manager.resetBoardOnlyReplace':
     'Creates a new session using only the board and work index, without a handover summary. The previous conversation remains read-only and worklines keep running.',
   'manager.resetTargetSummaryFailed':
     'The handover summary failed. Continue with {target} using only the board and current work index?',
   'manager.resetTargetLocked':
     'The handover target is locked. Continuing with the board uses the settings already confirmed.',
-  'manager.resetTargetWaiting': 'Waiting for handover: {source} → {target}',
+  'manager.resetTargetWaiting': 'Waiting for idle: {source} → {target}',
+  'manager.resetTargetApplying': 'Switching session: {source} → {target}',
   'manager.resetHandoverFailed': 'New session created; handover failed',
+  'manager.resetRetryHandover': 'Retry handover',
+  'manager.resetDismissHandover': 'Dismiss',
   'manager.resetReview': 'Review handover',
   'manager.resetCapabilities': 'Capability changes',
   'manager.resetDispatchChanges': 'Workline default changes',

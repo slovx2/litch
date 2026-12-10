@@ -1080,3 +1080,73 @@ test('旧服务没有请求忽略能力时不能把理由偷偷发成普通回�
   )
   assert.ok(!world.calls.includes(MANAGER_METHOD.feedbackSubmit))
 })
+
+test('接班失败补救命令需要 resetTarget 能力；支持时透传 retryHandover 与 dismissHandover', async () => {
+  const unsupported = serviceWorld(
+    {},
+    { feedback: true, posts: true, ignore: true, resetTarget: false },
+  )
+  await assert.rejects(unsupported.service.retryHandover('m1'), /not supported|older/)
+  await assert.rejects(unsupported.service.dismissHandover('m1'), /not supported|older/)
+  assert.ok(!unsupported.calls.includes(MANAGER_METHOD.resetRetryHandover))
+  assert.ok(!unsupported.calls.includes(MANAGER_METHOD.resetDismissHandover))
+
+  const { manager } = sample()
+  const base = {
+    ...manager,
+    reset: {
+      mode: 'replace' as const,
+      current: 'fp',
+      applied: 'fp',
+      outdated: false,
+      phase: 'ready' as const,
+      error: 'handover failed',
+      operation: {
+        requestId: 'req-1',
+        source: {
+          threadId: 'old',
+          harness: 'claude-code',
+          model: 'm-old',
+          effort: 'medium',
+          permission: ':workspace',
+        },
+        target: { harness: 'codex', model: 'm-new', effort: 'high', permission: ':workspace' },
+        expectedSettingsHash: 'hash',
+        candidateThreadId: manager.threadId,
+        committed: true,
+        handover: 'failed' as const,
+      },
+    },
+  }
+  const supported = serviceWorld(
+    {
+      [MANAGER_METHOD.resetRetryHandover]: () => ({
+        manager: {
+          ...base,
+          reset: {
+            ...base.reset,
+            error: undefined,
+            operation: { ...base.reset.operation, handover: 'pending' },
+          },
+        },
+      }),
+      [MANAGER_METHOD.resetDismissHandover]: () => ({
+        manager: {
+          ...base,
+          reset: {
+            ...base.reset,
+            error: undefined,
+            operation: { ...base.reset.operation, handover: 'accepted' },
+          },
+        },
+      }),
+    },
+    { feedback: true, posts: true, ignore: true, resetTarget: true },
+  )
+  const retried = await supported.service.retryHandover(manager.id)
+  assert.equal(retried.manager.reset?.operation?.handover, 'pending')
+  const dismissed = await supported.service.dismissHandover(manager.id)
+  assert.equal(dismissed.manager.reset?.operation?.handover, 'accepted')
+  assert.ok(supported.calls.includes(MANAGER_METHOD.resetRetryHandover))
+  assert.ok(supported.calls.includes(MANAGER_METHOD.resetDismissHandover))
+})

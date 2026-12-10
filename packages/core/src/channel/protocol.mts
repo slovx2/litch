@@ -714,6 +714,14 @@ export interface Commands
     params: { deviceId: string; managerId: string }
     result: { manager: ManagerView }
   }
+  'managers.reset.retryHandover': {
+    params: { deviceId: string; managerId: string }
+    result: { manager: ManagerView }
+  }
+  'managers.reset.dismissHandover': {
+    params: { deviceId: string; managerId: string }
+    result: { manager: ManagerView }
+  }
   'managers.end': {
     params: { deviceId: string; managerId: string }
     result: { manager: ManagerView }

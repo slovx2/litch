@@ -40,7 +40,7 @@ export const zhManager = {
   'manager.resetRefresh':
     '保留当前会话和完整历史，只等待当前回合结束，不等待后台任务。新能力将在下一轮生效。',
   'manager.resetReplace':
-    '等待经理回合、后台任务和临时追问结束后创建新会话。旧对话保留为只读历史，新经理只接收交接摘要和看板。摘要开始后不能取消重置。',
+    '等待经理回合、后台任务和临时追问结束后创建新会话。旧对话保留为只读历史，新经理接收看板索引与近期对话摘录，并可按需翻阅更早历史。开始切换会话后不能取消重置。',
   'manager.resetSummaryFailed': '交接摘要生成失败。是否仅根据看板接手？',
   'manager.resetBoardOnly': '仅根据看板接手',
 
@@ -53,16 +53,19 @@ export const zhManager = {
   'manager.resetPermission': '权限（固定）',
   'manager.resetFixed': '设备、工作目录和当前权限保持不变。',
   'manager.resetTargetNote':
-    '等待期间可取消，发送消息会取消等待。摘要开始后不可取消。重置后使用本设备当前版本的经理工具和指令。',
+    '等待期间可取消，发送消息会取消等待。开始切换会话后不可取消。重置后使用本设备当前版本的经理工具和指令。',
   'manager.resetTargetReplace':
-    '等待经理回合、后台任务和临时追问结束后创建新会话，旧对话保留为只读历史。看板保留，工作线继续运行。新经理接收交接摘要和工作索引，可按需查阅旧历史；摘要和看板之外的对话细节不会自动带入。',
+    '等待经理回合、后台任务和临时追问结束后创建新会话，旧对话保留为只读历史。看板保留，工作线继续运行。新经理接收看板索引、近期对话摘录和历史会话列表，可按需向前翻阅更早对话。',
   'manager.resetBoardOnlyReplace':
     '创建新会话，仅根据看板和工作索引接手，不带入交接摘要。旧对话保留为只读历史，工作线继续运行。',
   'manager.resetTargetSummaryFailed':
     '交接摘要生成失败。是否仍交由 {target}，仅根据看板和当前工作索引接手？',
   'manager.resetTargetLocked': '接班目标已锁定。仅根据看板继续时，将使用原确认的设置。',
-  'manager.resetTargetWaiting': '等待交接：{source} → {target}',
+  'manager.resetTargetWaiting': '等待空闲：{source} → {target}',
+  'manager.resetTargetApplying': '正在切换会话：{source} → {target}',
   'manager.resetHandoverFailed': '新会话已创建，接班失败',
+  'manager.resetRetryHandover': '重试接班',
+  'manager.resetDismissHandover': '忽略',
   'manager.resetReview': '核对接班设置',
   'manager.resetCapabilities': '能力变化',
   'manager.resetDispatchChanges': '工作线默认设置变化',

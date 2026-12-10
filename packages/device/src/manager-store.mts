@@ -771,6 +771,18 @@ export class ManagerStore {
       .run(id, managerId, text)
     return id
   }
+  /** 压入队首（用于接班首轮与显式重试接班），保持后续用户答复与回报的既有顺序。 */
+  enqueueFront(managerId: string, id: string, text: string): void {
+    this.db
+      .prepare(
+        'INSERT OR REPLACE INTO deliveries(seq,id,manager_id,text) VALUES((SELECT coalesce(min(seq),1)-1 FROM deliveries),?,?,?)',
+      )
+      .run(id, managerId, text)
+  }
+  /** 仅移除指定未投递事件，不触发接班已接受等投递成功副作用。 */
+  dropDelivery(id: string): void {
+    this.db.prepare('DELETE FROM deliveries WHERE id=?').run(id)
+  }
   deliveries(managerId?: string): ManagerDelivery[] {
     return this.db
       .prepare(`SELECT * FROM deliveries ${managerId ? 'WHERE manager_id=?' : ''} ORDER BY seq`)

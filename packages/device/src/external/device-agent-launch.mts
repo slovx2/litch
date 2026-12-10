@@ -199,7 +199,17 @@ export class DeviceAgentLaunch {
       agyAccountOf(raw.threadId)
     ) {
       const { managers } = this.options
-      if (managers.lines.mark(raw.threadId) || managers.resets.held(raw.threadId))
+      const startingLine = managers.tree.store
+        .childStarts()
+        .some(
+          (hold) => hold.threadId === raw.threadId && !!managers.lines.managerFor(hold.parentId),
+        )
+      if (
+        managers.lines.mark(raw.threadId) ||
+        managers.resets.held(raw.threadId) ||
+        managers.resets.isCandidate(raw.threadId) ||
+        startingLine
+      )
         return { scope: 'managed' }
       return {
         scope: managers.tree.host.index.lookup(raw.threadId) === 'agy' ? 'host' : 'pending',

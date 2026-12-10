@@ -142,6 +142,40 @@ export function ResetTargetManager({
       setSending(false)
     }
   }
+  const retryHandover = async () => {
+    if (sending || disabled) return
+    setSending(true)
+    setError('')
+    try {
+      await channel.command('managers.reset.retryHandover', {
+        deviceId: manager.deviceId,
+        managerId: manager.id,
+      })
+      setOpen(false)
+    } catch (caught) {
+      setError(reasonOf(caught, t))
+      setOpen(true)
+    } finally {
+      setSending(false)
+    }
+  }
+  const dismissHandover = async () => {
+    if (sending || disabled) return
+    setSending(true)
+    setError('')
+    try {
+      await channel.command('managers.reset.dismissHandover', {
+        deviceId: manager.deviceId,
+        managerId: manager.id,
+      })
+      setOpen(false)
+    } catch (caught) {
+      setError(reasonOf(caught, t))
+      setOpen(true)
+    } finally {
+      setSending(false)
+    }
+  }
   const submit = async () => {
     if (sending || disabled || busy) return
     if (summaryFailed) {
@@ -193,11 +227,14 @@ export function ResetTargetManager({
     (locked ? state?.mode === 'replace' : preview?.mode === 'replace')
   const title = t(changed ? 'manager.resetSwitchTitle' : 'manager.reset')
   const waitingText = operation
-    ? t('manager.resetTargetWaiting', {
-        source: resetHarnessName(operation.source.harness, t),
-        target: resetHarnessName(operation.target.harness, t),
-      })
-    : t('manager.resetWaitingReplace')
+    ? t(
+        state?.phase === 'applying' ? 'manager.resetTargetApplying' : 'manager.resetTargetWaiting',
+        {
+          source: resetHarnessName(operation.source.harness, t),
+          target: resetHarnessName(operation.target.harness, t),
+        },
+      )
+    : t(state?.phase === 'applying' ? 'manager.resetApplying' : 'manager.resetWaitingReplace')
   const valid = summaryFailed
     ? Boolean((operation || plan.current) && source?.permission != null)
     : Boolean(preview?.canSubmit && preview.source.permission !== null && !loading && verified)
@@ -213,8 +250,31 @@ export function ResetTargetManager({
         </span>
       ) : null}
       {handoverFailed ? (
-        <span className="reset-target-status" role="alert">
-          {t('manager.resetHandoverFailed')}
+        <span className="reset-target-handover-alert" role="alert">
+          <span
+            className="reset-target-status"
+            title={state?.error || t('manager.resetHandoverFailed')}
+          >
+            {t('manager.resetHandoverFailed')}
+          </span>
+          <button
+            type="button"
+            className="btn ghost reset-target-inline-btn"
+            data-act="manager-handover-retry"
+            disabled={disabled || sending}
+            onClick={() => void retryHandover()}
+          >
+            {t('manager.resetRetryHandover')}
+          </button>
+          <button
+            type="button"
+            className="btn ghost reset-target-inline-btn"
+            data-act="manager-handover-dismiss"
+            disabled={disabled || sending}
+            onClick={() => void dismissHandover()}
+          >
+            {t('manager.resetDismissHandover')}
+          </button>
         </span>
       ) : null}
       <button
@@ -315,7 +375,31 @@ export function ResetTargetManager({
                 })}
               </span>
             ) : null}
-            {handoverFailed ? <span role="alert">{t('manager.resetHandoverFailed')}</span> : null}
+            {handoverFailed ? (
+              <>
+                <span role="alert">{t('manager.resetHandoverFailed')}</span>
+                <div className="reset-target-handover-actions">
+                  <button
+                    type="button"
+                    className="btn primary"
+                    data-act="manager-handover-retry-dialog"
+                    disabled={disabled || sending}
+                    onClick={() => void retryHandover()}
+                  >
+                    {t('manager.resetRetryHandover')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    data-act="manager-handover-dismiss-dialog"
+                    disabled={disabled || sending}
+                    onClick={() => void dismissHandover()}
+                  >
+                    {t('manager.resetDismissHandover')}
+                  </button>
+                </div>
+              </>
+            ) : null}
             {manager.historyThreadIds?.map((threadId, index) => (
               <button
                 key={threadId}

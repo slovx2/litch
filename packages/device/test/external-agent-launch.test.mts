@@ -79,18 +79,29 @@ test('租约缺失时命令入口不跑宿主 Git；明确放行时才解除保�
   assert.equal((await git()).stdout, `https:file\n${leaseHome}\n${join(leaseHome, '.netrc')}\n`)
 })
 
-function launcher(managerHarness: string, lines: Record<string, string>, root = 'm-thread') {
+function launcher(
+  managerHarness: string,
+  lines: Record<string, string>,
+  root = 'm-thread',
+  extra: {
+    candidates?: string[]
+    childStarts?: { threadId: string; parentId: string }[]
+    extraIndex?: Record<string, string>
+  } = {},
+) {
   let state: GithubAgentResolution['state'] = 'active'
   let assigned = true
   let inject = true
   let status = 'active'
   const logs: string[] = []
+  const candidates = new Set(extra.candidates ?? [])
+  const childStarts = extra.childStarts ?? []
+  const managerRecord = () => ({ id: 'm', status, harness: managerHarness, threadId: root })
   const options = {
     managers: {
       store: {
-        manager: (id: string) =>
-          id === 'm' ? { id: 'm', status, harness: managerHarness, threadId: root } : null,
-        managers: () => [{ id: 'm', status, harness: managerHarness, threadId: root }],
+        manager: (id: string) => (id === 'm' ? managerRecord() : null),
+        managers: () => [managerRecord()],
       },
       lines: {
         mark: (threadId: string) =>
@@ -99,18 +110,28 @@ function launcher(managerHarness: string, lines: Record<string, string>, root = 
             : threadId in lines
               ? { managerId: 'm', role: 'line' }
               : null,
+        managerFor: (threadId: string) =>
+          threadId === root || threadId in lines ? managerRecord() : null,
       },
       tree: {
+        store: {
+          childStarts: () => childStarts,
+        },
         host: {
           index: {
             archived: () => false,
             lookup: (threadId: string) =>
               lines[threadId] ??
+              extra.extraIndex?.[threadId] ??
               (threadId === 'ordinary' ? 'codex' : threadId === 'agy:acp:ordinary' ? 'agy' : null),
           },
         },
       },
-      resets: { refusal: () => null, held: () => false },
+      resets: {
+        refusal: () => null,
+        held: () => false,
+        isCandidate: (threadId: string) => candidates.has(threadId),
+      },
     },
     configuration: {
       assignmentForManager: () =>
@@ -180,11 +201,28 @@ test('agy shell 范围按经理和各级工作线分类，与 GitHub 凭据注�
   const root = 'agy:acp:manager'
   const line = 'agy:acp:line'
   const grandchild = 'agy:acp:@12345678-1234-1234-1234-123456789abc:grandchild'
-  const { raw, set } = launcher('agy', { [line]: 'agy', [grandchild]: 'agy' }, root)
+  const candidate = 'agy:acp:candidate-manager'
+  const startingLine = 'agy:acp:starting-line'
+  const ordinaryStarting = 'agy:acp:ordinary-starting'
+  const { raw, set } = launcher('agy', { [line]: 'agy', [grandchild]: 'agy' }, root, {
+    candidates: [candidate],
+    childStarts: [
+      { threadId: startingLine, parentId: root },
+      { threadId: ordinaryStarting, parentId: 'agy:acp:ordinary' },
+    ],
+    // 模拟 thread/started 已先写 ThreadIndex 的窗口期
+    extraIndex: {
+      [candidate]: 'agy',
+      [startingLine]: 'agy',
+      [ordinaryStarting]: 'agy',
+    },
+  })
   set({ inject: false })
   const scope = (threadId: string) => raw({ action: 'agy-shell-scope', threadId })
-  for (const id of [root, line, grandchild]) assert.deepEqual(await scope(id), { scope: 'managed' })
+  for (const id of [root, line, grandchild, candidate, startingLine])
+    assert.deepEqual(await scope(id), { scope: 'managed' })
   assert.deepEqual(await scope('agy:acp:ordinary'), { scope: 'host' })
+  assert.deepEqual(await scope(ordinaryStarting), { scope: 'host' })
   assert.deepEqual(await scope('agy:acp:starting'), { scope: 'pending' })
   assert.deepEqual(await scope('agy:sdk:ordinary'), {})
 })

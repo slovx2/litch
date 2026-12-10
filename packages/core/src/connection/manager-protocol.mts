@@ -76,6 +76,14 @@ export interface ManagerRequests
     params: import('../../../protocol/src/manager.mjs').ManagerResetCancelParams
     result: ManagerEndResponse
   }
+  'litch/manager/reset/retryHandover': {
+    params: import('../../../protocol/src/manager.mjs').ManagerResetCancelParams
+    result: ManagerEndResponse
+  }
+  'litch/manager/reset/dismissHandover': {
+    params: import('../../../protocol/src/manager.mjs').ManagerResetCancelParams
+    result: ManagerEndResponse
+  }
   'litch/manager/end': { params: ManagerEndParams; result: ManagerEndResponse }
   'litch/manager/board/read': { params: ManagerBoardReadParams; result: ManagerBoardReadResponse }
   'litch/manager/answers/submit': {

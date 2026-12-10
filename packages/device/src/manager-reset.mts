@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { agyAccountOf } from '../../protocol/src/agy-accounts.mjs'
 import { CLIENT_TOOL_NAMESPACE } from '../../protocol/src/client-tools.mjs'
 import {
@@ -11,6 +12,7 @@ import type {
 } from '../../protocol/src/manager.mjs'
 import { questionsOfHistory } from '../../protocol/src/pending-history.mjs'
 import { RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
+import { parseSessionEvent } from '../../protocol/src/session-tree.mjs'
 import { AGY_MANAGED_SHELL_FIELD } from '../../shared/src/device-github-environment.mjs'
 import type { DeviceManagers } from './manager.mjs'
 import {
@@ -23,12 +25,13 @@ import {
 } from './manager-create-validation.mjs'
 import { issueSummary } from './manager-issue-tools.mjs'
 import {
+  type HandoverTranscriptEntry,
   installedManagerBundle,
   MANAGER_HANDOVER_PROMPT,
-  MANAGER_SUMMARY_PROMPT,
   managerCapabilities,
   managerFingerprint,
   managerHandoverIndex,
+  managerHandoverTranscript,
 } from './manager-rules.mjs'
 import type { ResetRecord } from './manager-store.mjs'
 import { managerNow } from './manager-store.mjs'
@@ -42,7 +45,6 @@ import { isObject } from './wire.mjs'
 export class ManagerResets {
   private readonly jobs = new Map<string, Promise<void>>()
   private readonly revisions = new Map<string, number>()
-  private readonly summaryInputs = new WeakSet<object>()
   private readonly settingsReads = new WeakSet<object>()
   private closed = false
   readonly owner: DeviceManagers
@@ -95,6 +97,17 @@ export class ManagerResets {
       )
     )
   }
+  /** 活跃重置已建出候选线程但尚未完成换绑前，仍按受管经理会话识别。 */
+  isCandidate(threadId: string): boolean {
+    return this.owner.store.managers().some(({ id }) => {
+      const record = this.owner.store.reset(id)
+      return (
+        !!record &&
+        ['waiting', 'summarizing', 'applying'].includes(record.phase) &&
+        record.candidate?.thread.id === threadId
+      )
+    })
+  }
   /** 接班输入确认之前，子线回报不得抢先开启新经理首轮；失败时由界面显示错误。 */
   handoverPending(threadId: string): boolean {
     const manager = this.owner.store.forThread(threadId)
@@ -118,17 +131,19 @@ export class ManagerResets {
       (this.held(threadId) || this.handoverPending(threadId))
     )
   }
-  /** 等待阶段用户输入优先；使已经在读引擎状态的旧任务失效，不能随后覆盖取消。 */
+  /** 等待阶段及升级前残留的 summaryFailed 可取消；进入 applying 后不可取消。 */
   cancel(id: string): void {
     const record = this.owner.store.reset(id)
-    if (!record || !['waiting', 'summarizing', 'applying'].includes(record.phase)) return
-    if (record.phase !== 'waiting')
+    if (!record || !['waiting', 'summarizing', 'applying', 'summaryFailed'].includes(record.phase))
+      return
+    if (record.phase !== 'waiting' && record.phase !== 'summaryFailed')
       throw new ManagerError(
         'managerResetBusy',
         'Manager reset has started and cannot be cancelled.',
       )
     this.revisions.set(id, (this.revisions.get(id) ?? 0) + 1)
-    this.owner.store.saveReset({ ...record, phase: 'idle' })
+    const { error: _error, ...rest } = record
+    this.owner.store.saveReset({ ...rest, phase: 'idle' })
     this.owner.changed(id)
     this.owner.kick(id)
     this.owner.tree.check(record.oldThreadId)
@@ -188,7 +203,7 @@ export class ManagerResets {
       (namespace === 'litch_sessions' && ['read', 'list', 'options'].includes(String(tool)))
     )
   }
-  /** 内部自动入口与外部 RPC 共享冻结/历史边界，仅本操作的摘要输入可以穿过冻结。 */
+  /** 内部自动入口与外部 RPC 共享冻结/历史边界。 */
   checkInternalInput(method: string, value: unknown): void {
     if (
       !isObject(value) ||
@@ -206,7 +221,7 @@ export class ManagerResets {
     const refusal = this.refusal(value.threadId)
     if (refusal) throw new ManagerError('managerReadOnly', refusal)
     if (method === 'thread/resume') return
-    if (this.held(value.threadId) && !this.summaryInputs.has(value)) throw this.busyError()
+    if (this.held(value.threadId)) throw this.busyError()
   }
   readingSettings(value: unknown): boolean {
     return isObject(value) && this.settingsReads.has(value)
@@ -441,7 +456,7 @@ export class ManagerResets {
         this.owner.store.saveReset({
           ...failed,
           applied: latest?.applied ?? null,
-          phase: record.phase === 'summarizing' ? 'summaryFailed' : 'failed',
+          phase: 'failed',
           error: error instanceof Error ? error.message : String(error),
         })
         this.owner.changed(id)
@@ -635,56 +650,11 @@ export class ManagerResets {
       tree.check(manager.threadId)
       return
     }
-    if (!record.summaryTurnId) {
-      if (record.summaryStarting)
-        throw new Error(
-          'The interrupted summary request has an unknown result. Confirm board-only takeover or start a new reset.',
-        )
-      record.phase = 'summarizing'
-      record.summaryStarting = true
-      this.owner.store.saveReset(record)
-      this.owner.changed(manager.id)
-      const input = {
-        threadId: manager.threadId,
-        input: [{ type: 'text', text: MANAGER_SUMMARY_PROMPT, text_elements: [] }],
-        ...((record.plan?.source.effort ?? manager.effort)
-          ? { effort: record.plan?.source.effort ?? manager.effort }
-          : {}),
-        ...(record.plan?.source.model ? { model: record.plan.source.model } : {}),
-      }
-      this.summaryInputs.add(input)
-      let result: any
-      try {
-        result = await link.request('turn/start', input)
-      } finally {
-        this.summaryInputs.delete(input)
-      }
-      if (typeof result?.turn?.id !== 'string')
-        throw new Error('The handover summary did not start.')
-      record.summaryTurnId = result.turn.id
-      record.summaryStarting = false
-      this.owner.store.saveReset(record)
-      tree.turnEvent(manager.harness, 'turn/started', {
-        threadId: manager.threadId,
-        turn: result.turn,
-      })
-      return
-    }
-    let summary = ''
-    if (record.summaryTurnId !== 'board-only') {
-      const { thread } = await tree.read(manager.threadId, true)
-      const turn = (Array.isArray(thread.turns) ? thread.turns : []).find(
-        (one) => isObject(one) && one.id === record.summaryTurnId,
-      )
-      if (
-        !isObject(turn) ||
-        turn.status !== 'completed' ||
-        !(summary = lastAnswer(turn) ?? '').trim()
-      )
-        throw new Error('Handover summary failed. Confirm board-only takeover to continue.')
-    }
+    // 直接由 waiting（或升级前残留的 summarizing）进入 applying，不再向旧 harness 跑默认摘要回合。
     record.phase = 'applying'
+    record.summaryStarting = false
     this.owner.store.saveReset(record)
+    this.owner.changed(manager.id)
     const { config } = record.plan
       ? { config: record.plan.sourceConfig }
       : await parentSettings(tree, manager.threadId, manager.harness)
@@ -745,7 +715,14 @@ export class ManagerResets {
     const thread = record.candidate.thread
     const newId = String(thread.id)
     await targetLink.request('thread/name/set', { threadId: newId, name: manager.name })
-    const index = record.plan ? await this.index(record, manager, newId) : () => ''
+    const buildHandover = await this.handoverPackage(record, manager, newId, {
+      sourceThreadId: manager.threadId,
+      sourceHarness: manager.harness,
+      targetHarness,
+      model,
+      effort,
+      permission: permissions.permissions,
+    })
     let installed = tree.store.tools(newId)
     if (targetHarness === 'agy') {
       const snapshot: unknown = await targetLink.request(RESUME_TOOLS_READ, { threadId: newId })
@@ -783,7 +760,7 @@ export class ManagerResets {
     record.handoverEventId ??= `litch-manager-handover-${record.operation?.requestId ?? newId}`
     record.committed = {
       manager: after,
-      input: `${MANAGER_HANDOVER_PROMPT}\n\n[litch-manager-handover:${record.handoverEventId}]\n${index()}\n\nPrevious manager summary (reference only):\n${Array.from(summary).slice(0, 6000).join('') || 'No handover summary; use the manager board.'}`,
+      input: buildHandover(record.handoverEventId),
     }
     this.checkSchedule(manager, targetHarness)
     // 唯一提交点。此前任何失败都不改变经理绑定、看板、工作线与队列。
@@ -835,17 +812,97 @@ export class ManagerResets {
         { reasons },
       )
   }
-  private async index(record: ResetRecord, manager: Manager, newId: string): Promise<() => string> {
+  /**
+   * 构造设备侧确定性结构化交接包（统一用于跨 harness、换模型与同引擎换线程）：
+   * 1. 权威看板索引（~2000 token 预算）；
+   * 2. 旧经理最后 8 轮对话原文摘录（~5000 token 预算，读取失败优雅降级绝不阻断换绑）；
+   * 3. 完整 manager_history 历史线程列表与 litch_sessions.read 向前翻页指针。
+   */
+  private async handoverPackage(
+    record: ResetRecord,
+    manager: Manager,
+    newId: string,
+    meta: {
+      sourceThreadId: string
+      sourceHarness: string
+      targetHarness: string
+      model: string | null
+      effort: string | null
+      permission: string | null
+    },
+  ): Promise<(eventId: string) => string> {
     const tree = this.owner.tree
     await this.owner.lines.refresh(manager.id)
     const lines = this.owner.board(manager.id).lines
     const sampled = new Set(lines.slice(0, 16).map((line) => line.threadId))
     const questions: Record<string, unknown>[] = []
     const checked = new Set<string>()
-    await Promise.all(
-      lines.slice(0, 16).map(async (line) => {
+    let transcriptBlock: {
+      available: boolean
+      included: number
+      oldestTurnId: string | null
+      hasMore: boolean
+      text: string
+      reason?: string
+    } = {
+      available: false,
+      included: 0,
+      oldestTurnId: null,
+      hasMore: false,
+      text: '',
+    }
+    const readTranscript = async () => {
+      try {
+        const window = await tree.readWindow(meta.sourceThreadId, 8)
+        const entries: HandoverTranscriptEntry[] = window.turns.map((turn) => {
+          const items = Array.isArray(turn.items) ? turn.items : []
+          const input = items
+            .filter((item) => isObject(item) && item.type === 'userMessage')
+            .flatMap((item) => (Array.isArray(item.content) ? item.content : []))
+            .filter(
+              (part) => isObject(part) && part.type === 'text' && typeof part.text === 'string',
+            )
+            .map((part) => parseSessionEvent(String(part.text)).rest || String(part.text))
+            .join('\n')
+          const status = typeof turn.status === 'string' ? turn.status : 'completed'
+          const answer = status === 'inProgress' ? null : lastAnswer(turn)
+          return {
+            turnId: typeof turn.id === 'string' && turn.id ? turn.id : null,
+            status,
+            input,
+            answer,
+          }
+        })
+        const built = managerHandoverTranscript(entries, {
+          maxTurns: 8,
+          tokenBudget: 5000,
+          hasMoreBefore: window.hasMore,
+        })
+        transcriptBlock = {
+          available: true,
+          included: built.included,
+          oldestTurnId: built.oldestTurnId,
+          hasMore: built.hasMore,
+          text: built.text,
+        }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        tree.host.log(`旧经理历史摘录读取失败，降级为仅看板索引与历史指针：${reason}`)
+        transcriptBlock = {
+          available: false,
+          included: 0,
+          oldestTurnId: null,
+          hasMore: false,
+          text: '',
+          reason,
+        }
+      }
+    }
+    await Promise.all([
+      readTranscript(),
+      ...lines.slice(0, 16).map(async (line) => {
         try {
-          const { thread } = await tree.read(line.threadId, true)
+          const { thread } = await tree.read(line.threadId, true, 10)
           checked.add(line.threadId)
           for (const question of questionsOfHistory(
             thread,
@@ -863,8 +920,8 @@ export class ManagerResets {
           questions.push({ threadId: line.threadId, status: '未知；需读取该线核对' })
         }
       }),
-    )
-    return () => {
+    ])
+    return (eventId: string) => {
       const board = this.owner.board(manager.id)
       const deliveries = this.owner.store.deliveries(manager.id)
       const head = (entry: { id: string; title: string; status?: unknown; revision?: number }) => ({
@@ -891,12 +948,36 @@ export class ManagerResets {
             .filter((entry) => entry.mode === 'manager' && entry.status === 'running')
             .map((entry) => ({ id: post.id, questionId: entry.id, revision: post.revision })) ?? [],
       )
-      return managerHandoverIndex(
+      const historyIds = [...this.owner.store.history(manager.id)]
+      if (meta.sourceThreadId && !historyIds.includes(meta.sourceThreadId))
+        historyIds.push(meta.sourceThreadId)
+      const historyThreads = historyIds.map((threadId) => ({
+        threadId,
+        harness:
+          tree.host.index.lookup(threadId) ??
+          (threadId === meta.sourceThreadId ? meta.sourceHarness : null),
+        ...(threadId === meta.sourceThreadId ? { latestPrevious: true } : {}),
+      }))
+      const indexJson = managerHandoverIndex(
         {
           managerId: manager.id,
-          requestId: record.operation?.requestId,
-          source: record.operation?.source,
-          target: { ...record.plan?.target, threadId: newId },
+          ...(record.operation?.requestId ? { requestId: record.operation.requestId } : {}),
+          source: record.operation?.source ?? {
+            threadId: meta.sourceThreadId,
+            harness: meta.sourceHarness,
+            model: manager.model,
+            effort: manager.effort,
+            permission: manager.permission ?? null,
+          },
+          target: record.plan
+            ? { ...record.plan.target, threadId: newId }
+            : {
+                harness: meta.targetHarness,
+                model: meta.model,
+                effort: meta.effort,
+                permission: meta.permission,
+                threadId: newId,
+              },
           generatedAt: managerNow(),
           boardVersion: board.changes[0]?.id ?? null,
           queue: {
@@ -905,11 +986,12 @@ export class ManagerResets {
             lastEventId: deliveries.at(-1)?.id ?? null,
           },
           history: {
-            threadId: manager.threadId,
-            harness: manager.harness,
-            read: 'litch_sessions.read(thread_id)，只读历史仍需原 harness 可用',
+            latestThreadId: meta.sourceThreadId,
+            harness: meta.sourceHarness,
+            threads: historyThreads,
+            read: 'litch_sessions.read({ thread_id, turns, before_turn })；用返回的 next_cursor 或 oldest_turn_id 向前翻页读取更早对话；只读历史仍依赖源 harness 可用',
           },
-          note: '时间点索引；idle 不代表验收完成；先读最新看板和工作线。子线审批须重新 read 后取得当前请求身份；此索引不携带执行器 requestId。',
+          note: '时间点索引；idle 不代表验收完成；一切状态以实时看板为准，先读最新看板和工作线。子线审批须重新 read 后取得当前请求身份；此索引不携带执行器 requestId。',
         },
         {
           lines: {
@@ -988,6 +1070,15 @@ export class ManagerResets {
           },
         },
       )
+      const transcriptSection = !transcriptBlock.available
+        ? `Previous manager recent transcript (unavailable: ${transcriptBlock.reason ?? 'unknown'}).\nUse the live manager board and litch_sessions.read({ thread_id: "${meta.sourceThreadId}" }) once the source harness is available.`
+        : transcriptBlock.included === 0
+          ? `Previous manager recent transcript (${meta.sourceThreadId}): no prior turns.`
+          : [
+              `Previous manager recent transcript (${meta.sourceThreadId}, last ${transcriptBlock.included} turns${transcriptBlock.oldestTurnId ? `, oldest_turn_id=${transcriptBlock.oldestTurnId}` : ''}${transcriptBlock.hasMore && transcriptBlock.oldestTurnId ? `; call litch_sessions.read({ thread_id: "${meta.sourceThreadId}", turns: 8, before_turn: "${transcriptBlock.oldestTurnId}" }) to read earlier turns` : ''}):`,
+              transcriptBlock.text,
+            ].join('\n')
+      return `${MANAGER_HANDOVER_PROMPT}\n\n[litch-manager-handover:${eventId}]\n${indexJson}\n\n${transcriptSection}`
     }
   }
   private async afterCommit(record: ResetRecord): Promise<void> {
@@ -1045,6 +1136,136 @@ export class ManagerResets {
       this.owner.changed(record.managerId)
       this.owner.kick(record.managerId)
     }
+  }
+  /** 新经理完成任意一轮非原失败回合的成功回合时，自动消解残留的接班失败告警。 */
+  onTurnCompleted(managerId: string, threadId: string, turn: unknown): void {
+    const manager = this.owner.store.manager(managerId)
+    if (!manager || manager.threadId !== threadId) return
+    const record = this.owner.store.reset(managerId)
+    if (!record?.operation?.committed || record.operation.handover !== 'failed') return
+    if (
+      !isObject(turn) ||
+      turn.status !== 'completed' ||
+      typeof turn.id !== 'string' ||
+      !turn.id ||
+      turn.id === record.handoverTurnId
+    )
+      return
+    const previousError = record.error
+    const oldEventId = record.handoverEventId
+    this.owner.store.transaction(() => {
+      const latest = this.owner.store.reset(managerId)
+      if (!latest?.operation?.committed || latest.operation.handover !== 'failed') return
+      const next: ResetRecord = {
+        ...latest,
+        handoverSettled: true,
+        operation: { ...latest.operation, handover: 'accepted' },
+      }
+      delete next.error
+      if (oldEventId) this.owner.store.dropDelivery(oldEventId)
+      this.owner.store.saveReset(next)
+      this.owner.store.record(
+        managerId,
+        'manager',
+        'device',
+        { handover: 'failed', ...(previousError ? { error: previousError } : {}) },
+        { handover: 'accepted', resolvedByTurnId: turn.id },
+        'Manager handover alert cleared after a completed turn',
+      )
+    })
+    this.owner.changed(managerId)
+    this.owner.kick(managerId)
+    this.owner.tree.host.resumeManagerTasks?.()
+  }
+  /** 显式重跑接班首轮：不新建线程、不改变经理绑定，基于当前实时看板与交接包重新入队。 */
+  async retryHandover(id: string): Promise<void> {
+    const manager = this.owner.store.manager(id)
+    if (!manager) throw new ManagerError('unknownManager', 'This manager does not exist.')
+    if (manager.status !== 'active')
+      throw new ManagerError('managerEnded', 'Only an active manager can retry handover.')
+    if (this.held(manager.threadId)) throw this.busyError()
+    const record = this.owner.store.reset(id)
+    if (!record?.operation?.committed || record.operation.handover !== 'failed')
+      throw new ManagerError('invalidManager', 'There is no failed handover to retry.')
+    const buildHandover = await this.handoverPackage(record, manager, manager.threadId, {
+      sourceThreadId: record.oldThreadId,
+      sourceHarness: record.operation.source.harness,
+      targetHarness: manager.harness,
+      model: manager.model,
+      effort: manager.effort,
+      permission: manager.permission ?? null,
+    })
+    const nextEventId = `litch-manager-handover-retry-${randomUUID()}`
+    const input = buildHandover(nextEventId)
+    let updated = false
+    this.owner.store.transaction(() => {
+      const current = this.owner.store.manager(id)
+      const latest = this.owner.store.reset(id)
+      if (
+        !current ||
+        current.status !== 'active' ||
+        current.threadId !== manager.threadId ||
+        !latest?.operation?.committed ||
+        latest.operation.handover !== 'failed'
+      )
+        return
+      if (latest.handoverEventId) this.owner.store.dropDelivery(latest.handoverEventId)
+      this.owner.store.enqueueFront(id, nextEventId, input)
+      const next: ResetRecord = {
+        ...latest,
+        handoverEventId: nextEventId,
+        handoverSettled: false,
+        operation: { ...latest.operation, handover: 'pending' },
+        ...(latest.committed ? { committed: { ...latest.committed, input } } : {}),
+      }
+      delete next.handoverTurnId
+      delete next.error
+      this.owner.store.saveReset(next)
+      this.owner.store.record(
+        id,
+        'manager',
+        'user',
+        { handover: 'failed', ...(latest.error ? { error: latest.error } : {}) },
+        { handover: 'pending', handoverEventId: nextEventId },
+        'Manager handover retried',
+      )
+      updated = true
+    })
+    if (!updated) throw new ManagerError('invalidManager', 'There is no failed handover to retry.')
+    this.owner.changed(id)
+    this.owner.kick(id)
+  }
+  /** 显式忽略接班失败告警：清除错误并消解顶栏红字与红点，幂等。 */
+  dismissHandover(id: string): void {
+    const manager = this.owner.store.manager(id)
+    if (!manager) throw new ManagerError('unknownManager', 'This manager does not exist.')
+    const record = this.owner.store.reset(id)
+    if (!record?.operation?.committed || record.operation.handover !== 'failed') return
+    const previousError = record.error
+    const oldEventId = record.handoverEventId
+    this.owner.store.transaction(() => {
+      const latest = this.owner.store.reset(id)
+      if (!latest?.operation?.committed || latest.operation.handover !== 'failed') return
+      const next: ResetRecord = {
+        ...latest,
+        handoverSettled: true,
+        operation: { ...latest.operation, handover: 'accepted' },
+      }
+      delete next.error
+      if (oldEventId) this.owner.store.dropDelivery(oldEventId)
+      this.owner.store.saveReset(next)
+      this.owner.store.record(
+        id,
+        'manager',
+        'user',
+        { handover: 'failed', ...(previousError ? { error: previousError } : {}) },
+        { handover: 'accepted', dismissed: true },
+        'Manager handover alert dismissed',
+      )
+    })
+    this.owner.changed(id)
+    this.owner.kick(id)
+    this.owner.tree.host.resumeManagerTasks?.()
   }
   handoverStarted(managerId: string, eventId: string, turnId: string): void {
     const record = this.owner.store.reset(managerId)

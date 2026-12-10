@@ -5,6 +5,7 @@ import managerSchema from '../../../protocol/extensions/manager.json' with { typ
 import targetSchema from '../../../protocol/extensions/manager-reset-target.json' with {
   type: 'json',
 }
+import { SESSION_TOOL, SESSION_TOOLS } from '../src/client-tools-sessions.mjs'
 import { EXTENSION } from '../src/device.mjs'
 import {
   MANAGER_DEFAULT_CONTACT,
@@ -96,4 +97,24 @@ test('新合同接受耐久接班状态，旧合同只接受过滤后的普通�
   assert.equal(old({ manager }), false)
   const { operation: _operation, ...reset } = manager.reset!
   assert.equal(old({ manager: { ...manager, reset } }), true)
+})
+
+test('接班补救方法登记在目标扩展中；litch_sessions.read 声明 before_turn 向前翻页参数', () => {
+  for (const method of [MANAGER_METHOD.resetRetryHandover, MANAGER_METHOD.resetDismissHandover]) {
+    assert.ok(
+      targetSchema.parts.some((part) => part.kind === 'ClientRequest' && part.method === method),
+      `manager-reset-target.json 应登记 ${method}`,
+    )
+    assert.ok(
+      managerSchema.parts.some((part) => part.kind === 'ClientRequest' && part.method === method),
+      `manager.json 应登记 ${method}`,
+    )
+  }
+  const readTool = SESSION_TOOLS.tools.find((tool) => tool.name === SESSION_TOOL.read)
+  assert.ok(readTool)
+  const props = readTool.inputSchema.properties as Record<string, { type?: string }>
+  assert.equal(props.thread_id?.type, 'string')
+  assert.equal(props.turns?.type, 'integer')
+  assert.equal(props.before_turn?.type, 'string')
+  assert.deepEqual(readTool.inputSchema.required, ['thread_id'])
 })

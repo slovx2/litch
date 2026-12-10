@@ -496,6 +496,8 @@ export class DeviceManagers {
     const manager = this.lines.managerFor(threadId)
     if (!manager) return
     this.issueFacts(manager.id, threadId, method)
+    if (method === 'turn/completed' && manager.threadId === threadId)
+      this.resets.onTurnCompleted(manager.id, threadId, params.turn)
     const name =
       typeof params.threadName === 'string'
         ? params.threadName
@@ -622,6 +624,8 @@ export class DeviceManagers {
     if (
       !resetTargetDeclared &&
       (method === MANAGER_METHOD.resetPreview ||
+        method === MANAGER_METHOD.resetRetryHandover ||
+        method === MANAGER_METHOD.resetDismissHandover ||
         ['target', 'expectedThreadId', 'expectedSettingsHash', 'requestId'].some(
           (key) => key in params,
         ))
@@ -671,6 +675,14 @@ export class DeviceManagers {
       case MANAGER_METHOD.resetCancel:
         keys(params, ['managerId'])
         this.resets.cancel(id)
+        return { manager: this.manager(id) }
+      case MANAGER_METHOD.resetRetryHandover:
+        keys(params, ['managerId'])
+        await this.resets.retryHandover(id)
+        return { manager: this.manager(id) }
+      case MANAGER_METHOD.resetDismissHandover:
+        keys(params, ['managerId'])
+        this.resets.dismissHandover(id)
         return { manager: this.manager(id) }
       case MANAGER_POST_METHOD.question: {
         keys(params, ['managerId', 'id', 'revision', 'question', 'mode'])

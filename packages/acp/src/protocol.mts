@@ -453,18 +453,18 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
       return s.compact(peer, await s.load(id), p.litchIdleCompact, p.litchIdleCompactTurnId)
     }
     case 'thread/name/set': {
-      const live = await s.load(requiredString(p.threadId, 'threadId'))
+      const id = requiredString(p.threadId, 'threadId')
+      const live = await s.load(id)
       const name = requiredString(p.name, 'name')
       const { projection } = live
       if (projection.thread.name === name) return {}
-      const agent = await s.runtime.agent()
-      if (agent.caps.title)
-        await s.ask(agent, 'session/set_title', { sessionId: p.threadId, title: name })
+      const agent = await s.agyAgentFor(id)
+      if (agent.caps.title) await s.ask(agent, 'session/set_title', { sessionId: id, title: name })
       // ACP 没有改名的方法：名字记在适配器这边，之后 agent 报的标题不再盖掉它
       projection.thread.name = name
       projection.userNamed = true
       s.save(live)
-      s.notify(p.threadId, 'thread/name/updated', { threadName: name })
+      s.notify(id, 'thread/name/updated', { threadName: name })
       return {}
     }
     case 'thread/delete':

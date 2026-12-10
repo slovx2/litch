@@ -494,6 +494,26 @@
       }
     },
     {
+      "kind": "ClientRequest",
+      "method": "litch/manager/reset/retryHandover",
+      "params": {
+        "$ref": "manager.json#/definitions/IdParams"
+      },
+      "response": {
+        "$ref": "#/definitions/ManagerResponse"
+      }
+    },
+    {
+      "kind": "ClientRequest",
+      "method": "litch/manager/reset/dismissHandover",
+      "params": {
+        "$ref": "manager.json#/definitions/IdParams"
+      },
+      "response": {
+        "$ref": "#/definitions/ManagerResponse"
+      }
+    },
+    {
       "kind": "DeviceFeature",
       "name": "litchManagerResetTarget",
       "where": "runtime/info.device.extensions"

@@ -149,6 +149,10 @@ interface McpClient {
 
 /** 会话号 → 它挂着的 MCP 服务（每次建会话、接回会话换一批，旧的关掉） */
 const mcp = new Map<string, McpClient[]>()
+/** FAKE_ACP_CACHE_MCP_BY_NAME=1 时按服务名缓存同进程内已建立的 MCP 连接，不再重发 tools/list */
+const cachedMcp = new Map<string, McpClient>()
+/** FAKE_ACP_SKIP_FIRST_RESUME_MCP=1 时记录首个在 resume 阶段卡住不发 tools/list 的服务名 */
+let stalledResumeMcpName: string | null = null
 
 async function connectMcp(server: any): Promise<McpClient> {
   const env = { ...process.env }
@@ -193,13 +197,37 @@ async function connectMcp(server: any): Promise<McpClient> {
 }
 
 /** 照参数里的 mcpServers 把会话的 MCP 服务换成新的一批 */
-async function mountMcp(sessionId: string, servers: unknown): Promise<void> {
-  for (const old of mcp.get(sessionId) ?? []) old.child.kill()
+async function mountMcp(sessionId: string, servers: unknown, fromResume = false): Promise<void> {
+  const cacheByName = process.env.FAKE_ACP_CACHE_MCP_BY_NAME === '1'
   const list =
     Array.isArray(servers) && process.env.FAKE_ACP_SKIP_MCP !== '1'
       ? servers.filter((server) => server?.command)
       : []
-  const clients = await Promise.all(list.map(connectMcp))
+  const keepNames = cacheByName ? new Set(list.map((server) => String(server.name ?? ''))) : null
+  for (const old of mcp.get(sessionId) ?? []) {
+    if (keepNames?.has(old.name) && cachedMcp.get(old.name) === old) continue
+    old.child.kill()
+  }
+  const clients: McpClient[] = []
+  for (const server of list) {
+    const name = String(server.name ?? '')
+    if (
+      fromResume &&
+      process.env.FAKE_ACP_SKIP_FIRST_RESUME_MCP === '1' &&
+      (stalledResumeMcpName === null || stalledResumeMcpName === name)
+    ) {
+      stalledResumeMcpName = name
+      continue
+    }
+    const existing = cacheByName ? cachedMcp.get(name) : undefined
+    if (existing && !existing.child.killed && existing.child.exitCode === null) {
+      clients.push(existing)
+      continue
+    }
+    const connected = await connectMcp(server)
+    if (cacheByName) cachedMcp.set(name, connected)
+    clients.push(connected)
+  }
   mcp.set(sessionId, clients)
   log({
     mcp: {
@@ -860,7 +888,7 @@ async function handle(method: string, params: any): Promise<unknown> {
     case 'session/resume': {
       if (signedOutAtStart) throw AUTH_REQUIRED
       const found = session(params)
-      await mountMcp(found.sessionId, params?.mcpServers)
+      await mountMcp(found.sessionId, params?.mcpServers, true)
       return settings(found)
     }
     case 'session/list':

@@ -346,11 +346,13 @@ test('换绑保留看板、子树、停报偏好和待投递回报，旧经理�
       'model',
     )
     const before = structuredClone(tree.store.parentOf(child.threadId))
+    // 让旧经理暂处于运行中进入 waiting，确保子线回报在换绑提交前入队
+    await env.client.call('turn/start', { threadId: env.oldId, input: [] })
     await env.client.call(MANAGER_METHOD.reset, { managerId: env.manager.id })
-    await until(() => env.engine.running(env.oldId), '摘要开始', 5000)
+    assert.equal(managers.manager(env.manager.id).reset?.phase, 'waiting')
     env.engine.end(child.threadId, 'completed', '线已完成')
     await until(() => tree.store.notes(env.oldId).length === 1, '排队回报')
-    env.engine.end(env.oldId, 'completed', '交接：验收运行线')
+    env.engine.end(env.oldId, 'completed', '收尾回答')
     await until(
       () => {
         const state = managers.manager(env.manager.id)
@@ -361,6 +363,12 @@ test('换绑保留看板、子树、停报偏好和待投递回报，旧经理�
       5000,
     )
     const current = managers.manager(env.manager.id)
+    // 同引擎 replace 也统一生成设备侧结构化交接包（含看板索引、近期对话摘录与历史列表）
+    await until(() => env.engine.running(current.threadId), '新经理接班首轮', 5000)
+    const handoverText = JSON.stringify(env.engine.turns.get(current.threadId)?.[0] ?? {})
+    assert.match(handoverText, /litch-manager-handover:/)
+    assert.match(handoverText, /收尾回答/)
+    assert.match(handoverText, /litch_sessions\.read/)
     const installed = tree.store.tools(current.threadId)! as { name: string }[]
     for (const name of residentNames)
       assert.ok(
@@ -434,20 +442,31 @@ test('Claude 刷新中断后先恢复旧定义，开关开启也不改写回滚�
   }
 })
 
-test('候选创建失败不改绑定、父链和队列；摘要失败必须再次确认才可只靠看板', async () => {
+test('候选创建失败不改绑定、父链和队列；历史残留 summaryFailed 可继续按交接包接手或取消', async () => {
   const env = await setup()
   try {
     const managers = env.device.managers
     const before = managers.store.manager(env.manager.id)
-    await env.client.call(MANAGER_METHOD.reset, { managerId: env.manager.id })
-    await until(() => env.engine.running(env.oldId), '摘要', 5000)
-    env.engine.end(env.oldId, 'failed', '')
-    await until(
-      () => managers.manager(env.manager.id).reset?.phase === 'summaryFailed',
-      '摘要失败',
-      5000,
-    )
-    assert.deepEqual(managers.store.manager(env.manager.id), before)
+    const previous = managers.store.reset(env.manager.id)
+    // 模拟升级前持久化残留的 summaryFailed 状态：可被取消，也可继续 boardOnly 走交接包流程
+    managers.store.saveReset({
+      managerId: env.manager.id,
+      oldThreadId: env.oldId,
+      phase: 'summaryFailed',
+      applied: previous?.applied ?? null,
+      error: 'Handover summary failed.',
+    })
+    await env.client.call(MANAGER_METHOD.resetCancel, { managerId: env.manager.id })
+    assert.equal(managers.manager(env.manager.id).reset?.phase, 'idle')
+    assert.equal(managers.manager(env.manager.id).reset?.error, undefined)
+
+    managers.store.saveReset({
+      managerId: env.manager.id,
+      oldThreadId: env.oldId,
+      phase: 'summaryFailed',
+      applied: previous?.applied ?? null,
+      error: 'Handover summary failed.',
+    })
     env.engine.handlers['thread/start'] = () => {
       throw new Error('injected create failure')
     }
@@ -549,8 +568,9 @@ for (const harness of ['claude-code', 'pi']) {
   })
 }
 
-test('换会话模式仍等待后台任务，但等待可取消；摘要开始后取消明确失败', async () => {
+test('换会话模式仍等待后台任务，但等待可取消；进入 applying 后取消明确失败', async () => {
   const env = await setup()
+  let releaseApply: (() => void) | undefined
   try {
     let background = 1
     env.device.sessionTree.host.backgroundRunning = () => background
@@ -559,15 +579,33 @@ test('换会话模式仍等待后台任务，但等待可取消；摘要开始�
     assert.equal(env.device.managers.manager(env.manager.id).reset?.phase, 'waiting')
     await env.client.call(MANAGER_METHOD.resetCancel, { managerId: env.manager.id })
     background = 0
+    const origReadWindow = env.device.sessionTree.readWindow.bind(env.device.sessionTree)
+    let enteredApplying = false
+    const gate = new Promise<void>((resolve) => {
+      releaseApply = resolve
+    })
+    env.device.sessionTree.readWindow = async (...args) => {
+      enteredApplying = true
+      await gate
+      return origReadWindow(...args)
+    }
     await env.client.call(MANAGER_METHOD.reset, { managerId: env.manager.id })
-    await until(() => env.engine.running(env.oldId), '摘要开始', 5000)
+    await until(() => enteredApplying, '进入 applying 构造交接包', 5000)
+    assert.equal(env.device.managers.manager(env.manager.id).reset?.phase, 'applying')
     await assert.rejects(
       env.client.call(MANAGER_METHOD.resetCancel, { managerId: env.manager.id }),
       (error: any) => error.data?.litch === 'managerResetBusy',
     )
     await env.client.call('thread/resume', { threadId: env.oldId })
     await env.client.call(ATTACHMENT_WATCH_METHOD, { threadId: env.oldId, open: true })
+    releaseApply?.()
+    await until(
+      () => env.device.managers.manager(env.manager.id).threadId !== env.oldId,
+      '换绑完成',
+      5000,
+    )
   } finally {
+    releaseApply?.()
     await env.close()
   }
 })
@@ -710,8 +748,6 @@ test('候选命名或提交意图落盘失败：不换绑，重启也不能误�
         }
       }
       await env.client.call(MANAGER_METHOD.reset, { managerId: env.manager.id })
-      await until(() => env.engine.running(env.oldId), '摘要开始', 5000)
-      env.engine.end(env.oldId, 'completed', '交接摘要')
       await until(() => managers.manager(env.manager.id).reset?.phase === 'failed', stage, 5000)
       assert.deepEqual(managers.store.manager(env.manager.id), before)
       assert.equal(managers.store.reset(env.manager.id)?.committed, undefined)

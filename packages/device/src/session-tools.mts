@@ -152,6 +152,7 @@ function turnSummary(turn: Record<string, unknown>, latest: boolean): SessionTur
   const answer = status === 'inProgress' ? null : lastAnswer(turn)
   const limit = SESSION_TOOL_LIMITS.readTextChars
   return {
+    ...(typeof turn.id === 'string' && turn.id ? { turn_id: turn.id } : {}),
     input: trimText(said, limit),
     answer:
       answer === null
@@ -248,6 +249,9 @@ async function list(tree: SessionTree, args: Record<string, unknown>, call: Devi
 
 async function read(tree: SessionTree, args: Record<string, unknown>, call: DeviceToolCall) {
   const threadId = string(args, 'thread_id', true)
+  const beforeTurn = string(args, 'before_turn')
+  if (beforeTurn !== undefined && !beforeTurn.trim())
+    throw new Refused('invalid', 'before_turn must be a non-empty string.')
   const check = () => {
     const authorized = tree.managers?.questions.readableSessions(call.threadId)
     if (authorized && !authorized.has(threadId))
@@ -263,17 +267,26 @@ async function read(tree: SessionTree, args: Record<string, unknown>, call: Devi
     SESSION_TOOL_LIMITS.readTurnsDefault,
     SESSION_TOOL_LIMITS.readTurnsMax,
   )
-  const { harness, thread } = await found(tree, threadId)
+  const window = await tree.readWindow(threadId, count, beforeTurn).catch((error: unknown) => {
+    throw new Refused('invalid', `Cannot read session ${threadId}: ${messageOf(error)}`)
+  })
   // 读引擎期间可能被释放或脱离归属；返回内容前再查，pending/response 也在闸之后。
   check()
-  const turns = (Array.isArray(thread.turns) ? thread.turns : []).filter(isObject).slice(-count)
+  if (window.missingBeforeTurn)
+    throw new Refused('invalid', `Turn ${beforeTurn} was not found in session ${threadId}.`)
   return {
-    session: summary(tree, harness, thread, call.threadId),
-    turns: turns.map((turn, at) => turnSummary(turn, at === turns.length - 1)),
+    session: summary(tree, window.harness, window.thread, call.threadId),
+    turns: window.turns.map((turn, at) =>
+      turnSummary(turn, beforeTurn === undefined && at === window.turns.length - 1),
+    ),
+    has_more: window.hasMore,
+    next_cursor: window.nextCursor,
+    oldest_turn_id: window.oldestTurnId,
+    total_turns: window.totalTurns,
     pending_requests: tree.pendingRequests(threadId),
     delegated_responses: tree.store.responses(threadId),
     pending_questions: questionsOfHistory(
-      thread,
+      { ...window.thread, turns: window.recentTurns },
       tree.store.ignoredQuestions(threadId),
       [],
       tree.store.questionSettlements(threadId),

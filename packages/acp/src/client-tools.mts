@@ -333,6 +333,7 @@ export interface ClientToolsHost {
   readonly store: {
     getMeta(scope: string, id: string): any
     setMeta(scope: string, id: string, data: unknown): void
+    deleteMeta?(scope: string, id: string): void
   }
   readonly peers: Map<string, RpcPeer>
   readonly live: Map<string, LiveThread>
@@ -363,12 +364,15 @@ export class ClientTools {
    */
   private readonly builtIn: DynamicToolSpec[]
   private readonly bridges = new Map<string, Bridge>()
+  /** 按 (桥 key, agent 进程代次) 记住已确认 tools/list 的工具指纹，避免双进程往返覆写 listed 状态 */
+  private readonly confirmed = new Map<string, Map<number, string>>()
   /** 会话号 → 它的桥的标识：接回会话时用同一个，桥的个数不随接回的次数涨 */
   private readonly keys = new Map<string, string>()
   private readonly listings = new Map<string, () => void>()
   /** 等 agent 报 tool_call 的调用：有新的工具条目时叫醒它们去认领 */
   private readonly waiters = new Set<() => void>()
   private readonly sockets = new Set<Socket>()
+  private readonly socketKeys = new Map<Socket, string>()
   private readonly secret = randomBytes(24).toString('base64url')
   private server: Server | null = null
   private listening: Promise<string> | null = null
@@ -462,12 +466,60 @@ export class ClientTools {
     return matchDynamicTool(bridge.specs, toolCall, this.host.agentId === 'agy', bridge.name)
   }
 
-  managerToolsListed(threadId: string): boolean {
-    const bridge = this.bridge(threadId)
-    return (
-      !!bridge?.listed &&
-      bridge.specs.some((spec) => spec.namespace === CLIENT_TOOL_NAMESPACE.manager)
+  managerToolsListed(threadId: string, generation?: number): boolean {
+    const key = this.keys.get(threadId)
+    const bridge = key ? this.bridges.get(key) : undefined
+    if (
+      !key ||
+      !bridge ||
+      !bridge.specs.some((spec) => spec.namespace === CLIENT_TOOL_NAMESPACE.manager)
     )
+      return false
+    if (generation !== undefined)
+      return this.confirmed.get(key)?.get(generation) === this.specsFingerprint(bridge.specs)
+    return bridge.listed
+  }
+
+  /** agent 进程退出后清理该代次的工具清单确认，后续新进程必须重新确认 tools/list。 */
+  clearGeneration(generation: number): void {
+    for (const [key, entries] of this.confirmed) {
+      entries.delete(generation)
+      if (!entries.size) this.confirmed.delete(key)
+    }
+    for (const bridge of this.bridges.values())
+      if (bridge.generation === generation) bridge.listed = false
+  }
+
+  private specsFingerprint(specs: readonly DynamicToolSpec[]): string {
+    return canonical(specs)
+  }
+
+  private markConfirmed(key: string, generation: number, specs: readonly DynamicToolSpec[]): void {
+    let entries = this.confirmed.get(key)
+    if (!entries) {
+      entries = new Map()
+      this.confirmed.set(key, entries)
+    }
+    entries.set(generation, this.specsFingerprint(specs))
+  }
+
+  private closeBridgeSockets(key: string): void {
+    for (const [socket, socketKey] of this.socketKeys) if (socketKey === key) socket.destroy()
+  }
+
+  private invalidateBridge(key: string): void {
+    const bridge = this.bridges.get(key)
+    const threadId = bridge?.threadId ?? null
+    this.bridges.delete(key)
+    this.confirmed.delete(key)
+    this.closeBridgeSockets(key)
+    if (threadId) {
+      if (this.keys.get(threadId) === key) this.keys.delete(threadId)
+      if (this.host.agentId === 'agy') {
+        if (this.host.store.deleteMeta) this.host.store.deleteMeta(AGY_MANAGER_BRIDGE, threadId)
+        else this.host.store.setMeta(AGY_MANAGER_BRIDGE, threadId, null)
+      }
+    }
   }
 
   private bridge(threadId: string): Bridge | undefined {
@@ -521,26 +573,34 @@ export class ClientTools {
     const name = agyScoped
       ? `${MCP_SERVER_NAME}_${key.replaceAll('-', '').slice(0, 12)}`
       : MCP_SERVER_NAME
+    const finalSpecs = agyScoped
+      ? specs.map((spec) => ({
+          ...spec,
+          description: compactDescription(spec.description),
+          inputSchema: compactManagerSchema(spec),
+        }))
+      : specs
+    const fingerprint = this.specsFingerprint(finalSpecs)
+    const alreadyListed = agyScoped && this.confirmed.get(key)?.get(generation) === fingerprint
     const existing = this.bridges.get(key)
-    // 同一个官方进程可能缓存清单，重新接回时沿用已经确认的同一份桥。
-    if (!agyScoped || existing?.generation !== generation || existing.threadId !== threadId)
+    // 同一代次且清单未变时沿用已建桥；切到其他存活代次时按该代次记录还原 listed，不互相覆写。
+    if (
+      !agyScoped ||
+      existing?.generation !== generation ||
+      existing.threadId !== threadId ||
+      this.specsFingerprint(existing.specs) !== fingerprint
+    )
       this.bridges.set(key, {
         threadId,
         name,
-        specs: agyScoped
-          ? specs.map((spec) => ({
-              ...spec,
-              description: compactDescription(spec.description),
-              inputSchema: compactManagerSchema(spec),
-            }))
-          : specs,
+        specs: finalSpecs,
         instructions,
-        listed: false,
+        listed: alreadyListed,
         generation,
       })
     if (threadId) {
       this.keys.set(threadId, key)
-      if (agyScoped && !stored) this.host.store.setMeta(AGY_MANAGER_BRIDGE, threadId, key)
+      if (agyScoped && stored !== key) this.host.store.setMeta(AGY_MANAGER_BRIDGE, threadId, key)
     }
     return {
       key,
@@ -577,6 +637,10 @@ export class ClientTools {
           resolve()
         })
       })
+    } catch (error) {
+      // 超时失败时撤销当前桥并清掉持久 key，下次接回自动轮换全新服务名迫使 agy 重发 tools/list。
+      this.invalidateBridge(key)
+      throw error
     } finally {
       this.listings.delete(key)
     }
@@ -588,8 +652,10 @@ export class ClientTools {
     const bridge = this.bridges.get(key)
     if (!bridge) return
     if (!threadId) {
-      if (bridge.threadId) this.keys.delete(bridge.threadId)
+      if (bridge.threadId && this.keys.get(bridge.threadId) === key)
+        this.keys.delete(bridge.threadId)
       this.bridges.delete(key)
+      if (!this.confirmed.get(key)?.size) this.confirmed.delete(key)
       return
     }
     bridge.threadId = threadId
@@ -603,7 +669,11 @@ export class ClientTools {
     this.cache.delete(threadId)
     if (keepAgyManager && this.bridge(threadId)?.name.startsWith(`${MCP_SERVER_NAME}_`)) return
     const key = this.keys.get(threadId)
-    if (key) this.bridges.delete(key)
+    if (key) {
+      this.bridges.delete(key)
+      this.confirmed.delete(key)
+      this.closeBridgeSockets(key)
+    }
     this.keys.delete(threadId)
   }
 
@@ -658,6 +728,7 @@ export class ClientTools {
     socket.on('error', () => {})
     socket.on('close', () => {
       this.sockets.delete(socket)
+      this.socketKeys.delete(socket)
       for (const controller of calls.values()) controller.abort()
       calls.clear()
     })
@@ -675,7 +746,10 @@ export class ClientTools {
         key = String(message?.key ?? '')
         const found = this.bridges.get(key)
         if (message?.token !== this.secret || !found) socket.destroy()
-        else bridge = found
+        else {
+          bridge = found
+          this.socketKeys.set(socket, key)
+        }
         return
       }
       // agy 可重用此前的 MCP 子进程；持久会话身份不变，但旧桥的权限快照停止使用。
@@ -720,6 +794,7 @@ export class ClientTools {
         return
       case 'tools/list':
         bridge.listed = true
+        this.markConfirmed(key, bridge.generation, bridge.specs)
         if (this.bridges.get(key) === bridge) this.listings.get(key)?.()
         ok({
           tools: bridge.specs.map((spec) => ({

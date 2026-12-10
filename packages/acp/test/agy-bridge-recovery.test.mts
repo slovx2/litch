@@ -1,0 +1,250 @@
+import assert from 'node:assert/strict'
+import { createServer } from 'node:net'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
+import {
+  AGY_MANAGED_SHELL_FIELD,
+  deviceGithubEnvironmentSocket,
+} from '../../shared/src/device-github-environment.mjs'
+import { AcpServer } from '../src/server.mjs'
+import { client, isolate, text, turn, violations } from './client.mjs'
+
+const APPEND_CAPS = JSON.stringify({
+  loadSession: true,
+  promptCapabilities: { image: true, embeddedContext: true, audio: false },
+  sessionCapabilities: { list: {}, resume: {}, close: {} },
+  _meta: { antigravity: { tier: true, systemPrompt: { append: true } } },
+})
+
+const MANAGER_TOOLS = {
+  type: 'namespace',
+  name: 'litch_manager',
+  description: '经理看板。',
+  instructions: '你是经理：先读看板。',
+  tools: [
+    {
+      type: 'function',
+      name: 'summary',
+      description: '看板摘要',
+      inputSchema: { type: 'object', properties: {} },
+    },
+  ],
+}
+
+async function startScopeServer(
+  deviceSocket: string,
+  resolve: (threadId: string) => 'managed' | 'host' | 'pending',
+) {
+  const queries: string[] = []
+  const server = createServer((socket) => {
+    socket.once('data', (data) => {
+      const request = JSON.parse(data.toString())
+      const scope =
+        request.action === 'agy-shell-scope' && typeof request.threadId === 'string'
+          ? (queries.push(request.threadId), resolve(request.threadId))
+          : null
+      socket.end(JSON.stringify({ scope }))
+    })
+  })
+  await new Promise<void>((resolveListen) =>
+    server.listen(deviceGithubEnvironmentSocket(deviceSocket), resolveListen),
+  )
+  return {
+    queries,
+    close: () => new Promise<void>((resolveClose) => server.close(() => resolveClose())),
+  }
+}
+
+async function initDesktop(server: AcpServer, onToolCall?: (params: any) => any) {
+  const desktop = client(server)
+  await desktop.call('initialize', {
+    clientInfo: { name: 'litch', version: '0' },
+    capabilities: {
+      litchExtensions: ['threadCapabilities', 'clientTools', 'resumeTools'],
+      litchClientTools: { namespaces: ['litch_manager'] },
+    },
+  })
+  desktop.onRequest((request) => {
+    if (request.method === 'item/tool/call') {
+      return (
+        onToolCall?.(request.params) ?? {
+          success: true,
+          contentItems: [{ type: 'inputText', text: '{"ok":true}' }],
+        }
+      )
+    }
+    throw new Error(`不应弹出人工审批：${request.method}`)
+  })
+  return desktop
+}
+
+test('跨 harness 切入 agy 全链路（候选→改名→接班核验→提交→首轮）全程停留在 agyManaged 不拉普通进程', async () => {
+  const isolated = await isolate({
+    CHA_ACP_AGENT: 'agy',
+    CHA_BACKGROUND_SHELL: '0',
+    FAKE_ACP_CAPS: APPEND_CAPS,
+  })
+  const deviceSocket = join(isolated.root, 'device.sock')
+  const prefix = 'agy:acp:'
+  const scopeState: 'managed' | 'host' | 'pending' = 'managed'
+  const scopeServer = await startScopeServer(deviceSocket, () => scopeState)
+  const server = new AcpServer(
+    isolated.home,
+    {
+      ...isolated.env,
+      CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
+      CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+      LITCH_DEVICE_SOCKET: deviceSocket,
+    },
+    null,
+    prefix,
+  )
+  try {
+    const desktop = await initDesktop(server)
+    const { thread } = await desktop.call('thread/start', {
+      cwd: isolated.cwd,
+      [AGY_MANAGED_SHELL_FIELD]: true,
+      dynamicTools: [MANAGER_TOOLS],
+    })
+    assert.equal(server.runtime.current(), null, '创建受管候选不应拉起普通进程')
+    // 模拟设备收到 thread/started 先写 ThreadIndex，且 isCandidate 命中返回 managed
+    await desktop.call('thread/name/set', { threadId: thread.id, name: '接班经理' })
+    assert.equal(server.runtime.current(), null, '给受管候选改名不应拉起普通进程')
+    const snapshot = await desktop.call(RESUME_TOOLS_READ, { threadId: thread.id })
+    assert.ok(Array.isArray(snapshot.dynamicTools))
+    assert.equal(server.runtime.current(), null, '接班核验不应拉起普通进程')
+    const scene = { ...isolated, server, desktop }
+    const result = await turn(scene, thread.id, text('tool agy-lazy manager_summary {}'))
+    assert.equal(result.status, 'completed')
+    assert.match(
+      result.items.find((item: any) => item.type === 'agentMessage')?.text ?? '',
+      /"ok":true/,
+    )
+    assert.equal(server.runtime.current(), null, '提交换绑后首轮不应跳普通进程')
+    assert.deepEqual([...violations], [])
+  } finally {
+    await server.close()
+    await scopeServer.close()
+    await isolated.restore()
+  }
+})
+
+test('进程往返切换且 agy 缓存同名 MCP 服务不重发 tools/list 时，不超时且工具调用正常', async () => {
+  const isolated = await isolate({
+    CHA_ACP_AGENT: 'agy',
+    CHA_BACKGROUND_SHELL: '0',
+    FAKE_ACP_CAPS: APPEND_CAPS,
+    FAKE_ACP_CACHE_MCP_BY_NAME: '1',
+  })
+  const deviceSocket = join(isolated.root, 'device.sock')
+  const prefix = 'agy:acp:'
+  let scopeState: 'managed' | 'host' = 'managed'
+  const scopeServer = await startScopeServer(deviceSocket, () => scopeState)
+  const server = new AcpServer(
+    isolated.home,
+    {
+      ...isolated.env,
+      CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
+      CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+      LITCH_DEVICE_SOCKET: deviceSocket,
+    },
+    null,
+    prefix,
+  )
+  try {
+    const desktop = await initDesktop(server)
+    const scene = { ...isolated, server, desktop }
+    const { thread } = await desktop.call('thread/start', {
+      cwd: isolated.cwd,
+      [AGY_MANAGED_SHELL_FIELD]: true,
+      dynamicTools: [MANAGER_TOOLS],
+    })
+    assert.equal(
+      (await turn(scene, thread.id, text('tool agy-lazy manager_summary {}'))).status,
+      'completed',
+    )
+    // 显式切到普通进程（gen 2）
+    scopeState = 'host'
+    assert.equal(
+      (await turn(scene, thread.id, text('tool agy-lazy manager_summary {}'))).status,
+      'completed',
+    )
+    assert.ok(server.runtime.current(), '切到 host 应启用普通进程')
+    // 再切回缓存了同名 MCP 服务、不再重发 tools/list 的 agyManaged（gen 1）
+    scopeState = 'managed'
+    const back = await turn(scene, thread.id, text('tool agy-lazy manager_summary {}'))
+    assert.equal(back.status, 'completed')
+    assert.match(
+      back.items.find((item: any) => item.type === 'agentMessage')?.text ?? '',
+      /"ok":true/,
+    )
+    assert.deepEqual([...violations], [])
+  } finally {
+    await server.close()
+    await scopeServer.close()
+    await isolated.restore()
+  }
+})
+
+test('confirmManagerBridge 超时后自动轮换 key 与服务名，重试 turn/start 恢复成功且审批自动认领', async () => {
+  const isolated = await isolate({
+    CHA_ACP_AGENT: 'agy',
+    CHA_BACKGROUND_SHELL: '0',
+    FAKE_ACP_CAPS: APPEND_CAPS,
+  })
+  const baseEnv: NodeJS.ProcessEnv = {
+    ...isolated.env,
+    CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
+    CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+  }
+  let server = new AcpServer(isolated.home, baseEnv)
+  try {
+    let desktop = await initDesktop(server)
+    const { thread } = await desktop.call('thread/start', {
+      cwd: isolated.cwd,
+      dynamicTools: [MANAGER_TOOLS],
+    })
+    const created = (await isolated.received()).find((entry) => entry.method === 'session/new')
+    const firstServerName = created?.params?.mcpServers?.[0]?.name
+    assert.match(firstServerName, /^litch_[0-9a-f]{12}$/)
+    await server.close()
+
+    // 重启后模拟首个 session/resume 时 agy 丢弃/缓存旧服务名不发 tools/list，触发超时自愈
+    server = new AcpServer(isolated.home, {
+      ...baseEnv,
+      FAKE_ACP_SKIP_FIRST_RESUME_MCP: '1',
+    })
+    let toolCalls = 0
+    desktop = await initDesktop(server, () => {
+      toolCalls += 1
+      return {
+        success: true,
+        contentItems: [{ type: 'inputText', text: '{"recovered":true}' }],
+      }
+    })
+    const scene = { ...isolated, server, desktop }
+    await desktop.call('thread/resume', { threadId: thread.id })
+    const failed = await turn(scene, thread.id, text('hello'))
+    assert.equal(failed.status, 'failed')
+    assert.match(failed.error?.message ?? '', /did not read the Litch MCP tool list/)
+    // 重试 turn/start：自动生成新 UUID 与全新服务名，迫使 agy 重发 tools/list，审批自动命中新服务名
+    const recovered = await turn(scene, thread.id, text('tool agy-lazy manager_summary {}'))
+    assert.equal(recovered.status, 'completed')
+    assert.equal(toolCalls, 1)
+    assert.match(
+      recovered.items.find((item: any) => item.type === 'agentMessage')?.text ?? '',
+      /"recovered":true/,
+    )
+    const resumes = (await isolated.received()).filter((entry) => entry.method === 'session/resume')
+    assert.equal(resumes.length, 2)
+    assert.equal(resumes[0]?.params?.mcpServers?.[0]?.name, firstServerName)
+    const rotatedServerName = resumes[1]?.params?.mcpServers?.[0]?.name
+    assert.match(rotatedServerName, /^litch_[0-9a-f]{12}$/)
+    assert.notEqual(rotatedServerName, firstServerName)
+    assert.deepEqual([...violations], [])
+  } finally {
+    await server.close()
+    await isolated.restore()
+  }
+})

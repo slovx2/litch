@@ -21,6 +21,8 @@ export const MANAGER_METHOD = {
   reset: 'litch/manager/reset',
   resetPreview: 'litch/manager/reset/preview',
   resetCancel: 'litch/manager/reset/cancel',
+  resetRetryHandover: 'litch/manager/reset/retryHandover',
+  resetDismissHandover: 'litch/manager/reset/dismissHandover',
   boardRead: 'litch/manager/board/read',
   answersSubmit: 'litch/manager/answers/submit',
   feedbackSubmit: 'litch/manager/feedback/submit',

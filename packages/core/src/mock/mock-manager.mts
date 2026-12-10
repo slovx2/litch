@@ -877,9 +877,31 @@ export function createMockManagers(host: MockManagerHost) {
       }
       result = { manager }
     } else if (name === 'managers.reset.cancel') {
-      if (manager.reset?.phase === 'waiting') manager.reset.phase = 'idle'
-      else if (['summarizing', 'applying'].includes(manager.reset?.phase ?? ''))
+      if (manager.reset?.phase === 'waiting' || manager.reset?.phase === 'summaryFailed') {
+        manager.reset.phase = 'idle'
+        delete manager.reset.error
+      } else if (['summarizing', 'applying'].includes(manager.reset?.phase ?? ''))
         throw new ChannelError('busy', 'Manager reset is applying', phrase('manager.resetApplying'))
+      result = { manager }
+    } else if (name === 'managers.reset.retryHandover') {
+      if (!manager.reset?.operation?.committed || manager.reset.operation.handover !== 'failed')
+        throw new ChannelError('invalid', 'There is no failed handover to retry.')
+      manager.reset = {
+        ...manager.reset,
+        phase: 'ready',
+        operation: { ...manager.reset.operation, handover: 'accepted' },
+      }
+      delete manager.reset.error
+      result = { manager }
+    } else if (name === 'managers.reset.dismissHandover') {
+      if (manager.reset?.operation?.committed && manager.reset.operation.handover === 'failed') {
+        manager.reset = {
+          ...manager.reset,
+          phase: 'ready',
+          operation: { ...manager.reset.operation, handover: 'accepted' },
+        }
+        delete manager.reset.error
+      }
       result = { manager }
     } else if (name === 'managers.reset') {
       const input = params as Commands['managers.reset']['params']
@@ -1375,6 +1397,8 @@ export function createMockManagers(host: MockManagerHost) {
         'managers.reset',
         'managers.reset.preview',
         'managers.reset.cancel',
+        'managers.reset.retryHandover',
+        'managers.reset.dismissHandover',
         'managers.answers.submit',
         'managers.feedback.submit',
         'managers.decision.reopen',

@@ -1,6 +1,6 @@
 import type { ManagerResetPreview, ManagerResetTarget, ManagerView } from '@litch/core'
 import { useEffect, useRef, useState } from 'react'
-import { Platform, Text } from 'react-native'
+import { Platform, Pressable, Text, View } from 'react-native'
 import { whyNot } from '../../../../../packages/ui/src/app/errors.ts'
 import { useAgyAccounts } from '../../../../../packages/ui/src/devices/hconfig/useAgyAccounts.ts'
 import { useChannel } from '../../shell/services'
@@ -151,6 +151,40 @@ export function useManagerReset(manager: ManagerView, online: boolean, resetTarg
       setSending(false)
     }
   }
+  const retryHandover = async () => {
+    if (!online || submitting.current) return
+    submitting.current = true
+    setSending(true)
+    setError('')
+    try {
+      await channel.command('managers.reset.retryHandover', {
+        deviceId: manager.deviceId,
+        managerId: manager.id,
+      })
+    } catch (cause) {
+      setError(whyNot(cause, t))
+    } finally {
+      submitting.current = false
+      setSending(false)
+    }
+  }
+  const dismissHandover = async () => {
+    if (!online || submitting.current) return
+    submitting.current = true
+    setSending(true)
+    setError('')
+    try {
+      await channel.command('managers.reset.dismissHandover', {
+        deviceId: manager.deviceId,
+        managerId: manager.id,
+      })
+    } catch (cause) {
+      setError(whyNot(cause, t))
+    } finally {
+      submitting.current = false
+      setSending(false)
+    }
+  }
   const cancelActions: HeaderAction[] = state.cancellable
     ? [
         {
@@ -207,25 +241,77 @@ export function useManagerReset(manager: ManagerView, online: boolean, resetTarg
     menu: manager.status === 'active' ? [action] : [],
     status:
       resetTarget && ((operation && active) || phase === 'failed' || state.handoverFailed) ? (
-        <Text
-          testID="manager-reset-status"
-          accessibilityLiveRegion="polite"
-          style={{ color: state.handoverFailed ? c.err : c.ink2, padding: 12 }}
-        >
-          {state.handoverFailed
-            ? t('manager.resetHandoverFailed')
-            : phase === 'failed'
-              ? manager.reset?.error || t('manager.reset')
-              : operation
-                ? t('manager.resetTargetWaiting', {
-                    source: resetSettingsLabel(operation.source, t),
-                    target: resetSettingsLabel(operation.target, t),
-                  })
-                : ''}
-          {operation && (phase === 'failed' || state.handoverFailed)
-            ? `\n${resetSettingsLabel(operation.source, t)} → ${resetSettingsLabel(operation.target, t)}`
-            : ''}
-        </Text>
+        <View style={{ padding: 12, gap: 8 }}>
+          <Text
+            testID="manager-reset-status"
+            accessibilityLiveRegion="polite"
+            style={{ color: state.handoverFailed ? c.err : c.ink2 }}
+          >
+            {state.handoverFailed
+              ? t('manager.resetHandoverFailed')
+              : phase === 'failed'
+                ? manager.reset?.error || t('manager.reset')
+                : operation
+                  ? t(
+                      phase === 'applying'
+                        ? 'manager.resetTargetApplying'
+                        : 'manager.resetTargetWaiting',
+                      {
+                        source: resetSettingsLabel(operation.source, t),
+                        target: resetSettingsLabel(operation.target, t),
+                      },
+                    )
+                  : ''}
+            {operation && (phase === 'failed' || state.handoverFailed)
+              ? `\n${resetSettingsLabel(operation.source, t)} → ${resetSettingsLabel(operation.target, t)}`
+              : ''}
+          </Text>
+          {state.handoverFailed ? (
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable
+                testID="manager-handover-retry"
+                accessibilityRole="button"
+                disabled={!online || sending}
+                onPress={() => {
+                  void retryHandover()
+                }}
+                style={{
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  borderRadius: 6,
+                  borderWidth: 1,
+                  borderColor: c.line2,
+                  opacity: !online || sending ? 0.5 : 1,
+                }}
+              >
+                <Text style={{ color: c.ink, fontSize: 13 }}>
+                  {t('manager.resetRetryHandover')}
+                </Text>
+              </Pressable>
+              <Pressable
+                testID="manager-handover-dismiss"
+                accessibilityRole="button"
+                disabled={!online || sending}
+                onPress={() => {
+                  void dismissHandover()
+                }}
+                style={{
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  borderRadius: 6,
+                  borderWidth: 1,
+                  borderColor: c.line2,
+                  opacity: !online || sending ? 0.5 : 1,
+                }}
+              >
+                <Text style={{ color: c.ink2, fontSize: 13 }}>
+                  {t('manager.resetDismissHandover')}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+          {error ? <Text style={{ color: c.err, fontSize: 12 }}>{error}</Text> : null}
+        </View>
       ) : null,
     overlay: (
       <>
