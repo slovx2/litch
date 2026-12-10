@@ -24,6 +24,7 @@ const commands = [
   'managers.create',
   'managers.update',
   'managers.reset',
+  'managers.reset.retryHandover',
   'managers.answers.submit',
   'managers.feedback.submit',
   'managers.question.ask',

@@ -290,10 +290,8 @@ test('275 条工作线接班：计时换绑与关系发布，所有客户端关�
       }
       return threadStarted(harness, thread)
     }
-    await env.client.call(MANAGER_METHOD.reset, env.input(plan))
-    await until(() => env.running('claude-code', env.oldId), '源摘要')
     const start = performance.now()
-    env.end('claude-code', env.oldId)
+    await env.client.call(MANAGER_METHOD.reset, env.input(plan))
     await until(() => env.running('codex', env.current().threadId), '接班首轮', 60_000)
     const elapsed = performance.now() - start
     const nextId = env.current().threadId
@@ -317,8 +315,9 @@ test('275 条工作线接班：计时换绑与关系发布，所有客户端关�
 })
 
 for (const source of ['claude-code', 'codex'])
-  test(`${source} 跨引擎换绑：源摘要、目标配置、工作线与历史不丢，重复请求不重建`, async () => {
+  test(`${source} 跨引擎换绑：跳过旧摘要直切、目标配置、工作线与历史不丢，重复请求不重建`, async () => {
     const env = await setup(source)
+    let releaseStart: (() => void) | undefined
     try {
       const child = await startChild(
         env.tree,
@@ -337,24 +336,34 @@ for (const source of ['claude-code', 'codex'])
       const plan = await env.preview()
       assert.equal(plan.canSubmit, true, JSON.stringify(plan.reasons))
       assert.equal(plan.mode, 'replace')
+      const origReadWindow = env.tree.readWindow.bind(env.tree)
+      let enteredApply = false
+      const gate = new Promise<void>((resolve) => {
+        releaseStart = resolve
+      })
+      env.tree.readWindow = async (...args) => {
+        enteredApply = true
+        await gate
+        return origReadWindow(...args)
+      }
       const request = env.input(plan)
       await Promise.all([
         env.client.call(MANAGER_METHOD.reset, request),
         env.client.call(MANAGER_METHOD.reset, request),
       ])
       assert.equal(env.device.managers.resets.held(env.oldId), true)
-      await until(() => env.running(source, env.oldId), '源引擎摘要')
-      // 后台结果现在可在活动回合插话；内部连接仍必须挡住接班摘要期间的新输入。
+      await until(() => enteredApply, '进入 applying 建候选')
+      // 内部连接仍必须挡住切换期间发给旧线程的新输入。
       const sourceLink = await env.tree.link(source)
       await assert.rejects(
         sourceLink.request('turn/steer', {
           threadId: env.oldId,
-          expectedTurnId: env.tree.activeTurn(env.oldId),
-          input: [{ type: 'text', text: '后台结果不应进入交接摘要', text_elements: [] }],
+          expectedTurnId: 't-any',
+          input: [{ type: 'text', text: '后台结果不应进入旧会话', text_elements: [] }],
         }),
         /reset/,
       )
-      env.end(source, env.oldId)
+      releaseStart?.()
       await until(() => env.current().threadId !== env.oldId, '跨引擎提交', 5000)
       const current = env.current()
       assert.equal(current.harness, plan.target.harness)
@@ -403,11 +412,12 @@ for (const source of ['claude-code', 'codex'])
       )
       await assert.rejects(oldLink.request('thread/resume', { threadId: env.oldId }), /read-only/)
     } finally {
+      releaseStart?.()
       await env.close()
     }
   })
 
-test('只读预览拒绝未验目标、权限提升、活动 goal 和派活型号冲突；过期确认不启动摘要', async () => {
+test('只读预览拒绝未验目标、权限提升、活动 goal 和派活型号冲突；过期确认不启动重置', async () => {
   const env = await setup()
   try {
     const preview = await env.preview('pi')
@@ -555,15 +565,23 @@ test('Claude 改强度强制换线程，同有效设置仍刷新；跨引擎等�
   }
 })
 
-test('摘要失败只可用原 requestId 和目标 boardOnly 二次确认，不接受新目标或裸旧请求', async () => {
+test('历史残留 summaryFailed 只可用原 requestId 和目标 boardOnly 二次确认或取消；残留 summarizing 自动继续', async () => {
   const env = await setup()
   try {
     const plan = await env.preview()
     const request = env.input(plan)
+    const managers = env.device.managers
+    // 模拟升级前持久化的 summaryFailed 状态
+    const targetStart = env.codex.handlers['thread/start']!
+    env.codex.handlers['thread/start'] = () => {
+      throw new Error('pause before commit')
+    }
     await env.client.call(MANAGER_METHOD.reset, request)
-    await until(() => env.claude.running(env.oldId), '摘要')
-    env.end('claude-code', env.oldId, '', 'failed')
-    await until(() => env.current().reset?.phase === 'summaryFailed', '摘要失败')
+    await until(() => env.current().reset?.phase === 'failed', '先落盘原操作记录', 5000)
+    const saved = managers.store.reset(env.manager.id)!
+    const { candidateStarting: _candidateStarting, ...legacy } = saved
+    env.codex.handlers['thread/start'] = targetStart
+    managers.store.saveReset({ ...legacy, phase: 'summaryFailed', error: 'legacy summary failed' })
     await assert.rejects(
       env.client.call(MANAGER_METHOD.reset, {
         ...request,
@@ -585,7 +603,7 @@ test('摘要失败只可用原 requestId 和目标 boardOnly 二次确认，不�
       /./,
     )
     await env.client.call(MANAGER_METHOD.reset, { ...request, boardOnly: true })
-    await until(() => env.current().threadId !== env.oldId, '仅按看板接班', 5000)
+    await until(() => env.current().threadId !== env.oldId, '按交接包接班', 5000)
     assert.equal(env.current().harness, 'codex')
   } finally {
     await env.close()
@@ -603,8 +621,6 @@ test('候选命名失败保留候选，模拟进程恢复复用同一线程，�
       throw new Error('name failure')
     }
     await env.client.call(MANAGER_METHOD.reset, request)
-    await until(() => env.claude.running(env.oldId), '摘要')
-    env.end('claude-code', env.oldId)
     await until(() => env.current().reset?.phase === 'failed', '候选命名失败', 5000)
     const record = env.device.managers.store.reset(env.manager.id)!
     assert.ok(record.candidate)
@@ -667,8 +683,6 @@ for (const ackLost of [false, true])
       }
       const request = env.input(await env.preview())
       await env.client.call(MANAGER_METHOD.reset, request)
-      await until(() => env.claude.running(env.oldId), '摘要')
-      env.end('claude-code', env.oldId)
       await until(() => env.current().threadId !== env.oldId, '已提交', 5000)
       await until(() => env.current().reset?.operation?.handover === 'failed', '接班失败投影', 5000)
       assert.equal(env.device.managers.resets.handoverPending(env.current().threadId), false)
@@ -777,8 +791,6 @@ test('固定经理线程的任务（含 paused）与未结束运行阻止切换�
       return {}
     }
     await env.client.call(MANAGER_METHOD.reset, env.input(plan))
-    await until(() => env.claude.running(env.oldId), '摘要')
-    env.end('claude-code', env.oldId)
     await until(() => env.current().reset?.phase === 'failed', '提交前任务复核', 5000)
     assert.equal(env.current().threadId, env.oldId)
     assert.ok(env.current().reset?.error?.includes('经理巡检'))
@@ -802,13 +814,24 @@ test('新扩展逐接收连接协商，旧客户端看不到操作明细，也�
       old.call(MANAGER_METHOD.reset, env.input(plan)),
       (error: any) => error.data.litch === 'extensionRequired',
     )
+    let releaseStart: (() => void) | undefined
+    const origReadWindow = env.tree.readWindow.bind(env.tree)
+    let enteredStart = false
+    const gate = new Promise<void>((resolve) => {
+      releaseStart = resolve
+    })
+    env.tree.readWindow = async (...args) => {
+      enteredStart = true
+      await gate
+      return origReadWindow(...args)
+    }
     await env.client.call(MANAGER_METHOD.reset, env.input(plan))
-    await until(() => env.claude.running(env.oldId), '摘要')
+    await until(() => enteredStart, '进入切换')
     const oldResponse = await old.call(MANAGER_METHOD.list, {})
     assert.equal(oldResponse.managers[0].reset.operation, undefined)
     const currentResponse = await env.client.call(MANAGER_METHOD.list, {})
     assert.equal(currentResponse.managers[0].reset.operation.requestId, 'handover-1')
-    env.end('claude-code', env.oldId)
+    releaseStart?.()
     await until(() => env.current().threadId !== env.oldId, '提交', 5000)
     await until(
       () =>
@@ -831,8 +854,6 @@ test('旧 requestId 的幂等回执独立返回，不覆盖下一次重置的当
   try {
     const first = env.input(await env.preview())
     await env.client.call(MANAGER_METHOD.reset, first)
-    await until(() => env.claude.running(env.oldId), '第一份摘要')
-    env.end('claude-code', env.oldId)
     await until(() => env.current().threadId !== env.oldId, '第一次提交', 5000)
     const nextId = env.current().threadId
     await until(() => env.running('codex', nextId), '接班')
@@ -869,8 +890,6 @@ for (const stage of ['startResultUnknown', 'commitIntent'] as const)
       }
       const request = env.input(await env.preview())
       await env.client.call(MANAGER_METHOD.reset, request)
-      await until(() => env.claude.running(env.oldId), '摘要')
-      env.end('claude-code', env.oldId)
       await until(() => env.current().reset?.phase === 'failed', '故障停在提交前', 5000)
       assert.equal(env.current().threadId, env.oldId)
       assert.equal(env.device.managers.store.reset(env.manager.id)?.committed, undefined)
@@ -952,12 +971,13 @@ test('交接索引覆盖摘要遗漏、空闲待验收、已答未投递与待�
     env.claude.end(temporary, 'completed', '依据已记录')
     await until(() => !env.device.managers.questions.busy(env.manager.id), '旧旁问结束')
     const plan = await env.preview()
+    // 模拟切换前处于 waiting，此时用户答复了决策并排进队列
+    await env.client.call('turn/start', { threadId: env.oldId, input: [] })
     await env.client.call(MANAGER_METHOD.reset, env.input(plan))
-    await until(() => env.claude.running(env.oldId), '摘要')
     writer.answers(env.manager.id, [
       { decisionId: decision.id, revision: 1, optionId: null, text: '用户已答，但等待接班处理' },
     ])
-    env.claude.end(env.oldId, 'completed', '只有一条简短摘要，遗漏验收和答复。')
+    env.claude.end(env.oldId, 'completed', '旧经理最后一轮回复')
     await until(() => env.current().threadId !== env.oldId, '提交', 5000)
     await until(() => env.running('codex', env.current().threadId), '首轮接班', 5000)
     const text = String(
@@ -977,7 +997,12 @@ test('交接索引覆盖摘要遗漏、空闲待验收、已答未投递与待�
     )
     assert.ok(index.sections.answeredPending.entries.some((one: any) => one.id === decision.id))
     assert.ok(index.sections.decisions.entries.some((one: any) => one.id === backgroundDecision.id))
-    assert.equal(text.includes('摘要可能过时'), true)
+    assert.equal(text.includes('旧经理最后一轮回复'), true)
+    assert.equal(text.includes('litch_sessions.read'), true)
+    assert.equal(
+      index.history.threads.some((entry: any) => entry.threadId === env.oldId),
+      true,
+    )
     assert.equal(JSON.stringify(index).includes('approve-'), false)
     assert.ok(
       env.claude.seen.some(
@@ -1019,8 +1044,8 @@ test('回报读取卡在 await 时跨引擎提交，读取完成后只投当前�
       release = resolve
     })
     const plan = await env.preview()
+    await env.client.call('turn/start', { threadId: env.oldId, input: [] })
     await env.client.call(MANAGER_METHOD.reset, env.input(plan))
-    await until(() => env.claude.running(env.oldId), '源摘要')
     env.tree.read = async (threadId, includeTurns, latest) => {
       if (threadId === child.threadId && !captured) {
         captured = true
@@ -1030,7 +1055,7 @@ test('回报读取卡在 await 时跨引擎提交，读取完成后只投当前�
     }
     env.claude.end(child.threadId, 'completed', '跨提交点的完整回报')
     await until(() => captured, '回报读取挂起')
-    env.claude.end(env.oldId, 'completed', '交接')
+    env.claude.end(env.oldId, 'completed', '收尾')
     await until(() => env.current().threadId !== env.oldId, '跨引擎提交', 5000).catch((error) => {
       throw new Error(
         `${String(error)}\n${JSON.stringify(env.current().reset)}\n${env.logs.slice(-12).join('\n')}`,
@@ -1208,8 +1233,6 @@ for (const [harness, rulesFirst] of [
       assert.equal(plan.mode, harness === 'claude-code' ? 'refresh' : 'replace')
       await env.client.call(MANAGER_METHOD.reset, env.input(plan))
       if (harness === 'codex') {
-        await until(() => env.running(harness, threadId), '旧线程生成交接摘要')
-        env.end(harness, threadId)
         await until(() => env.current().threadId !== threadId, '新线程已提交')
         threadId = env.current().threadId
         await until(() => env.running(harness, threadId), '新线程接班')
@@ -1405,8 +1428,6 @@ for (const harness of ['claude-code', 'codex']) {
         const plan = await env.preview(harness)
         assert.equal(plan.mode, 'replace')
         await env.client.call(MANAGER_METHOD.reset, env.input(plan))
-        await until(() => env.running(harness, env.oldId), '用户确认后生成交接摘要')
-        env.end(harness, env.oldId)
         await until(() => env.current().threadId !== env.oldId, '确认接班后才换线程')
       }
       await until(

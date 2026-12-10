@@ -92,16 +92,6 @@ test('原生 Codex 经理恢复不补工具，重置的新线程按当前开关�
     await client.call(MANAGER_METHOD.reset, { managerId: manager.id })
     await until(
       () => {
-        const reset = env.device.managers.manager(manager.id).reset
-        assert.notEqual(reset?.phase, 'failed', JSON.stringify(reset))
-        return tree.isActive(threadId)
-      },
-      '交接摘要开始',
-      5000,
-    )
-    end('交接摘要')
-    await until(
-      () => {
         const current = env.device.managers.manager(manager.id)
         assert.ok(
           !['failed', 'summaryFailed'].includes(current.reset!.phase),
@@ -113,6 +103,11 @@ test('原生 Codex 经理恢复不补工具，重置的新线程按当前开关�
       5000,
     )
     const current = env.device.managers.manager(manager.id)
+    assert.equal(
+      sentTo(env.codex, 'turn/start').filter((p) => p.threadId === threadId).length,
+      1,
+      '方案 C 不再在旧线程跑默认摘要回合',
+    )
     const tools = tree.store.tools(current.threadId)! as { name: string }[]
     for (const name of [
       'litch_browser',

@@ -1667,6 +1667,16 @@ export function createCore(options: CoreOptions): Core {
           const { deviceId, managerId } = params as Commands['managers.reset.cancel']['params']
           return await deviceOf(deviceId).managers.cancelReset(managerId)
         }
+        case 'managers.reset.retryHandover': {
+          const { deviceId, managerId } =
+            params as Commands['managers.reset.retryHandover']['params']
+          return await deviceOf(deviceId).managers.retryHandover(managerId)
+        }
+        case 'managers.reset.dismissHandover': {
+          const { deviceId, managerId } =
+            params as Commands['managers.reset.dismissHandover']['params']
+          return await deviceOf(deviceId).managers.dismissHandover(managerId)
+        }
         case 'managers.reset': {
           const { deviceId, ...input } = params as Commands['managers.reset']['params']
           return await deviceOf(deviceId).managers.reset(input)

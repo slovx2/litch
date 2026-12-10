@@ -167,6 +167,20 @@
     },
     {
       "kind": "ClientRequest",
+      "method": "litch/manager/reset/retryHandover",
+      "requiresExtension": "litchManagerResetTarget",
+      "params": { "$ref": "#/definitions/IdParams" },
+      "response": { "$ref": "manager-reset-target.json#/definitions/ManagerResponse" }
+    },
+    {
+      "kind": "ClientRequest",
+      "method": "litch/manager/reset/dismissHandover",
+      "requiresExtension": "litchManagerResetTarget",
+      "params": { "$ref": "#/definitions/IdParams" },
+      "response": { "$ref": "manager-reset-target.json#/definitions/ManagerResponse" }
+    },
+    {
+      "kind": "ClientRequest",
       "method": "litch/manager/board/read",
       "params": { "$ref": "#/definitions/IdParams" },
       "response": { "$ref": "#/definitions/BoardResponse" }

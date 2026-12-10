@@ -83,6 +83,24 @@
   color: var(--ink-2);
   font-size: calc(12px * var(--fs));
 }
+.reset-target-handover-alert {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.reset-target-handover-alert .reset-target-status {
+  color: var(--err);
+}
+.reset-target-inline-btn {
+  padding: 2px 8px;
+  font-size: calc(12px * var(--fs));
+}
+.reset-target-handover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .reset-target-actions {
   flex-wrap: wrap;
   flex-shrink: 0;

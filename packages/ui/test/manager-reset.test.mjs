@@ -169,8 +169,15 @@ test('支持接班的设备等待时显示已确认源目标和取消；提交�
         reset: { ...manager('waiting', 'replace').reset, operation },
       })
       assert.match(waiting, /Claude Code → Codex/)
+      assert.match(waiting, lang === 'zh-CN' ? /等待空闲/ : /Waiting for idle/)
       assert.match(waiting, /manager-reset-cancel/)
       assert.doesNotMatch(waiting, /disabled=""/)
+      const applying = render({
+        ...manager('applying', 'replace'),
+        reset: { ...manager('applying', 'replace').reset, operation },
+      })
+      assert.match(applying, lang === 'zh-CN' ? /正在切换会话/ : /Switching session/)
+      assert.doesNotMatch(applying, /manager-reset-cancel/)
       const failed = render({
         ...manager('ready', 'replace'),
         reset: {
@@ -182,6 +189,10 @@ test('支持接班的设备等待时显示已确认源目标和取消；提交�
         failed,
         lang === 'zh-CN' ? /新会话已创建，接班失败/ : /New session created; handover failed/,
       )
+      assert.match(failed, /data-act="manager-handover-retry"/)
+      assert.match(failed, /data-act="manager-handover-dismiss"/)
+      assert.match(failed, lang === 'zh-CN' ? /重试接班/ : /Retry handover/)
+      assert.match(failed, lang === 'zh-CN' ? /忽略/ : /Dismiss/)
     }
   } finally {
     delete globalThis.__resetFeatures

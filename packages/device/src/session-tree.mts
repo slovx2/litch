@@ -50,7 +50,12 @@ import type { EngineLink } from './engine-link.mjs'
 import type { DeviceManagers } from './manager.mjs'
 import { projectedRelations } from './manager-relations.mjs'
 import type { HarnessSource } from './session.mjs'
-import { SessionRecoveryBudget, sessionHistory } from './session-history.mjs'
+import {
+  type HistoryWindow,
+  SessionRecoveryBudget,
+  sessionHistory,
+  sessionHistoryWindow,
+} from './session-history.mjs'
 import { isUserRequest, pendingRequestExcerpt, SessionPending } from './session-pending.mjs'
 import { SessionQuestions } from './session-questions.mjs'
 import type { QueuedNote, SessionStore } from './session-store.mjs'
@@ -478,6 +483,23 @@ export class SessionTree {
     try {
       const thread = await sessionHistory(reader, threadId, includeTurns, latest)
       return { harness, thread }
+    } finally {
+      if (reader !== link) reader.close()
+    }
+  }
+
+  /** 按需窗口读取一个会话的回合（支持 beforeTurn 向前翻页）。 */
+  async readWindow(
+    threadId: string,
+    limit: number,
+    beforeTurn?: string,
+  ): Promise<{ harness: string } & HistoryWindow> {
+    const harness = await this.owner(threadId)
+    const link = await this.link(harness)
+    const reader = await this.host.openEngineLink(harness)
+    try {
+      const window = await sessionHistoryWindow(reader, threadId, limit, beforeTurn)
+      return { harness, ...window }
     } finally {
       if (reader !== link) reader.close()
     }

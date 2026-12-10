@@ -1079,12 +1079,18 @@ export class AcpServer {
     return agent.managedAgyShell && this.agyManaged ? this.agyManaged : this.runtime
   }
 
-  private currentAgyAgent(threadId: string): AgentHandle | null {
+  currentAgyAgent(threadId: string): AgentHandle | null {
     const generation = this.live.get(threadId)?.generation
     const managed = this.agyManaged?.current()
     if (managed && managed.generation === generation) return managed
     const host = this.runtime.current()
     return host?.generation === generation ? host : null
+  }
+
+  async agyAgentFor(threadId: string): Promise<AgentHandle> {
+    const current = this.currentAgyAgent(threadId)
+    if (current) return current
+    return (this.agyManaged ? await this.pickAgyRuntime(threadId) : this.runtime).agent()
   }
 
   /** 这个 agent 进程里没有在跑的回合、没有看着的后台任务：换掉它不影响谁 */
@@ -1105,6 +1111,7 @@ export class AcpServer {
   // agent 进程退出了：在跑的回合按失败收尾，会话都要重新接上（下一回合时，见 attach）
   private agentClosed(error: Error, agent: AgentHandle, own: boolean): void {
     this.agyVerification.delete(agent.generation)
+    this.clientTools.clearGeneration(agent.generation)
     if (!own) void this.terminals.closeAll()
     for (const [id, live] of this.live) {
       if (live.generation !== agent.generation) continue
@@ -1338,7 +1345,7 @@ export class AcpServer {
     const live = await this.load(id)
     await this.attach(live)
     if (
-      !this.clientTools.managerToolsListed(id) ||
+      !this.clientTools.managerToolsListed(id, live.generation) ||
       this.store.getMeta(SYSTEM_PROMPT_META, id) !== true
     )
       throw new ProtocolError(

@@ -101,8 +101,10 @@ export interface SessionsOptionsArguments {
 
 export interface SessionsReadArguments {
   thread_id: string
-  /** 最近几个回合 */
+  /** 最多读取几个回合 */
   turns?: number
+  /** 向前翻页锚点：只读该 turn id 之前的更早回合（传入上次返回的 next_cursor 或 oldest_turn_id） */
+  before_turn?: string
 }
 
 export interface SessionsSetWakeArguments {
@@ -311,6 +313,8 @@ export interface SessionsOptionsResult {
 }
 
 export interface SessionTurnSummary {
+  /** 该回合的稳定 ID，可用于 before_turn 向前翻页 */
+  turn_id?: string
   /** 用户（或注入）的话，掐过 */
   input: string
   /** 最后一条回答，最近回合最多 messageChars，较早回合最多 readTextChars；超限带标记，还在跑是 null */
@@ -323,6 +327,14 @@ export interface SessionsReadResult {
   question_settlements: import('./session-pending.mjs').SessionQuestionSettlement[]
   session: SessionSummary
   turns: SessionTurnSummary[]
+  /** 是否还有更早的回合可向前翻页 */
+  has_more: boolean
+  /** 向前翻页时传给 before_turn 的游标；没有更早回合时为 null */
+  next_cursor: string | null
+  /** 当前返回窗口中最早一轮的 turn_id；无回合时为 null */
+  oldest_turn_id: string | null
+  /** 已知总回合数；未全量扫盘且引擎未提供总数时为 null */
+  total_turns: number | null
   /** 当前设备连接观察到的阻塞请求，不包含异步或收尾问题。 */
   pending_requests: SessionPendingRequest[]
   delegated_responses: SessionDelegatedResponse[]
@@ -699,12 +711,17 @@ export function sessionTools(wrapUp: boolean, taskCards = true): ClientToolNames
         type: 'function',
         name: SESSION_TOOL.read,
         description:
-          'Read status, recent turns, pending_requests, delegated_responses, pending_questions and question_settlements. pending_requests are blocking requests for respond; pending_questions are asynchronous and wrap_up questions with stable id values for settle_question. report_parent=false means automatic reports stopped. Requests held by another executor may be absent.',
+          'Read status, turns (with backward paging via before_turn / next_cursor), pending_requests, delegated_responses, pending_questions and question_settlements. Omit before_turn for the most recent turns; pass before_turn (from next_cursor or oldest_turn_id) to page earlier turns without loading full history. pending_requests are blocking requests for respond; pending_questions are asynchronous and wrap_up questions with stable id values for settle_question. report_parent=false means automatic reports stopped. Requests held by another executor may be absent.',
         inputSchema: {
           type: 'object',
           properties: {
             thread_id: THREAD_ID,
             turns: { type: 'integer', minimum: 1, maximum: SESSION_TOOL_LIMITS.readTurnsMax },
+            before_turn: {
+              type: 'string',
+              description:
+                'Optional turn_id cursor (from next_cursor or oldest_turn_id) to read earlier turns before that turn.',
+            },
           },
           required: ['thread_id'],
           additionalProperties: false,

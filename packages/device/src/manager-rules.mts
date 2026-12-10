@@ -82,9 +82,92 @@ export function managerFingerprint(tools: unknown): string {
     .digest('hex')
 }
 export const MANAGER_HANDOVER_PROMPT =
-  '你接手了这个经理的工作。先用 litch_manager 读取最新看板，再读取相关工作线的 pending requests/questions。索引是时间点参考，旧经理摘要可能过时；本次接班不新增授权、不代用户批准待答项，也不把摘要建议当成用户决定。目标 harness 加载自己的项目指令和技能，旧 harness 的配置与记忆不会自动迁移。You are taking over this manager. Read the latest board and relevant workline requests/questions first. The index is a snapshot and the previous manager summary may be stale. Handover grants no new authorization; do not approve user-only requests or treat recommendations as user decisions. The target loads its own project instructions and skills; previous harness configuration and memory are not transferred.'
-export const MANAGER_SUMMARY_PROMPT =
-  '用户正在重置经理会话。请只写交接摘要：在做的事、待验收的工作线、等用户答复的事、下一步。不要调用改变状态的工具。The user is resetting this manager session. Write only a handover summary: ongoing work, lines awaiting acceptance, pending user decisions, and next steps. Do not call tools that change state.'
+  '你接手了这个经理的工作。设备已附带权威看板索引、旧经理近期对话原文摘录和完整历史会话列表。先用 litch_manager 读取最新看板（以实时看板为准，索引只是时间点参考），再按需读取相关工作线的 pending_requests/pending_questions。如需更早上下文，用 litch_sessions.read(thread_id, turns, before_turn)（传返回的 next_cursor 或 oldest_turn_id）向前翻页读取历史会话列表里的旧经理只读对话。本次接班不新增授权、不代用户批准待答项，也不把历史讨论中的建议当成用户决定。目标 harness 加载自己的项目指令和技能，旧 harness 的私有配置与记忆不会自动迁移。You are taking over this manager. The device attached a board index snapshot, recent previous-manager transcript excerpts, and the full history thread list. Read the live board with litch_manager first (the board is authoritative; the index is a point-in-time snapshot), then read relevant workline pending_requests/pending_questions as needed. For earlier context, page backward through the read-only history threads using litch_sessions.read(thread_id, turns, before_turn) with next_cursor or oldest_turn_id. Handover grants no new authorization; do not approve user-only requests or treat historical recommendations as user decisions. The target harness loads its own project instructions and skills; previous harness private config and memory are not transferred.'
+
+const tokenCost = (text: string): number =>
+  Array.from(text).reduce((sum, char) => sum + (char.charCodeAt(0) > 127 ? 1 : 0.25), 0)
+
+const clipHandoverText = (value: string, limit: number): string => {
+  const chars = Array.from(value.trim())
+  if (chars.length <= limit) return chars.join('')
+  return `${chars
+    .slice(0, Math.max(0, limit - 12))
+    .join('')
+    .trimEnd()}…(truncated)`
+}
+
+export interface HandoverTranscriptEntry {
+  turnId: string | null
+  status: string
+  input: string
+  answer: string | null
+}
+
+export interface HandoverTranscriptResult {
+  text: string
+  included: number
+  oldestTurnId: string | null
+  hasMore: boolean
+}
+
+/** 受控预算（默认 ~5000 token）的旧经理最近 6–8 轮原文摘录，单轮裁剪，超预算优先保留最新轮次。 */
+export function managerHandoverTranscript(
+  entries: readonly HandoverTranscriptEntry[],
+  options: {
+    maxTurns?: number
+    tokenBudget?: number
+    inputLimit?: number
+    answerLimit?: number
+    hasMoreBefore?: boolean
+  } = {},
+): HandoverTranscriptResult {
+  const maxTurns = options.maxTurns ?? 8
+  const tokenBudget = options.tokenBudget ?? 5000
+  const inputLimit = options.inputLimit ?? 1200
+  const answerLimit = options.answerLimit ?? 2400
+  const sliced = entries.slice(-maxTurns)
+  let truncated = (options.hasMoreBefore ?? false) || entries.length > sliced.length
+  const items = sliced.map((entry, idx) => ({
+    index: idx + 1,
+    turnId: entry.turnId,
+    status: entry.status,
+    input: clipHandoverText(entry.input, inputLimit),
+    answer: entry.answer === null ? null : clipHandoverText(entry.answer, answerLimit),
+  }))
+  const format = (list: typeof items) =>
+    list
+      .map((item) => {
+        const header = `[Turn ${item.index}${item.turnId ? ` | id=${item.turnId}` : ''} | status=${item.status}]`
+        const parts = [header]
+        if (item.input) parts.push(`User: ${item.input}`)
+        if (item.answer !== null && item.answer !== '') parts.push(`Manager: ${item.answer}`)
+        return parts.join('\n')
+      })
+      .join('\n\n')
+  // 第一阶段：先压缩较早轮次，尽量保住 6–8 轮覆盖面
+  for (let i = 0; i < items.length - 1 && tokenCost(format(items)) > tokenBudget; i++) {
+    const item = items[i]!
+    item.input = clipHandoverText(item.input, 400)
+    if (item.answer !== null) item.answer = clipHandoverText(item.answer, 800)
+  }
+  // 第二阶段：仍超预算时从最早一轮逐轮淘汰
+  while (items.length > 1 && tokenCost(format(items)) > tokenBudget) {
+    items.shift()
+    truncated = true
+  }
+  // 极端情况：仅剩最新一轮仍超预算，裁剪该轮正文
+  if (items.length === 1 && tokenCost(format(items)) > tokenBudget) {
+    const only = items[0]!
+    only.input = clipHandoverText(only.input, 600)
+    if (only.answer !== null) only.answer = clipHandoverText(only.answer, 1200)
+  }
+  return {
+    text: format(items),
+    included: items.length,
+    oldestTurnId: items[0]?.turnId ?? null,
+    hasMore: truncated,
+  }
+}
 
 /** 约 2000 token 的结构化目录；所有类别保留总数、未展开数量和读取入口，不拼对象正文。 */
 export function managerHandoverIndex(
@@ -103,9 +186,7 @@ export function managerHandoverIndex(
     ]),
   )
   const value = { ...identity, sections }
-  const cost = (text: string) =>
-    Array.from(text).reduce((sum, char) => sum + (char.charCodeAt(0) > 127 ? 1 : 0.25), 0)
-  while (cost(JSON.stringify(value)) > 2000) {
+  while (tokenCost(JSON.stringify(value)) > 2000) {
     const section = Object.values(sections)
       .filter((one) => one.entries.length)
       .sort((a, b) => JSON.stringify(b.entries).length - JSON.stringify(a.entries).length)[0]

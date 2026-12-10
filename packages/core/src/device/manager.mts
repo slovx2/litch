@@ -1040,6 +1040,20 @@ export function createManagers(host: ManagersHost) {
       const result = await guarded(() => host.request(MANAGER_METHOD.resetCancel, { managerId }))
       return { manager: settle(result.manager) }
     },
+    async retryHandover(managerId: string) {
+      requires('resetTarget', MANAGER_METHOD.resetRetryHandover)
+      const result = await guarded(() =>
+        host.request(MANAGER_METHOD.resetRetryHandover, { managerId }),
+      )
+      return { manager: settle(result.manager) }
+    },
+    async dismissHandover(managerId: string) {
+      requires('resetTarget', MANAGER_METHOD.resetDismissHandover)
+      const result = await guarded(() =>
+        host.request(MANAGER_METHOD.resetDismissHandover, { managerId }),
+      )
+      return { manager: settle(result.manager) }
+    },
     async previewReset(
       input: import('../../../protocol/src/manager.mjs').ManagerResetPreviewParams,
     ) {
