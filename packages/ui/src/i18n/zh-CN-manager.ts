@@ -34,11 +34,17 @@ export const zhManager = {
   'manager.resetApplying': '经理正在应用重置，完成后可继续操作',
   'manager.resetCancel': '取消重置',
   'manager.agyRulesNeedSession': '当前 Antigravity 会话仍使用创建时的规则。应用更改需更换会话。',
+  'manager.agyCacheMissTitle': '刷新系统指令？',
+  'manager.agyRulesCacheMissNote':
+    '保存后将立即刷新当前会话的系统指令，并导致下一轮请求的前缀缓存失效（Cache Miss）。建议修改完所有指令后一次保存。',
+  'manager.agyCacheMissConfirm': '确认保存',
   'manager.resetOutdated': '重置经理会话：有新版本能力可用',
   'manager.resetNote':
     '重置可让经理获得新版本的工具和指令。等待期间可取消重置；发送消息会自动取消等待并继续对话。工作线继续运行。',
   'manager.resetRefresh':
     '保留当前会话和完整历史，只等待当前回合结束，不等待后台任务。新能力将在下一轮生效。',
+  'manager.resetRefreshAgy':
+    '原地刷新当前会话的工具清单与系统指令，不更换会话并保留完整历史，但会使下一轮请求的前缀缓存失效（Cache Miss）。只等待当前回合结束，不等待后台任务。',
   'manager.resetReplace':
     '等待经理回合、后台任务和临时追问结束后创建新会话。旧对话保留为只读历史，新经理接收看板索引与近期对话摘录，并可按需翻阅更早历史。开始切换会话后不能取消重置。',
   'manager.resetSummaryFailed': '交接摘要生成失败。是否仅根据看板接手？',

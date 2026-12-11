@@ -77,10 +77,13 @@ test('经理编辑页签：方向键循环，Home 与 End 定位首尾，其余�
   assert.equal(managerTabTarget('runtime', 'Enter'), null)
 })
 
-const { checkIdleCompact, idleCompactDraft, managerEditPatch } = await tsImport(
-  '../src/manager/idle-compact-draft.ts',
-  import.meta.url,
-)
+const {
+  agyRulesWillInvalidateCache,
+  checkIdleCompact,
+  idleCompactDraft,
+  isAgyOverlayManager,
+  managerEditPatch,
+} = await tsImport('../src/manager/idle-compact-draft.ts', import.meta.url)
 const savedCompact = { enabled: true, idleMinutes: 50, contextPercent: 70 }
 const editable = {
   name: '经理',
@@ -132,4 +135,36 @@ test('经理编辑保存：只改空闲压缩时只发 idleCompact，不重新�
 test('空闲压缩字段的错误定位到运行环境页签', () => {
   for (const field of ['idleCompact', 'idleCompact.minutes', 'idleCompact.percent'])
     assert.equal(managerFieldStep(field), 'runtime')
+})
+
+test('空底座 Antigravity 经理仅在修改系统指令字段时要求 Cache Miss 确认弹窗', () => {
+  const overlayAgy = {
+    harness: 'agy',
+    scope: '',
+    rules: '旧规则',
+    reset: { mode: 'refresh', current: 'a', applied: 'a', outdated: false, phase: 'idle' },
+  }
+  const legacyAgy = {
+    harness: 'agy',
+    scope: '',
+    rules: '旧规则',
+    reset: { mode: 'replace', current: 'a', applied: 'a', outdated: false, phase: 'idle' },
+  }
+  const claude = {
+    harness: 'claude-code',
+    scope: '',
+    rules: '旧规则',
+    reset: { mode: 'refresh', current: 'a', applied: 'a', outdated: false, phase: 'idle' },
+  }
+  assert.equal(isAgyOverlayManager(overlayAgy), true)
+  assert.equal(isAgyOverlayManager(legacyAgy), false)
+  assert.equal(isAgyOverlayManager(claude), false)
+
+  // 空底座 agy 改 rules -> 需要 Cache Miss 弹窗确认
+  assert.equal(agyRulesWillInvalidateCache(overlayAgy, '新规则'), true)
+  // 空底座 agy 未改 rules（只改名称、空闲压缩、通知或派线参数）-> 直接保存不弹窗
+  assert.equal(agyRulesWillInvalidateCache(overlayAgy, '旧规则'), false)
+  // 存量旧 agy 经理与 Claude Code 不弹 Cache Miss 弹窗
+  assert.equal(agyRulesWillInvalidateCache(legacyAgy, '新规则'), false)
+  assert.equal(agyRulesWillInvalidateCache(claude, '新规则'), false)
 })

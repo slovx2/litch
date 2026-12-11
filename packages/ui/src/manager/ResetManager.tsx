@@ -6,6 +6,7 @@ import { useT } from '../app/appearance.ts'
 import { Confirm } from '../app/Confirm.tsx'
 import { reasonOf } from '../app/errors.ts'
 import { useKey, useServices } from '../app/services.tsx'
+import { isAgyOverlayManager } from './idle-compact-draft.ts'
 
 import { ResetTargetManager } from './ResetTargetManager.tsx'
 
@@ -54,7 +55,7 @@ function LegacyResetManager({ manager, disabled, autoOpenFailure = true }: Reset
       : busy
         ? 'manager.resetApplying'
         : state?.outdated
-          ? manager.harness === 'agy'
+          ? manager.harness === 'agy' && !isAgyOverlayManager(manager)
             ? 'manager.agyRulesNeedSession'
             : 'manager.resetOutdated'
           : 'manager.reset',
@@ -132,7 +133,15 @@ function LegacyResetManager({ manager, disabled, autoOpenFailure = true }: Reset
           }}
           onClose={() => setOpen(false)}
         >
-          <span>{t(replace ? 'manager.resetReplace' : 'manager.resetRefresh')}</span>
+          <span>
+            {t(
+              replace
+                ? 'manager.resetReplace'
+                : manager.harness === 'agy'
+                  ? 'manager.resetRefreshAgy'
+                  : 'manager.resetRefresh',
+            )}
+          </span>
           {manager.historyThreadIds?.map((threadId, index) => (
             <button
               key={threadId}

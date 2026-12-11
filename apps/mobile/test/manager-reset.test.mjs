@@ -117,6 +117,25 @@ test('只改派线 harness 的确认把空默认值解析为实际目标型号�
   assert.doesNotMatch(detail, /→ manager.same/)
 })
 
+test('Antigravity 原地刷新预览显示前缀缓存失效说明；Claude Code 保持原有原地刷新说明', () => {
+  const t = Object.assign((key) => key, { harness: (id, name) => name ?? id })
+  const agyRefresh = {
+    ...preview,
+    source: { harness: 'agy', model: 'gemini', effort: 'high', permission: ':danger-full-access' },
+    target: { harness: 'agy', model: 'gemini', effort: 'high', permission: ':danger-full-access' },
+    mode: 'refresh',
+    capabilityChanges: [],
+    dispatchChanges: [],
+  }
+  assert.match(resetPreviewDetail(agyRefresh, t), /manager\.resetRefreshAgy/)
+  const claudeRefresh = {
+    ...agyRefresh,
+    source: { ...agyRefresh.source, harness: 'claude-code' },
+    target: { ...agyRefresh.target, harness: 'claude-code' },
+  }
+  assert.match(resetPreviewDetail(claudeRefresh, t), /manager\.resetRefresh(?!Agy)/)
+})
+
 test('跨 harness 与型号变化清理原目录的值，当前权限始终固定', () => {
   assert.deepEqual(
     resetNextTarget(preview, { harness: 'claude-code', permission: ':danger-full-access' }),

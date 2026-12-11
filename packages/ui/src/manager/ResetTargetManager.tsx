@@ -9,6 +9,7 @@ import { requestOpenSession } from '../app/actions.ts'
 import { useT } from '../app/appearance.ts'
 import { reasonOf } from '../app/errors.ts'
 import { useServices } from '../app/services.tsx'
+import { isAgyOverlayManager } from './idle-compact-draft.ts'
 import { ResetTargetPreview, ResetTargetSettings } from './ResetTargetSettings.tsx'
 import { resetHarnessName, resetSettingsText, resetTargetChanged } from './reset-target.ts'
 import './reset-target.css'
@@ -290,7 +291,7 @@ export function ResetTargetManager({
                 busy
                   ? 'manager.resetApplying'
                   : state?.outdated
-                    ? manager.harness === 'agy'
+                    ? manager.harness === 'agy' && !isAgyOverlayManager(manager)
                       ? 'manager.agyRulesNeedSession'
                       : 'manager.resetOutdated'
                     : 'manager.reset',
@@ -364,7 +365,9 @@ export function ResetTargetManager({
                     ? 'manager.resetBoardOnlyReplace'
                     : replace
                       ? 'manager.resetTargetReplace'
-                      : 'manager.resetRefresh',
+                      : target?.harness === 'agy' || manager.harness === 'agy'
+                        ? 'manager.resetRefreshAgy'
+                        : 'manager.resetRefresh',
                 )}
               </span>
             ) : null}

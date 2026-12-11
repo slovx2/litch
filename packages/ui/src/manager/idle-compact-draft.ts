@@ -81,3 +81,25 @@ export function managerEditPatch(
     ...(idleCompact ? { idleCompact } : {}),
   }
 }
+
+/** 该 Antigravity 经理是否以空底座运行，支持原地热更系统指令与原地刷新工具。 */
+export function isAgyOverlayManager(
+  manager: Pick<ManagerView, 'harness' | 'reset'> | null | undefined,
+): boolean {
+  return manager?.harness === 'agy' && manager.reset?.mode === 'refresh'
+}
+
+/**
+ * 编辑空底座 Antigravity 经理时，是否修改了会影响系统提示（systemInstruction）的字段。
+ * 仅改动名称、空闲压缩、桌面通知或派线默认参数时不触发前缀缓存失效，无需弹窗确认。
+ */
+export function agyRulesWillInvalidateCache(
+  manager: Pick<ManagerView, 'harness' | 'reset' | 'rules' | 'scope'> | null | undefined,
+  rules: string,
+): boolean {
+  return Boolean(
+    manager &&
+      isAgyOverlayManager(manager) &&
+      (rules !== manager.rules || (manager.scope ?? '') !== ''),
+  )
+}

@@ -10,14 +10,17 @@ import { nameOf } from '../../../../../packages/ui/src/app/device.ts'
 import { reasonOf } from '../../../../../packages/ui/src/app/errors.ts'
 import { useAgyAccounts } from '../../../../../packages/ui/src/devices/hconfig/useAgyAccounts.ts'
 import {
+  agyRulesWillInvalidateCache,
   checkIdleCompact,
   idleCompactDraft,
+  isAgyOverlayManager,
 } from '../../../../../packages/ui/src/manager/idle-compact-draft.ts'
 import type { RootStackParamList } from '../../nav/routes'
 import { useChannel, useKey } from '../../shell/services'
 import { useT } from '../../ui/i18n'
 import { Button, Empty, Field, SectionLabel } from '../../ui/kit/controls'
 import { KeyboardArea, KeyboardFormFooter, KeyboardFormScrollView } from '../../ui/kit/KeyboardForm'
+import { Confirm } from '../../ui/kit/overlays'
 import { Screen } from '../../ui/kit/Screen'
 import { useTheme } from '../../ui/theme'
 import { InfoLine } from '../devices/parts'
@@ -56,6 +59,7 @@ function SettingsForm({ manager, onDone }: { manager: ManagerView; onDone(): voi
     manager.idleCompact ? idleCompactDraft(manager.idleCompact) : null,
   )
   const [busy, setBusy] = useState(false)
+  const [confirmCacheMiss, setConfirmCacheMiss] = useState(false)
   const [error, setError] = useState('')
   const ownAccount = agyAccountOf(manager.threadId)
   const lineHarness = dispatch.harness ?? manager.harness
@@ -79,8 +83,12 @@ function SettingsForm({ manager, onDone }: { manager: ManagerView; onDone(): voi
         ? t('manager.offline')
         : null
   const locked = readOnly !== null || busy
-  const save = async () => {
+  const commitSave = async (confirmedCacheMiss = false) => {
     if (locked || !ready) return
+    if (!confirmedCacheMiss && agyRulesWillInvalidateCache(manager, rules)) {
+      setConfirmCacheMiss(true)
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -96,7 +104,9 @@ function SettingsForm({ manager, onDone }: { manager: ManagerView; onDone(): voi
       setBusy(false)
     }
   }
-  const agyRulesChanged = manager.harness === 'agy' && rules !== manager.rules
+  const save = () => commitSave(false)
+  const agyOverlay = isAgyOverlayManager(manager)
+  const agyLegacyRulesChanged = manager.harness === 'agy' && !agyOverlay && rules !== manager.rules
   return (
     <Screen
       title={t('manager.settings')}
@@ -129,8 +139,8 @@ function SettingsForm({ manager, onDone }: { manager: ManagerView; onDone(): voi
               onChangeText={setRules}
               multiline
               autoCorrect
-              // Antigravity 会话保留创建时的规则：改了要换会话才生效，直接写在字段下面
-              {...(agyRulesChanged ? { hint: t('manager.agyRulesNeedSession') } : {})}
+              // 存量旧 Antigravity 会话保留创建时的规则：改了要换会话才生效；空底座会话保存前弹窗确认原地热更
+              {...(agyLegacyRulesChanged ? { hint: t('manager.agyRulesNeedSession') } : {})}
               testID="manager-settings:rules"
             />
           </View>
@@ -192,6 +202,17 @@ function SettingsForm({ manager, onDone }: { manager: ManagerView; onDone(): voi
           />
         </KeyboardFormFooter>
       </KeyboardArea>
+      <Confirm
+        visible={confirmCacheMiss}
+        title={t('manager.agyCacheMissTitle')}
+        detail={t('manager.agyRulesCacheMissNote')}
+        confirmLabel={t('manager.agyCacheMissConfirm')}
+        onConfirm={() => {
+          setConfirmCacheMiss(false)
+          void commitSave(true)
+        }}
+        onClose={() => setConfirmCacheMiss(false)}
+      />
     </Screen>
   )
 }

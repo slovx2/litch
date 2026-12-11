@@ -37,11 +37,17 @@ export const enManager = {
   'manager.resetCancel': 'Cancel reset',
   'manager.agyRulesNeedSession':
     'This Antigravity session keeps its original rules. Switch sessions to apply changes.',
+  'manager.agyCacheMissTitle': 'Refresh system instructions?',
+  'manager.agyRulesCacheMissNote':
+    'Saving updates this session’s system instructions immediately and invalidates the prompt prefix cache on the next turn (cache miss). Finish all instruction edits before saving.',
+  'manager.agyCacheMissConfirm': 'Save and refresh',
   'manager.resetOutdated': 'Reset manager session: new capabilities available',
   'manager.resetNote':
     'Reset to install the latest tools and instructions. You can cancel while waiting; sending a message cancels the pending reset and continues the conversation. Worklines keep running.',
   'manager.resetRefresh':
     'Keeps the conversation and full history. Only the current turn needs to finish; background tasks can keep running. New capabilities take effect on the next turn.',
+  'manager.resetRefreshAgy':
+    'Refreshes this session’s tool list and system instructions in place without replacing the session or history, but invalidates the prompt prefix cache on the next turn (cache miss). Only the current turn needs to finish; background tasks keep running.',
   'manager.resetReplace':
     'Waits for the manager turn, background tasks and questions to finish, then creates a new session. The old conversation remains read-only; the incoming manager receives the board index and recent transcript excerpts, and can page earlier history on demand. Cancellation is unavailable once switching starts.',
   'manager.resetSummaryFailed': 'The handover summary failed. Continue using only the board?',

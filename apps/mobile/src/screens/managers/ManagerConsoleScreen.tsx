@@ -745,7 +745,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
                   ? {
                       accessibilityLabel: t(
                         manager.reset?.outdated
-                          ? manager.harness === 'agy'
+                          ? manager.harness === 'agy' && manager.reset.mode !== 'refresh'
                             ? 'manager.agyRulesNeedSession'
                             : 'manager.resetOutdated'
                           : 'manager.reset',

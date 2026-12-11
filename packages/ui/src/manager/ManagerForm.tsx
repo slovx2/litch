@@ -18,6 +18,7 @@ import { managerSelectionIssue } from '../../../protocol/src/manager-validation.
 import type { Selection } from '../app/App.tsx'
 import type { ManagersRoute } from '../app/actions.ts'
 import { useT } from '../app/appearance.ts'
+import { Confirm } from '../app/Confirm.tsx'
 import { nameOf } from '../app/device.ts'
 import { reasonOf, whyNot } from '../app/errors.ts'
 import { InfoTip } from '../app/InfoTip.tsx'
@@ -43,7 +44,13 @@ import {
 } from './form-steps.ts'
 import { useBoardFormKeys } from './form-submit-keys.ts'
 import { IdleCompactFields } from './IdleCompactSettings.tsx'
-import { checkIdleCompact, idleCompactDraft, managerEditPatch } from './idle-compact-draft.ts'
+import {
+  agyRulesWillInvalidateCache,
+  checkIdleCompact,
+  idleCompactDraft,
+  isAgyOverlayManager,
+  managerEditPatch,
+} from './idle-compact-draft.ts'
 import { ManagerLimitHint } from './ManagerLimitHint.tsx'
 import {
   fitManagerHarness,
@@ -104,6 +111,7 @@ export function ManagerForm({
     manager?.idleCompact && compact ? checkIdleCompact(compact, manager.idleCompact) : null
   const stepIndex = MANAGER_FORM_STEPS.findIndex((entry) => entry.id === step)
   const [busy, setBusy] = useState(false)
+  const [confirmCacheMiss, setConfirmCacheMiss] = useState(false)
   const [error, setError] = useState('')
   const [errorField, setErrorField] = useState('')
   const formRef = useRef<HTMLFormElement>(null)
@@ -196,7 +204,8 @@ export function ManagerForm({
     setForm((was) => ({ ...was, ...patch }))
     setError('')
   }
-  const save = async () => {
+  const agyOverlay = isAgyOverlayManager(manager)
+  const commitSave = async (confirmedCacheMiss = false) => {
     if (busy || disabled || optionsBlocked) return
     const issue = managerStepError(manager ? 'dispatch' : step, {
       cwd,
@@ -257,6 +266,10 @@ export function ManagerForm({
       setError('')
       return
     }
+    if (manager && !confirmedCacheMiss && agyRulesWillInvalidateCache(manager, form.rules)) {
+      setConfirmCacheMiss(true)
+      return
+    }
     setBusy(true)
     try {
       if (manager) {
@@ -265,7 +278,7 @@ export function ManagerForm({
           managerId: manager.id,
           patch: managerEditPatch(manager, form, compactCheck?.changed ? compactCheck.value : null),
         })
-        if (manager.harness === 'agy' && form.rules !== manager.rules)
+        if (manager.harness === 'agy' && !agyOverlay && form.rules !== manager.rules)
           showToast({
             id: 'manager-rules-need-session',
             text: (t) => t('manager.agyRulesNeedSession'),
@@ -302,6 +315,7 @@ export function ManagerForm({
       setBusy(false)
     }
   }
+  const save = () => commitSave(false)
   const formKeys = useBoardFormKeys(save)
   return (
     <form
@@ -380,7 +394,11 @@ export function ManagerForm({
               {...fieldProps('rules')}
               value={form.rules}
               placeholder={t('manager.promptPlaceholder')}
-              title={manager?.harness === 'agy' ? t('manager.agyRulesNeedSession') : undefined}
+              title={
+                manager?.harness === 'agy' && !agyOverlay
+                  ? t('manager.agyRulesNeedSession')
+                  : undefined
+              }
               onChange={(event) => change({ rules: event.target.value })}
             />
           </label>
@@ -828,6 +846,20 @@ export function ManagerForm({
           )}
         </button>
       </footer>
+      {confirmCacheMiss ? (
+        <Confirm
+          title={t('manager.agyCacheMissTitle')}
+          note={t('manager.agyRulesCacheMissNote')}
+          yes={t('manager.agyCacheMissConfirm')}
+          no={t('manager.cancel')}
+          tone="primary"
+          onYes={() => {
+            setConfirmCacheMiss(false)
+            void commitSave(true)
+          }}
+          onClose={() => setConfirmCacheMiss(false)}
+        />
+      ) : null}
     </form>
   )
 }

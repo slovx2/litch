@@ -170,7 +170,13 @@ export function resetPreviewDetail(
           : 'manager.resetPermissionCodex',
     ),
     t('manager.resetFixed'),
-    t(preview.mode === 'replace' ? 'manager.resetTargetReplace' : 'manager.resetRefresh'),
+    t(
+      preview.mode === 'replace'
+        ? 'manager.resetTargetReplace'
+        : preview.target.harness === 'agy'
+          ? 'manager.resetRefreshAgy'
+          : 'manager.resetRefresh',
+    ),
     t('manager.resetTargetNote'),
     ...preview.capabilityChanges
       .filter((change) => change.before !== change.after)

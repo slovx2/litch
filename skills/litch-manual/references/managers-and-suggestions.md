@@ -8,7 +8,7 @@
 
 Antigravity 订阅方式使用官方 `agy acp`，可新建经理、读写本地看板、派发同 harness 或跨 harness 的全新工作线（`fresh`）并接收回报。派线须提供独立的背景和任务；经理不能以分叉方式派线。若工具桥未建立，新建或接回经理会明确报错。
 
-Antigravity 会话保留创建时的规则和工具。保存规则后可从「需换会话」提示打开接班预览，确认后创建新会话。设备会先核对工具和权限，确认失败时保留原会话。Antigravity 不支持原地刷新或临时议题助手。用 `litch_shell.start` 启动并成功登记的命令完成后可唤醒会话。默认权限需批准实际命令；完全访问免逐次审批。无人值守会话不会停在审批卡片上。
+新建（或换过一次会话）的 Antigravity 经理会话支持原地热更自定义指令与原地刷新工具清单（不更换会话、保留完整历史），但修改系统指令或原地刷新都会使下一轮前缀缓存失效（Cache Miss），保存或执行前会弹窗确认；仅修改名称、空闲压缩、桌面通知或派线默认参数（harness/模型/强度/工作树/合并方式/并发上限）直接生效，不弹窗也不标过期。此前创建的存量旧 Antigravity 会话仍保留创建时的规则，修改自定义规则后可从「需换会话」提示打开接班预览，更换一次会话后即自动切入原地热更模式。Antigravity 不支持临时议题助手。用 `litch_shell.start` 启动并成功登记的命令完成后可唤醒会话。默认权限需批准实际命令；完全访问免逐次审批。无人值守会话不会停在审批卡片上。
 
 GitHub 和飞书投递试点走设备受控的 `external_*` 和 `litch_feishu` 工具。绑定飞书应用后，若当前会话缺少飞书工具，需先确认接班。官方 ACP 的原生命令不提供设备凭据注入。经理和工作线都可使用 `litch_agy_external` 执行受控的原生 Git、`gh` 命令及结构化飞书操作，身份来自经理绑定。接收和处理已分派的 GitHub 来信仍使用 `external_*`。
 
@@ -16,7 +16,7 @@ New managers can use a ready harness on the selected device. Claude Code, Codex,
 
 Antigravity subscription mode uses the official `agy acp` command. It supports new managers, local board operations, fresh worklines on Antigravity or another harness, and workline reports. Provide a self-contained background and task for each workline. Forking a manager into a workline is unavailable. If the tool bridge fails, creation or reconnection reports an error.
 
-Antigravity sessions retain the rules and tools supplied at creation. After saving rule changes, select **Preview handover** from the notice and confirm to create a new session. The device checks the tools and permissions first and keeps the old session if the check fails. In-place refresh and temporary issue chats are unavailable. A command started and registered by `litch_shell.start` can wake the session on completion. Default permissions require approval for the actual command; Full access skips per-command approval. Unattended sessions do not wait for approval.
+New Antigravity manager sessions (or sessions replaced once) support in-place updates for custom instructions and in-place tool refreshes without replacing the session or history. Because changing system instructions or refreshing tools invalidates the prompt prefix cache on the next turn (cache miss), desktop and mobile prompt for confirmation first. Changing only the name, idle compaction, desktop notifications or workline dispatch defaults saves directly without a confirmation prompt or an outdated badge. Legacy Antigravity sessions created earlier keep their original persisted rules; after saving rule changes, select **Preview handover** to switch sessions once and enter in-place update mode. Temporary issue chats remain unavailable on Antigravity. A command started and registered by `litch_shell.start` can wake the session on completion. Default permissions require approval for the actual command; Full access skips per-command approval. Unattended sessions do not wait for approval.
 
 The GitHub and Feishu delivery pilot uses the device-managed `external_*` and `litch_feishu` tools. After binding a Feishu app, confirm a handover if the current session lacks the Feishu tools. Official ACP shell commands do not receive device credentials. Managers and worklines can use `litch_agy_external` for controlled native Git and `gh` commands and structured Feishu operations under the manager’s identity. Continue to use `external_*` to handle assigned GitHub intake.
 
@@ -364,7 +364,7 @@ desktop actions.
 手机能力落后时，“⋯”上显示等待色记号，菜单项也说明有新版本能力。重置过程中菜单项禁用并显示等待原因。
 工具或指令比设备当前版本旧时，按钮显示等待色记号。设备支持接班设置时，桌面确认框可展开「接班设置」，手机在重置流程中选择接班设置，更换 harness、模型或推理强度；默认保留当前设置。支持 Claude Code、Codex，以及声明支持持久系统提示和会话恢复的官方 Antigravity ACP。其他运行方式仍列在候选中并说明不可选原因。设备、工作目录和当前权限固定，目标不支持该权限或当前权限无法核实时不能提交。
 确认前显示当前经理 → 接班经理、模型、强度、权限及其执行说明，并列出能力和工作线默认设置的变化。工作线默认值继续遵守「跟随经理」语义；显式值保留，冲突时需在表单中调整，已有工作线保持原设置。
-Claude 设置不变时保留同一会话和完整历史，新能力在下一轮生效，只等待当前回合。更换 harness、模型或强度时（包括同为 Claude），以及其他引擎重置时，先等待经理回合、后台任务和临时追问结束，随后直接创建新会话（不再由旧引擎生成默认摘要，避免旧引擎额度耗尽或不可用时卡死）。看板和工作线保留，工作线继续运行；旧对话只读，可从确认框中的历史入口打开。
+Claude Code 以及新建（或换过一次会话）的 Antigravity 经理在账号、模型与强度不变时支持原地刷新：保留同一会话和完整历史，只等待当前回合；Antigravity 原地刷新会同时刷新工具清单与系统指令并使下一轮前缀缓存失效，因此需用户确认后执行，不自动静默触发。更换 harness、账号、模型或强度时，以及存量旧 Antigravity 或其他引擎重置时，先等待经理回合、后台任务和临时追问结束，随后直接创建新会话（不再由旧引擎生成默认摘要，避免旧引擎额度耗尽或不可用时卡死）。看板和工作线保留，工作线继续运行；旧对话只读，可从确认框中的历史入口打开。
 涉及 Antigravity 的接班会保留经理 ID、待办和回报队列，并迁移指向旧会话的定时任务。正在运行的定时任务须先完成。旧会话归档后仍可读取。
 新经理接班首轮由设备自动附带权威看板索引、旧经理最近 6–8 轮对话原文摘录和完整历史会话列表（若旧历史临时读取失败则优雅降级，仅保留看板索引与历史指针，不阻断换绑）；需要更早上下文时，新经理可调用 `litch_sessions.read` 并传入 `before_turn`（上一次返回的 `next_cursor` 或 `oldest_turn_id`）按需向前翻页查阅只读历史。旧 harness 的私有配置与记忆不会自动迁移。已提交切换但接班首轮失败时显示「新会话已创建，接班失败」，并提供「重试接班」（基于实时看板与交接包在当前新会话重跑接班回合，不新建线程）与「忽略」入口；新经理随后完成任意一轮新的成功回合时，该失败告警也会自动消解。
 等待期间显示已确认的源 → 目标，可使用原重置图标取消；发送消息或插话会取消等待并正常提交。开始切换会话后不能取消。重置期间回报先排队，完成或设备重连后客户端重新订阅。设备未提供接班设置时保留原重置流程。
@@ -378,7 +378,7 @@ dot means tools or instructions are behind the connected device’s current defi
 The preview shows current → incoming manager, model, effort, permission behavior, capability changes and workline default changes. Defaults keep their follow-manager meaning. Explicit values remain; resolve conflicts in the form. Existing worklines keep their settings.
 On mobile, **Review handover** opens the final confirmation after selecting settings. The settings and confirmation dialogs keep their actions visible while the details scroll. Reasoning effort labels follow the selected language.
 
-With unchanged Claude settings, the same session and full history remain, and new capabilities apply on the next turn after the current turn finishes. Changing harness, model or effort, including within Claude, starts a new session. Resets on other harnesses also replace the session. Replacement waits for the manager’s turn, background tasks and temporary questions, then creates the new session directly without running a default summary turn on the old harness. The board and worklines remain; worklines keep running. The previous conversation becomes read-only history, accessible from the reset dialog.
+With unchanged settings, Claude Code and new (or once-replaced) Antigravity managers refresh in place: the same session and full history remain, waiting only for the current turn. Because an Antigravity in-place refresh updates tools and system instructions and causes a prompt prefix cache miss on the next turn, it always asks for user confirmation instead of running silently. Changing harness, account, model or effort, or resetting a legacy Antigravity or other harness session, waits for the manager’s turn, background tasks and temporary questions, then creates the new session directly without running a default summary turn on the old harness. The board and worklines remain; worklines keep running. The previous conversation becomes read-only history, accessible from the reset dialog.
 A handover involving Antigravity keeps the manager ID, to-dos and queued reports, and moves scheduled tasks that target the old session. A running scheduled task must finish first. The archived session remains readable.
 On the first handover turn, the device attaches a structured handover package containing the authoritative board index, excerpts of the previous manager’s last 6–8 turns (degrading gracefully to the board index and history pointers if the old history is temporarily unavailable, never blocking the switch), and the full history thread list. For earlier context, the incoming manager can page backward through read-only history with `litch_sessions.read` using `before_turn` (`next_cursor` or `oldest_turn_id`). Private config and memory from the previous harness are not transferred. A committed switch whose first handover turn failed shows **New session created; handover failed** with **Retry handover** (re-queues a fresh handover turn on the current session without creating a new thread) and **Dismiss** actions; completing any later turn on the new manager also clears the alert automatically.
 While waiting, the confirmed source → target is shown and the reset icon cancels the operation. Sending a message or steering cancels the wait and submits the input normally. Cancellation ends when switching starts. Reports queue meanwhile; completion and reconnection refresh subscriptions. Devices without handover support keep the existing reset flow.
@@ -467,12 +467,11 @@ these changes leave a “Manager settings updated” event. Creation, board answ
 On a phone, tap the gear on the manager page. The settings page has the same editable fields in
 sections: Basic information, Environment (read-only, including the manager’s GitHub identity and
 repository count; change those on desktop or with `litch config`), Context maintenance, Dispatch and
-Notifications. Save stays unavailable until something changes. Changing Antigravity manager settings
-shows below the field that a new session is needed.
+Notifications. Save stays unavailable until something changes. On new Antigravity sessions, changing custom Manager settings asks for confirmation before saving because refreshing system instructions invalidates the next turn’s prompt prefix cache; changing only the name, idle compaction, notifications or dispatch defaults saves directly without a prompt. On legacy Antigravity sessions, changing Manager settings shows below the field that a new session is needed.
 
 手机上点经理页的齿轮进入设置。可改的项和桌面相同，按分区排列：基本信息、运行环境（只读，含这位经理的
 GitHub 身份和所接仓库数，修改在桌面或 `litch config`）、上下文维护、任务分配、通知。没有改动时“保存”不可点。
-Antigravity 经理改了经理设定，字段下方会写明需换会话。
+新建 Antigravity 经理修改经理设定时，保存前会弹窗确认将刷新系统指令并导致下一轮前缀缓存失效；仅修改名称、空闲压缩、通知或派线默认参数时直接保存、不弹窗。存量旧 Antigravity 经理改了经理设定，字段下方仍写明需换会话。
 
 经理目录和桌面经理列表里的最近动态，设备记的固定原因（如更新了当前情况、新增待办）按界面语言显示；
 经理或你写的原因照原文。The latest activity in manager lists shows device-generated reasons such as

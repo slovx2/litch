@@ -123,7 +123,7 @@ export function useManagerReset(manager: ManagerView, online: boolean, resetTarg
   const action: SheetAction = {
     label: t(
       manager.reset?.outdated
-        ? manager.harness === 'agy'
+        ? manager.harness === 'agy' && manager.reset.mode !== 'refresh'
           ? 'manager.agyRulesNeedSession'
           : 'manager.resetOutdated'
         : 'manager.reset',
@@ -228,7 +228,13 @@ export function useManagerReset(manager: ManagerView, online: boolean, resetTarg
           .join('\n\n')
       : [
           t('manager.resetNote'),
-          t(replace ? 'manager.resetReplace' : 'manager.resetRefresh'),
+          t(
+            replace
+              ? 'manager.resetReplace'
+              : manager.harness === 'agy'
+                ? 'manager.resetRefreshAgy'
+                : 'manager.resetRefresh',
+          ),
           state.boardOnly ? t('manager.resetSummaryFailed') : '',
           error || manager.reset?.error || '',
         ]
