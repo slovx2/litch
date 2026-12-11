@@ -558,3 +558,64 @@ test('agy：活跃回合内两个 shell 错时连续退出（先插话、后回�
     await dispose(s)
   }
 })
+
+test('agy：活跃回合内 steerShellWake 遇上游模型报错且第二条 prompt 永不返回，短超时主动取消并回收进程', async () => {
+  const s = await agySteerScene({
+    CHA_AGY_ERROR_GRACE_MS: '200',
+    FAKE_ACP_STEER_ERROR_HANG:
+      'INVALID_ARGUMENT (code 400): Request contains an invalid argument. api_key=AIza-secret-wake',
+  })
+  try {
+    const { thread } = await s.desktop.call('thread/start', {
+      cwd: s.cwd,
+      permissions: ':danger-full-access',
+    })
+    const original = s.server.runtime.current()
+    assert.ok(original)
+    const { turn: active } = await s.desktop.call('turn/start', {
+      threadId: thread.id,
+      input: text('wait'),
+    })
+    await s.desktop.until('item/agentMessage/delta', (p) => p.delta === '等着')
+    s.server.shells?.start(
+      thread.id,
+      {
+        command: 'printf wake-error-hang',
+        title: '唤醒遇错',
+        wakeOnExit: true,
+      },
+      s.cwd,
+    )
+    const done = (await s.desktop.until('turn/completed', (p) => p.turn.id === active.id)).turn
+    assert.equal(done.status, 'failed')
+    assert.match(
+      done.error?.message ?? '',
+      /400 INVALID_ARGUMENT: Request contains an invalid argument\./,
+    )
+    assert.doesNotMatch(done.error?.message ?? '', /AIza-secret-wake/)
+    assert.ok(
+      !done.items.some((item: any) => item.type === 'agentMessage' && /⚠/.test(item.text)),
+      '错误帧不应写进正文',
+    )
+    assert.ok(
+      (await s.received()).some((m: any) => m.method === 'session/cancel'),
+      '超时后应主动发送 session/cancel',
+    )
+    const prompts = (await s.received()).filter((m: any) => m.method === 'session/prompt')
+    assert.equal(prompts.length, 2)
+    assert.match(prompts[1].params.prompt[0].text, /wake-error-hang/)
+    // 下一回合换用新进程并回收旧进程
+    delete s.env.FAKE_ACP_STEER_ERROR_HANG
+    const next = await s.desktop.call('turn/start', { threadId: thread.id, input: text('hello') })
+    const recovered = (await s.desktop.until('turn/completed', (p) => p.turn.id === next.turn.id))
+      .turn
+    assert.equal(recovered.status, 'completed')
+    assert.notEqual(s.server.runtime.current(), original)
+    assert.ok(
+      original.child.exitCode !== null || original.child.signalCode !== null,
+      '作废的旧 agy 进程应已被回收退出',
+    )
+  } finally {
+    await dispose(s)
+  }
+})

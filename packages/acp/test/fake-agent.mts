@@ -376,6 +376,51 @@ async function prompt(params: any): Promise<object> {
       say(`\n⚠ ${status} (code ${code}): ${message.join(' ')}\n`)
       break
     }
+    case 'fixture-error-hang': {
+      // 模拟插话或回合中途推完上游错误帧后 session/prompt 永不返回（含敏感字段用于验证脱敏）
+      await sleep(10)
+      say(
+        '\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument. api_key=AIza-secret-hang\n',
+      )
+      await new Promise(() => {})
+      break
+    }
+    case 'fixture-error-recover-text': {
+      const delayMs = Number(rest[0] ?? 50)
+      const holdMs = Number(rest[1] ?? 350)
+      say('\n⚠ INVALID_ARGUMENT (code 400): transient upstream error\n')
+      await sleep(delayMs)
+      say('恢复后的正文')
+      await sleep(holdMs)
+      break
+    }
+    case 'fixture-error-recover-tool': {
+      const delayMs = Number(rest[0] ?? 50)
+      const holdMs = Number(rest[1] ?? 350)
+      say('\n⚠ INVALID_ARGUMENT (code 400): transient upstream error\n')
+      await sleep(delayMs)
+      notify(sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'call-recover',
+        title: '检查状态',
+        kind: 'execute',
+        status: 'in_progress',
+      })
+      await sleep(holdMs)
+      notify(sessionId, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'call-recover',
+        status: 'completed',
+      })
+      say('工具恢复完成')
+      break
+    }
+    case 'fixture-slow-ok': {
+      const holdMs = Number(rest[0] ?? 350)
+      await sleep(holdMs)
+      say('延迟正常回复')
+      break
+    }
     case 'fixture-verification-chunk': {
       say('\n⚠ Verification Required\n')
       break
@@ -963,13 +1008,23 @@ async function handle(method: string, params: any): Promise<unknown> {
       if (signedOutAtStart) throw AUTH_REQUIRED
       if (process.env.FAKE_ACP_STEER !== '1') return prompt(params)
       const sessionId = String(params.sessionId)
-      steering.get(sessionId)?.()
+      const prior = steering.get(sessionId)
+      prior?.()
       let steered = () => {}
       const replaced = new Promise<object>((resolve) => {
         steered = () => resolve({ stopReason: 'end_turn' })
       })
       steering.set(sessionId, steered)
       try {
+        if (prior && process.env.FAKE_ACP_STEER_ERROR_HANG) {
+          // 模拟 agy acp prompt.go:342 缺陷：前一条回 end_turn 后推错误帧，本条永不返回
+          await sleep(10)
+          notify(sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: `\n⚠ ${process.env.FAKE_ACP_STEER_ERROR_HANG}\n` },
+          })
+          return await new Promise<object>(() => {})
+        }
         return await Promise.race([prompt(params), replaced])
       } finally {
         if (steering.get(sessionId) === steered) steering.delete(sessionId)

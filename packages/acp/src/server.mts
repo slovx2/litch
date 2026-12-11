@@ -150,6 +150,23 @@ const agySilenceMs = (): number => {
   return Number.isFinite(given) && given > 0 ? given : 90_000
 }
 
+/**
+ * 收到 agy 独立错误帧后等待 session/prompt 正常返回的宽限时长（毫秒）。
+ * 插话后若撞上上游模型报错，agy acp 可能让挂起的后续 session/prompt 永不返回；超时后主动取消并回收进程。
+ */
+const agyErrorGraceMs = (env: NodeJS.ProcessEnv): number => {
+  const given = Number(env.CHA_AGY_ERROR_GRACE_MS)
+  return Number.isFinite(given) && given > 0 ? given : 5_000
+}
+
+interface AgyErrorWatch {
+  failed: Promise<never>
+  error: Error | null
+  arm(issue: AgyFailure): void
+  clear(): void
+  stop(): void
+}
+
 /** 算作 agent 在做这一回合的更新（命令清单、标题、模式这些会话层面的通知不算） */
 const PROGRESS_UPDATES = new Set([
   'agent_message_chunk',
@@ -173,6 +190,7 @@ interface Running {
   /** 交出提示词后 agent 有过动静（更新、反向请求）：agy 的静默看门狗据此不再追究 */
   heard: boolean
   agyModelError?: AgyFailure | undefined
+  errorWatch?: AgyErrorWatch | null
   agyContext?: AgyContextUsage | undefined
 }
 
@@ -258,6 +276,7 @@ export class AcpServer {
     this.notify(threadId, method, params),
   )
   private readonly timingLog: JsonlLog | null
+  private readonly env: NodeJS.ProcessEnv
 
   constructor(
     home: string,
@@ -267,6 +286,7 @@ export class AcpServer {
     historyOnly = false,
   ) {
     this.timingLog = timingLog
+    this.env = env
     this.agentId = agentId(env)
     this.agyDeviceSocket = env.LITCH_DEVICE_SOCKET ?? ''
     this.agyThreadPrefix = agyThreadPrefix
@@ -748,6 +768,11 @@ export class AcpServer {
     if (running && running.agent === agent) running.heard = true
   }
 
+  private clearAgyModelError(running: Running): void {
+    running.agyModelError = undefined
+    running.errorWatch?.clear()
+  }
+
   private agyFailureUpdate(patch: any): AgyFailure | undefined {
     if (
       this.agentId === 'agy' &&
@@ -795,6 +820,7 @@ export class AcpServer {
       // 失败原因由回合收尾广播和保存；原始帧可能含凭据。
       live.running.timing.update(patch)
       live.running.agyModelError = issue
+      live.running.errorWatch?.arm(issue)
     } else this.apply(live, safeUpdate)
   }
 
@@ -810,25 +836,29 @@ export class AcpServer {
       running.turn === live.projection.active
     )
       running.agyContext = readContextUsage(patch, running.turn.id, currentModel(live.projection))
-    if (
-      this.agentId === 'agy' &&
-      live.running?.sent &&
-      patch?.sessionUpdate === 'agent_message_chunk' &&
-      patch.content?.type === 'text' &&
-      typeof patch.content.text === 'string' &&
-      patch.content.text.trim()
-    ) {
-      // 同一回合继续给出正文时，说明 agent 已自己恢复。
-      live.running.agyModelError = undefined
-    }
-    if (live.running) this.agyBackground?.observe(id, patch)
-    // v1 没有自发回合的结束帧：仅对收到的正文/新工具建立回合，静默后收尾。
-    // 元数据不触发回合；未来 v2 的 state_update/background 在此接显式状态，不靠静默判断。
     const content = ['agent_message_chunk', 'agent_thought_chunk'].includes(patch?.sessionUpdate)
     const newTool =
       ['tool_call', 'tool_call_update'].includes(patch?.sessionUpdate) &&
       typeof patch.toolCallId === 'string' &&
       !live.projection.tool(patch.toolCallId)
+    if (
+      this.agentId === 'agy' &&
+      running?.sent &&
+      running.agyModelError &&
+      ((content &&
+        patch.content?.type === 'text' &&
+        typeof patch.content.text === 'string' &&
+        patch.content.text.trim()) ||
+        ((patch?.sessionUpdate === 'tool_call' || newTool) &&
+          patch.status !== 'failed' &&
+          patch.status !== 'cancelled'))
+    ) {
+      // 同一回合继续给出正文、思考或新工具进展时，说明 agent 已自己恢复。
+      this.clearAgyModelError(running)
+    }
+    if (live.running) this.agyBackground?.observe(id, patch)
+    // v1 没有自发回合的结束帧：仅对收到的正文/新工具建立回合，静默后收尾。
+    // 元数据不触发回合；未来 v2 的 state_update/background 在此接显式状态，不靠静默判断。
     if (
       !live.projection.active &&
       !live.running &&
@@ -965,6 +995,8 @@ export class AcpServer {
     const sessionId = typeof params?.sessionId === 'string' ? params.sessionId : ''
     this.heardFrom(sessionId, agent)
     const live = this.live.get(sessionId)
+    if (this.agentId === 'agy' && live?.running?.sent && live.running.agent === agent)
+      this.clearAgyModelError(live.running)
     const attached = live && live.generation === agent.generation ? live : null
     const notify = (name: string, value: any) => this.notify(sessionId, name, value)
     if (
@@ -1120,6 +1152,7 @@ export class AcpServer {
     if (!own) void this.terminals.closeAll()
     for (const [id, live] of this.live) {
       if (live.generation !== agent.generation) continue
+      live.running?.errorWatch?.stop()
       if (own) void this.terminals.closeAll(id)
       this.agyBackground?.stop(id)
       const spontaneous = this.unsolicited.get(id)
@@ -1968,6 +2001,58 @@ export class AcpServer {
   }
 
   /**
+   * 收到 agy 独立错误帧后短宽限等待 session/prompt 正常返回：
+   * 插话（turn/steer / steerShellWake）撞上上游模型报错时，agy acp 可能让挂起的后续 session/prompt 永不返回。
+   * 宽限期内若未收到正常返回、也未被新正文/思考/工具进展或新一轮插话清除，则主动 session/cancel、
+   * 按真实错误收尾回合，并 retire() 对应进程避免残留坏状态。
+   */
+  private watchAgyError(threadId: string, running: Running, agent: AgentHandle): AgyErrorWatch {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let closed = false
+    let fail: (error: Error) => void = () => {}
+    const watch: AgyErrorWatch = {
+      failed: new Promise<never>((_, reject) => {
+        fail = reject
+      }),
+      error: null,
+      arm: (issue) => {
+        clearTimeout(timer)
+        timer = undefined
+        if (closed || running.stopped) return
+        timer = setTimeout(() => {
+          timer = undefined
+          if (closed || running.stopped || running.agyModelError !== issue) return
+          const live = this.live.get(threadId)
+          if (!live || live.running !== running || live.projection.active !== running.turn) return
+          running.timing.mark('agyError.timeout', {
+            generation: agent.generation,
+            kind: issue.kind,
+          })
+          // 换进程只在它闲下来以后（idleIn：没有已交出提示词的回合）
+          const runtime = this.agyRuntime(agent)
+          if (runtime.current() === agent) runtime.retire()
+          this.requests.reject((id) => id === threadId, TURN_STOPPED)
+          agent.connection.notify('session/cancel', { sessionId: threadId })
+          watch.error = new Error(`${this.agentName()}：${issue.text}`)
+          fail(watch.error)
+        }, agyErrorGraceMs(this.env))
+        timer.unref?.()
+      },
+      clear: () => {
+        clearTimeout(timer)
+        timer = undefined
+      },
+      stop: () => {
+        closed = true
+        clearTimeout(timer)
+        timer = undefined
+      },
+    }
+    watch.failed.catch(() => {})
+    return watch
+  }
+
+  /**
    * 回合开了之后在后台做的：接上会话、交设置、交提示词（prompt 给出要交的内容），按 agent 的应答收尾；
    * 出错按失败收尾，被打断的按打断
    */
@@ -2003,6 +2088,7 @@ export class AcpServer {
     running.done = (async () => {
       let endedNormally = false
       let silence: ReturnType<AcpServer['watchSilence']> | null = null
+      let errorWatch: AgyErrorWatch | null = null
       try {
         if (announce) await announce
         if (running.stopped || projection.active !== turn) return
@@ -2024,16 +2110,27 @@ export class AcpServer {
           { sessionId: threadId, prompt: blocks },
           timing.prompt(agent.generation),
         )
-        accept(true)
+        running.prompt.catch(() => {})
         silence = this.agentId === 'agy' ? this.watchSilence(threadId, running, agent) : null
+        errorWatch = this.agentId === 'agy' ? this.watchAgyError(threadId, running, agent) : null
+        running.errorWatch = errorWatch
+        accept(true)
         // 插话又交了一条：前一条的应答（agy 回 end_turn）不算回合结束，等最后一条
         let response: any
         for (;;) {
           const current: Promise<any> | null = running.prompt
+          const racers: Promise<any>[] = [current]
+          if (silence) racers.push(silence.failed)
+          if (errorWatch) racers.push(errorWatch.failed)
           try {
-            response = await (silence ? Promise.race([current, silence.failed]) : current)
+            response = await (racers.length > 1 ? Promise.race(racers) : current)
           } catch (error) {
-            if (running.prompt === current || error === silence?.error) throw error
+            if (
+              running.prompt === current ||
+              error === silence?.error ||
+              error === errorWatch?.error
+            )
+              throw error
             continue
           }
           if (running.prompt === current) break
@@ -2078,6 +2175,8 @@ export class AcpServer {
           )
       } finally {
         silence?.stop()
+        errorWatch?.stop()
+        running.errorWatch = null
         accept(false)
         timing.finish(running.stopped ? 'interrupted' : turn.status)
         if (live.running === running) live.running = null
@@ -2138,7 +2237,7 @@ export class AcpServer {
     if (clientId) live.submitted.set(clientId, current.turn)
     this.remember(threadId, text, input, clientId)
     this.save(live, true)
-    current.agyModelError = undefined
+    this.clearAgyModelError(current)
     const prompt = this.ask(agent, 'session/prompt', { sessionId: threadId, prompt: blocks })
     // 前面那条还在等时这条先失败：由 drive 的循环取到，这里只防未处理的拒绝
     prompt.catch(() => {})
@@ -2229,7 +2328,7 @@ export class AcpServer {
       const text = withStopNotice(eventText, this.shells?.takeStopNotice(threadId) ?? null)
       live.projection.closeCurrent(notify, false)
       this.save(live, true)
-      busy.agyModelError = undefined
+      this.clearAgyModelError(busy)
       const prompt = this.ask(agent, 'session/prompt', {
         sessionId: threadId,
         prompt: [{ type: 'text', text }],
@@ -2496,6 +2595,7 @@ export class AcpServer {
     const running = live?.running
     if (!live || !running || live.projection.active !== running.turn) return
     running.stopped = true
+    running.errorWatch?.stop()
     // 挂着的审批撤回（回 agent “取消”，见 approvals.mts）
     this.requests.reject((threadId) => threadId === id, TURN_STOPPED)
     const agent = this.agyManaged ? this.currentAgyAgent(id) : this.agents.host(id).current()
@@ -2619,6 +2719,7 @@ export class AcpServer {
     this.requests.reject(() => true, '适配器正在关闭')
     await this.shells?.close()
     for (const live of this.live.values()) {
+      live.running?.errorWatch?.stop()
       if (live.projection.active) {
         live.projection.finish({ interrupted: true }, () => {})
         this.saveTurns(live)
