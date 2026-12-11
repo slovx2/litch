@@ -2,6 +2,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MACHINE_LIMITS } from '../../protocol/src/client-tools-machine.mjs'
+import {
+  MACHINE_APPROVAL_DEFERRED_READ_BYTES,
+  MACHINE_APPROVAL_DEFERRED_WRITE_BYTES,
+} from '../../protocol/src/machine-approvals.mjs'
 import { createMachineExecutor } from '../src/device/machine/executor.mjs'
 import { fakeClock } from './helpers.mjs'
 import { FakeMachine, fakeContext, textOf } from './machine-kit.test.mjs'
@@ -224,4 +228,45 @@ test('访问范围只管桌面端：别的机器上的同名路径照常；全�
   open.desktop.fs.file('/Users/dev/.ssh/config', 'Host *')
   const allowed = await open.executor.call('read_file', { path: '~/.ssh/config' }, open.context)
   assert.equal(allowed.success, true, textOf(allowed))
+})
+
+test('无人值守异步预检：read_file 支持 64 KB 文本，超限或图片给出明确提示，write_file 超 4 KiB 给出明确提示', async () => {
+  const { desktop, executor, context, asks } = world()
+  context.deferred = true
+  desktop.fs.file('/Users/dev/mid.txt', '汉'.repeat(5800)) // 17.4 KB UTF-8
+  desktop.fs.file('/Users/dev/exact64k.txt', 'a'.repeat(MACHINE_APPROVAL_DEFERRED_READ_BYTES))
+  desktop.fs.file('/Users/dev/over64k.txt', 'b'.repeat(70_000))
+  desktop.fs.file('/Users/dev/shot.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]))
+
+  await executor.call('read_file', { path: '~/mid.txt', length: 20_000 }, context)
+  assert.ok(asks.at(-1)?.fingerprint, '17 KB 文件应生成异步审批指纹')
+  assert.equal(asks.at(-1)?.deferredUnsupported, undefined)
+
+  await executor.call('read_file', { path: '~/exact64k.txt' }, context)
+  assert.ok(asks.at(-1)?.fingerprint, '正好 64 KB 文件不传 length 也应生成指纹')
+  assert.equal(asks.at(-1)?.deferredUnsupported, undefined)
+
+  await executor.call(
+    'read_file',
+    { path: '~/over64k.txt', offset: 0, length: MACHINE_APPROVAL_DEFERRED_READ_BYTES },
+    context,
+  )
+  assert.ok(asks.at(-1)?.fingerprint, '大文件按 64 KB 分片读取应生成指纹')
+  assert.equal(asks.at(-1)?.deferredUnsupported, undefined)
+
+  await executor.call('read_file', { path: '~/over64k.txt', length: 70_000 }, context)
+  assert.equal(asks.at(-1)?.fingerprint, undefined)
+  assert.match(asks.at(-1)?.deferredUnsupported ?? '', /64 KB.*65536.*offset.*length.*copy/)
+
+  await executor.call('read_file', { path: '~/shot.png' }, context)
+  assert.equal(asks.at(-1)?.fingerprint, undefined)
+  assert.match(asks.at(-1)?.deferredUnsupported ?? '', /image.*read_file.*litch_machine\.copy/)
+
+  await executor.call(
+    'write_file',
+    { path: '~/big-write.txt', content: 'x'.repeat(MACHINE_APPROVAL_DEFERRED_WRITE_BYTES + 1) },
+    context,
+  )
+  assert.equal(asks.at(-1)?.fingerprint, undefined)
+  assert.match(asks.at(-1)?.deferredUnsupported ?? '', /4 KiB.*litch_machine\.copy/)
 })

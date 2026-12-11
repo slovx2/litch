@@ -5,6 +5,8 @@ import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   MACHINE_APPROVAL_METHOD as M,
+  MACHINE_APPROVAL_DEFERRED_READ_BYTES,
+  MACHINE_APPROVAL_MAX_TEXT,
   MACHINE_APPROVALS,
   type MachineApprovalCard,
   MACHINE_APPROVAL_NOTIFICATION as N,
@@ -189,4 +191,86 @@ test('签名扩展按连接投影，只转给发卡 Mac，设备自身不会批�
   assert.equal(forwarded[0]?.method, M.verify)
   assert.deepEqual(forwarded[0]?.params, proof)
   assert.equal(list(signed).cards.length, 1, '未获 Mac 批准时仍待批')
+})
+
+test('设备侧完整投递 64 KB 级异步审批结果不被过早截断，超额与极端转义膨胀仍正确截断并可还原来源', async (t) => {
+  const db = new DatabaseSync(':memory:')
+  const delivered: string[] = []
+  const peer = {
+    declares: () => true,
+    announce: () => {},
+  } as unknown as ClientToolPeer & { declares(): boolean; announce(): void }
+  const jobs = new DeviceMachineApprovals({
+    db,
+    source: (from) => from === peer,
+    allowed: () => true,
+    announce: () => {},
+    task: () => {},
+    deliver: async (_thread, text, _id, dispatched) => {
+      delivered.push(text)
+      dispatched()
+      return true
+    },
+    log: () => {},
+  })
+  t.after(() => {
+    jobs.shutdown()
+    db.close()
+  })
+
+  const runCase = async (callId: string, text: string) => {
+    const key = { id: randomUUID(), threadId: 'line' }
+    jobs.call(peer, true, M.open, {
+      ...key,
+      callId,
+      turnId: 'turn',
+      action: 'read',
+      target: '/Users/dev/doc.md',
+      cwd: null,
+      desktop: 'Mac',
+      expiresAt: Date.now() + 120_000,
+    })
+    jobs.call(peer, true, M.start, key)
+    const before = delivered.length
+    jobs.call(peer, true, M.finish, { ...key, outcome: 'completed', text })
+    for (let i = 0; i < 40 && delivered.length === before; i++) await delay(10)
+    const raw = delivered[before]
+    assert.ok(raw, `应收到 ${callId} 投递`)
+    const parsed = parseBackgroundCompletion(raw)
+    assert.ok(parsed, `${callId} 应能经 parseBackgroundCompletion 完整解析`)
+    const userMessage: Record<string, unknown> = {
+      type: 'userMessage',
+      content: [{ type: 'text', text: raw }],
+    }
+    assert.equal(jobs.decorate('line', userMessage), true, `${callId} 应能恢复 backgroundTask 来源`)
+    assert.equal(userMessage.litchOrigin, 'backgroundTask')
+    const event = parsed.events[0]
+    assert.ok(event)
+    return event
+  }
+
+  // 1. 64 KB 文本（含中文、换行、双引号和头部元信息）完整无截断回传
+  const head = `/Users/dev/doc.md (${MACHINE_APPROVAL_DEFERRED_READ_BYTES} bytes)\n`
+  const body64k =
+    '中文"引用"\n'.repeat(2000) + 'x'.repeat(MACHINE_APPROVAL_DEFERRED_READ_BYTES - 26_000)
+  const full64k = head + body64k
+  assert.ok(Buffer.byteLength(body64k) >= MACHINE_APPROVAL_DEFERRED_READ_BYTES)
+  const okEvent = await runCase('c-64k', full64k)
+  assert.equal(okEvent.output, full64k)
+  assert.equal(okEvent.truncated, false)
+  assert.equal(okEvent.outputMayBeTruncated, false)
+
+  // 2. 全量双引号/换行（最大 2 倍 JSON 转义膨胀）达到 MACHINE_APPROVAL_MAX_TEXT 仍完整解析
+  const escapedMax = '"\n'.repeat(MACHINE_APPROVAL_MAX_TEXT / 2)
+  const escapedEvent = await runCase('c-escaped-max', escapedMax)
+  assert.equal(escapedEvent.output, escapedMax)
+  assert.equal(escapedEvent.truncated, false)
+  assert.equal(escapedEvent.outputMayBeTruncated, false)
+
+  // 3. 超过 MACHINE_APPROVAL_MAX_TEXT 时截断并标记 truncated: true（且不劈开 UTF-16 代理对）
+  const over = `${'a'.repeat(MACHINE_APPROVAL_MAX_TEXT - 1)}😀tail`
+  const overEvent = await runCase('c-over', over)
+  assert.equal(overEvent.output.length, MACHINE_APPROVAL_MAX_TEXT - 1)
+  assert.equal(overEvent.truncated, true)
+  assert.equal(overEvent.outputMayBeTruncated, true)
 })

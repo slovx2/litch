@@ -10,6 +10,8 @@ import type { JsonRpcMessage, Thread } from '../../protocol/src/index.mjs'
 import {
   MACHINE_APPROVAL_METHOD as MACHINE,
   MACHINE_APPROVAL_CONTROLS,
+  MACHINE_APPROVAL_DEFERRED_READ_BYTES,
+  MACHINE_APPROVAL_DEFERRED_WRITE_BYTES,
   MACHINE_APPROVAL_SIGNING,
   type MachineApprovalCard,
   type MachinePhoneAnswer,
@@ -17,6 +19,7 @@ import {
 import { TIMED_APPROVAL, type TimedApproval } from '../../protocol/src/timed-approvals.mjs'
 import { codexRejects } from '../../shared/test/codex-params.mjs'
 import { approved } from '../src/device/machine/common.mjs'
+import { createMachineExecutor } from '../src/device/machine/executor.mjs'
 import { SENSITIVE_PRESETS, sensitivePresets } from '../src/device/machine/presets.mjs'
 import type {
   MachineApprovalResult,
@@ -49,6 +52,7 @@ import { fakeOpener, type Handler } from './fake-server.mjs'
 import { fakeToolSettings } from './fake-tool-settings.mjs'
 import { thread, turn } from './fixtures.mjs'
 import { fakeClock, settle } from './helpers.mjs'
+import { FakeMachine } from './machine-kit.test.mjs'
 import { watchSession } from './wire.mjs'
 
 const never = { aborted: false, addEventListener() {} }
@@ -205,6 +209,7 @@ function setup(
     deferred?: boolean
     extended?: boolean
     signing?: MachineApprovalSigner
+    executor?: (clock: ReturnType<typeof fakeClock>['clock']) => MachineExecutor
   } = {},
 ) {
   const threads = options.threads ?? [
@@ -360,7 +365,7 @@ function setup(
           machine: {
             desktop: options.desktop ?? DESKTOP,
             ...(options.desktopId ? { desktopId: options.desktopId } : {}),
-            executor: () => fake.executor,
+            executor: () => options.executor?.(time.clock) ?? fake.executor,
             randomApprovalId: randomUUID,
             ...(options.signing ? { signing: options.signing } : {}),
           },
@@ -1553,4 +1558,141 @@ test('远程答卡必须经过 Mac 核对；设备名单不能自己授予本机
   await check(proof, false)
   assert.equal(textOf(await world.call({ command: 'echo allowed' }, source)), 'ok')
   assert.equal(world.deferredCalls.filter(({ method }) => method === MACHINE.start).length, 1)
+})
+
+test('无人值守 read_file：17 KB 与 64 KB 完整走异步审批回传，超限与图片不回落通用 unattendedNotice', async () => {
+  const desktop = new FakeMachine('desktop', 'desktop', DESKTOP)
+  const sessionMachine = new FakeMachine('session', 'session', {
+    name: 'dev-box',
+    hostname: 'box.internal',
+    system: 'Linux x86_64',
+    home: '/home/dev',
+    shell: '/bin/bash',
+  })
+  const doc17k = '中文日志行\n'.repeat(1100) // ~17.6 KB UTF-8
+  const doc64k = '汉'.repeat(10_000) + 'a'.repeat(MACHINE_APPROVAL_DEFERRED_READ_BYTES - 30_000) // 精确 64 KiB
+  const doc70k = 'z'.repeat(70_000)
+  desktop.fs.file('/Users/dev/report-17k.md', doc17k)
+  desktop.fs.file('/Users/dev/report-64k.txt', doc64k)
+  desktop.fs.file('/Users/dev/report-70k.txt', doc70k)
+  desktop.fs.file('/Users/dev/shot.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]))
+
+  const world = await started({
+    deferred: true,
+    extended: true,
+    timed: true,
+    executor: (clock) => {
+      const real = createMachineExecutor({ clock })
+      return {
+        ...real,
+        call: (tool, args, context) =>
+          real.call(tool, args, {
+            ...context,
+            target: (id) => (id === 'desktop' ? desktop : id === 'session' ? sessionMachine : null),
+            targets: () => [desktop, sessionMachine],
+          }),
+      }
+    },
+  })
+  try {
+    await world.enable()
+    const notice = 'Litch is running this session unattended. Do not retry.'
+    const unattended = { tool: 'read_file', litchUnattended: { notice } }
+
+    const waitFinish = async (afterCount: number) => {
+      for (let i = 0; i < 40; i++) {
+        const finishes = world.deferredCalls.filter(({ method }) => method === MACHINE.finish)
+        if (finishes.length > afterCount)
+          return finishes.at(-1)?.params as { outcome: string; text?: string }
+        await new Promise<void>((resolve) => setImmediate(resolve))
+      }
+      return undefined
+    }
+
+    // 1. 17 KB 文件（传 length: 20000）进入异步审批，批准后完整无截断回传
+    const r17 = await world.call({ path: '~/report-17k.md', length: 20_000 }, unattended)
+    assert.match(textOf(r17), /Submitted for approval/)
+    const card17 = world.activity.view?.deferred?.[0]
+    assert.ok(card17)
+    await world.command('machine.deferredAnswer', {
+      deviceId: 'box',
+      id: card17.id,
+      decision: 'once',
+    })
+    const finish17 = await waitFinish(0)
+    assert.equal(finish17?.outcome, 'completed')
+    assert.equal(
+      finish17?.text,
+      `/Users/dev/report-17k.md (${Buffer.byteLength(doc17k)} bytes)\n${doc17k}`,
+    )
+
+    // 2. 64 KB（含中文 UTF-8 与 ASCII）完整无截断回传
+    const r64 = await world.call({ path: '~/report-64k.txt' }, unattended)
+    assert.match(textOf(r64), /Submitted for approval/)
+    const card64 = world.activity.view?.deferred?.[0]
+    assert.ok(card64)
+    await world.command('machine.deferredAnswer', {
+      deviceId: 'box',
+      id: card64.id,
+      decision: 'once',
+    })
+    const finish64 = await waitFinish(1)
+    assert.equal(finish64?.outcome, 'completed')
+    assert.equal(
+      finish64?.text,
+      `/Users/dev/report-64k.txt (${MACHINE_APPROVAL_DEFERRED_READ_BYTES} bytes)\n${doc64k}`,
+    )
+
+    // 3. 超过 64 KB（length: 70000 且文件 70 KB）返回清晰可操作提示，不回落通用 unattendedNotice
+    const openedBefore = world.deferredCalls.filter(({ method }) => method === MACHINE.open).length
+    const over = textOf(await world.call({ path: '~/report-70k.txt', length: 70_000 }, unattended))
+    assert.match(over, /^\[litch:invalid\]/)
+    assert.match(over, /64 KB/)
+    assert.match(over, /offset/)
+    assert.match(over, /length <= 65536/)
+    assert.match(over, /litch_machine\.copy/)
+    assert.equal(over.includes(notice), false)
+
+    // 4. 图片文件返回清晰可操作提示引导 copy，不回落通用 unattendedNotice
+    const img = textOf(await world.call({ path: '~/shot.png' }, unattended))
+    assert.match(img, /^\[litch:invalid\]/)
+    assert.match(img, /image/i)
+    assert.match(img, /litch_machine\.copy/)
+    assert.equal(img.includes(notice), false)
+
+    // 5. write_file 超 4 KiB 同样返回明确提示而非通用 unattendedNotice
+    const bigWrite = textOf(
+      await world.call(
+        { path: '~/out.txt', content: 'w'.repeat(MACHINE_APPROVAL_DEFERRED_WRITE_BYTES + 10) },
+        { tool: 'write_file', litchUnattended: { notice } },
+      ),
+    )
+    assert.match(bigWrite, /^\[litch:invalid\]/)
+    assert.match(bigWrite, /4 KiB/)
+    assert.match(bigWrite, /litch_machine\.copy/)
+    assert.equal(bigWrite.includes(notice), false)
+    assert.equal(
+      world.deferredCalls.filter(({ method }) => method === MACHINE.open).length,
+      openedBefore,
+      '不支持异步审批的调用不得创建卡片',
+    )
+
+    // 6. 已有定时授权时，70 KB 与图片均直接执行成功，不受异步审批门槛限制
+    await world.command('timedApproval.grant', {
+      deviceId: 'box',
+      threadId: 'a',
+      category: 'machine',
+      hours: 1,
+    })
+    await settle()
+    const direct70 = await world.call({ path: '~/report-70k.txt', length: 70_000 }, unattended)
+    assert.equal(textOf(direct70), `/Users/dev/report-70k.txt (${doc70k.length} bytes)\n${doc70k}`)
+    const directImg = (await world.call({ path: '~/shot.png' }, unattended)) as {
+      result?: ClientToolCallResponse
+    }
+    assert.equal(directImg.result?.success, true)
+    assert.equal(directImg.result?.contentItems[1]?.type, 'inputImage')
+  } finally {
+    world.core.stop()
+  }
 })

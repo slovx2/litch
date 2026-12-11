@@ -5,9 +5,13 @@
 // 和另外两份定义不同，命名空间的说明开头两句按会话生成：这个会话在哪台机器上、用户的桌面端（控制端）是哪台，
 // 免得模型把两台搞混。原生 codex 的命名空间说明有 1024 字符的上限（0.8.0 就栽在这上面），machineToolsSpec 保证不超。
 //
-// 这个文件只引用 client-tools.mts，设备进程、核心、适配器的命令行都能直接引用它。
+// 这个文件只引用自包含的协议定义，设备进程、核心、适配器的命令行都能直接引用它。
 
 import { CLIENT_TOOL_NAMESPACE, type ClientToolNamespaceSpec } from './client-tools.mjs'
+import {
+  MACHINE_APPROVAL_DEFERRED_READ_BYTES,
+  MACHINE_APPROVAL_DEFERRED_WRITE_BYTES,
+} from './machine-approvals.mjs'
 
 /** 各工具的名字（执行器按它分派，命令行的子命令和它一一对应） */
 export const MACHINE_TOOL = {
@@ -227,7 +231,7 @@ export function machineToolsSpec(context: MachineSpecContext | null): ClientTool
       {
         type: 'function',
         name: MACHINE_TOOL.readFile,
-        description: `Read a file on a machine. Text comes back as text, images as images; other binary files only report size and type (use copy to move them). At most ${MACHINE_LIMITS.readBytes / 1024}KB per call; use offset and length for more.`,
+        description: `Read a file on a machine. Text comes back as text, images as images; other binary files only report size and type (use copy to move them). At most ${MACHINE_LIMITS.readBytes / 1024}KB per call; use offset and length for more. Deferred approval supports at most ${MACHINE_APPROVAL_DEFERRED_READ_BYTES / 1024} KiB of text (not images); use offset/length or copy for more.`,
         inputSchema: {
           type: 'object',
           properties: {
@@ -243,8 +247,7 @@ export function machineToolsSpec(context: MachineSpecContext | null): ClientTool
       {
         type: 'function',
         name: MACHINE_TOOL.writeFile,
-        description:
-          'Write a text file. mode create (default) fails if it exists; overwrite replaces it; append adds to the end. Deferred approval supports at most 4 KiB of text. For binary files use copy.',
+        description: `Write a text file. mode create (default) fails if it exists; overwrite replaces it; append adds to the end. Deferred approval supports at most ${MACHINE_APPROVAL_DEFERRED_WRITE_BYTES / 1024} KiB of text. For binary files use copy.`,
         inputSchema: {
           type: 'object',
           properties: {

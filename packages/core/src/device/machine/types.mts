@@ -62,6 +62,8 @@ export interface MachineApprovalRequest {
   ask: MachineAskView
   /** 桌面路径和文件身份的冻结值，重新跑预检时必须一致。 */
   fingerprint?: string | undefined
+  /** 无人值守本可走异步审批但不满足条件时，给模型的明确提示（不回落通用 unattendedNotice）。 */
+  deferredUnsupported?: string | undefined
   /** 大文件只在已确定需要异步审批或执行复核时求摘要。 */
   prepare?(): Promise<{ fingerprint: string; details: string }>
   retry?: boolean
@@ -77,6 +79,8 @@ export type MachineApprovalResult =
   | { kind: 'cancelled' }
   /** 会话无人值守，没出卡：message 是给模型的说明 */
   | { kind: 'unattended'; message: string }
+  /** 无人值守本可走异步审批，但当前调用超出或不符合异步限制：message 给出可操作说明 */
+  | { kind: 'invalid'; message: string }
   | { kind: 'submitted'; retry?: boolean }
   | { kind: 'changed' }
 

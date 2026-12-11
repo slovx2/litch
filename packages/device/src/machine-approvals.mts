@@ -25,6 +25,7 @@ import {
   MACHINE_APPROVAL_NOTIFICATION as N,
 } from '../../protocol/src/machine-approvals.mjs'
 import {
+  BACKGROUND_COMPLETION_MAX_CHARS,
   formatBackgroundCompletion,
   parseBackgroundCompletion,
 } from '../../protocol/src/native-background-wake.mjs'
@@ -364,31 +365,53 @@ export class DeviceMachineApprovals {
           ? 'The selected desktop disconnected. The operation was not run.'
           : 'The selected desktop stopped reporting. The outcome is unknown; do not repeat the operation without checking.',
     }[outcome]
-    const limit = Math.floor(MACHINE_APPROVAL_MAX_TEXT / 3)
-    const body = formatBackgroundCompletion({
-      batchId: task.id,
-      events: [
-        {
-          taskId: task.id,
-          originalTurnId: turnId ?? '',
-          itemId: '',
-          title: task.title,
-          purpose: status,
-          purposeTruncated: false,
-          status: outcome === 'completed' ? 'completed' : 'failed',
-          exitCode: null,
-          signal: '',
-          durationMs: entry.startedAt === null ? 0 : Date.now() - entry.startedAt,
-          output: (text || status)
-            .slice(0, limit)
-            .replace(/\p{C}/gu, (character) =>
-              character === '\n' || character === '\r' || character === '\t' ? character : ' ',
-            ),
-          outputMayBeTruncated: text.length > limit,
-          truncated: text.length > limit,
-        },
-      ],
-    })
+    const sanitize = (value: string) =>
+      value.replace(/\p{C}/gu, (character) =>
+        character === '\n' || character === '\r' || character === '\t' ? character : ' ',
+      )
+    const sliceSafe = (value: string, cap: number) => {
+      if (value.length <= cap) return value
+      const end =
+        cap > 0 && value.charCodeAt(cap - 1) >= 0xd800 && value.charCodeAt(cap - 1) <= 0xdbff
+          ? cap - 1
+          : cap
+      return value.slice(0, end)
+    }
+    const raw = text || status
+    let limit = MACHINE_APPROVAL_MAX_TEXT
+    let truncated = text.length > limit
+    const build = (cap: number, isTruncated: boolean) =>
+      formatBackgroundCompletion({
+        batchId: task.id,
+        events: [
+          {
+            taskId: task.id,
+            originalTurnId: turnId ?? '',
+            itemId: '',
+            title: task.title,
+            purpose: status,
+            purposeTruncated: false,
+            status: outcome === 'completed' ? 'completed' : 'failed',
+            exitCode: null,
+            signal: '',
+            durationMs: entry.startedAt === null ? 0 : Date.now() - entry.startedAt,
+            output: sanitize(sliceSafe(raw, cap)),
+            outputMayBeTruncated: isTruncated,
+            truncated: isTruncated,
+          },
+        ],
+      })
+    let body = build(limit, truncated)
+    // 极端转义膨胀时按消息体上限兜底收缩，确保 parseBackgroundCompletion 始终能解析。
+    const maxBodyChars =
+      BACKGROUND_COMPLETION_MAX_CHARS +
+      '<litch-background-completed></litch-background-completed>'.length
+    while (body.length > maxBodyChars && limit > 0) {
+      const excess = body.length - maxBodyChars
+      limit = Math.max(0, limit - Math.max(256, Math.ceil(excess / 2)))
+      truncated = true
+      body = build(limit, true)
+    }
     this.host.db
       .prepare(
         'INSERT OR IGNORE INTO machine_approval_results (id,thread,body,created) VALUES (?,?,?,?)',

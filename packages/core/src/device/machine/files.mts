@@ -2,6 +2,10 @@
 // 先看路径（真实路径、种类、大小，桌面端这台连同禁止位置），挡住的直接回 blocked、不弹卡片；再审批；再动手。
 // 读：小文件用 fs/readFile 整读再切；大文件只读要的那一段（脚本 tail | head），不把整个文件搬过来。
 import { MACHINE_LIMITS } from '../../../../protocol/src/client-tools-machine.mjs'
+import {
+  MACHINE_APPROVAL_DEFERRED_READ_BYTES,
+  MACHINE_APPROVAL_DEFERRED_WRITE_BYTES,
+} from '../../../../protocol/src/machine-approvals.mjs'
 import { decodeBase64, decodeUtf8, encodeBase64, encodeUtf8 } from '../../text/bytes.mjs'
 import { extensionOf } from '../../text/paths.mjs'
 import {
@@ -112,15 +116,30 @@ export async function readFileTool(kit: ToolKit, raw: unknown): Promise<Outcome>
     const looked = await lookPath(kit, target, facts, rawPath)
     summary = looked.path
     if (looked.blocked) return failed('blocked', blockedMessage(looked), summary)
+    const ext = extensionOf(looked.path).toLowerCase()
+    const image = IMAGE_TYPES[ext]
+    let fingerprint: string | undefined
+    let deferredUnsupported: string | undefined
+    if (kit.context.deferred && target.role === 'desktop') {
+      if (image) {
+        deferredUnsupported =
+          'Unattended deferred approval cannot return image files via read_file. Use litch_machine.copy to copy the image to the session machine and inspect it there.'
+      } else if (
+        length > MACHINE_APPROVAL_DEFERRED_READ_BYTES &&
+        (looked.probe.size ?? Infinity) > MACHINE_APPROVAL_DEFERRED_READ_BYTES
+      ) {
+        deferredUnsupported = `Unattended deferred approval for read_file supports at most ${MACHINE_APPROVAL_DEFERRED_READ_BYTES / 1024} KB (${MACHINE_APPROVAL_DEFERRED_READ_BYTES} bytes) per call. Use offset with length <= ${MACHINE_APPROVAL_DEFERRED_READ_BYTES} to read in chunks, or use litch_machine.copy to copy the file to the session machine.`
+      } else {
+        fingerprint = await deferredFingerprint(kit, target, facts, looked, 'f')
+      }
+    }
     const refused = await approved(
       kit,
       {
         class: 'read',
         ask: askView({ action: 'read', path: looked.path }),
-        ...((length <= 8192 || (looked.probe.size ?? Infinity) <= 8192) &&
-        !IMAGE_TYPES[extensionOf(looked.path).toLowerCase()]
-          ? { fingerprint: await deferredFingerprint(kit, target, facts, looked, 'f') }
-          : {}),
+        ...(fingerprint ? { fingerprint } : {}),
+        ...(deferredUnsupported ? { deferredUnsupported } : {}),
       },
       summary,
     )
@@ -136,8 +155,6 @@ export async function readFileTool(kit: ToolKit, raw: unknown): Promise<Outcome>
     if (probe.size == null)
       return failed('failed', `${looked.path} cannot be read (permission denied).`, summary)
     const size = probe.size
-    const ext = extensionOf(looked.path).toLowerCase()
-    const image = IMAGE_TYPES[ext]
     if (image) {
       if (size > IMAGE_MAX)
         return done(
@@ -222,14 +239,22 @@ export async function writeFileTool(kit: ToolKit, raw: unknown): Promise<Outcome
     summary = looked.path
     if (looked.blocked) return failed('blocked', blockedMessage(looked), summary)
     if (looked.path === '/') throw new ArgumentError('path must be a file')
+    let fingerprint: string | undefined
+    let deferredUnsupported: string | undefined
+    if (kit.context.deferred && target.role === 'desktop') {
+      if (bytes.length > MACHINE_APPROVAL_DEFERRED_WRITE_BYTES) {
+        deferredUnsupported = `Unattended deferred approval for write_file supports at most ${MACHINE_APPROVAL_DEFERRED_WRITE_BYTES / 1024} KiB (${MACHINE_APPROVAL_DEFERRED_WRITE_BYTES} bytes) of UTF-8 text. Write a smaller file, or write it on the session machine and use litch_machine.copy.`
+      } else if (mode !== 'create' || looked.probe.type === 'm') {
+        fingerprint = await deferredFingerprint(kit, target, facts, looked, 'write')
+      }
+    }
     const refused = await approved(
       kit,
       {
         class: 'mutate',
         ask: askView({ action: 'write', path: looked.path }),
-        ...(bytes.length <= 4096 && (mode !== 'create' || looked.probe.type === 'm')
-          ? { fingerprint: await deferredFingerprint(kit, target, facts, looked, 'write') }
-          : {}),
+        ...(fingerprint ? { fingerprint } : {}),
+        ...(deferredUnsupported ? { deferredUnsupported } : {}),
       },
       summary,
     )

@@ -9,6 +9,7 @@
 // - 主题 machine（还在跑的进程、全局待处理）、操作记录（只存本机、按设备、条数有上限）。
 // 执行器只有一个，所有设备共用：进程表是全局的，顶栏标记看的就是它。
 import { type ClientToolCallResponse, clientToolFailure } from '../../protocol/src/client-tools.mjs'
+import { MACHINE_APPROVAL_DETAILS_MAX } from '../../protocol/src/machine-approvals.mjs'
 import type { Clock } from './channel/protocol.mjs'
 import type { HostSink } from './channel/server.mjs'
 import {
@@ -680,6 +681,8 @@ export function createMachineWiring(host: MachineWiringHost): MachineWiring {
           const result = await check(request)
           if (result.kind !== 'unattended') return result
           if (request.ask.action === 'copy' && !extended) return result
+          if (request.deferredUnsupported)
+            return { kind: 'invalid', message: request.deferredUnsupported }
           const prepared = await request.prepare?.()
           const frozen = prepared?.fingerprint ?? request.fingerprint
           if (!frozen) return result
@@ -692,7 +695,8 @@ export function createMachineWiring(host: MachineWiringHost): MachineWiring {
             JSON.stringify(host.settings(deviceId)) === policy
           if (!matches()) return { kind: 'changed' }
           const details = prepared?.details ?? JSON.stringify(args, null, 2)
-          if (typeof details !== 'string' || details.length > 28_000) return result
+          if (typeof details !== 'string' || details.length > MACHINE_APPROVAL_DETAILS_MAX)
+            return result
           const snapshot = JSON.stringify([input.tool, argsText, frozen, policy, revision])
           if (request.retry) {
             const subject = {

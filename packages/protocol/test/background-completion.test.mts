@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { MACHINE_APPROVAL_MAX_TEXT } from '../src/machine-approvals.mjs'
 import {
+  BACKGROUND_COMPLETION_MAX_CHARS,
   formatBackgroundCompletion,
   type NativeBackgroundInput,
   parseBackgroundCompletion,
@@ -30,6 +32,13 @@ test('后台完成插话封装保留原批次，拒绝损坏或超过单批上�
   }
   const text = formatBackgroundCompletion(payload)
   assert.deepEqual(parseBackgroundCompletion(text), payload)
+  const first = payload.events[0]
+  assert.ok(first)
+  const large = {
+    ...payload,
+    events: [{ ...first, output: '汉a"\n'.repeat(MACHINE_APPROVAL_MAX_TEXT / 4) }],
+  }
+  assert.deepEqual(parseBackgroundCompletion(formatBackgroundCompletion(large)), large)
   assert.equal(parseBackgroundCompletion(`${text}\nuser text`), null)
   assert.equal(parseBackgroundCompletion(text.replace('"exitCode":7', '"exitCode":"7"')), null)
   assert.equal(
@@ -42,7 +51,10 @@ test('后台完成插话封装保留原批次，拒绝损坏或超过单批上�
     ),
     null,
   )
-  assert.equal(parseBackgroundCompletion(text.replace('result', 'x'.repeat(16_384))), null)
+  assert.equal(
+    parseBackgroundCompletion(text.replace('result', 'x'.repeat(BACKGROUND_COMPLETION_MAX_CHARS))),
+    null,
+  )
 })
 
 test('后台条目来源类型与扩展定义一致，声明与原生回显边界写入协议', () => {

@@ -270,6 +270,31 @@ export class FakeMachine implements MachineTarget {
     }
     this.procs.set(handle, proc)
     const script = command[2] ?? ''
+    if (command[0] === '/usr/bin/stat' && command[1] === '-f') {
+      const format = command[2] ?? ''
+      const targetPath = command[3] ?? '/'
+      later().then(() => {
+        const found = this.fs.resolve(targetPath)
+        if (!found.node) {
+          proc.emit('stderr', `stat: ${targetPath}: No such file or directory`)
+          proc.exit(1)
+          return
+        }
+        const size = found.node.type === 'f' ? found.node.data.length : 0
+        const mode = found.node.type === 'd' ? 40755 : 100644
+        const line = format.includes('%z')
+          ? `1:100:${mode}:${size}:${this.fs.mtime}.000000000:${this.fs.mtime}.000000000\n`
+          : `1:100:${mode}\n`
+        this.notify('process/outputDelta', {
+          processHandle: handle,
+          stream: 'stdout',
+          deltaBase64: encodeBase64(encodeUtf8(line)),
+          capReached: false,
+        })
+        proc.exit(0)
+      })
+      return {}
+    }
     if (script.includes('litch-pid')) {
       this.execs.push(proc)
       later().then(() => {

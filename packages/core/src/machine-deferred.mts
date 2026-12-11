@@ -4,6 +4,7 @@ import {
   isMachinePhoneAnswer,
   MACHINE_APPROVAL_METHOD as M,
   MACHINE_APPROVAL_DETAILS_MAX,
+  MACHINE_APPROVAL_MAX_TEXT,
   MACHINE_APPROVAL_REVIEW_VERSION,
   MACHINE_APPROVAL_TTL_MS,
   type MachineApprovalCard,
@@ -76,7 +77,8 @@ export function createMachineDeferred(host: Options) {
         id: entry.view.id,
         threadId: entry.view.threadId,
         outcome,
-        ...(text ? { text: text.slice(0, 16 * 1024) } : {}),
+        // 多保留 1 字符让设备端准确识别超限并标记 truncated，同时仍受协议上限约束。
+        ...(text ? { text: text.slice(0, MACHINE_APPROVAL_MAX_TEXT + 1) } : {}),
       })
       .catch((error: unknown) => host.log(`异步本机操作结果未确认：${String(error)}`))
   }

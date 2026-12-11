@@ -9,7 +9,12 @@ export const MACHINE_APPROVAL_REVIEW_VERSION = 1
 export const MACHINE_APPROVAL_DETAILS_MAX = 28_000
 export const MACHINE_APPROVAL_TTL_MS = 24 * 60 * 60 * 1000
 export const MACHINE_APPROVAL_MAX_PER_EXECUTOR = 32
-export const MACHINE_APPROVAL_MAX_TEXT = 16 * 1024
+/** 无人值守异步审批单次 read_file 允许读取的最大字节数（64 KiB）。 */
+export const MACHINE_APPROVAL_DEFERRED_READ_BYTES = 64 * 1024
+/** 无人值守异步审批单次 write_file 允许写入的最大字节数（4 KiB）。 */
+export const MACHINE_APPROVAL_DEFERRED_WRITE_BYTES = 4 * 1024
+/** 异步审批回传结果的最大字符数：覆盖 64 KiB 文本读取与路径元信息头部。 */
+export const MACHINE_APPROVAL_MAX_TEXT = 72 * 1024
 export const MACHINE_TASK_PREFIX = 'machine-approval:'
 
 export const MACHINE_APPROVAL_METHOD = {

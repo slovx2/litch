@@ -173,6 +173,7 @@ export async function approved(
     )
   }
   if (answer.kind === 'unattended') return failed('unattended', answer.message, summary, flagged)
+  if (answer.kind === 'invalid') return failed('invalid', answer.message, summary, flagged)
   if (answer.kind === 'expired') {
     const out = failed(
       'declined',

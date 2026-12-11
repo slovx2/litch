@@ -33,12 +33,18 @@ export interface NativeBackgroundCompletion {
 }
 const COMPLETION_OPEN = '<litch-background-completed>'
 const COMPLETION_CLOSE = '</litch-background-completed>'
+/** 单批后台完成消息体（不含外层标签）的最大字符数，需容纳异步本机操作结果 JSON 转义后的体积。 */
+export const BACKGROUND_COMPLETION_MAX_CHARS = 160 * 1024
 export function formatBackgroundCompletion(payload: NativeBackgroundCompletion): string {
   return `${COMPLETION_OPEN}${JSON.stringify(payload)}${COMPLETION_CLOSE}`
 }
 export function parseBackgroundCompletion(text: string): NativeBackgroundCompletion | null {
   if (!text.startsWith(COMPLETION_OPEN) || !text.endsWith(COMPLETION_CLOSE)) return null
-  if (text.length - COMPLETION_OPEN.length - COMPLETION_CLOSE.length > 16_384) return null
+  if (
+    text.length - COMPLETION_OPEN.length - COMPLETION_CLOSE.length >
+    BACKGROUND_COMPLETION_MAX_CHARS
+  )
+    return null
   try {
     const value = JSON.parse(text.slice(COMPLETION_OPEN.length, -COMPLETION_CLOSE.length))
     if (
