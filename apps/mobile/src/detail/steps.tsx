@@ -9,7 +9,7 @@ import {
   taskOfItem,
 } from '@litch/core'
 import { useFlashListContext } from '@shopify/flash-list'
-import { Children, memo, type ReactNode } from 'react'
+import { Children, memo, type ReactNode, useState } from 'react'
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { duration, elapsed } from '../../../../packages/ui/src/app/format.ts'
 import { processSummary, suggestTitles } from '../../../../packages/ui/src/transcript/steps-text.ts'
@@ -355,21 +355,50 @@ export function sizeOf(bytes: number): string {
   return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`
 }
 
-/** 等宽的一块字，长行横着滑，不折行 */
+/** 等宽的一块字，默认横着滑不折行，右上角图标可切换自动换行 */
 function Well({ children }: { children: ReactNode }) {
   const { c, radius } = useTheme()
+  const t = useT()
+  const [wrap, setWrap] = useState(false)
+  const label = t(wrap ? 'activity.wrap.off' : 'activity.wrap.on')
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
+    <View
       style={[
         styles.well,
+        styles.wellBox,
         { backgroundColor: c.sunken, borderColor: c.line1, borderRadius: radius.l },
       ]}
-      contentContainerStyle={styles.wellInner}
     >
-      <View>{children}</View>
-    </ScrollView>
+      {wrap ? (
+        <View style={[styles.wellBody, styles.wellInner]}>{children}</View>
+      ) : (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.wellBody}
+          contentContainerStyle={styles.wellInner}
+        >
+          <View>{children}</View>
+        </ScrollView>
+      )}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ selected: wrap }}
+        hitSlop={6}
+        testID="step:wrap"
+        onPress={() => setWrap((on) => !on)}
+        style={({ pressed }) => [
+          styles.wrapBtn,
+          {
+            borderRadius: radius.s,
+            backgroundColor: wrap ? c.selBg : pressed ? c.press : 'transparent',
+          },
+        ]}
+      >
+        <Icon name="wrap" size={14} color={wrap ? c.ink : c.ink3} />
+      </Pressable>
+    </View>
   )
 }
 
@@ -634,7 +663,18 @@ const styles = StyleSheet.create({
   stepState: { fontSize: 11, lineHeight: 18, flexShrink: 0 },
   note: { fontSize: 11, lineHeight: 16, marginTop: 2 },
   well: { borderWidth: 1, marginTop: 4, marginBottom: 4 },
+  wellBox: { flexDirection: 'row', alignItems: 'flex-start' },
+  wellBody: { flex: 1, minWidth: 0 },
   wellInner: { padding: 8 },
+  wrapBtn: {
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
+    marginRight: 4,
+    flexShrink: 0,
+  },
   code: { fontSize: 12, lineHeight: 16 },
   change: { marginTop: 4 },
   shot: { width: 160, height: 100, borderWidth: 1, marginVertical: 2, resizeMode: 'contain' },

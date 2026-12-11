@@ -1319,6 +1319,8 @@ export const zhCN = {
   'activity.messages.goal': '{n} 轮目标续做',
   'activity.messages.other': '{n} 条系统消息',
   'activity.agentsFailed': '{n} 个子代理失败',
+  'activity.wrap.on': '自动换行',
+  'activity.wrap.off': '取消自动换行',
   'reasoning.done': '已思考',
   'command.verb': '运行',
   'command.running': '运行中',

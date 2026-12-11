@@ -3,6 +3,7 @@
 import type {
   CommandItem,
   CompactionItem,
+  FileChangeEntry,
   FileChangeItem,
   ItemView,
   NoticeItem,
@@ -85,10 +86,29 @@ function Row({ itemRef, icon, verb, target, meta, media, busy, mark, detail, ton
   )
 }
 
-/** 固定高度的内滚框，内容增长时自己贴着底 */
-function Well({ children }: { children: ReactNode }) {
+/** 展开窗口的自动换行切换按钮：仅图标加提示，默认关闭 */
+function WrapToggle({ wrap, onToggle }: { wrap: boolean; onToggle(): void }) {
+  const t = useT()
+  const label = t(wrap ? 'activity.wrap.off' : 'activity.wrap.on')
   return (
-    <div className="well">
+    <button
+      type="button"
+      className="ibtn detail-wrap"
+      data-act="toggle-wrap"
+      aria-pressed={wrap}
+      title={label}
+      aria-label={label}
+      onClick={onToggle}
+    >
+      <Icon name="wrap" small />
+    </button>
+  )
+}
+
+/** 固定高度的内滚框，内容增长时自己贴着底 */
+function Well({ children, wrap = false }: { children: ReactNode; wrap?: boolean }) {
+  return (
+    <div className="well" data-wrap={wrap ? 'on' : undefined}>
       <pre>{children}</pre>
     </div>
   )
@@ -196,17 +216,25 @@ function StepMark({ status, label }: { status: string; label: string }) {
  */
 export function OutputWell({ item }: { item: CommandItem }) {
   const t = useT()
+  const [wrap, setWrap] = useState(false)
   const { output, elided } = item
   return (
-    <Well>
-      {output}
-      {elided ? (
-        <>
-          <span className="well-gap">{t('command.elided', { size: byteSize(elided.bytes) })}</span>
-          {elided.tail}
-        </>
-      ) : null}
-    </Well>
+    <div className="well-frame">
+      <Well wrap={wrap}>
+        {output}
+        {elided ? (
+          <>
+            <span className="well-gap">
+              {t('command.elided', { size: byteSize(elided.bytes) })}
+            </span>
+            {elided.tail}
+          </>
+        ) : null}
+      </Well>
+      <div className="well-tools">
+        <WrapToggle wrap={wrap} onToggle={() => setWrap((on) => !on)} />
+      </div>
+    </div>
   )
 }
 
@@ -247,6 +275,36 @@ const Command = memo(function Command(ref: ItemRef) {
 })
 
 const baseName = (path: string): string => path.split(/[\\/]/).pop() || path
+
+/** 单个文件改动展开框：顶栏提供自动换行切换与侧面板差异入口 */
+export function FileDiffCard({ change }: { change: FileChangeEntry }) {
+  const t = useT()
+  const [wrap, setWrap] = useState(false)
+  return (
+    <div className="file">
+      <div className="file-head">
+        <ToolPath className="ell" path={change.path} />
+        {change.movedTo ? <span className="ell">→ {change.movedTo}</span> : null}
+        <span className="meta">
+          <span className="plus">+{change.added}</span>
+          <span className="minus">−{change.removed}</span>
+          <WrapToggle wrap={wrap} onToggle={() => setWrap((on) => !on)} />
+          <button
+            type="button"
+            className="ibtn file-diff"
+            data-path={change.movedTo ?? change.path}
+            title={t('change.openDiff')}
+            aria-label={t('change.openDiff')}
+            onClick={() => openDiffAt(change.movedTo ?? change.path)}
+          >
+            <Icon name="diff" small />
+          </button>
+        </span>
+      </div>
+      <Diff change={change} wrap={wrap} />
+    </div>
+  )
+}
 
 const FileChange = memo(function FileChange(ref: ItemRef) {
   const item = useItem<FileChangeItem>(ref)
@@ -292,30 +350,7 @@ const FileChange = memo(function FileChange(ref: ItemRef) {
       detail={
         changes.length === 0
           ? null
-          : () =>
-              changes.map((change) => (
-                <div key={change.path} className="file">
-                  <div className="file-head">
-                    <ToolPath className="ell" path={change.path} />
-                    {change.movedTo ? <span className="ell">→ {change.movedTo}</span> : null}
-                    <span className="meta">
-                      <span className="plus">+{change.added}</span>
-                      <span className="minus">−{change.removed}</span>
-                      <button
-                        type="button"
-                        className="ibtn file-diff"
-                        data-path={change.movedTo ?? change.path}
-                        title={t('change.openDiff')}
-                        aria-label={t('change.openDiff')}
-                        onClick={() => openDiffAt(change.movedTo ?? change.path)}
-                      >
-                        <Icon name="diff" small />
-                      </button>
-                    </span>
-                  </div>
-                  <Diff change={change} />
-                </div>
-              ))
+          : () => changes.map((change) => <FileDiffCard key={change.path} change={change} />)
       }
     />
   )
@@ -343,12 +378,12 @@ function partsGap(part: Extract<ToolPart, { kind: 'gap' }>, t: Translator): stri
  * 文字段原样，两段文字之间换一行；图片、音频、资源只有一行说明（块级，自己占一行），内容不显示；
  * 太长时中间省掉的地方一行记号，和命令输出的是同一种
  */
-function PartsWell({ parts }: { parts: ToolPart[] }) {
+function PartsWell({ parts, wrap = false }: { parts: ToolPart[]; wrap?: boolean }) {
   const t = useT()
   /** 正在看大图的那一张的地址 */
   const [viewing, setViewing] = useState<string | null>(null)
   return (
-    <Well>
+    <Well wrap={wrap}>
       {parts.map((part, index) => {
         if (part.kind === 'text') {
           const next = parts[index + 1]
@@ -395,6 +430,110 @@ function PartsWell({ parts }: { parts: ToolPart[] }) {
         <ImageViewer url={viewing} label={t('tool.blob.image')} onClose={() => setViewing(null)} />
       ) : null}
     </Well>
+  )
+}
+
+/** 工具调用展开详情：统一在首个文本框标题行右上角提供自动换行切换 */
+export function ToolDetail({
+  item,
+  deviceId,
+  sessionId,
+  peer,
+}: {
+  item: ToolCallItem
+  deviceId: string
+  sessionId: string
+  peer?: ToolCallItem['peer']
+}) {
+  const t = useT()
+  const [wrap, setWrap] = useState(false)
+  const { input, output, error } = item
+  const agents = item.agents ?? []
+  const hasArgs = input.length > 0
+  const hasOutput = error !== null || output.length > 0
+  const toggle = <WrapToggle wrap={wrap} onToggle={() => setWrap((on) => !on)} />
+  return (
+    <>
+      {peer ? (
+        <div className="io">
+          <div className="io-label">{t('tool.message.to')}</div>
+          <div className="peer-to">
+            <span className="ell">{messageTarget(item, t)}</span>
+            <PeerLinks
+              deviceId={deviceId}
+              peer={peer}
+              hints={{
+                litch: 'tool.message.openLitchHint',
+                desktop: 'tool.message.openHint',
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
+      {agents.length > 0 ? (
+        <div className="io">
+          <div className="io-label">{t('info.agents')}</div>
+          <div className="tree-chips">
+            {agents.map((agent, index) => (
+              <button
+                key={agent.threadId}
+                type="button"
+                className="mini"
+                data-agent={agent.threadId}
+                title={t('tree.agent.open')}
+                onClick={() => openAgent(deviceId, sessionId, agent.threadId)}
+              >
+                {t('tree.agent.unnamed', { n: index + 1 })}
+                {agent.state ? ` · ${t(`tree.agent.${agent.state}`)}` : ''}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      {hasArgs ? (
+        <div className="io">
+          <div className="io-head">
+            <span className="io-label">{t('tool.args')}</span>
+            {toggle}
+          </div>
+          <PartsWell parts={input} wrap={wrap} />
+        </div>
+      ) : null}
+      <ToolImageStrip deviceId={deviceId} images={item.images ?? []} />
+      {error !== null ? (
+        <div className="io">
+          <div className={hasArgs ? 'io-label' : 'io-head'}>
+            {hasArgs ? (
+              t('tool.error')
+            ) : (
+              <>
+                <span className="io-label">{t('tool.error')}</span>
+                {toggle}
+              </>
+            )}
+          </div>
+          {Array.isArray(error) ? (
+            <PartsWell parts={error} wrap={wrap} />
+          ) : (
+            <Well wrap={wrap}>{t.text(error)}</Well>
+          )}
+        </div>
+      ) : hasOutput ? (
+        <div className="io">
+          <div className={hasArgs ? 'io-label' : 'io-head'}>
+            {hasArgs ? (
+              t('tool.result')
+            ) : (
+              <>
+                <span className="io-label">{t('tool.result')}</span>
+                {toggle}
+              </>
+            )}
+          </div>
+          <PartsWell parts={output} wrap={wrap} />
+        </div>
+      ) : null}
+    </>
   )
 }
 
@@ -450,66 +589,12 @@ const ToolCall = memo(function ToolCall(ref: ItemRef) {
       detail={
         hasDetail
           ? () => (
-              <>
-                {peer ? (
-                  <div className="io">
-                    <div className="io-label">{t('tool.message.to')}</div>
-                    <div className="peer-to">
-                      <span className="ell">{messageTarget(item, t)}</span>
-                      <PeerLinks
-                        deviceId={ref.deviceId}
-                        peer={peer}
-                        hints={{
-                          litch: 'tool.message.openLitchHint',
-                          desktop: 'tool.message.openHint',
-                        }}
-                      />
-                    </div>
-                  </div>
-                ) : null}
-                {agents.length > 0 ? (
-                  <div className="io">
-                    <div className="io-label">{t('info.agents')}</div>
-                    <div className="tree-chips">
-                      {agents.map((agent, index) => (
-                        <button
-                          key={agent.threadId}
-                          type="button"
-                          className="mini"
-                          data-agent={agent.threadId}
-                          title={t('tree.agent.open')}
-                          onClick={() => openAgent(ref.deviceId, ref.sessionId, agent.threadId)}
-                        >
-                          {t('tree.agent.unnamed', { n: index + 1 })}
-                          {agent.state ? ` · ${t(`tree.agent.${agent.state}`)}` : ''}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-                {input.length > 0 ? (
-                  <div className="io">
-                    <div className="io-label">{t('tool.args')}</div>
-                    <PartsWell parts={input} />
-                  </div>
-                ) : null}
-                <ToolImageStrip deviceId={ref.deviceId} images={item.images ?? []} />
-                {error !== null ? (
-                  <div className="io">
-                    <div className="io-label">{t('tool.error')}</div>
-                    {Array.isArray(error) ? (
-                      <PartsWell parts={error} />
-                    ) : (
-                      <Well>{t.text(error)}</Well>
-                    )}
-                  </div>
-                ) : output.length > 0 ? (
-                  <div className="io">
-                    <div className="io-label">{t('tool.result')}</div>
-                    <PartsWell parts={output} />
-                  </div>
-                ) : null}
-              </>
+              <ToolDetail
+                item={item}
+                deviceId={ref.deviceId}
+                sessionId={ref.sessionId}
+                peer={peer}
+              />
             )
           : null
       }

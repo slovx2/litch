@@ -14,7 +14,13 @@ const SIGN = { add: '+', del: '−', ctx: '', hunk: '' } as const
  * 一个文件的差异：行号、增删标记、内容。纯文本着色，放在固定高度的框里。
  * 太长的差异核心只留了头尾（@litch/core 的 text/diff.mts），省掉的地方单独一行写明省了几行、多大
  */
-export const Diff = memo(function Diff({ change }: { change: FileChangeEntry }) {
+export const Diff = memo(function Diff({
+  change,
+  wrap = false,
+}: {
+  change: FileChangeEntry
+  wrap?: boolean
+}) {
   const lines = useMemo(() => diffLines(change), [change])
   const t = useT()
   if (lines.length === 0) return <div className="diff-note">{t('diff.empty')}</div>
@@ -36,7 +42,7 @@ export const Diff = memo(function Diff({ change }: { change: FileChangeEntry }) 
     )
   }
   return (
-    <div className="diff">
+    <div className="diff" data-wrap={wrap ? 'on' : undefined}>
       {lines.map((line, index) =>
         line.type === 'gap' ? (
           <div key={index} className="dl gap">

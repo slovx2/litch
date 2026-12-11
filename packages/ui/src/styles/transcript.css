@@ -533,6 +533,19 @@ button.smen:focus-visible {
   margin: 0;
 }
 /* 固定高度的内滚框。也是反向列：输出增长时自己贴着底 */
+.well-frame {
+  display: flex;
+  align-items: flex-start;
+  border-top: 1px solid var(--line-1);
+}
+.well-frame > .well {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.well-tools {
+  flex: none;
+  padding: 5px 8px 0 0;
+}
 .well {
   max-height: 168px;
   overflow: auto;
@@ -540,12 +553,20 @@ button.smen:focus-visible {
   flex-direction: column-reverse;
   overflow-anchor: none;
 }
+.well[data-wrap="on"] {
+  overflow-x: hidden;
+}
 .well pre {
   font: calc(12px * var(--fs)) / round(calc(19px * var(--fs)), 1px) var(--mono);
   padding: 8px 12px;
   margin: 0;
   white-space: pre;
   flex: none;
+}
+.well[data-wrap="on"] pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 /*
  * 命令输出、工具结果太长时中间省掉的地方：单独占一行（块级），高度和输出的一行一样，不打乱逐行的底纹。
@@ -587,6 +608,16 @@ button.smen:focus-visible {
 }
 .io + .io {
   border-top: 1px solid var(--line-1);
+}
+.io-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px 0 12px;
+}
+.io-head > .io-label {
+  padding: 0;
 }
 .io-label {
   padding: 6px 12px 0;
@@ -678,15 +709,28 @@ button.smen:focus-visible {
 .diff-open:hover {
   text-decoration: underline;
 }
-.file-head .file-diff {
+.file-head .file-diff,
+.detail-wrap {
   width: 20px;
   height: round(calc(20px * var(--fs)), 1px);
+}
+.detail-wrap[aria-pressed="true"] {
+  background: var(--sel);
+  color: var(--ink);
 }
 .dl {
   display: flex;
   font: calc(12px * var(--fs)) / round(calc(20px * var(--fs)), 1px) var(--mono);
   white-space: pre;
   min-width: max-content;
+}
+.diff[data-wrap="on"] {
+  overflow-x: hidden;
+}
+.diff[data-wrap="on"] .dl {
+  white-space: pre-wrap;
+  min-width: 0;
+  align-items: flex-start;
 }
 .dl .ln {
   width: 34px;
@@ -705,6 +749,15 @@ button.smen:focus-visible {
 }
 .dl .tx {
   padding-right: 12px;
+}
+.diff[data-wrap="on"] .dl .tx {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.diff[data-wrap="on"] .dl.hunk,
+.diff[data-wrap="on"] .dl.gap {
+  overflow-wrap: anywhere;
 }
 .dl.add {
   background: color-mix(in srgb, var(--ok) 15%, transparent);

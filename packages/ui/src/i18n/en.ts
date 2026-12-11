@@ -1387,6 +1387,8 @@ export const en: Record<MessageKey, Entry> = {
   'activity.messages.goal': ({ n }) => plural(n, 'goal continuation', 'goal continuations'),
   'activity.messages.other': ({ n }) => plural(n, 'system message', 'system messages'),
   'activity.agentsFailed': ({ n }) => `${plural(n, 'subagent', 'subagents')} failed`,
+  'activity.wrap.on': 'Wrap lines',
+  'activity.wrap.off': 'Don’t wrap lines',
   'reasoning.done': 'Thought',
   'command.verb': 'Run',
   'command.running': 'Running',

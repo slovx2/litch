@@ -19,8 +19,21 @@ function fixture() {
   const element = (type, props) => ({ type, props })
   const module = { exports: {} }
   const t = Object.assign((key) => key, { text: (value) => value })
+  const states = []
+  let cursor = 0
+  const reset = () => {
+    cursor = 0
+  }
+  const useState = (initial) => {
+    const index = cursor++
+    if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial
+    const set = (next) => {
+      states[index] = typeof next === 'function' ? next(states[index]) : next
+    }
+    return [states[index], set]
+  }
   const modules = {
-    react: { memo: (fn) => fn, Children: { toArray: (children) => [children] } },
+    react: { memo: (fn) => fn, Children: { toArray: (children) => [children] }, useState },
     'react/jsx-runtime': { jsx: element, jsxs: element },
     'react-native': {
       View: 'view',
@@ -49,7 +62,7 @@ function fixture() {
     },
   }
   runInNewContext(source, { module, require: (name) => modules[name] ?? {} })
-  return module.exports
+  return { ...module.exports, reset }
 }
 for (const state of ['running', 'done', 'failed', 'declined'])
   test(`${state}：命令独占剩余宽度、尾部省略，状态图标可读`, () => {
@@ -115,4 +128,47 @@ test('运行中无输出仍能展开，完整命令可选中，收到增量后�
   row.output = 'Incremental output\n'
   rendered = commandDetail.type(commandDetail.props)
   assert.ok(nodes(rendered).some((n) => n.props?.children === 'Incremental output'))
+})
+
+test('移动端展开框默认横向滚动，点击折行按钮切换为自动换行视图', () => {
+  const { StepCell, reset } = fixture()
+  const row = {
+    key: 'step',
+    turnId: 't',
+    state: 'done',
+    item: { id: 'command', kind: 'command', command: 'echo hi', startedAt: 1, elided: null },
+    expanded: true,
+    output: 'long output line\n',
+    tail: '',
+    durationMs: 10,
+    exitCode: 0,
+  }
+  const tree = StepCell({ row })
+  const detail = nodes(tree).find(
+    (n) => typeof n.type === 'function' && n.type.name === 'StepDetail',
+  )
+  const commandDetail = detail.type(detail.props)
+  const rendered = commandDetail.type(commandDetail.props)
+  const wellEl = nodes(rendered).find((n) => typeof n.type === 'function' && n.type.name === 'Well')
+  assert.ok(wellEl)
+  reset()
+  let well = wellEl.type(wellEl.props)
+  let flat = nodes(well)
+  assert.ok(flat.some((n) => n.type === 'scroll' && n.props.horizontal === true))
+  const btn = flat.find((n) => n.props?.testID === 'step:wrap')
+  assert.ok(btn)
+  assert.equal(btn.props.accessibilityState.selected, false)
+  assert.equal(btn.props.accessibilityLabel, 'activity.wrap.on')
+
+  btn.props.onPress()
+  reset()
+  well = wellEl.type(wellEl.props)
+  flat = nodes(well)
+  assert.equal(
+    flat.some((n) => n.type === 'scroll'),
+    false,
+  )
+  const active = flat.find((n) => n.props?.testID === 'step:wrap')
+  assert.equal(active.props.accessibilityState.selected, true)
+  assert.equal(active.props.accessibilityLabel, 'activity.wrap.off')
 })

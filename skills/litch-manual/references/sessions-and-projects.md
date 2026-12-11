@@ -188,11 +188,11 @@ Context compaction does not require resending a message. Immediate messages rema
 
 ## 过程开合
 
-命令行的运行、完成、失败和拒绝状态使用图标，桌面悬停或读屏可获知含义。命令标题占剩余宽度，过长时省略；运行中也能展开，查看可换行、可选中复制的完整命令。引擎提供过程输出时在下方持续显示，尚无输出时只显示命令。桌面和手机相同。
+命令行的运行、完成、失败和拒绝状态使用图标，桌面悬停或读屏可获知含义。命令标题占剩余宽度，过长时省略；运行中也能展开，查看可换行、可选中复制的完整命令。引擎提供过程输出时在下方持续显示，尚无输出时只显示命令。工具调用、命令输出与行内文件差异的展开框默认不折行，点击右上角折行图标可切换自动换行。桌面和手机相同。
 
 桌面步骤组折叠时，待审批命令也显示待审批图标；等待审批期间不计运行时间。
 
-Command rows use icons for running, completed, failed and declined states, with accessible labels and desktop hover text. Long command titles use an ellipsis. Expand a command even while it runs to see and copy its full, wrapped text. Live output appears below when supplied by the engine; otherwise only the command is shown. This works on desktop and phone.
+Command rows use icons for running, completed, failed and declined states, with accessible labels and desktop hover text. Long command titles use an ellipsis. Expand a command even while it runs to see and copy its full, wrapped text. Live output appears below when supplied by the engine; otherwise only the command is shown. Expanded tool-call, command-output and inline diff boxes keep unwrapped lines by default; click the wrap icon in the top-right corner to toggle line wrapping. This works on desktop and phone.
 
 桌面和手机只把 harness 原生标明为过程说明（commentary）的文字随过程收起，Codex 保持这一行为。
 Claude、Pi、OpenCode、ACP、DSH 等入口推断的阶段不用于隐藏文字；未标明阶段的文字始终按原序显示，中间的工具步骤组各自收起。
