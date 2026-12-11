@@ -38,6 +38,7 @@ import { MANAGER_ISSUE_V2_METHOD } from '../../protocol/src/manager-issue-v2.mjs
 import { MANAGER_ISSUE_METHOD } from '../../protocol/src/manager-issues.mjs'
 import { MANAGER_PAGING_METHOD } from '../../protocol/src/manager-paging.mjs'
 import { MANAGER_POST_METHOD, type ManagerPostId } from '../../protocol/src/manager-posts.mjs'
+import { AGY_MANAGER_TAKEOVER, RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
 import {
   formatSessionEvent,
   parseSessionEvent,
@@ -75,10 +76,12 @@ import { isRequest } from './manager-requests.mjs'
 import { ManagerResets } from './manager-reset.mjs'
 import {
   externalManagerUpgrade,
+  installedManagerBundle,
   managerBundle,
   managerFingerprint,
   managerRulesHaveExternalTools,
   managerTools,
+  updateInstalledManagerRules,
 } from './manager-rules.mjs'
 import { ManagerStore, managerNow, openManagerDatabase } from './manager-store.mjs'
 import { managerToolBoardList, managerToolSummary } from './manager-summary.mjs'
@@ -139,6 +142,8 @@ export class DeviceManagers {
   feishu: ManagerFeishuHook | null = null
   dingtalk: ManagerFeishuHook | null = null
   private readonly draining = new Map<string, Promise<void>>()
+  /** 正在由 managers.update 原地热更空底座 agy 规则的 thread/resume 参数标记。 */
+  private readonly ruleUpdates = new WeakSet<object>()
   /** 先持久入队，再留一个固定的小窗口合并连发卡片；不会因持续提卡无限延后。 */
   private readonly suggestionTimers = new Map<string, NodeJS.Timeout>()
   private readonly timer: NodeJS.Timeout
@@ -146,6 +151,9 @@ export class DeviceManagers {
   /** 关闭后排在 setImmediate 里的索引通知不再读库 */
   get isClosed(): boolean {
     return this.closed
+  }
+  updatingRules(value: unknown): boolean {
+    return isObject(value) && this.ruleUpdates.has(value)
   }
   private readonly unlisten: () => void
   readonly tree: SessionTree
@@ -782,10 +790,36 @@ export class DeviceManagers {
             message: 'The default line account requires the Antigravity harness.',
           })
         const after = { ...before, ...patch, updatedAt: managerNow() }
+        const agyOverlay = this.resets.isAgyOverlay(before)
+        const promptChanged = before.scope !== after.scope || before.rules !== after.rules
+        let updatedAgyTools: unknown[] | null = null
+        if (agyOverlay && promptChanged) {
+          // 空底座 agy 经理改自定义规则/范围：仅原地热更 TurnOverlay，不改动已安装的工具集合。
+          const installed = this.tree.store.tools(after.threadId)
+          const baseTools = installed && installed.length ? installed : this.bundle(after, false)
+          const nextTools = updateInstalledManagerRules(
+            baseTools,
+            after,
+            this.tree.host.taskCards(after.harness),
+          )
+          const link = await this.tree.link(after.harness)
+          const resumeParams = {
+            threadId: after.threadId,
+            excludeTurns: true,
+            dynamicTools: nextTools,
+          }
+          this.ruleUpdates.add(resumeParams)
+          try {
+            await link.request('thread/resume', resumeParams)
+          } finally {
+            this.ruleUpdates.delete(resumeParams)
+          }
+          updatedAgyTools = nextTools
+        }
         this.store.transaction(() => {
           this.store.saveManager(after)
           this.store.record(id, 'manager', 'user', before, after, 'Manager settings updated')
-          // agy 的追加系统提示随会话持久化，新的规则不能通过一条消息替换旧规则。
+          // agy 存量旧会话的追加系统提示随底座持久化；空底座会话已直接热更 TurnOverlay，均不另发规则事件。
           if (
             after.harness !== 'agy' &&
             (before.scope !== after.scope || before.rules !== after.rules)
@@ -799,6 +833,19 @@ export class DeviceManagers {
               }),
             )
         })
+        if (updatedAgyTools) {
+          this.tree.store.setTools(after.threadId, updatedAgyTools)
+          const resetRecord = this.store.reset(id)
+          if (resetRecord) {
+            const expected = this.bundle(after, false)
+            const matched = installedManagerBundle(expected, updatedAgyTools)
+            if (matched.every((entry) => entry !== null)) {
+              const fp = managerFingerprint(matched)
+              if (fp === managerFingerprint(expected))
+                this.store.saveReset({ ...resetRecord, applied: fp })
+            }
+          }
+        }
         if (after.harness !== 'agy' && Object.keys(patch).some((field) => field !== 'idleCompact'))
           this.rememberRules(after)
         this.kick(id)
@@ -967,6 +1014,17 @@ export class DeviceManagers {
       params.harness,
     )
     this.tree.noteSubscribed(params.harness, thread.id)
+    let agyOverlay = false
+    if (
+      params.harness === 'agy' &&
+      Array.isArray(link.runtime?.capabilities) &&
+      link.runtime.capabilities.includes(AGY_MANAGER_TAKEOVER)
+    ) {
+      const snapshot = await link
+        .request(RESUME_TOOLS_READ, { threadId: thread.id })
+        .catch(() => null)
+      agyOverlay = isObject(snapshot) && snapshot.overlay === true
+    }
     this.store.transaction(() => {
       this.store.saveManager(manager)
       this.store.saveReset({
@@ -974,6 +1032,7 @@ export class DeviceManagers {
         oldThreadId: manager.threadId,
         phase: 'idle',
         applied: managerFingerprint(tools),
+        ...(agyOverlay ? { agyOverlay: true } : {}),
       })
       this.store.record(manager.id, 'manager', 'user', null, manager, 'Manager created')
       this.store.enqueue(
@@ -1055,6 +1114,7 @@ export class DeviceManagers {
         (installed ?? []).some((spec) => isObject(spec) && spec.name === DINGTALK_TOOLS_NAMESPACE),
       ),
       installed,
+      this.resets.canRefresh(manager, record),
     )
   }
 

@@ -300,9 +300,15 @@ export class DeviceServer {
   private readonly resumeTools = new ResumeTools(
     () => this.control?.state?.snapshot.values ?? this.options.clientToolSettings,
     { setTools: (id, tools) => this.sessionTree.store.setTools(id, tools) },
-    (id) =>
-      this.managers.store.forThread(id)?.status === 'ended' ||
-      this.managers.resets.refusal(id) !== null,
+    (id) => {
+      const manager = this.managers.store.forThread(id)
+      // agy 经理会话不随普通恢复悄悄替换工具以免未经确认触发前缀缓存失效；规则热更与原地 refresh 走 replaceTools=true。
+      return (
+        manager?.status === 'ended' ||
+        manager?.harness === 'agy' ||
+        this.managers.resets.refusal(id) !== null
+      )
+    },
     () => this.tasks !== null,
   )
   private prepareSession(
@@ -1755,7 +1761,8 @@ export class DeviceServer {
                 ready,
                 (asked, value) => request(asked, value, guarded),
                 Array.isArray(ready.dynamicTools) &&
-                  this.managers.resets.held(String(ready.threadId)),
+                  (this.managers.resets.held(String(ready.threadId)) ||
+                    this.managers.updatingRules(ready)),
               )
             : await request(method, ready, guarded)
         if (this.closed)

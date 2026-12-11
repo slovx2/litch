@@ -158,6 +158,8 @@ export interface ResetRecord {
   handoverEventId?: string
   handoverTurnId?: string
   handoverSettled?: boolean
+  /** 仅 agy：当前绑定的会话以空底座创建，支持 TurnOverlay 原地热更与原地 refresh。 */
+  agyOverlay?: boolean
 }
 
 /** VACUUM INTO 读取一致快照（含未 checkpoint 的 WAL），并保留升级前的版本标记。 */
@@ -388,6 +390,7 @@ export class ManagerStore {
               oldThreadId: after.threadId,
               phase: 'ready',
               applied: record.applied,
+              ...(record.agyOverlay ? { agyOverlay: true } : {}),
               ...(record.cleanup?.length ? { cleanup: record.cleanup } : {}),
             },
       )

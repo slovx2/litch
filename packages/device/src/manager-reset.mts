@@ -61,18 +61,39 @@ export class ManagerResets {
       }
     }
   }
+  /** 该 agy 经理当前绑定的是空底座新会话（支持 TurnOverlay 原地热更与原地 refresh）。 */
+  isAgyOverlay(
+    manager: Pick<Manager, 'id' | 'harness' | 'threadId'>,
+    record = this.owner.store.reset(manager.id),
+  ): boolean {
+    if (manager.harness !== 'agy' || !record?.agyOverlay) return false
+    const bound = (record.committed?.manager.threadId ?? record.oldThreadId) === manager.threadId
+    return bound
+  }
+  /** 当前会话是否支持不换线程的原地刷新（Claude Code 或空底座 agy 经理）。 */
+  canRefresh(
+    manager: Pick<Manager, 'id' | 'harness' | 'threadId'>,
+    record = this.owner.store.reset(manager.id),
+  ): boolean {
+    return manager.harness === 'claude-code' || this.isAgyOverlay(manager, record)
+  }
   state(manager: Manager): ManagerResetState {
     const record = this.owner.store.reset(manager.id)
     const bundle = this.owner.bundle(manager)
     const bound = (record?.committed?.manager.threadId ?? record?.oldThreadId) === manager.threadId
+    const agyOverlay = this.isAgyOverlay(manager, record)
     const { current, applied } = managerCapabilities(
       bundle,
       bound ? this.owner.tree.store.tools(manager.threadId) : null,
       bound ? (record?.applied ?? null) : null,
-      manager.harness === 'agy',
+      manager.harness === 'agy' && !agyOverlay,
     )
+    const activePlanMode =
+      record && ['waiting', 'summarizing', 'applying', 'summaryFailed'].includes(record.phase)
+        ? record.plan?.mode
+        : undefined
     return {
-      mode: record?.plan?.mode ?? (manager.harness === 'claude-code' ? 'refresh' : 'replace'),
+      mode: activePlanMode ?? (this.canRefresh(manager, record) ? 'refresh' : 'replace'),
       current,
       applied,
       outdated: current !== applied,
@@ -335,11 +356,13 @@ export class ManagerResets {
         'The target cannot take over this manager.',
         { reasons: plan.reasons },
       )
+    const previousReset = this.owner.store.reset(id)
     this.request(id, given.boardOnly === true, plan, {
       managerId: id,
       oldThreadId: manager.threadId,
       phase: 'waiting',
-      applied: this.owner.store.reset(id)?.applied ?? null,
+      applied: previousReset?.applied ?? null,
+      ...(previousReset?.agyOverlay ? { agyOverlay: true } : {}),
       plan,
       requestHash: this.requestHash(given, plan),
       operation: {
@@ -359,14 +382,14 @@ export class ManagerResets {
     if (manager?.status !== 'active')
       throw new ManagerError('managerEnded', 'Only an active manager can be reset.')
     if (this.held(manager.threadId)) return
-    if (!plan && manager.harness === 'agy')
+    const previous = this.owner.store.reset(id)
+    if (!plan && manager.harness === 'agy' && !this.isAgyOverlay(manager, previous))
       throw new ManagerError(
         'managerResetUnavailable',
         'Preview and confirm a new Antigravity manager session.',
       )
-    if ((plan?.mode ?? (manager.harness === 'claude-code' ? 'refresh' : 'replace')) === 'replace')
+    if ((plan?.mode ?? (this.canRefresh(manager, previous) ? 'refresh' : 'replace')) === 'replace')
       this.checkSchedule(manager, plan?.target.harness)
-    const previous = this.owner.store.reset(id)
     if (
       previous?.committed &&
       previous.plan &&
@@ -394,6 +417,7 @@ export class ManagerResets {
       managerId: id,
       oldThreadId: manager.threadId,
       applied: previous?.applied ?? null,
+      ...(previous?.agyOverlay ? { agyOverlay: true } : {}),
       phase: 'waiting',
       ...(plan ? { plan } : {}),
       ...(boardOnly ? { summaryStarting: false } : {}),
@@ -404,8 +428,8 @@ export class ManagerResets {
   }
   /**
    * 设备发现经理缺了该有的工具（如刚绑上飞书应用）时自动排一次原地刷新，和用户手动重置走同一条路：
-   * 等经理空下来再换，不打断在跑的回合。只有原地刷新（Claude）自动做；换新会话接班会丢上下文，
-   * 仍要用户确认后手动重置。pending：刷新在排队或进行中，调用方等它结束再投递。
+   * 等经理空下来再换，不打断在跑的回合。只有 Claude Code 自动做；agy 原地刷新会使前缀缓存失效，
+   * 换新会话接班会丢上下文，均留待用户在界面明确确认后执行。pending：刷新在排队或进行中，调用方等它结束再投递。
    * 上次重置失败的不自动重试，留给用户处理。
    */
   autoRefresh(id: string): 'pending' | 'unavailable' {
@@ -483,9 +507,9 @@ export class ManagerResets {
   }
   private async safe(manager: Manager, record?: ResetRecord): Promise<boolean> {
     const tree = this.owner.tree
-    // Claude 只替换下轮加载的工具，不换线程；后台任务、旁问和目标不需要停下。
+    // 原地刷新（Claude Code 与空底座 agy）只替换工具/指令，不换线程；后台任务、旁问和目标不需要停下。
     if (
-      (record?.plan?.mode ?? (manager.harness === 'claude-code' ? 'refresh' : 'replace')) ===
+      (record?.plan?.mode ?? (this.canRefresh(manager, record) ? 'refresh' : 'replace')) ===
       'refresh'
     )
       return this.turnSettled(manager)
@@ -570,7 +594,7 @@ export class ManagerResets {
       return actual
     }
     if (
-      (record.plan?.mode ?? (manager.harness === 'claude-code' ? 'refresh' : 'replace')) ===
+      (record.plan?.mode ?? (this.canRefresh(manager, record) ? 'refresh' : 'replace')) ===
       'refresh'
     ) {
       const oldTools = record.oldTools ?? tree.store.tools(manager.threadId)
@@ -618,6 +642,7 @@ export class ManagerResets {
             oldThreadId: manager.threadId,
             phase: 'ready',
             applied: fingerprint,
+            ...(record.agyOverlay ? { agyOverlay: true } : {}),
           })
           this.owner.store.record(
             manager.id,
@@ -724,16 +749,22 @@ export class ManagerResets {
       permission: permissions.permissions,
     })
     let installed = tree.store.tools(newId)
+    let nextAgyOverlay = false
     if (targetHarness === 'agy') {
-      const snapshot: unknown = await targetLink.request(RESUME_TOOLS_READ, { threadId: newId })
+      const snapshot: unknown = await targetLink.request(RESUME_TOOLS_READ, {
+        threadId: newId,
+        verifyManager: true,
+      })
       if (
         !isObject(snapshot) ||
+        snapshot.managerConfirmed === false ||
         currentPermission(snapshot) !== permissions.permissions ||
         snapshot.approvalPolicy !==
           (permissions.permissions === ':danger-full-access' ? 'never' : 'on-request')
       )
         throw new Error('The Antigravity session did not confirm the selected permission.')
       installed = Array.isArray(snapshot.dynamicTools) ? snapshot.dynamicTools : null
+      nextAgyOverlay = snapshot.overlay === true
     }
     if (this.closed || !(await this.safe(manager, record)))
       throw new Error('Manager became busy before reset commit.')
@@ -755,6 +786,8 @@ export class ManagerResets {
     if (managerFingerprint(this.owner.bundle(targetManager, targetLink.native)) !== expected)
       throw new Error('The manager tools changed before reset commit; preview again.')
     record.applied = confirmedFingerprint(installed)
+    if (nextAgyOverlay) record.agyOverlay = true
+    else delete record.agyOverlay
     if (installed) tree.store.setTools(newId, installed)
     record.cleanup = this.owner.questions.retirement(manager.id, manager.harness)
     record.handoverEventId ??= `litch-manager-handover-${record.operation?.requestId ?? newId}`

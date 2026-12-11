@@ -40,7 +40,7 @@ export class ResumeTools {
   private readonly tasksEnabled: () => boolean
 
   supports(harness: string, native: boolean): boolean {
-    return !native && (harness === 'claude-code' || harness === 'pi')
+    return !native && (harness === 'claude-code' || harness === 'pi' || harness === 'agy')
   }
 
   /** 恢复和经理重置共用；只更新常驻工具，角色与自定义定义保持原样。 */

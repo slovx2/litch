@@ -6,8 +6,14 @@ import {
   MANAGER_METHOD,
   type ManagerCreateParams,
 } from '../../protocol/src/manager.mjs'
+import { AGY_MANAGER_TAKEOVER, RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
 import { prepareInstructions } from '../src/codex-instructions.mjs'
-import { managerInstructions, managerTools, refreshManagerRules } from '../src/manager-rules.mjs'
+import {
+  externalManagerUpgrade,
+  managerInstructions,
+  managerTools,
+  refreshManagerRules,
+} from '../src/manager-rules.mjs'
 import { validateCreate, validatePatch } from '../src/manager-validate.mjs'
 import { FakeEngine } from './fake-engine.mjs'
 import { rig } from './helpers.mjs'
@@ -133,7 +139,7 @@ test('经理自动规则：更新任务分配后恢复和分叉均采用最新�
   }
 })
 
-test('Antigravity 规则变更保存但不改已安装指纹；恢复原值解除过期标记', async () => {
+test('Antigravity 存量旧会话：改派线默认参数与通知不触发假过期；改自定义规则仍标过期待换会话', async () => {
   const env = rig({ agy: new FakeEngine('agy') })
   try {
     const client = env.connect()
@@ -145,16 +151,182 @@ test('Antigravity 规则变更保存但不改已安装指纹；恢复原值解�
     })
     await until(() => env.device.sessionTree.isActive(threadId), '经理开场')
     const record = env.device.sessionTree.store.instructions(threadId)
+    assert.equal(manager.reset.mode, 'replace')
+    assert.equal(manager.reset.outdated, false)
+
+    // 修改 dispatch.* 与 contact.desktopNotification 不触发假过期
+    const dispatchUpdated = (
+      await client.call(MANAGER_METHOD.update, {
+        managerId: manager.id,
+        dispatch: {
+          ...MANAGER_DEFAULT_DISPATCH,
+          worktree: true,
+          merge: 'user',
+          maxRunningLines: 7,
+        },
+        contact: { desktopNotification: false, unanswered: 'wait' },
+      })
+    ).manager
+    assert.equal(dispatchUpdated.reset.outdated, false, '改派线设置与通知不得误标过期')
+    assert.equal(dispatchUpdated.reset.mode, 'replace')
+
+    // 存量旧会话改自定义规则仍触发过期，恢复原值解除过期
     const save = (rules: string) =>
       client.call(MANAGER_METHOD.update, { managerId: manager.id, rules })
-    assert.equal(manager.reset.outdated, false)
     const edited = (await save('保存新规则')).manager
     assert.equal(edited.rules, '保存新规则')
     assert.equal(edited.reset.outdated, true)
+    assert.equal(edited.reset.mode, 'replace')
     assert.equal(edited.reset.applied, manager.reset.applied)
     assert.deepEqual(env.device.sessionTree.store.instructions(threadId), record)
     assert.equal(env.device.managers.store.deliveries(manager.id).length, 0)
     assert.equal((await save(manager.rules)).manager.reset.outdated, false)
+  } finally {
+    await env.close()
+  }
+})
+
+test('Antigravity 空底座经理：改派线不触发热更，改规则原地热更 TurnOverlay，工具升级原地 refresh 不换会话', async () => {
+  const agy = new FakeEngine('agy')
+  agy.declaration = {
+    ...agy.declaration,
+    capabilities: [AGY_MANAGER_TAKEOVER],
+  }
+  agy.handlers['model/list'] = () => ({
+    data: [
+      {
+        id: 'fake',
+        model: 'fake',
+        displayName: 'Fake',
+        isDefault: true,
+        supportedReasoningEfforts: [],
+      },
+    ],
+    nextCursor: null,
+  })
+  const origRead = agy.handlers[RESUME_TOOLS_READ]!
+  agy.handlers[RESUME_TOOLS_READ] = (params, conn) => {
+    const snap = origRead(params, conn) as Record<string, unknown>
+    return {
+      ...snap,
+      overlay: true,
+      managerConfirmed: true,
+      activePermissionProfile: { id: ':danger-full-access', extends: null },
+      approvalPolicy: 'never',
+    }
+  }
+  agy.config = { approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } }
+  const env = rig({ agy })
+  try {
+    const client = env.connect()
+    await client.initialize(['harness', 'litchManager', 'litchManagerResetTarget'])
+    const { manager, threadId } = await client.call(MANAGER_METHOD.create, {
+      ...settings(env.stateDir),
+      harness: 'agy',
+      permission: ':danger-full-access',
+      rules: '初始规则 V1',
+    })
+    assert.equal(manager.reset.mode, 'refresh')
+    assert.equal(manager.reset.outdated, false)
+    await until(() => env.device.sessionTree.isActive(threadId), '经理开场')
+    agy.end(threadId)
+    await until(() => !env.device.sessionTree.isActive(threadId), '开场结束')
+
+    const resumeCallsWithTools = () =>
+      agy.seen.filter(
+        (entry) => entry.method === 'thread/resume' && Array.isArray(entry.params?.dynamicTools),
+      )
+    const beforeResumeCount = resumeCallsWithTools().length
+
+    // 1. 仅改名称、派线默认参数与桌面通知：直接保存，不发 thread/resume({ dynamicTools })，不标过期
+    const dispatchOnly = (
+      await client.call(MANAGER_METHOD.update, {
+        managerId: manager.id,
+        name: '改名经理',
+        dispatch: { ...MANAGER_DEFAULT_DISPATCH, worktree: true, maxRunningLines: 6 },
+        contact: { desktopNotification: false, unanswered: 'wait' },
+      })
+    ).manager
+    assert.equal(dispatchOnly.reset.outdated, false)
+    assert.equal(dispatchOnly.reset.mode, 'refresh')
+    assert.equal(
+      resumeCallsWithTools().length,
+      beforeResumeCount,
+      '非指令变更不触发 TurnOverlay 热更',
+    )
+
+    // 2. 改自定义规则：直接通过 thread/resume({ dynamicTools }) 原地热更，不标过期，不入队 manager-rules 事件
+    const rulesUpdated = (
+      await client.call(MANAGER_METHOD.update, {
+        managerId: manager.id,
+        rules: '原地热更规则 V2',
+      })
+    ).manager
+    assert.equal(rulesUpdated.rules, '原地热更规则 V2')
+    assert.equal(rulesUpdated.reset.outdated, false)
+    assert.equal(rulesUpdated.reset.mode, 'refresh')
+    assert.equal(resumeCallsWithTools().length, beforeResumeCount + 1)
+    const pushedTools = resumeCallsWithTools().at(-1)?.params.dynamicTools as Array<{
+      name: string
+      instructions?: string
+    }>
+    assert.match(
+      pushedTools.find((one) => one.name === 'litch_manager')?.instructions ?? '',
+      /原地热更规则 V2/,
+    )
+    assert.equal(env.device.managers.store.deliveries(manager.id).length, 0)
+
+    // 3. 模拟工具集落后（删除一个已装工具）：reset.outdated=true 且 mode='refresh'；
+    //    autoRefresh 不对 agy 自动触发（留待用户确认）；externalManagerUpgrade 返回 action:'refresh'
+    const storedTools = env.device.sessionTree.store.tools(threadId) as Array<{
+      name: string
+      tools?: unknown[]
+    }>
+    const staleTools = storedTools.map((spec) =>
+      spec.name === 'litch_manager' && Array.isArray(spec.tools)
+        ? { ...spec, tools: spec.tools.slice(0, 1) }
+        : spec,
+    )
+    env.device.sessionTree.store.setTools(threadId, staleTools)
+    const outdated = env.device.managers.manager(manager.id)
+    assert.equal(outdated.reset?.outdated, true)
+    assert.equal(outdated.reset?.mode, 'refresh')
+    assert.equal(
+      env.device.managers.resets.autoRefresh(manager.id),
+      'unavailable',
+      'agy 不应静默自动刷新',
+    )
+    const expected = env.device.managers.bundle(outdated, false)
+    assert.deepEqual(
+      externalManagerUpgrade(
+        outdated,
+        { threadId, fingerprint: outdated.reset?.applied ?? null },
+        expected,
+        staleTools,
+        true,
+      ),
+      { ready: false, reason: 'manager_tools_outdated', action: 'refresh' },
+    )
+
+    // 4. 预览同配置重置应返回 mode:'refresh'；执行原地 refresh 不换 threadId，更新工具与指纹后恢复最新
+    const preview = await client.call(MANAGER_METHOD.resetPreview, { managerId: manager.id })
+    assert.equal(preview.mode, 'refresh')
+    assert.equal(preview.canSubmit, true)
+    await client.call(MANAGER_METHOD.reset, {
+      managerId: manager.id,
+      target: preview.target,
+      expectedThreadId: preview.expectedThreadId,
+      expectedSettingsHash: preview.expectedSettingsHash,
+      requestId: 'agy-refresh-1',
+    })
+    await until(
+      () => env.device.managers.manager(manager.id).reset?.phase === 'ready',
+      'agy 原地刷新完成',
+    )
+    const refreshed = env.device.managers.manager(manager.id)
+    assert.equal(refreshed.threadId, threadId, '原地 refresh 不更换 threadId')
+    assert.equal(refreshed.reset?.outdated, false)
+    assert.equal(refreshed.reset?.mode, 'refresh')
   } finally {
     await env.close()
   }

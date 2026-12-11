@@ -374,12 +374,20 @@ export class DeviceExternalService {
     this.prepareManagerTools(manager, human)
   }
 
-  /** 结果回帖提醒也沿用外部投递的升级门禁，不把新工具参数交给旧经理。 */
+  /**
+   * 结果回帖提醒也沿用外部投递的升级门禁，不把新工具参数交给旧经理。
+   * 仅对 Claude Code 自动排入原地刷新；agy 原地刷新会改动系统提示导致前缀缓存失效，
+   * 保留 manager_tools_outdated + action:'refresh' 交由用户在界面确认后触发。
+   */
   prepareManagerTools(manager: Manager, human = false): boolean {
     const { managers } = this.options
     const ready = managers.externalReady(manager)
     if (ready.ready) return true
-    if (ready.action !== 'refresh' || managers.tree.externalDeliveryBlock(manager.threadId, human))
+    if (
+      manager.harness !== 'claude-code' ||
+      ready.action !== 'refresh' ||
+      managers.tree.externalDeliveryBlock(manager.threadId, human)
+    )
       return false
     const saved = managers.store.reset(manager.id)
     // 同一线程的自动刷新只尝试一次；用户取消或失败后留手动入口。

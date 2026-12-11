@@ -20,7 +20,7 @@ import {
 import { PRESENTATION_SPEC } from '../../protocol/src/client-tools-presentation.mjs'
 import { REPOSITORY_TOOLS } from '../../protocol/src/client-tools-repository.mjs'
 import type { Manager } from '../../protocol/src/manager.mjs'
-import { MANAGER_SETTINGS_MARK, withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
+import { MANAGER_SETTINGS_MARK } from '../../protocol/src/prompt-text.mjs'
 import { EXTERNAL_ANSWER_FIELDS, MANAGER_EXTERNAL_TOOLS } from './external/manager-tools.mjs'
 
 type RuleSettings = Pick<Manager, 'name' | 'scope' | 'rules' | 'dispatch' | 'contact'>
@@ -295,24 +295,75 @@ export function refreshManagerRules(
   return null
 }
 
-/** 保留已经安装的静态指令，剔除随经理设置变动的文字及内部元数据。 */
-function toolInstructions(name: string, instructions: string): string {
+/**
+ * 保留已经安装的静态指令，剔除随派线/通知设置变动的文字及内部元数据。
+ * 派线默认设置（dispatch.*）与桌面通知（contact）已由设备实时强执行，新旧会话均不因改动它们而判过期；
+ * 仅当 keepUserRules 为真（存量旧 agy 会话）时保留用户自定义 rules 与 scope，用于引导换会话。
+ */
+function toolInstructions(name: string, instructions: string, keepUserRules = false): string {
   const settings = ruleSettings(instructions)
   if (!settings) return instructions
   let text = instructions.slice(0, instructions.lastIndexOf(MARK))
   if (name === MANAGER_TOOLS.name) {
-    const suffix = [managerSettingsRules(settings.dispatch, settings.contact), settings.rules]
-      .filter(Boolean)
-      .join('\n\n')
-    const start = text.lastIndexOf(`\n\n${suffix}`)
-    if (suffix && start >= 0) text = text.slice(0, start) + text.slice(start + suffix.length + 2)
-    if (settings.scope.trim()) text = text.replace(`Your scope: ${settings.scope}. `, '')
+    const settingsRule = managerSettingsRules(settings.dispatch, settings.contact)
+    if (settingsRule) {
+      const at = text.lastIndexOf(`\n\n${settingsRule}`)
+      if (at >= 0) text = text.slice(0, at) + text.slice(at + settingsRule.length + 2)
+    }
+    if (!keepUserRules) {
+      if (settings.rules) {
+        const at = text.lastIndexOf(`\n\n${settings.rules}`)
+        if (at >= 0) text = text.slice(0, at) + text.slice(at + settings.rules.length + 2)
+      }
+      if (settings.scope.trim()) text = text.replace(`Your scope: ${settings.scope}. `, '')
+    }
   } else if (name === 'litch_sessions')
     text = text.replace(
       `at most ${settings.dispatch.maxRunningLines} lines`,
       'at most {limit} lines',
     )
   return text
+}
+
+/**
+ * 仅刷新已安装工具快照中的经理指令（保留已安装的工具集合与参数 schema 不变），
+ * 供空底座 agy 经理原地热更 TurnOverlay 时避免顺带引入尚未升级的新工具。
+ */
+export function updateInstalledManagerRules(
+  installed: readonly unknown[],
+  manager: RuleSettings,
+  taskCards = true,
+): unknown[] {
+  return installed.map((spec) => {
+    if (
+      !spec ||
+      typeof spec !== 'object' ||
+      !('name' in spec) ||
+      !('instructions' in spec) ||
+      typeof spec.instructions !== 'string'
+    )
+      return spec
+    const name = String(spec.name)
+    const previous = ruleSettings(spec.instructions)
+    if (name === MANAGER_TOOLS.name)
+      return {
+        ...spec,
+        instructions: managerInstructions(
+          manager,
+          previous?.externalTools === true,
+          previous?.feishuTools === true,
+        ),
+      }
+    if (name === 'litch_sessions' && spec.instructions.startsWith('Manager sessions'))
+      return {
+        ...spec,
+        instructions: tagged(
+          managerSessionRules(manager.dispatch.maxRunningLines, taskCards),
+          manager,
+        ),
+      }
+    return spec
+  })
 }
 
 /** 按生成顺序取出同一组命名空间；缺一个就不能声明整组已安装。 */
@@ -342,9 +393,7 @@ export function managerCapabilities(
     typeof spec.name === 'string'
       ? {
           ...spec,
-          instructions: immutablePrompt
-            ? withoutSettingsComment(spec.instructions)
-            : toolInstructions(spec.name, spec.instructions),
+          instructions: toolInstructions(spec.name, spec.instructions, immutablePrompt),
         }
       : spec
   const current = managerFingerprint(expected.map((spec) => normalized({ ...spec })))
@@ -359,12 +408,13 @@ export function managerCapabilities(
   }
 }
 
-/** 只认可当前线程的实际工具能力。 */
+/** 只认可当前线程的实际工具能力；canRefresh 区分原地刷新与更换会话。 */
 export function externalManagerUpgrade(
   manager: Pick<Manager, 'threadId' | 'harness' | 'status'>,
   applied: { threadId: string; fingerprint: string | null } | null,
   expected: readonly ClientToolNamespaceSpec[],
   installed: readonly unknown[] | null,
+  canRefresh = manager.harness === 'claude-code',
 ):
   | { ready: true }
   | {
@@ -384,6 +434,6 @@ export function externalManagerUpgrade(
   return {
     ready: false,
     reason: 'manager_tools_outdated',
-    action: manager.harness === 'claude-code' ? 'refresh' : 'replace',
+    action: canRefresh ? 'refresh' : 'replace',
   }
 }

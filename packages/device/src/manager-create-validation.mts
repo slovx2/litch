@@ -359,8 +359,13 @@ export async function managerResetPlan(
       row?.defaultEffort ??
       null,
   }
+  const canInPlaceRefresh =
+    source.harness === 'claude-code' ||
+    (source.harness === 'agy' &&
+      tree.managers?.resets.isAgyOverlay(manager) === true &&
+      source.litchAgyAccountId === resolved.litchAgyAccountId)
   const mode =
-    source.harness === 'claude-code' &&
+    canInPlaceRefresh &&
     source.harness === resolved.harness &&
     source.model === resolved.model &&
     source.effort === resolved.effort
