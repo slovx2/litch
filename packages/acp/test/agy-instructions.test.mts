@@ -6,10 +6,15 @@ import {
   PRESENTATION_RULES,
   PRESENTATION_SPEC,
 } from '../../protocol/src/client-tools-presentation.mjs'
-import { AGY_MANAGER_TAKEOVER, RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
+import {
+  AGY_MANAGER_TAKEOVER,
+  RESUME_TOOLS_CHANGED,
+  RESUME_TOOLS_READ,
+} from '../../protocol/src/resume-tools.mjs'
 import { AGY_WAIT_RULE } from '../src/agy-shell.mjs'
 import { capabilitiesOf } from '../src/declaration.mjs'
 import { AcpServer } from '../src/server.mjs'
+import { SYSTEM_PROMPT_META, SYSTEM_PROMPT_OVERLAY } from '../src/session-instructions.mjs'
 import { client, type Isolated, isolate, type Scene, text, turn, violations } from './client.mjs'
 
 // Litch 的会话规矩交给 agy（session-instructions.mts）：握手声明了 _meta.antigravity.systemPrompt.append 的，
@@ -88,7 +93,7 @@ test('握手的 _meta.antigravity.systemPrompt.append 认成能力；缺的、�
   )
 })
 
-test('agy 声明了追加系统提示：经理会话的规矩随 session/new 交，MCP 服务不再带；换进程接回不重交', async () => {
+test('agy 声明了追加系统提示与接回：采用空底座建会话，规矩经 session/resume 注入 TurnOverlay 且换进程接回仍带最新规矩', async () => {
   const isolated = await isolate()
   let s = agy(isolated, APPEND_CAPS)
   try {
@@ -98,7 +103,11 @@ test('agy 声明了追加系统提示：经理会话的规矩随 session/new 交
       dynamicTools: [MANAGER, PRESENTATION_SPEC],
     })
     const [created] = await sent(s, 'session/new')
-    assert.deepEqual(created.params._meta, {
+    // 空底座：session/new 不写入 _meta，避免把易变指令落盘到会话底座
+    assert.equal(created.params._meta, undefined)
+    const [initialOverlay] = await sent(s, 'session/resume')
+    assert.equal(initialOverlay.params.sessionId, thread.id)
+    assert.deepEqual(initialOverlay.params._meta, {
       antigravity: { systemPrompt: { append: `${WAIT}\n\n${RULES}` } },
     })
     // 工具照挂，规矩不再放在 MCP 服务里
@@ -106,30 +115,34 @@ test('agy 声明了追加系统提示：经理会话的规矩随 session/new 交
     assert.deepEqual(mounted.at(-1).servers, [
       { name: created.params.mcpServers[0].name, instructions: null, tools: ['manager_summary'] },
     ])
-    // 只有规矩、没有工具的会话：不挂 MCP 服务，规矩照交
+    // 只有规矩、没有工具的会话：不挂 MCP 服务，规矩经 TurnOverlay 注入
     await s.desktop.call('thread/start', { cwd: s.cwd, dynamicTools: [PRESENTATION_SPEC] })
     const plain = (await sent(s, 'session/new')).at(-1)
     assert.deepEqual(plain.params.mcpServers, [])
+    assert.equal(plain.params._meta, undefined)
     assert.equal(
-      plain.params._meta.antigravity.systemPrompt.append,
+      (await sent(s, 'session/resume')).at(-1).params._meta.antigravity.systemPrompt.append,
       `${WAIT}\n\n# Tool instructions: litch_presentation\n${PRESENTATION_RULES}`,
     )
-    // 即使后台工具关了，普通 agy 会话也会收到登记失败时怎么办。
+    // 即使后台工具关了，普通 agy 会话也会经 TurnOverlay 收到登记失败时怎么办。
     await s.desktop.call('thread/start', { cwd: s.cwd })
+    assert.equal((await sent(s, 'session/new')).at(-1).params._meta, undefined)
     assert.equal(
-      (await sent(s, 'session/new')).at(-1).params._meta.antigravity.systemPrompt.append,
+      (await sent(s, 'session/resume')).at(-1).params._meta.antigravity.systemPrompt.append,
       WAIT,
     )
     await s.server.close()
 
-    // 适配器重启：agy 已经把建会话时的那段存进会话，接回时不再带
+    // 适配器重启：空底座会话每次接回都经 session/resume 注入最新完整 TurnOverlay
     s = agy(isolated, APPEND_CAPS)
     await open(s)
     await s.desktop.call('thread/resume', { threadId: thread.id })
     assert.equal((await turn(s, thread.id, text('hello'))).status, 'completed')
     const resumed = (await sent(s, 'session/resume')).at(-1)
     assert.equal(resumed.params.sessionId, thread.id)
-    assert.equal(resumed.params._meta, undefined)
+    assert.deepEqual(resumed.params._meta, {
+      antigravity: { systemPrompt: { append: `${WAIT}\n\n${RULES}` } },
+    })
     assert.match(resumed.params.mcpServers[0]?.name, /^litch_[0-9a-f]{12}$/)
     assert.equal(resumed.params.mcpServers[0]?.name, created.params.mcpServers[0]?.name)
     assert.deepEqual([...violations], [])
@@ -214,7 +227,7 @@ test('Antigravity 经理在桥未绑定或 agent 不读取工具清单时拒绝�
   }
 })
 
-test('Antigravity 接班只确认已读取且保存规则的经理桥，返回有效权限', async () => {
+test('Antigravity 接班只确认已读取且具备规则的经理桥，返回完整快照与有效权限', async () => {
   const work = await isolate()
   const modern = agy(work, APPEND_CAPS)
   try {
@@ -226,14 +239,29 @@ test('Antigravity 接班只确认已读取且保存规则的经理桥，返回�
       dynamicTools: [MANAGER],
       permissions: ':danger-full-access',
     })
-    assert.deepEqual(await modern.desktop.call(RESUME_TOOLS_READ, { threadId: thread.id }), {
-      dynamicTools: [MANAGER],
-      activePermissionProfile: { id: ':danger-full-access', extends: null },
-      approvalPolicy: 'never',
+    const snapshot = await modern.desktop.call(RESUME_TOOLS_READ, {
+      threadId: thread.id,
+      verifyManager: true,
     })
+    assert.deepEqual(snapshot.dynamicTools, [MANAGER])
+    assert.equal(snapshot.overlay, true)
+    assert.equal(snapshot.restricted, false)
+    assert.equal(snapshot.managerConfirmed, true)
+    assert.deepEqual(snapshot.activePermissionProfile, {
+      id: ':danger-full-access',
+      extends: null,
+    })
+    assert.equal(snapshot.approvalPolicy, 'never')
+    assert.equal(typeof snapshot.instance, 'string')
+    assert.equal(snapshot.revision, 0)
     const ordinary = await modern.desktop.call('thread/start', { cwd: work.cwd })
+    const ordinarySnapshot = await modern.desktop.call(RESUME_TOOLS_READ, {
+      threadId: ordinary.thread.id,
+    })
+    assert.equal(ordinarySnapshot.overlay, true)
+    assert.equal(ordinarySnapshot.managerConfirmed, false)
     await assert.rejects(
-      modern.desktop.call(RESUME_TOOLS_READ, { threadId: ordinary.thread.id }),
+      modern.desktop.call(RESUME_TOOLS_READ, { threadId: ordinary.thread.id, verifyManager: true }),
       /did not confirm/,
     )
   } finally {
@@ -242,7 +270,7 @@ test('Antigravity 接班只确认已读取且保存规则的经理桥，返回�
   }
 })
 
-test('没有持久规则的旧 Antigravity 不宣告或确认经理接班', async () => {
+test('没有系统提示追加能力的旧 Antigravity 不宣告或确认经理接班', async () => {
   const work = await isolate()
   const legacy = agy(work, OLD_CAPS)
   try {
@@ -253,12 +281,193 @@ test('没有持久规则的旧 Antigravity 不宣告或确认经理接班', asyn
       cwd: work.cwd,
       dynamicTools: [MANAGER],
     })
+    const snapshot = await legacy.desktop.call(RESUME_TOOLS_READ, { threadId: old.thread.id })
+    assert.equal(snapshot.overlay, false)
+    assert.equal(snapshot.restricted, true)
+    assert.equal(snapshot.managerConfirmed, false)
     await assert.rejects(
-      legacy.desktop.call(RESUME_TOOLS_READ, { threadId: old.thread.id }),
+      legacy.desktop.call(RESUME_TOOLS_READ, { threadId: old.thread.id, verifyManager: true }),
       /did not confirm/,
     )
   } finally {
     await legacy.server.close()
+    await work.restore()
+  }
+})
+
+test('空底座 agy 会话：改规则同进程热更 TurnOverlay，改工具安全换进程重挂同名 MCP；存量旧会话拒绝原地覆盖', async () => {
+  const work = await isolate()
+  const s = agy(work, APPEND_CAPS)
+  try {
+    await s.desktop.call('initialize', {
+      capabilities: { litchExtensions: ['threadCapabilities', 'clientTools'] },
+    })
+    const { thread } = await s.desktop.call('thread/start', {
+      cwd: work.cwd,
+      dynamicTools: [MANAGER, PRESENTATION_SPEC],
+    })
+    const beforeSnapshot = await s.desktop.call(RESUME_TOOLS_READ, { threadId: thread.id })
+    assert.equal(beforeSnapshot.overlay, true)
+    assert.equal(beforeSnapshot.revision, 0)
+    const createdBridge = (await sent(s, 'session/new'))[0]?.params?.mcpServers?.[0]?.name
+    assert.match(createdBridge, /^litch_[0-9a-f]{12}$/)
+    const initialGen = s.server.live.get(thread.id)?.generation
+    assert.ok(initialGen && initialGen > 0)
+    const resumesBefore = (await sent(s, 'session/resume')).length
+
+    // 1. 传入完全相同的 dynamicTools：无变更即 no-op，不发 session/resume，不递增 revision
+    await s.desktop.call('thread/resume', {
+      threadId: thread.id,
+      dynamicTools: [MANAGER, PRESENTATION_SPEC],
+    })
+    assert.equal((await sent(s, 'session/resume')).length, resumesBefore)
+    assert.equal((await s.desktop.call(RESUME_TOOLS_READ, { threadId: thread.id })).revision, 0)
+
+    // 2. 仅修改 instructions（工具 schema 不变）：同进程调用一次 session/resume 覆写 TurnOverlay，不换进程
+    const updatedRule = { ...MANAGER, instructions: '你是经理：新规则 V2。' }
+    await s.desktop.call('thread/resume', {
+      threadId: thread.id,
+      dynamicTools: [updatedRule, PRESENTATION_SPEC],
+    })
+    const resumesAfterRule = await sent(s, 'session/resume')
+    assert.equal(resumesAfterRule.length, resumesBefore + 1)
+    assert.equal(s.server.live.get(thread.id)?.generation, initialGen, '仅改规则不换进程')
+    assert.match(resumesAfterRule.at(-1).params._meta.antigravity.systemPrompt.append, /新规则 V2/)
+    assert.doesNotMatch(
+      resumesAfterRule.at(-1).params._meta.antigravity.systemPrompt.append,
+      /先读看板/,
+    )
+    assert.ok(
+      s.desktop.notifications.some(
+        (n) =>
+          n.method === RESUME_TOOLS_CHANGED &&
+          n.params.threadId === thread.id &&
+          n.params.revision === 1,
+      ),
+    )
+
+    // 3. 工具集新增工具（schema 变化）：安全 retire 换新进程重挂同名 MCP 桥并刷新 TurnOverlay
+    const upgradedTools = {
+      ...updatedRule,
+      instructions: '你是经理：工具升级 V3。',
+      tools: [
+        ...MANAGER.tools,
+        {
+          type: 'function',
+          name: 'board_list',
+          description: '列出看板',
+          inputSchema: { type: 'object' },
+        },
+      ],
+    }
+    await s.desktop.call('thread/resume', {
+      threadId: thread.id,
+      dynamicTools: [upgradedTools, PRESENTATION_SPEC],
+    })
+    const nextGen = s.server.live.get(thread.id)?.generation
+    assert.ok(nextGen && nextGen > initialGen, '工具集变化应切换到新 agy 进程')
+    const latestMount = (await mounts(s)).filter((entry) => entry.sessionId === thread.id).at(-1)
+    assert.equal(latestMount.servers[0].name, createdBridge, '换进程后仍挂同名 MCP 桥')
+    assert.deepEqual(latestMount.servers[0].tools, ['manager_summary', 'manager_board_list'])
+    const latestResume = (await sent(s, 'session/resume')).at(-1)
+    assert.match(latestResume.params._meta.antigravity.systemPrompt.append, /工具升级 V3/)
+    assert.equal((await s.desktop.call(RESUME_TOOLS_READ, { threadId: thread.id })).revision, 2)
+
+    // 4. 模拟存量旧会话（SYSTEM_PROMPT_META = true，无 SYSTEM_PROMPT_OVERLAY）：拒绝原地覆盖
+    s.server.store.deleteMeta(SYSTEM_PROMPT_OVERLAY, thread.id)
+    s.server.store.setMeta(SYSTEM_PROMPT_META, thread.id, true)
+    const legacySnapshot = await s.desktop.call(RESUME_TOOLS_READ, { threadId: thread.id })
+    assert.equal(legacySnapshot.overlay, false)
+    assert.equal(legacySnapshot.restricted, true)
+    await assert.rejects(
+      s.desktop.call('thread/resume', {
+        threadId: thread.id,
+        dynamicTools: [{ ...upgradedTools, instructions: '尝试覆盖旧会话' }, PRESENTATION_SPEC],
+      }),
+      /不支持原地更新/,
+    )
+    assert.deepEqual([...violations], [])
+  } finally {
+    await s.server.close()
+    await work.restore()
+  }
+})
+
+test('同进程有另一 agy 会话正忙时：工具刷新不强杀运行中会话，待空闲后下轮自动换新进程挂新工具', async () => {
+  const work = await isolate()
+  const s = agy(work, APPEND_CAPS)
+  try {
+    await s.desktop.call('initialize', {
+      capabilities: { litchExtensions: ['threadCapabilities', 'clientTools'] },
+    })
+    const manager = await s.desktop.call('thread/start', {
+      cwd: work.cwd,
+      dynamicTools: [MANAGER],
+    })
+    const sibling = await s.desktop.call('thread/start', { cwd: work.cwd })
+    const initialGen = s.server.live.get(manager.thread.id)?.generation
+    assert.equal(s.server.live.get(sibling.thread.id)?.generation, initialGen)
+
+    // 启动同进程另一条会话的慢回合
+    const siblingTurn = turn(s, sibling.thread.id, text('fixture-slow-ok 300'))
+    await s.desktop.until('turn/started', (params) => params.threadId === sibling.thread.id)
+    // 等待提示词真正发给 agent
+    await new Promise((resolve) => setTimeout(resolve, 60))
+
+    // 在另一会话忙时升级 manager 工具：不应强杀进程
+    const upgraded = {
+      ...MANAGER,
+      instructions: '延迟切换后生效',
+      tools: [
+        ...MANAGER.tools,
+        { type: 'function', name: 'extra', description: '新工具', inputSchema: { type: 'object' } },
+      ],
+    }
+    await s.desktop.call('thread/resume', {
+      threadId: manager.thread.id,
+      dynamicTools: [upgraded],
+    })
+    const finishedSibling = await siblingTurn
+    assert.equal(finishedSibling.status, 'completed', '同进程正在跑回合的会话不得被强杀')
+
+    // 空闲后 manager 跑下一轮：自动换新进程重挂同名 MCP 桥并加载新工具
+    const nextTurn = await turn(s, manager.thread.id, text('hello'))
+    assert.equal(nextTurn.status, 'completed')
+    const afterGen = s.server.live.get(manager.thread.id)?.generation
+    assert.ok(afterGen && initialGen && afterGen > initialGen, '空闲后下一轮应切换到新进程')
+    const latestMount = (await mounts(s))
+      .filter((entry) => entry.sessionId === manager.thread.id)
+      .at(-1)
+    assert.deepEqual(latestMount.servers[0].tools, ['manager_summary', 'manager_extra'])
+
+    // 自身正忙时修改规则：不打断当前回合，回合结束后自动应用最新 TurnOverlay
+    const busyTurn = turn(s, manager.thread.id, text('fixture-slow-ok 250'))
+    await s.desktop.until('turn/started', (params) => params.threadId === manager.thread.id)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const resumesBeforeBusyEdit = (await sent(s, 'session/resume')).length
+    await s.desktop.call('thread/resume', {
+      threadId: manager.thread.id,
+      dynamicTools: [{ ...upgraded, instructions: '忙时热更规则 V4' }],
+    })
+    assert.equal(
+      (await sent(s, 'session/resume')).length,
+      resumesBeforeBusyEdit,
+      '忙时不立刻插发 session/resume',
+    )
+    assert.equal((await busyTurn).status, 'completed')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const resumesAfterBusyTurn = await sent(s, 'session/resume')
+    assert.ok(
+      resumesAfterBusyTurn.length > resumesBeforeBusyEdit,
+      '回合结束后自动应用新 TurnOverlay',
+    )
+    assert.match(
+      resumesAfterBusyTurn.at(-1).params._meta.antigravity.systemPrompt.append,
+      /忙时热更规则 V4/,
+    )
+    assert.deepEqual([...violations], [])
+  } finally {
+    await s.server.close()
     await work.restore()
   }
 })

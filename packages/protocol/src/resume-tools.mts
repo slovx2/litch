@@ -7,7 +7,13 @@ export interface ResumeToolsSnapshot {
   restricted: boolean
   instance: string
   revision: number
+  /** 仅 agy：该会话以空底座创建，支持 TurnOverlay 原地热更与换进程重挂 MCP。 */
+  overlay?: boolean
+  /** 仅 agy：经理工具桥已读取工具清单且规则已注入。 */
+  managerConfirmed?: boolean
+  activePermissionProfile?: unknown
+  approvalPolicy?: unknown
 }
 
-/** ACP 已声明持久化系统提示与接回，能检查 fresh 经理会话；不代表可以原地刷新。 */
+/** ACP 已声明系统提示追加与接回，可核验经理会话并在空底座会话上支持原地刷新。 */
 export const AGY_MANAGER_TAKEOVER = 'manager.takeover.agy-acp'

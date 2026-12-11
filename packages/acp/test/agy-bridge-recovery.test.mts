@@ -237,9 +237,10 @@ test('confirmManagerBridge 超时后自动轮换 key 与服务名，重试 turn/
       /"recovered":true/,
     )
     const resumes = (await isolated.received()).filter((entry) => entry.method === 'session/resume')
-    assert.equal(resumes.length, 2)
-    assert.equal(resumes[0]?.params?.mcpServers?.[0]?.name, firstServerName)
-    const rotatedServerName = resumes[1]?.params?.mcpServers?.[0]?.name
+    // 第 1 条是建空底座会话后同进程注入 TurnOverlay；重启后 2 条依次是超时轮换前与轮换后。
+    assert.equal(resumes.length, 3)
+    assert.equal(resumes[1]?.params?.mcpServers?.[0]?.name, firstServerName)
+    const rotatedServerName = resumes[2]?.params?.mcpServers?.[0]?.name
     assert.match(rotatedServerName, /^litch_[0-9a-f]{12}$/)
     assert.notEqual(rotatedServerName, firstServerName)
     assert.deepEqual([...violations], [])

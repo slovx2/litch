@@ -302,7 +302,11 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
     throw new ProtocolError(-32602, '本机没有这条会话的历史')
   switch (method) {
     case RESUME_TOOLS_READ:
-      return s.managerTakeoverSnapshot(requiredString(p.threadId, 'threadId'))
+      return s.resumeToolsSnapshot(
+        peer,
+        requiredString(p.threadId, 'threadId'),
+        p.verifyManager === true,
+      )
     case 'thread/start': {
       const cwd = p.cwd ?? process.cwd()
       if (typeof cwd !== 'string' || !isAbsolute(cwd))
@@ -391,6 +395,8 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
     case 'thread/resume':
     case 'thread/read': {
       const live = await s.load(requiredString(p.threadId, 'threadId'))
+      if (method === 'thread/resume' && p.dynamicTools !== undefined)
+        await s.updateDynamicTools(live, p.dynamicTools)
       const { thread, turns } = live.projection
       // 和上游一样，thread/read 只读不订阅
       if (method === 'thread/read')

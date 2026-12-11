@@ -400,9 +400,27 @@ export class ClientTools {
    */
   remember(threadId: string, raw: unknown): void {
     const specs = dynamicToolSpecs(raw)
-    if (!specs.length && !toolInstructions(raw)) return
+    if (!specs.length && !toolInstructions(raw)) {
+      this.host.store.deleteMeta?.('dynamicTools', threadId)
+      this.cache.delete(threadId)
+      return
+    }
     this.host.store.setMeta('dynamicTools', threadId, raw)
     this.cache.set(threadId, specs)
+  }
+
+  /** 计算真正暴露给 MCP tools/list 的工具签名（不含命名空间 instructions），用于区分仅指令变更与工具变更。 */
+  mcpSignature(raw: unknown): string {
+    const specs = [...dynamicToolSpecs(raw), ...this.builtIn]
+    const agyScoped = this.host.agentId === 'agy' && specs.some(agyScopedTool)
+    const finalSpecs = agyScoped
+      ? specs.map((spec) => ({
+          ...spec,
+          description: compactDescription(spec.description),
+          inputSchema: compactManagerSchema(spec),
+        }))
+      : specs
+    return this.specsFingerprint(finalSpecs)
   }
 
   withAgyExternal(raw: unknown): unknown {

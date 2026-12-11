@@ -56,7 +56,7 @@
 - ACP 冒烟使用的精确版本写在 `protocol/versions.json` 的 `acpSmoke`：Gemini CLI 0.66.0、OpenCode 1.18.33。两者均验证工具调用、无重复审批和 MCP instructions 进入模型上下文，普通命令仍需要审批；见 `test/smoke.test.mts`。
 - 权限模式来自 agent 会话目录（`acp:mode:<id>`）；没有目录时只有 agent 自主管理的一档。适配器不增加 OS 沙箱。
 - 插话只给 agy：回合进行中再交一条 `session/prompt`，agy 在当前步骤后把它并进同一轮，前一条 prompt 立刻回 `end_turn`，回合按最后一条的应答收尾（`AcpServer.steer`）。ACP v1 没有规定回合中的 prompt（v2 草案才允许），Gemini CLI 收到新 prompt 会中止上一条，所以别的 agent 不声明。
-- 会话规矩（各命名空间的 instructions）：agent 握手声明了 `_meta.antigravity.systemPrompt.append`（agy）的，放进 `session/new` 的 `_meta.antigravity.systemPrompt.append`，agy 存进会话，之后接回不再带；没存下的会话（以前建的、建时 agent 不支持）每次接回时带。这时 MCP 服务不带规矩，只有规矩的命名空间不挂 MCP 服务。没声明的照旧放在 MCP `initialize` 的 `instructions` 里（`src/session-instructions.mts`）。
+- 会话规矩（各命名空间的 instructions）：agent 同时声明了 `_meta.antigravity.systemPrompt.append` 与 `session/resume`（agy）的，采用空底座建会话（`session/new` 不落盘），建好后及每次接回经 `session/resume` 传入完整 `TurnOverlay`，支持同进程原地热更规则与换进程重挂同名 MCP 桥；改造前已落盘底座的存量会话保持原有只读行为。这时 MCP 服务不带规矩，只有规矩的命名空间不挂 MCP 服务。没声明的照旧放在 MCP `initialize` 的 `instructions` 里（`src/session-instructions.mts`）。
 - 主动压缩：只有 agy，且会话报的命令清单里有 `compact` 时声明 `features.compact`。`thread/compact/start` 开一个只有 `contextCompaction` 条目的回合，交一条 `/compact`；没有回合的会话不压（agy 会把它当普通的话），压缩中插话答 -32009；agy 的 `compact` 不再列为技能（`src/agy-compact.mts`）。
 - 回退仍无通用 v1 方法，别的 agent 也没有压缩；删除按 sessionCapabilities.delete 开放，表单提问通过 MCP 征询卡呈现。未宣告 URL 征询、音频输入、v2。`mcpServerStatus/list` 等答 -32004。
 

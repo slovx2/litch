@@ -10,6 +10,7 @@ import {
   isIdleCompactTurnId,
   MANAGER_IDLE_COMPACT_EXTENSION,
 } from '../../protocol/src/manager-idle-compact.mjs'
+import { RESUME_TOOLS_CHANGED, type ResumeToolsSnapshot } from '../../protocol/src/resume-tools.mjs'
 import {
   type BackgroundReport,
   notificationWithBackground,
@@ -74,7 +75,12 @@ import {
   setModel,
 } from './catalog.mjs'
 import { readTextFile, Terminals, writeTextFile } from './client-side.mjs'
-import { AGY_MANAGER_BRIDGE, ClientTools, toolInstructions } from './client-tools.mjs'
+import {
+  AGY_MANAGER_BRIDGE,
+  ClientTools,
+  dynamicToolSpecs,
+  toolInstructions,
+} from './client-tools.mjs'
 import { AcpError, HandlerError, type RequestTiming } from './connection.mjs'
 import { readAuth } from './controls.mjs'
 import { present } from './declaration.mjs'
@@ -84,7 +90,11 @@ import { type AcpThread, type AcpTurn, Projection } from './projection.mjs'
 import { dispatch } from './protocol.mjs'
 import { AcpRuntime, type AgentHandle } from './runtime.mjs'
 import { SessionAgents } from './session-agents.mjs'
-import { SYSTEM_PROMPT_META, systemPromptMeta } from './session-instructions.mjs'
+import {
+  SYSTEM_PROMPT_META,
+  SYSTEM_PROMPT_OVERLAY,
+  systemPromptMeta,
+} from './session-instructions.mjs'
 import { sessionOptions } from './session-options.mjs'
 import { AcpStore } from './store.mjs'
 import { TerminalLogin } from './terminal-login.mjs'
@@ -129,6 +139,8 @@ export interface LiveThread {
   previousMode: string | null
   /** 发起当前回合的连接：客户端工具的调用先交给它（client-tools.mts） */
   starter: { turnId: string; peerId: string } | null
+  /** 仅 agy 空底座会话：忙时收到的规则/工具更新，留待回合结束或下轮前应用。 */
+  pendingOverlayRefresh?: 'overlay' | 'relaunch'
 }
 
 /** agy 的这些请求最多等多久（毫秒）。session/load 要回放整段历史、session/prompt 要等回合结束，不在其中 */
@@ -259,6 +271,10 @@ export class AcpServer {
   private readonly agyShellWake = new Map<string, ShellTask[]>()
   /** 各连接握手时声明认识的扩展：服务端主动给的扩展内容只发给声明过的连接 */
   readonly declared = new Map<string, Set<string>>()
+  /** 本适配器进程的工具清单实例号与逐会话版本（对齐 ResumeTools 协议） */
+  private readonly toolsInstance = randomUUID()
+  private readonly toolsRevisions = new Map<string, number>()
+  private readonly resumeToolsPeers = new Set<RpcPeer>()
   private closed = false
   private readonly loading = new Map<string, Promise<LiveThread>>()
   private readonly locks = new Map<string, Promise<unknown>>()
@@ -1287,7 +1303,13 @@ export class AcpServer {
     } catch (error) {
       throw new ProtocolError(-32603, error instanceof Error ? error.message : String(error))
     }
-    if (live.generation === agent.generation) return agent
+    if (live.generation === agent.generation && live.pendingOverlayRefresh !== 'relaunch') {
+      if (live.pendingOverlayRefresh === 'overlay') {
+        await this.refreshOverlayInPlace(live, agent)
+        delete live.pendingOverlayRefresh
+      }
+      return agent
+    }
     if (this.store.getMeta('thread', live.projection.thread.id)?.parentThreadId)
       throw new ProtocolError(-32004, '子会话由父 agent 管理，不能单独恢复')
     const { thread } = live.projection
@@ -1326,6 +1348,11 @@ export class AcpServer {
     if (tools !== raw) this.clientTools.remember(thread.id, tools)
     this.catalogFrom(live, response)
     live.generation = agent.generation
+    if (
+      live.pendingOverlayRefresh === 'overlay' ||
+      (live.pendingOverlayRefresh === 'relaunch' && this.agyRuntime(agent).isCurrentAccount(agent))
+    )
+      delete live.pendingOverlayRefresh
     for (const update of this.early.get(thread.id) ?? []) this.apply(live, update)
     this.early.delete(thread.id)
     return agent
@@ -1350,48 +1377,207 @@ export class AcpServer {
     return runtime
   }
 
+  /** 该会话以空底座创建（未在 session/new 落盘旧提示），支持 TurnOverlay 原地热更与换进程重挂 MCP。 */
+  isOverlaySession(id: string): boolean {
+    return (
+      this.agentId === 'agy' &&
+      this.store.getMeta(SYSTEM_PROMPT_OVERLAY, id) === true &&
+      this.store.getMeta(SYSTEM_PROMPT_META, id) !== true
+    )
+  }
+
   /**
    * 一次 session/new、load、resume、fork 要挂的 MCP 桥，和要带的规矩（session-instructions.mts）：
-   * agent 声明了追加系统提示的，规矩放进 _meta、桥不带；会话建时已经存下的（threadId 记过）接上时不再带。
-   * threadId 是 null：新建、分叉，会话号还不知道
+   * agent 声明了追加系统提示的，规矩放进 _meta、桥不带；会话建时已经存下的（SYSTEM_PROMPT_META）接上时不再带。
+   * omitMeta 为真时用于空底座建会话/分叉：底座不落盘指令，随后立刻经 session/resume 注入 TurnOverlay。
    */
   private async equip(
     agent: AgentHandle,
     threadId: string | null,
     raw: unknown,
     inheritsShellRule = false,
+    omitMeta = false,
   ): Promise<{ servers: unknown[]; key: string | null; meta: { _meta?: unknown } }> {
     const append = agent.caps.systemPromptAppend
     const { servers, key } = await this.clientTools.mount(threadId, raw, !append, agent.generation)
+    if (omitMeta || !append) return { servers, key, meta: {} }
     const stored = threadId !== null && this.store.getMeta(SYSTEM_PROMPT_META, threadId) === true
     const hasShellRule =
       inheritsShellRule || (threadId !== null && this.store.getMeta(AGY_SHELL_RULE, threadId))
     const instructions = [
-      // 只补后台规则；已存下的经理角色不重发也不替换。
+      // 空底座会话与旧版未落盘会话每次接回均带完整指令；改造前已落盘底座的旧会话只补缺失的后台规则。
       ...(this.agentId === 'agy' && !hasShellRule
         ? [`# Tool instructions: litch_shell\n${AGY_WAIT_RULE}`]
         : []),
       ...(!stored ? [toolInstructions(raw)] : []),
     ].filter(Boolean)
-    return { servers, key, meta: append ? systemPromptMeta(instructions.join('\n\n')) : {} }
+    return { servers, key, meta: systemPromptMeta(instructions.join('\n\n')) }
   }
 
-  /** 只读确认 fresh 会话的规则与桥接状态，不接受替换旧会话的工具。 */
-  async managerTakeoverSnapshot(id: string) {
+  /** 同进程向空底座会话调用一次 session/resume 覆写 TurnOverlay（不重建 MCP 桥）。 */
+  private async refreshOverlayInPlace(
+    live: LiveThread,
+    agent: AgentHandle,
+    raw: unknown = this.clientTools.raw(live.projection.thread.id),
+  ): Promise<void> {
+    if (!agent.caps.resume || !agent.caps.systemPromptAppend) return
+    const { thread } = live.projection
+    const tools = this.clientTools.withAgyExternal(raw)
+    const { servers, meta } = await this.equip(agent, thread.id, tools)
+    const environment = sessionOptions(this.store.getMeta('environment', thread.id), agent.caps)
+    const response = await this.ask(agent, 'session/resume', {
+      sessionId: thread.id,
+      cwd: thread.cwd,
+      ...environment,
+      mcpServers: [...environment.mcpServers, ...servers],
+      ...meta,
+    })
+    this.catalogFrom(live, response)
+  }
+
+  /** 广播当前会话最新动态工具与递增版本，供设备进程同步 thread_tools。 */
+  private announceResumeTools(threadId: string): void {
+    const revision = (this.toolsRevisions.get(threadId) ?? 0) + 1
+    this.toolsRevisions.set(threadId, revision)
+    const raw = this.clientTools.raw(threadId)
+    const dynamicTools = Array.isArray(raw) ? raw : []
+    for (const peer of this.resumeToolsPeers)
+      if (this.peers.has(peer.id) && this.declared.get(peer.id)?.has(EXTENSION.clientTools))
+        peer.send({
+          method: RESUME_TOOLS_CHANGED,
+          params: {
+            threadId,
+            dynamicTools,
+            instance: this.toolsInstance,
+            revision,
+          },
+        })
+  }
+
+  /**
+   * 仅 agy：处理 thread/resume({ dynamicTools }) 原地热更。
+   * - 无变化直接返回，不产生额外 RPC 或前缀缓存失效；
+   * - 存量落盘旧会话拒绝原地覆写（由设备层引导更换会话）；
+   * - 仅指令变化：空闲时同进程 session/resume 覆写 TurnOverlay，忙时延后至回合结束/下轮前；
+   * - 工具集或 schema 变化：安全 retire() 当前承载进程换新进程重挂同名 MCP 桥并刷新 TurnOverlay，
+   *   同进程有其他会话运行中时不强杀，待空闲后自动切换。
+   */
+  async updateDynamicTools(live: LiveThread, rawDynamicTools: unknown): Promise<void> {
+    if (this.agentId !== 'agy') return
+    if (!Array.isArray(rawDynamicTools)) throw new ProtocolError(-32602, 'dynamicTools 必须是数组')
+    dynamicToolSpecs(rawDynamicTools)
+    const id = live.projection.thread.id
+    const prevRaw = this.clientTools.raw(id)
+    const nextRaw = this.clientTools.withAgyExternal(rawDynamicTools)
+    const toolsChanged =
+      this.clientTools.mcpSignature(prevRaw) !== this.clientTools.mcpSignature(nextRaw)
+    const instructionsChanged = toolInstructions(prevRaw) !== toolInstructions(nextRaw)
+    if (!toolsChanged && !instructionsChanged) return
+    if (!this.isOverlaySession(id))
+      throw new ProtocolError(
+        -32004,
+        '当前 Antigravity 会话创建时已固化系统指令，不支持原地更新；请更换会话',
+      )
+    const busy = Boolean(live.running || live.projection.active)
+    if (busy) {
+      this.clientTools.remember(id, nextRaw)
+      live.pendingOverlayRefresh =
+        toolsChanged || live.pendingOverlayRefresh === 'relaunch' ? 'relaunch' : 'overlay'
+      if (toolsChanged) {
+        const current = this.currentAgyAgent(id)
+        if (current) this.agyRuntime(current).retire('动态工具已更新')
+      }
+      this.announceResumeTools(id)
+      return
+    }
+    if (!toolsChanged) {
+      const agent = this.currentAgyAgent(id)
+      if (agent && live.generation === agent.generation)
+        await this.refreshOverlayInPlace(live, agent, nextRaw)
+      this.clientTools.remember(id, nextRaw)
+      if (live.pendingOverlayRefresh === 'overlay') delete live.pendingOverlayRefresh
+      this.announceResumeTools(id)
+      return
+    }
+    const previousRuntime = this.currentAgyAgent(id)
+    const runtime = previousRuntime
+      ? this.agyRuntime(previousRuntime)
+      : this.agyManaged
+        ? await this.pickAgyRuntime(id)
+        : this.runtime
+    const running = runtime.current()
+    this.clientTools.remember(id, nextRaw)
+    if (!running || this.idleIn(running)) {
+      if (running) runtime.retire('动态工具已更新')
+      live.generation = 0
+      try {
+        await this.attach(live)
+      } catch (error) {
+        this.clientTools.remember(id, prevRaw)
+        throw error
+      }
+      delete live.pendingOverlayRefresh
+      this.announceResumeTools(id)
+      return
+    }
+    // 同进程仍有其他活跃会话：不强杀，预约退休，待空闲后下轮自动换新进程重挂同名 MCP 桥。
+    runtime.retire('动态工具已更新')
+    live.generation = 0
+    live.pendingOverlayRefresh = 'relaunch'
+    this.announceResumeTools(id)
+  }
+
+  /** 回合结束后若仍有待生效的 TurnOverlay 刷新，在空闲且仍附着进程时就地补发。 */
+  private async applyPendingOverlayRefresh(live: LiveThread): Promise<void> {
+    if (this.closed || live.running || live.projection.active) return
+    if (live.pendingOverlayRefresh !== 'overlay') return
+    const id = live.projection.thread.id
+    const agent = this.currentAgyAgent(id)
+    if (!agent || live.generation !== agent.generation) {
+      delete live.pendingOverlayRefresh
+      return
+    }
+    await this.refreshOverlayInPlace(live, agent)
+    delete live.pendingOverlayRefresh
+  }
+
+  /**
+   * 仅 agy：返回工具清单快照（对齐 ResumeTools 协议）及空底座/权限/经理桥确认状态。
+   * verifyManager 为真时（接班换绑核验），要求接上进程并严格确认经理桥与规则。
+   */
+  async resumeToolsSnapshot(
+    peer: RpcPeer,
+    id: string,
+    verifyManager = false,
+  ): Promise<ResumeToolsSnapshot> {
     if (this.agentId !== 'agy')
       throw new ProtocolError(-32601, 'Manager takeover verification requires Antigravity ACP.')
+    this.resumeToolsPeers.add(peer)
     const live = await this.load(id)
-    await this.attach(live)
-    if (
-      !this.clientTools.managerToolsListed(id, live.generation) ||
-      this.store.getMeta(SYSTEM_PROMPT_META, id) !== true
-    )
+    const overlay = this.isOverlaySession(id)
+    const legacyPersisted = this.store.getMeta(SYSTEM_PROMPT_META, id) === true
+    if (verifyManager) await this.attach(live)
+    const managerConfirmed =
+      live.generation > 0 &&
+      this.clientTools.managerToolsListed(id, live.generation) &&
+      (overlay || legacyPersisted)
+    if (verifyManager && !managerConfirmed)
       throw new ProtocolError(
         -32603,
         'Antigravity did not confirm the manager tools and persisted rules.',
       )
+    const raw = this.clientTools.raw(id)
     const { activePermissionProfile, approvalPolicy } = settings(this, live)
-    return { dynamicTools: this.clientTools.raw(id), activePermissionProfile, approvalPolicy }
+    return {
+      dynamicTools: Array.isArray(raw) ? raw : [],
+      restricted: live.projection.thread.ephemeral || !overlay,
+      instance: this.toolsInstance,
+      revision: this.toolsRevisions.get(id) ?? 0,
+      overlay,
+      managerConfirmed,
+      activePermissionProfile,
+      approvalPolicy,
+    }
   }
 
   /** session/new、load、resume、fork 的应答里带的模型、模式、配置项 */
@@ -1593,17 +1779,20 @@ export class AcpServer {
       throw new ProtocolError(-32603, error instanceof Error ? error.message : String(error))
     }
     const environment = sessionOptions(options, agent.caps)
+    const overlay = this.agentId === 'agy' && agent.caps.systemPromptAppend && agent.caps.resume
     let key: string | null = null
     let meta: { _meta?: unknown }
+    let servers: unknown[] = []
     let response: any
     try {
-      const equipped = await this.equip(agent, null, dynamicTools)
+      const equipped = await this.equip(agent, null, dynamicTools, false, overlay)
       key = equipped.key
       meta = equipped.meta
+      servers = equipped.servers
       response = await this.ask(agent, 'session/new', {
         cwd,
         ...environment,
-        mcpServers: [...environment.mcpServers, ...equipped.servers],
+        mcpServers: [...environment.mcpServers, ...servers],
         ...meta,
       })
       await this.clientTools.confirmManagerBridge(key)
@@ -1624,8 +1813,30 @@ export class AcpServer {
     this.clientTools.bind(key, response.sessionId)
     this.store.setMeta('environment', response.sessionId, environment)
     this.clientTools.remember(response.sessionId, dynamicTools)
-    // agent 把建会话时带的规矩存进了会话，之后接上不再带（session-instructions.mts）
-    if (meta._meta) {
+    let resumed: any = null
+    if (overlay) {
+      // 空底座建会话：session/new 不落盘指令，建好后立刻经 session/resume 注入完整 TurnOverlay。
+      this.store.setMeta(SYSTEM_PROMPT_OVERLAY, response.sessionId, true)
+      const initial = await this.equip(agent, response.sessionId, dynamicTools)
+      if (initial.meta._meta) {
+        try {
+          resumed = await this.ask(agent, 'session/resume', {
+            sessionId: response.sessionId,
+            cwd,
+            ...environment,
+            mcpServers: [...environment.mcpServers, ...initial.servers],
+            ...initial.meta,
+          })
+        } catch (error) {
+          this.store.deleteMeta(SYSTEM_PROMPT_OVERLAY, response.sessionId)
+          this.store.deleteMeta('environment', response.sessionId)
+          this.store.deleteMeta('dynamicTools', response.sessionId)
+          this.clientTools.release(response.sessionId)
+          throw error
+        }
+      }
+    } else if (meta._meta) {
+      // agent 把建会话时带的规矩存进了会话，之后接上不再带（session-instructions.mts）
       if (toolInstructions(dynamicTools))
         this.store.setMeta(SYSTEM_PROMPT_META, response.sessionId, true)
       if (this.agentId === 'agy') this.store.setMeta(AGY_SHELL_RULE, response.sessionId, true)
@@ -1643,6 +1854,7 @@ export class AcpServer {
     })
     live.generation = agent.generation
     this.catalogFrom(live, response)
+    if (resumed) this.catalogFrom(live, resumed)
     if (this.agentId !== 'agy' && !Array.isArray(response.availableCommands))
       live.projection.commands = this.store.getMeta('commands', cwd) ?? []
     this.live.set(live.projection.thread.id, live)
@@ -1664,9 +1876,21 @@ export class AcpServer {
     // 分叉出来的会话带着原会话的动态工具
     const tools = this.clientTools.raw(thread.id)
     const environment = sessionOptions(this.store.getMeta('environment', thread.id), agent.caps)
-    // 分叉出来的会话没记过存下规矩，接上时照样带（session-instructions.mts）
+    // 分叉出来的会话：源是空底座时同样空底座分叉，随后立刻经 session/resume 注入 TurnOverlay。
+    const overlay =
+      this.agentId === 'agy' &&
+      agent.caps.systemPromptAppend &&
+      agent.caps.resume &&
+      this.isOverlaySession(thread.id)
     const inheritedShellRule = this.store.getMeta(AGY_SHELL_RULE, thread.id) === true
-    const { servers, key, meta } = await this.equip(agent, null, tools, inheritedShellRule)
+    const inheritedPrompt = this.store.getMeta(SYSTEM_PROMPT_META, thread.id) === true
+    const { servers, key, meta } = await this.equip(
+      agent,
+      null,
+      tools,
+      inheritedShellRule,
+      overlay || inheritedPrompt,
+    )
     const response = await this.ask(agent, 'session/fork', {
       sessionId: thread.id,
       cwd: thread.cwd,
@@ -1686,9 +1910,25 @@ export class AcpServer {
     }
     this.clientTools.bind(key, response.sessionId)
     this.store.setMeta('environment', response.sessionId, environment)
-    if (inheritedShellRule || (this.agentId === 'agy' && meta._meta))
-      this.store.setMeta(AGY_SHELL_RULE, response.sessionId, true)
     if (tools) this.clientTools.remember(response.sessionId, tools)
+    let resumed: any = null
+    if (overlay) {
+      this.store.setMeta(SYSTEM_PROMPT_OVERLAY, response.sessionId, true)
+      const initial = await this.equip(agent, response.sessionId, tools)
+      if (initial.meta._meta) {
+        resumed = await this.ask(agent, 'session/resume', {
+          sessionId: response.sessionId,
+          cwd: thread.cwd,
+          ...environment,
+          mcpServers: [...environment.mcpServers, ...initial.servers],
+          ...initial.meta,
+        })
+      }
+    } else {
+      if (inheritedPrompt) this.store.setMeta(SYSTEM_PROMPT_META, response.sessionId, true)
+      if (inheritedShellRule || (this.agentId === 'agy' && meta._meta))
+        this.store.setMeta(AGY_SHELL_RULE, response.sessionId, true)
+    }
     const now = Math.floor(Date.now() / 1000)
     const live = this.fresh({
       ...thread,
@@ -1706,6 +1946,7 @@ export class AcpServer {
       modes: structuredClone(source.projection.modes),
     })
     this.catalogFrom(live, response)
+    if (resumed) this.catalogFrom(live, resumed)
     if (this.agentId !== 'agy') live.projection.commands = source.projection.commands
     this.live.set(live.projection.thread.id, live)
     this.save(live, true)
@@ -2193,7 +2434,11 @@ export class AcpServer {
         )
           this.agyBackground?.start(threadId, turn.id)
         else this.agyBackground?.stop(threadId)
-        if (!this.closed) void this.serial(threadId, () => this.release(threadId)).catch(() => {})
+        if (!this.closed)
+          void this.serial(threadId, async () => {
+            await this.applyPendingOverlayRefresh(live).catch(() => {})
+            await this.release(threadId)
+          }).catch(() => {})
       }
     })()
   }
@@ -2681,6 +2926,7 @@ export class AcpServer {
       'dynamicTools',
       AGY_MANAGER_BRIDGE,
       SYSTEM_PROMPT_META,
+      SYSTEM_PROMPT_OVERLAY,
     ])
       this.store.deleteMeta(scope, id)
     this.store.deleteInputs(id)
@@ -2694,6 +2940,7 @@ export class AcpServer {
     if (this.powerObserver.close(peer)) return
     this.peers.delete(peer.id)
     this.declared.delete(peer.id)
+    this.resumeToolsPeers.delete(peer)
     this.skillPeers.delete(peer.id)
     this.clientTools.drop(peer.id)
     this.files.closePeer(peer.id)
