@@ -590,32 +590,23 @@ button.iv2-none-main {
 .iv2-group-jump:hover {
   color: var(--accent);
 }
+/* 关联/归属议题标记：独立排在卡头/元信息下方，自然折行，绝不挤压标题 */
 .iv2-item-mark {
-  display: inline-flex;
-  flex: none;
-  gap: 6px;
-  min-width: 0;
-}
-/* 条目卡：标题按钮右端接 issue 标记，同原型的卡头右端（标记里有链接，所以排在按钮外面同一行） */
-.mg-issue-headrow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin: -10px -10px 0;
-  padding-right: 10px;
-  font-weight: 600;
-}
-.mg-issue-headrow > .mg-paging-head {
-  flex: 1;
+  gap: 4px 10px;
   min-width: 0;
-  width: auto;
-  margin: 0;
+}
+.mg-issue > .iv2-item-mark {
+  margin: 2px 0 4px;
 }
 .iv2-owner {
   all: unset;
   cursor: pointer;
   color: var(--accent);
   font-size: calc(11px * var(--fs));
+  line-height: 1.45;
   white-space: nowrap;
 }
 .iv2-owner.dim {

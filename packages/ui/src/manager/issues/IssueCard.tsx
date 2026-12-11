@@ -88,16 +88,9 @@ export function IssueCard({
           data-motion-key={head.id}
           tabIndex={-1}
         >
-          {/* 卡头一行：标题按钮，第二版时右端接 issue 标记（标记里有可点的链接，不能放进卡头按钮） */}
-          {marker ? (
-            <div className="mg-issue-headrow">
-              {headButton}
-              {marker}
-            </div>
-          ) : (
-            headButton
-          )}
+          {headButton}
           <IssueMeta head={head} comments={comments} />
+          {marker}
           <IssueWaitReason head={head} full={open && special} />
           {!open || !special ? (
             head.preview ? (

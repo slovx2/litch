@@ -226,7 +226,11 @@
 
 /* ---------- 卡片：编号加标题一行，元信息一行小字 ---------- */
 .mg-issue .mg-paging-head {
-  align-items: center;
+  align-items: flex-start;
+}
+.mg-issue .mg-paging-caret,
+.mg-issue .mg-paging-title {
+  line-height: 1.45;
 }
 .mg-issue-id {
   font-weight: 600;
@@ -244,6 +248,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 1.45em;
 }
 .mg-issue-marks:empty {
   display: none;

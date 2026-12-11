@@ -91,7 +91,7 @@ export function HeadTags({
 }
 
 /**
- * 条目卡头编号旁的小标记（71 号 8.4）：分组时只标“相关于 X-k”（归属由组头表明）；
+ * 条目卡元信息下的小标记：分组时只标“相关于 X-k”（归属由组头表明）；
  * 平铺、按 issue 筛选或在详情的“需要你”里，标“属于 X-n”（here 是当前所在的 issue，自己名下的不标）。
  */
 export function ItemIssueMark({
@@ -112,7 +112,7 @@ export function ItemIssueMark({
   const related = mark.related.filter((id) => id !== here)
   if (!owner && !related.length) return null
   return (
-    <span className="iv2-item-mark">
+    <div className="iv2-item-mark">
       {owner ? (
         <button
           type="button"
@@ -142,6 +142,6 @@ export function ItemIssueMark({
           {t('iv2.related.of', { id })}
         </button>
       ))}
-    </span>
+    </div>
   )
 }

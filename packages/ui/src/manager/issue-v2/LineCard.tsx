@@ -1,5 +1,5 @@
-// 工作线一张卡（工作线页与详情的“工作线”一节共用，样子同原型）：第一行运行点、标题、issue 标记、
-// harness、状态，右侧 ↗ 打开那条线的对话；下面分支、最近回报、没验项。
+// 工作线一张卡（工作线页与详情的“工作线”一节共用，样子同原型）：第一行运行点、标题、
+// harness、状态，右侧 ↗ 打开那条线的对话；下面为 issue 标记、分支、最近回报、没验项。
 import { type DeviceView, keys, type SessionSummary } from '@litch/core'
 import type { ReactNode } from 'react'
 import type { ManagerLineView } from '../../../../core/src/model-manager.mts'
@@ -56,7 +56,6 @@ function Card({
       <header>
         {running ? <span className="st run" /> : null}
         <b className="grow ell">{title}</b>
-        {mark}
         {harness}
         {summary?.machineApproval ? (
           <span className="pill wait">{t('sidebar.waitApproval')}</span>
@@ -72,6 +71,7 @@ function Card({
           ↗
         </button>
       </header>
+      {mark}
       {branch ? <p className="dim mono">{branch}</p> : null}
       {report ? <p>{report}</p> : null}
       {notes}
