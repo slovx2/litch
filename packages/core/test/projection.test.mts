@@ -214,6 +214,29 @@ test('条目：命令和文件改动原样保留输出与补丁，并数出增�
   })
   assert.ok(command.kind === 'command' && command.output === 'FAIL\n' && command.exitCode === 1)
   assert.equal(command.status, 'failed')
+  assert.equal(command.summary, undefined)
+
+  const summarized = projectItem({
+    type: 'commandExecution',
+    id: 'c-sum',
+    pluginId: null,
+    scriptPath: null,
+    command: 'rg -n unavailable packages/ui',
+    litchSummary: '  搜索不可用提示文案  ',
+    cwd: '/work/app',
+    processId: null,
+    source: 'agent',
+    status: 'completed',
+    commandActions: [],
+    aggregatedOutput: '',
+    exitCode: 0,
+    durationMs: 20,
+  } as never)
+  assert.equal(summarized.kind, 'command')
+  if (summarized.kind === 'command') {
+    assert.equal(summarized.summary, '搜索不可用提示文案')
+    assert.equal(summarized.command, 'rg -n unavailable packages/ui')
+  }
 
   const diff = '--- a/x\n+++ b/x\n@@ -1,2 +1,3 @@\n keep\n-old\n+new\n+more\n'
   assert.deepEqual(countDiffLines(diff), { added: 2, removed: 1 })

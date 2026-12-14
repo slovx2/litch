@@ -8,17 +8,26 @@ import type { LitchTurnOrigin } from '../../protocol/src/background-tasks.mjs'
 import { isShellEventText } from '../../shared/src/background-shell.mjs'
 import { canonical, type DynamicToolSpec } from './client-tools.mjs'
 import {
+  type AcpPlanStep,
   agyMcpCall,
   blockText,
+  commandSummaryOf,
   contentText,
   diffChanges,
   exitCodeOf,
   fileChangeOf,
+  isNormalizedTool,
+  isUpdateSteps,
   itemStatus,
   mcpResult,
+  normalizedToolTitle,
+  planStepsFromUpdate,
+  rawCommandOf,
   rawOutputText,
   terminalIds,
+  toolInputSnapshot,
   toolItem,
+  webSearchQueryOf,
 } from './tools.mjs'
 
 export interface AcpThread {
@@ -61,12 +70,18 @@ interface ToolState {
   writes: Map<string, any>
   /** 动态工具的条目已经对上了一次 MCP 调用（client-tools.mts），不再给别的调用认领 */
   claimed: boolean
+  /** 首帧或更新帧捕获的 ACP 工具名（如 read_file、invoke_subagent） */
+  name: string | null
+  /** 首帧捕获的 ACP 工具大类（如 read、execute） */
+  kind: string | null
+  /** 条目是否已收尾（供 webSearch 等没有 status 字段的条目使用） */
+  finished: boolean
 }
 
 /** 工具条目上的参数：agy 的 call_mcp_tool 只取 Arguments，外层的服务名、工具名不算参数 */
 function toolArguments(update: any): unknown {
   const lazy = agyMcpCall(update)
-  return lazy ? lazy.arguments : update.rawInput
+  return lazy ? lazy.arguments : toolInputSnapshot(update)
 }
 
 /** 动态工具的条目，照上游的 dynamicToolCall（和别的入口一样） */
@@ -116,6 +131,10 @@ export class Projection {
    * 不放在回合对象上（没声明扩展的连接不该看到），和回合一起存进库（AcpServer.saveTurns）
    */
   readonly origins = new Map<string, LitchTurnOrigin>()
+  /** 各回合最新的步骤清单（原生 plan 更新与 agy update_steps 共用，供历史回放还原 turn/plan/updated） */
+  readonly plans = new Map<string, AcpPlanStep[]>()
+  /** 已被映射为计划更新并静默的工具调用（toolCallId -> 所属回合），同回合后续更新不生成噪音条目 */
+  private readonly planTools = new Map<string, AcpTurn>()
   /** 回放中：用户的话开始新回合，不发通知 */
   private replaying = false
   // 正在流的那一段话或思考：别的条目一来就收尾
@@ -170,7 +189,9 @@ export class Projection {
 
   hasActiveTools(): boolean {
     return [...this.tools.values()].some(
-      (tool) => tool.turn === this.active && tool.item.status === 'inProgress',
+      (tool) =>
+        tool.turn === this.active &&
+        (tool.item.type === 'webSearch' ? !tool.finished : tool.item.status === 'inProgress'),
     )
   }
 
@@ -459,11 +480,9 @@ export class Projection {
         this.toolUpdate(update, send)
         return null
       case 'plan':
-        if (this.active && !this.replaying)
-          notify('turn/plan/updated', {
-            turnId: this.active.id,
-            explanation: null,
-            plan: (Array.isArray(update.entries) ? update.entries : []).map((entry: any) => ({
+        if (this.active) {
+          const plan: AcpPlanStep[] = (Array.isArray(update.entries) ? update.entries : []).map(
+            (entry: any) => ({
               step: String(entry?.content ?? ''),
               status:
                 entry?.status === 'in_progress'
@@ -471,8 +490,10 @@ export class Projection {
                   : entry?.status === 'completed'
                     ? 'completed'
                     : 'pending',
-            })),
-          })
+            }),
+          )
+          this.recordPlan(this.active, plan, send)
+        }
         return null
       case 'usage_update':
         this.usageUpdate(update, send)
@@ -501,9 +522,34 @@ export class Projection {
     }
   }
 
+  /** 记录回合最新计划并在非回放时发送 turn/plan/updated */
+  private recordPlan(turn: AcpTurn, plan: AcpPlanStep[], notify: Notify): void {
+    if (plan.length > 0) this.plans.set(turn.id, plan)
+    else this.plans.delete(turn.id)
+    if (!this.replaying)
+      notify('turn/plan/updated', {
+        turnId: turn.id,
+        explanation: null,
+        plan,
+      })
+  }
+
   private toolUpdate(update: any, notify: Notify): void {
     const id = typeof update.toolCallId === 'string' ? update.toolCallId : null
     if (!id) return
+    const trackedPlanTurn = this.planTools.get(id)
+    if (
+      (trackedPlanTurn && (!this.active || trackedPlanTurn === this.active)) ||
+      isUpdateSteps(update)
+    ) {
+      const turn = trackedPlanTurn ?? this.active
+      if (turn) {
+        this.planTools.set(id, turn)
+        const plan = planStepsFromUpdate(update)
+        if (plan !== null) this.recordPlan(turn, plan, notify)
+      }
+      return
+    }
     let state = this.tools.get(id)
     // 调用号只在一个回合里认：别的回合用过的同一个号（有的 agent 每回合从头数）是新的调用
     if (state && this.active && state.turn !== this.active) state = undefined
@@ -517,7 +563,7 @@ export class Projection {
         ? dynamicItem(itemId, spec, toolArguments(update))
         : toolItem(itemId, update, this.thread.cwd, this.server)
       // 历史可能只回放一帧 completed；仍先登记调用，再由 mergeTool 提取这帧的结果。
-      if (item.type === 'mcpToolCall') item.status = 'inProgress'
+      if (item.type !== 'webSearch') item.status = 'inProgress'
       state = {
         item,
         turn,
@@ -525,6 +571,9 @@ export class Projection {
         declined: false,
         writes: new Map(),
         claimed: false,
+        name: typeof update.name === 'string' ? update.name : null,
+        kind: typeof update.kind === 'string' ? update.kind : null,
+        finished: false,
       }
       this.tools.set(id, state)
       this.put(turn, item, false, notify)
@@ -545,24 +594,59 @@ export class Projection {
   private mergeTool(state: ToolState, update: any, notify: Notify): void {
     const { item, turn } = state
     const done = update.status === 'completed' || update.status === 'failed'
+    if (typeof update.name === 'string' && !state.name) state.name = update.name
+    if (typeof update.kind === 'string' && !state.kind) state.kind = update.kind
     // 收过尾的不再改（有的 agent 收尾之后还会再推一遍）
-    if (item.status !== 'inProgress') return
+    if (item.type === 'webSearch' ? state.finished : item.status !== 'inProgress') return
+    if (item.type === 'webSearch') {
+      const query = webSearchQueryOf(update)
+      if (query) {
+        item.query = query
+        item.action = { type: 'search', query, queries: null }
+      }
+      if (!done) return
+      state.finished = true
+      notify('item/completed', { turnId: turn.id, item })
+      return
+    }
     // ACP 的更新可以只含 status，不能用末帧的缺省 content 擦掉先前收到的图片。
     if (item.type === 'mcpToolCall' && Array.isArray(update.content))
       item.result = mcpResult(update)
-    // agy 的 call_mcp_tool 标题是“MCP Tool <工具名>”，条目上的工具名已取自 rawInput，不拿标题覆盖。
-    if (
-      typeof update.title === 'string' &&
-      item.type === 'mcpToolCall' &&
-      update.title !== `MCP Tool ${item.tool}`
-    )
-      item.tool = update.title
-    if (update.rawInput !== undefined && item.type === 'mcpToolCall')
+    if (item.type === 'mcpToolCall') {
+      const mergedInput =
+        update.rawInput !== undefined || update.args !== undefined
+          ? toolArguments(update)
+          : item.arguments
+      const context = {
+        ...update,
+        name: update.name ?? state.name,
+        kind: update.kind ?? state.kind,
+        rawInput: mergedInput,
+      }
+      if (isNormalizedTool(context)) {
+        const title = normalizedToolTitle(context)
+        if (title && (title !== 'Read' || item.tool === 'Read')) {
+          // 已有带行号的 Read 标题，不被后续不含行号的普通更新降级覆盖
+          if (!(item.tool.includes(' #L') && !title.includes(' #L'))) item.tool = title
+        }
+      } else if (typeof update.title === 'string' && update.title !== `MCP Tool ${item.tool}`) {
+        // agy 的 call_mcp_tool 标题是“MCP Tool <工具名>”，条目上的工具名已取自 rawInput，不拿标题覆盖。
+        item.tool = update.title
+      }
+    }
+    if ((update.rawInput !== undefined || update.args !== undefined) && item.type === 'mcpToolCall')
       item.arguments = toolArguments(update)
-    if (update.rawInput !== undefined && item.type === 'dynamicToolCall' && !state.claimed)
+    if (
+      (update.rawInput !== undefined || update.args !== undefined) &&
+      item.type === 'dynamicToolCall' &&
+      !state.claimed
+    )
       item.arguments = toolArguments(update)
     if (item.type === 'commandExecution') {
-      if (typeof update.rawInput?.command === 'string') item.command = update.rawInput.command
+      const command = rawCommandOf(update)
+      if (command) item.command = command
+      const summary = commandSummaryOf(update)
+      if (summary) item.litchSummary = summary
       this.linkTerminals(state, update.content, notify)
       const text = contentText(update.content) || rawOutputText(update.rawOutput)
       if (text) this.commandOutput(item, turn, text, notify)
@@ -571,6 +655,7 @@ export class Projection {
       if (changes.length) item.changes = changes
     }
     if (!done) return
+    state.finished = true
     const failed = update.status === 'failed'
     // 标准 MCP 条目只有 failed，没有命令和文件条目的 declined。
     item.status = state.declined
@@ -720,6 +805,9 @@ export class Projection {
       declined: false,
       writes: new Map(),
       claimed: true,
+      name: null,
+      kind: null,
+      finished: false,
     })
     this.put(turn, item, false, notify)
     return item
@@ -836,8 +924,15 @@ export class Projection {
     if (compaction?.type === 'contextCompaction' && turn.status === 'completed' && !this.replaying)
       notify('item/completed', { turnId: turn.id, item: compaction })
     for (const state of this.tools.values()) {
-      if (state.turn !== turn || state.item.status !== 'inProgress') continue
+      const open =
+        state.item.type === 'webSearch' ? !state.finished : state.item.status === 'inProgress'
+      if (state.turn !== turn || !open) continue
       if (preserveTools) continue
+      state.finished = true
+      if (state.item.type === 'webSearch') {
+        notify('item/completed', { turnId: turn.id, item: state.item })
+        continue
+      }
       state.item.status = state.declined
         ? state.item.type === 'mcpToolCall'
           ? 'failed'
@@ -869,8 +964,14 @@ export class Projection {
   }
 
   /** 从库里存的那一份摆回来 */
-  restore(turns: AcpTurn[], origins: Record<string, LitchTurnOrigin> = {}): void {
+  restore(
+    turns: AcpTurn[],
+    origins: Record<string, LitchTurnOrigin> = {},
+    plans: Record<string, AcpPlanStep[]> = {},
+  ): void {
     this.turns.push(...turns)
     for (const [turnId, origin] of Object.entries(origins)) this.origins.set(turnId, origin)
+    for (const [turnId, plan] of Object.entries(plans))
+      if (Array.isArray(plan) && plan.length > 0) this.plans.set(turnId, plan)
   }
 }

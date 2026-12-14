@@ -67,10 +67,31 @@ test('正在跑的那一条：动词按动作，对象是命令、文件名、�
     label: '正在运行',
     target: 'go vet ./...',
   })
+  const summarizedCommand = {
+    id: 'c2',
+    kind: 'command',
+    command: 'rg -n unavailable packages/ui',
+    summary: '搜索不可用提示文案',
+    status: 'inProgress',
+  }
+  assert.deepEqual(nowOf(summarizedCommand, 'command', zh), {
+    label: '正在运行',
+    target: '搜索不可用提示文案',
+  })
   const read = { id: 'r', kind: 'toolCall', tool: 'Read src/a.ts', source: 'claude-code' }
   assert.deepEqual(nowOf(read, 'read', zh), {
     label: '正在读取',
     target: 'src/a.ts',
+  })
+  const agyRead = {
+    id: 'r2',
+    kind: 'toolCall',
+    tool: 'Read zh-CN-hconfig.ts #L1-297',
+    source: 'agy',
+  }
+  assert.deepEqual(nowOf(agyRead, 'read', zh), {
+    label: '正在读取',
+    target: 'zh-CN-hconfig.ts #L1-297',
   })
   const mcp = { id: 'm', kind: 'toolCall', tool: 'click', source: 'browser' }
   assert.deepEqual(nowOf(mcp, 'tool', zh), {

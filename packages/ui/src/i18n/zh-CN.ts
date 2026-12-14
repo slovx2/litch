@@ -1335,6 +1335,7 @@ export const zhCN = {
   'change.delete': '删除',
   'change.files': '{n} 个文件',
   'tool.verb': '调用',
+  'tool.read.verb': '读取',
   'tool.args': '参数',
   'tool.result': '结果',
   'tool.error': '错误',

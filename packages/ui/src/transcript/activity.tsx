@@ -249,7 +249,7 @@ export function CommandDetail({ item }: { item: CommandItem }) {
   )
 }
 
-const Command = memo(function Command(ref: ItemRef) {
+export const Command = memo(function Command(ref: ItemRef) {
   const item = useItem<CommandItem>(ref)
   const t = useT()
   if (item?.kind !== 'command') return null
@@ -260,7 +260,7 @@ const Command = memo(function Command(ref: ItemRef) {
       icon="term"
       verb=""
       mark={<CommandMark {...ref} item={item} />}
-      target={item.command}
+      target={item.summary || item.command}
       busy={item.status === 'inProgress'}
       meta={
         item.status === 'inProgress' ? (
@@ -537,7 +537,7 @@ export function ToolDetail({
   )
 }
 
-const ToolCall = memo(function ToolCall(ref: ItemRef) {
+export const ToolCall = memo(function ToolCall(ref: ItemRef) {
   const item = useItem<ToolCallItem>(ref)
   const t = useT()
   if (item?.kind !== 'toolCall') return null
@@ -549,7 +549,10 @@ const ToolCall = memo(function ToolCall(ref: ItemRef) {
   const agents = item.agents ?? []
   // 给别的会话、子代理发消息（“SendMessage 收件人”）：写成“发消息给 收件人”。收件方认出来是这台设备上的
   // Litch 会话、Claude 桌面端的会话时，详情最上面一行能点过去；收件箱地址照旧在参数里
-  const message = stepKindOf(item) === 'message'
+  const kind = stepKindOf(item)
+  const message = kind === 'message'
+  const readTarget = kind === 'read' ? tool.replace(/^\S+\s*/, '') : ''
+  const read = kind === 'read' && readTarget.length > 0
   const peer =
     message && (item.peer?.thread || desktopSessionLink(item.peer?.session ?? null))
       ? item.peer
@@ -559,13 +562,19 @@ const ToolCall = memo(function ToolCall(ref: ItemRef) {
   return (
     <Row
       itemRef={ref}
-      icon={message ? 'note' : 'tool'}
+      icon={message ? 'note' : read ? 'file' : 'tool'}
       media={
         item.images?.length ? <ToolImageStrip deviceId={ref.deviceId} images={item.images} /> : null
       }
-      verb={t(message ? 'tool.message.verb' : 'tool.verb')}
+      verb={t(message ? 'tool.message.verb' : read ? 'tool.read.verb' : 'tool.verb')}
       target={
-        message ? messageTarget(item, t) : item.source ? `${t.text(item.source)} · ${tool}` : tool
+        message
+          ? messageTarget(item, t)
+          : read
+            ? readTarget
+            : item.source
+              ? `${t.text(item.source)} · ${tool}`
+              : tool
       }
       busy={item.status === 'inProgress'}
       mark={

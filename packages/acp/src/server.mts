@@ -635,18 +635,25 @@ export class AcpServer {
     this.subscriptions.set(id, ids)
   }
 
-  /** 只裁剪协议承载的 thread，不碰消息正文和工具结果里的同名字段。 */
+  /** 只裁剪协议承载的 thread/turn/item 外壳，不碰消息正文和工具结果里的同名字段。 */
   private shape(peerId: string, value: any): any {
-    if (
-      this.declared.get(peerId)?.has(EXTENSION.threadCapabilities) ||
-      !value ||
-      typeof value !== 'object'
-    )
-      return value
-    if (Array.isArray(value)) return value.map((entry) => this.shape(peerId, entry))
-    const { litchCapabilities: _capabilities, ...result } = value
-    for (const key of ['thread', 'threadSettings', 'data'])
-      if (key in result) result[key] = this.shape(peerId, result[key])
+    const declared = this.declared.get(peerId)
+    const keepCaps = declared?.has(EXTENSION.threadCapabilities) === true
+    const keepSummary = declared?.has(EXTENSION.acpControls) === true
+    if ((keepCaps && keepSummary) || !value || typeof value !== 'object') return value
+    return this.shapeNode(value, keepCaps, keepSummary)
+  }
+
+  private shapeNode(value: any, keepCaps: boolean, keepSummary: boolean): any {
+    if (!value || typeof value !== 'object') return value
+    if (Array.isArray(value))
+      return value.map((entry) => this.shapeNode(entry, keepCaps, keepSummary))
+    const result = { ...value }
+    if (!keepCaps && 'litchCapabilities' in result) delete result.litchCapabilities
+    if (!keepSummary && result.type === 'commandExecution' && 'litchSummary' in result)
+      delete result.litchSummary
+    for (const key of ['thread', 'threadSettings', 'data', 'turns', 'turn', 'items', 'item'])
+      if (key in result) result[key] = this.shapeNode(result[key], keepCaps, keepSummary)
     return result
   }
 
@@ -1233,6 +1240,7 @@ export class AcpServer {
       live.projection.restore(
         this.store.getMeta('turns', id) ?? [],
         this.store.getMeta('turnOrigins', id) ?? {},
+        this.store.getMeta('turnPlans', id) ?? {},
       )
       Object.assign(live.projection, this.store.getMeta('catalog', id) ?? {})
       live.projection.commands =
@@ -1681,10 +1689,12 @@ export class AcpServer {
 
   saveTurns(live: LiveThread): void {
     if (live.projection.thread.ephemeral) return
-    this.store.setMeta('turns', live.projection.thread.id, live.projection.snapshot())
-    const { origins } = live.projection
-    if (origins.size)
-      this.store.setMeta('turnOrigins', live.projection.thread.id, Object.fromEntries(origins))
+    const id = live.projection.thread.id
+    this.store.setMeta('turns', id, live.projection.snapshot())
+    const { origins, plans } = live.projection
+    if (origins.size) this.store.setMeta('turnOrigins', id, Object.fromEntries(origins))
+    if (plans.size) this.store.setMeta('turnPlans', id, Object.fromEntries(plans))
+    else this.store.deleteMeta('turnPlans', id)
   }
 
   // 客户端发来的输入记一份，按会话和交给 agent 的那段文字：session/load 回放出的用户消息是 agent 收到的样子，
@@ -1942,7 +1952,11 @@ export class AcpServer {
       updatedAt: now,
       forkedFromId: thread.id,
     })
-    live.projection.restore(structuredClone(source.projection.snapshot()))
+    live.projection.restore(
+      structuredClone(source.projection.snapshot()),
+      Object.fromEntries(source.projection.origins),
+      structuredClone(Object.fromEntries(source.projection.plans)),
+    )
     live.generation = agent.generation
     Object.assign(live.projection, {
       configOptions: structuredClone(source.projection.configOptions),
@@ -2923,6 +2937,7 @@ export class AcpServer {
       'catalog',
       'turns',
       'turnOrigins',
+      'turnPlans',
       AGY_COMMANDS_META,
       AGY_CONTEXT_META,
       'agyApproval',

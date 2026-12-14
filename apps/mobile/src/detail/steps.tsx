@@ -259,7 +259,7 @@ export const StepCell = memo(function StepCell({ row }: Props<'step'>) {
   let label: string
   switch (item.kind) {
     case 'command':
-      label = `$ ${item.command}`
+      label = item.summary || `$ ${item.command}`
       break
     case 'fileChange':
       label = item.changes.map((change) => change.path).join(', ')
@@ -275,7 +275,13 @@ export const StepCell = memo(function StepCell({ row }: Props<'step'>) {
         })
         break
       }
-      label = item.source ? `${t.text(item.source)} · ${t.text(item.tool)}` : t.text(item.tool)
+      const tool = t.text(item.tool)
+      const readTarget = kind === 'read' ? tool.replace(/^\S+\s*/, '') : ''
+      if (kind === 'read' && readTarget) {
+        label = t('detail.labelled', { head: t('tool.read.verb'), text: readTarget })
+        break
+      }
+      label = item.source ? `${t.text(item.source)} · ${tool}` : tool
       break
     }
     case 'webSearch':
@@ -322,7 +328,14 @@ export const StepCell = memo(function StepCell({ row }: Props<'step'>) {
             )}
           </View>
           <Text
-            style={[cellStyles.grow, styles.stepLabel, { color: c.ink, fontFamily: font.mono }]}
+            style={[
+              cellStyles.grow,
+              styles.stepLabel,
+              {
+                color: c.ink,
+                fontFamily: item.kind === 'command' && item.summary ? font.ui : font.mono,
+              },
+            ]}
             numberOfLines={1}
             ellipsizeMode="tail"
           >

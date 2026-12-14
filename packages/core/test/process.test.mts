@@ -490,17 +490,20 @@ const thought = (id: string, text = '想想看'): ItemView => ({
 
 test('工具名认成哪种动作：各家的读、搜、列目录、看网页，别的是调用工具', () => {
   assert.equal(toolKind('Read src/a.ts'), 'read')
+  assert.equal(toolKind('Read zh-CN-hconfig.ts #L1-297'), 'read')
   assert.equal(toolKind('read'), 'read')
   assert.equal(toolKind('Grep foo (src)'), 'search')
   assert.equal(toolKind('Glob **/*.ts'), 'search')
   assert.equal(toolKind('ls'), 'list')
   assert.equal(toolKind('WebFetch'), 'web')
+  assert.equal(toolKind('search_web'), 'web')
   assert.equal(toolKind('browser_click'), 'tool')
   assert.equal(toolKind({ key: 'collab.wait' } as never), 'tool')
   // 会话工具的 read、list 读的是会话；同名的机器工具读的是文件
   assert.equal(stepKindOf(tool('s', 'read', { source: 'litch_sessions' })), 'tool')
   assert.equal(stepKindOf(tool('s', 'list', { source: 'litch_sessions' })), 'tool')
   assert.equal(stepKindOf(tool('m', 'read_file', { source: 'litch_machine' })), 'read')
+  assert.equal(stepKindOf(tool('a', 'Read zh-CN-hconfig.ts #L1-297', { source: 'agy' })), 'read')
 })
 
 test('汇总：动作按先后排、带个数；同一个文件改几次算一个；思考不计入；用时是第一条开始到最后一条结束', () => {

@@ -1,5 +1,18 @@
 import type { AgyAccount, AgyAccountSelection } from './agy-accounts.mjs'
 
+/** 命令条目上的可选可读摘要字段（仅向声明 acpControls 的连接发送）。 */
+export interface CommandExecutionSummaryField {
+  litchSummary?: string
+}
+
+/** 从协议命令条目提取非空摘要；不存在或为空白返回 null。 */
+export function commandExecutionSummary(item: unknown): string | null {
+  const value = (item as CommandExecutionSummaryField | null | undefined)?.litchSummary
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed ? trimmed : null
+}
+
 /** ACP 专用控制，不携带登录凭据。只能在声明 acpControls 的连接上使用。 */
 export interface AcpAuthMethod {
   id: string

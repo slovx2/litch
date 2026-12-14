@@ -69,7 +69,7 @@ export function nowOf(
   const label = kind ? t(NOW_KEYS[kind]) : t('activity.now.notice')
   switch (item.kind) {
     case 'command':
-      return { label, target: item.command }
+      return { label, target: item.summary || item.command }
     case 'fileChange':
       return {
         label,

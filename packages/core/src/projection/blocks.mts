@@ -416,6 +416,7 @@ const TOOL_KINDS: Record<string, StepKind> = {
   webfetch: 'web',
   web_fetch: 'web',
   fetch: 'web',
+  search_web: 'web',
   // Claude Code 的 SendMessage 投影出来是“SendMessage 收件人”
   sendmessage: 'message',
 }
