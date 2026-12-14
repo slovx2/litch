@@ -18,7 +18,10 @@ const nodes = (node) =>
 function fixture() {
   const element = (type, props) => ({ type, props })
   const module = { exports: {} }
-  const t = Object.assign((key) => key, { text: (value) => value })
+  const t = Object.assign(
+    (key, vars) => (key === 'detail.labelled' ? `${vars.head} ${vars.text}` : key),
+    { text: (value) => value },
+  )
   const states = []
   let cursor = 0
   const reset = () => {
@@ -33,6 +36,12 @@ function fixture() {
     return [states[index], set]
   }
   const modules = {
+    '@litch/core': {
+      stepKindOf: (item) =>
+        item?.kind === 'toolCall' && typeof item.tool === 'string' && /^read\b/i.test(item.tool)
+          ? 'read'
+          : 'tool',
+    },
     react: { memo: (fn) => fn, Children: { toArray: (children) => [children] }, useState },
     'react/jsx-runtime': { jsx: element, jsxs: element },
     'react-native': {
@@ -171,4 +180,63 @@ test('移动端展开框默认横向滚动，点击折行按钮切换为自动�
   const active = flat.find((n) => n.props?.testID === 'step:wrap')
   assert.equal(active.props.accessibilityState.selected, true)
   assert.equal(active.props.accessibilityLabel, 'activity.wrap.off')
+})
+
+test('移动端：命令有 summary 时单行优先显示摘要，展开详情仍保留完整原命令', () => {
+  const { StepCell } = fixture()
+  const row = {
+    key: 'step',
+    turnId: 't',
+    state: 'done',
+    item: {
+      id: 'command',
+      kind: 'command',
+      command: 'rg -n unavailable packages/ui',
+      summary: '搜索不可用提示文案',
+      startedAt: 1,
+      elided: null,
+    },
+    expanded: true,
+    output: 'hit\n',
+    tail: '',
+    durationMs: 25,
+    exitCode: 0,
+  }
+  const tree = StepCell({ row })
+  const flat = nodes(tree)
+  assert.ok(flat.some((n) => n.props?.children === '搜索不可用提示文案'))
+  const detail = flat.find((n) => typeof n.type === 'function' && n.type.name === 'StepDetail')
+  const commandDetail = detail.type(detail.props)
+  const rendered = commandDetail.type(commandDetail.props)
+  const full = nodes(rendered).find((n) => n.props?.testID === 'command-source')
+  assert.equal(full.props.children, 'rg -n unavailable packages/ui')
+})
+
+test('移动端：读文件步骤显示读取动词与文件名行号', () => {
+  const { StepCell } = fixture()
+  const tree = StepCell({
+    row: {
+      key: 'step-read',
+      turnId: 't',
+      state: 'done',
+      item: {
+        id: 'read-1',
+        kind: 'toolCall',
+        source: 'agy',
+        tool: 'Read zh-CN-hconfig.ts #L1-297',
+        input: [{ kind: 'text', text: '{"Path":"/repo/zh-CN-hconfig.ts"}' }],
+        output: [],
+        error: null,
+        durationMs: 10,
+        status: 'completed',
+      },
+      expanded: false,
+      output: '',
+      tail: '',
+      durationMs: 10,
+      exitCode: null,
+    },
+  })
+  const flat = nodes(tree)
+  assert.ok(flat.some((n) => n.props?.children === 'tool.read.verb zh-CN-hconfig.ts #L1-297'))
 })

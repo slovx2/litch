@@ -8,6 +8,10 @@ Codex 等引擎只提供加密推理、没有可显示摘要时，桌面和手�
 
 Desktop and phone omit empty reasoning steps when an engine provides no readable summary, including encrypted-only Codex reasoning. Empty reasoning does not replace the step-group title. Working status and context compaction remain visible separately; readable reasoning appears when it arrives.
 
+当 ACP 代理在命令调用中提供摘要时，桌面和手机在步骤单行标题和运行中状态行优先显示该摘要，点开展开框后仍完整保留原始命令与终端输出。读文件步骤显示文件名及行号并归入读取文件汇总，展开参数保留完整路径；步骤清单更新直接渲染为待办进度并在历史回放中还原。
+
+When an ACP agent provides a command summary, desktop and phone show that summary in the single-line step title and live running status while keeping the full raw command and output inside the expanded detail box. File reads show the filename and line range and aggregate under read-file counts with the full path preserved in arguments; step checklist updates render as the native to-do progress and restore in history replay.
+
 侧栏运行标识会随已打开会话的实时回合更新，选中或清除未读不会隐藏运行、等待和后台任务标识。
 
 Claude 明确返回安全拒答时，对话区显示“被 Claude 安全策略拦截”和可取得的原文，回合标为失败，侧栏显示错误。重新打开仍保留该结果；新的成功回合会恢复正常状态。自动收尾提醒如果失败，也会显示错误。Litch 不会自动绕过拦截。

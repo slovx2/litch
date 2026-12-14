@@ -675,6 +675,8 @@ export interface CommandItem {
   id: string
   kind: 'command'
   command: string
+  /** 代理提供的可读命令摘要（例如 ACP 的 toolSummary）；优先用于步骤单行与运行中标题，展开仍显示原始 command */
+  summary?: string | null
   cwd: string
   /**
    * 命令的输出。太长的只留头尾（规矩在 text/output-cap.mts）：没省过时是全部输出，

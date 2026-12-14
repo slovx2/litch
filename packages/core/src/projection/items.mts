@@ -1,3 +1,4 @@
+import { commandExecutionSummary } from '../../../protocol/src/acp-controls.mjs'
 import { LITCH_TOOL_REASON } from '../../../protocol/src/client-tools.mjs'
 import { AGY_EXTERNAL_NAMESPACE } from '../../../protocol/src/client-tools-agy-external.mjs'
 import { parseFileAttachments } from '../../../protocol/src/file-attachments.mjs'
@@ -869,11 +870,13 @@ function projectPlainItem(item: ThreadItem, streaming = false): ItemView {
     }
     case 'plan':
       return { id, kind: 'plan', text: item.text ?? '' }
-    case 'commandExecution':
+    case 'commandExecution': {
+      const summary = commandExecutionSummary(item)
       return {
         id,
         kind: 'command',
         command: item.command,
+        ...(summary ? { summary } : {}),
         cwd: item.cwd,
         // 读历史、恢复会话、条目完成时拿到的是整段：按和实时接时同一个规矩截（text/output-cap.mts）
         ...capOutput(item.aggregatedOutput ?? ''),
@@ -882,6 +885,7 @@ function projectPlainItem(item: ThreadItem, streaming = false): ItemView {
         startedAt: null,
         status: item.status,
       }
+    }
     case 'fileChange':
       return {
         id,

@@ -606,6 +606,30 @@ test('正在跑的一步：摘要上说它在做什么；只有说明的一组�
   assert.deepEqual(types(rows), ['user', 'group', 'status'])
   assert.equal(rows[1].current, 'run c')
   assert.equal(rows[1].since, null, '没记过时刻的不计时')
+  // 命令带 summary 时运行中摘要优先显示 summary；读文件工具显示文件名与行号
+  const summarized = viewOf(
+    [{ id: 't', status: 'running', itemIds: ['u', 'c'] }],
+    [user('u', '跑'), { ...command('c'), summary: '搜索不可用提示文案', status: 'inProgress' }],
+  )
+  assert.equal(new RowBuilder().build(summarized, 'all')[1].current, '搜索不可用提示文案')
+  const reading = viewOf(
+    [{ id: 't', status: 'running', itemIds: ['u', 'r'] }],
+    [
+      user('u', '读'),
+      {
+        id: 'r',
+        kind: 'toolCall',
+        source: 'agy',
+        tool: 'Read zh-CN-hconfig.ts #L1-297',
+        input: [],
+        output: [],
+        error: null,
+        durationMs: null,
+        status: 'inProgress',
+      },
+    ],
+  )
+  assert.equal(new RowBuilder().build(reading, 'all')[1].current, 'zh-CN-hconfig.ts #L1-297')
   // 记过时刻的：累计用时从这一组最早开始的那一条算（在跑的那条还没结束，也要算进去）
   const timed = viewOf(
     [{ id: 't', status: 'running', itemIds: ['u', 'c1', 'c'] }],

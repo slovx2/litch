@@ -406,6 +406,21 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
       s.subscribe(peer, thread.id)
       const resumed = settings(s, live)
       if (p.excludeTurns === true) resumed.thread.turns = []
+      const planTurns = p.excludeTurns === true ? turns.slice(-1) : turns
+      const savedPlans = planTurns
+        .map((turn) => [turn.id, live.projection.plans.get(turn.id)] as const)
+        .filter((entry): entry is readonly [string, NonNullable<(typeof entry)[1]>] =>
+          Boolean(entry[1]?.length),
+        )
+      if (savedPlans.length > 0)
+        setImmediate(() => {
+          if (!s.subscribers(thread.id).some((subscriber) => subscriber.id === peer.id)) return
+          for (const [turnId, plan] of savedPlans)
+            peer.send({
+              method: 'turn/plan/updated',
+              params: { threadId: thread.id, turnId, explanation: null, plan },
+            })
+        })
       return withBackground(s.report, peer.id, {
         ...resumed,
         ...historyHeadCursors(thread.id, turns),

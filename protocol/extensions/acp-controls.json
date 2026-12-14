@@ -17,6 +17,7 @@
     "双后端路由把带 threadId 的请求交回原后端；无 threadId 的请求只交 ACP 后端。"
   ],
   "fields": {
-    "thread/start.litchAcp": "可选 { additionalDirectories?: string[], mcpServers?: ACP McpServer[] }。仅 acpControls 连接可发送；目录必须绝对路径，HTTP/SSE 按握手声明；保存会话环境供 resume/load/fork 使用。"
+    "thread/start.litchAcp": "可选 { additionalDirectories?: string[], mcpServers?: ACP McpServer[] }。仅 acpControls 连接可发送；目录必须绝对路径，HTTP/SSE 按握手声明；保存会话环境供 resume/load/fork 使用。",
+    "commandExecution.litchSummary": "可选非空字符串。ACP 代理在命令调用参数中提供可读摘要（toolSummary/toolAction）时附带，仅发给声明了 acpControls 的连接；原始裸命令仍保留在 command 字段。"
   }
 }

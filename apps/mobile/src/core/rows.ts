@@ -61,6 +61,7 @@ import {
   processTally,
   spanFrom,
   spanOf,
+  stepKindOf,
   systemMessageCounts,
   systemRuns,
   thoughtShown,
@@ -1184,10 +1185,14 @@ function stateOf(item: StepItem): StepState {
 export function labelOf(item: StepItem): Text {
   switch (item.kind) {
     case 'command':
-      return item.command
+      return item.summary || item.command
     case 'fileChange':
       return item.changes.map((change) => change.path).join(', ')
     case 'toolCall':
+      if (stepKindOf(item) === 'read' && typeof item.tool === 'string') {
+        const rest = item.tool.replace(/^\S+\s*/, '')
+        if (rest) return rest
+      }
       return item.tool
     case 'webSearch':
       return item.query

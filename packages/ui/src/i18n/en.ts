@@ -1403,6 +1403,7 @@ export const en: Record<MessageKey, Entry> = {
   'change.delete': 'Delete',
   'change.files': ({ n }) => plural(n, 'file', 'files'),
   'tool.verb': 'Call',
+  'tool.read.verb': 'Read',
   'tool.args': 'Arguments',
   'tool.result': 'Result',
   'tool.error': 'Error',
