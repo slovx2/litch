@@ -61,6 +61,10 @@ for (const phase of ['starting', 'running', 'ending', 'ended-before-reply', 'que
       shelved: () => false,
       touched: () => {},
       started: () => {},
+      // 夹具不维护侧栏后台集合，只核对交回的快照属于发起载入的会话。
+      beginBackgroundLoad(id) {
+        return ({ thread }) => assert.equal(thread.id, id)
+      },
       log: () => {},
       async request(method, params) {
         if (method === 'turn/start' || method === 'turn/steer') paths.push(method)
