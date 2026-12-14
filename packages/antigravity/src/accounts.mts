@@ -197,13 +197,23 @@ export class AgyAccounts {
     )
     if (
       reported.conflict === true ||
-      (identity.email && emailDigest && identity.email !== emailDigest) ||
-      mismatch ||
-      duplicate
+      (identity.email && emailDigest && identity.email !== emailDigest)
     )
       throw new AccountIdentityError(
         'mismatch',
-        '登录的 Google 账号与所选账号不符，或已在列表中。请重新授权并选择正确的邮箱',
+        'agy 返回的 Google 账号身份不一致，请重新登录原账号',
+      )
+    if (duplicate)
+      throw new AccountIdentityError(
+        'mismatch',
+        id === AGY_DEFAULT_ACCOUNT
+          ? '设备上的 agy 登录与已保存账号重复。请在默认账号一行用原邮箱重新登录；如已在设备上恢复原登录，请重新核验并切换'
+          : '此 Google 账号已在列表中，请登录其他账号',
+      )
+    if (mismatch)
+      throw new AccountIdentityError(
+        'mismatch',
+        '登录的 Google 账号与所选账号不符，请使用原邮箱重新登录',
       )
     if (explicitLogin && ((expected && !match) || (!email && !Object.keys(identity).length)))
       throw new AccountIdentityError(

@@ -59,6 +59,9 @@ function statusOf(account: Account, auth: AcpAuthView | null | undefined): AgyRo
 
 function actionsOf(status: AgyRowStatus, isDefault: boolean, current: boolean): AgyRowAction[] {
   const remove: AgyRowAction[] = isDefault ? [] : ['delete']
+  // 默认登录可能已在官方客户端恢复。核验通过才切换，非当前默认账号不能退出。
+  if (isDefault && !current && (status === 'mismatch' || status === 'signedOut'))
+    return status === 'signedOut' ? ['login', 'select', 'rename'] : ['login', 'select']
   switch (status) {
     case 'removed':
       return ['login']
@@ -75,6 +78,14 @@ function actionsOf(status: AgyRowStatus, isDefault: boolean, current: boolean): 
         ...remove,
       ]
   }
+}
+
+export function agyActionKey(row: AgyRow, action: AgyRowAction) {
+  if (action === 'select' && row.isDefault && ['signedOut', 'mismatch'].includes(row.status))
+    return 'agy.act.recheck'
+  if (action === 'login' && (row.status === 'removed' || row.status === 'mismatch' || row.email))
+    return 'agy.act.relogin'
+  return `agy.act.${action}` as const
 }
 
 /** 账号的显示名：邮箱、名字、默认账号依次回退（选择器里也用这个） */

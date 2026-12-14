@@ -37,6 +37,7 @@ export function AgyLoginSheet({
       {login ? (
         <>
           <InfoText>{t('hc.acp.linkInstruction')}</InfoText>
+          {account === 'default' ? <InfoText>{t('agy.defaultLogin')}</InfoText> : null}
           <Note text={login.url} />
           <Button
             kind="plain"

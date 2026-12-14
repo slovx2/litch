@@ -23,8 +23,6 @@ import { type Backend, loadAcp } from '../src/backend-loader.mjs'
 import { AgyCredentialVault, FORCE_FILE_TOKEN } from '../src/credential-vault.mjs'
 import { AntigravityRouter } from '../src/router.mjs'
 
-const digest = (email: string) => createHash('sha256').update(`agy:email:${email}`).digest('hex')
-
 function client(router: AntigravityRouter, id: string) {
   const messages: any[] = []
   const peer: RpcPeer = { id, close() {}, send: (message) => messages.push(message) }
@@ -58,6 +56,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
   let probeError: Error | null = null
   let activeGeneration: number | null = null
   let native = 'device'
+  let hideNativeIdentity = false
   const writeToken = (value: string) => {
     mkdirSync(data, { recursive: true })
     writeFileSync(token, value, { mode: 0o600 })
@@ -70,7 +69,8 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
       acp: async (id, env): Promise<Backend> => {
         assert.equal(env[FORCE_FILE_TOKEN], id === 'default' ? undefined : 'true')
         const forced = env[FORCE_FILE_TOKEN] === 'true'
-        const log = join(data, 'log', `acp-server-${++generation}.log`)
+        const pid = ++generation
+        const log = join(data, 'log', `acp-server-20261214_144633-${pid}.log`)
         activeGeneration = generation
         const probeAccount = async () => {
           if (probeError) throw probeError
@@ -83,10 +83,20 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
               log,
               `Using file-based token storage because ${FORCE_FILE_TOKEN} is set\n`,
             )
-          if (identity)
+          if (identity && (forced || !hideNativeIdentity))
             appendFileSync(log, `applyAuthResult: email=${email}, authMethod=consumer\n`)
+          if (!forced && hideNativeIdentity)
+            appendFileSync(
+              join(data, 'log', 'acp-server-20261214_144633-999999.log'),
+              `applyAuthResult: email=${email}, authMethod=consumer\n`,
+            )
           return {
-            identity: identity ? { email: digest(email) } : null,
+            pid,
+            // 默认账号模拟只在 ACP 日志提供邮箱，保存账号同时提供协议摘要。
+            identity:
+              forced && identity
+                ? { email: createHash('sha256').update(`agy:email:${email}`).digest('hex') }
+                : null,
             view: {
               status: identity ? ('signedIn' as const) : ('signedOut' as const),
               methods: [],
@@ -110,7 +120,16 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
             let result: unknown = {}
             if (message.method === 'litch/acp/auth/authenticate')
               result = { login: { attemptId: 'fixture' } }
-            if (message.method === 'litch/acp/auth/continue') writeToken(params.authorizationCode)
+            if (message.method === 'litch/acp/auth/continue') {
+              if (forced) writeToken(params.authorizationCode)
+              else {
+                native = params.authorizationCode
+                appendFileSync(
+                  join(data, 'log', 'acp-login-123.log'),
+                  `applyAuthResult: email=${native}@example.invalid, authMethod=consumer\n`,
+                )
+              }
+            }
             if (message.method === 'runtime/info')
               result = { engine: 'agy', extensions: ['acpControls'] }
             if (message.method === 'thread/start' || message.method === 'thread/resume') {
@@ -119,7 +138,8 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
               result = { thread: { id, cwd: '/fixture', createdAt: 1, updatedAt: 1, turns: [] } }
             }
             if (message.method === 'turn/start') {
-              const history = threads.get(params.threadId)!
+              const history = threads.get(params.threadId)
+              assert.ok(history)
               observations.push({
                 input: params.input,
                 credential: active(forced),
@@ -171,6 +191,9 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
     },
     setNative(value: string) {
       native = value
+    },
+    hideNativeIdentity(value: boolean) {
+      hideNativeIdentity = value
     },
     ignoreFlag(value = true) {
       ignoreFlag = value
@@ -310,8 +333,63 @@ test('默认钥匙串由 agy 自己选择；切回若身份变了则仍保留原
   const roster = await f.call('litch/acp/accounts/list')
   assert.equal(roster.current, name)
   f.setNative('device')
+  new AgyAccounts(f.state).change('default', 'signedOut')
+  await f.restart()
   await f.act('default', 'litch/acp/accounts/select')
   assert.equal((await f.call('litch/acp/accounts/list')).current, 'default')
+})
+
+test('原生登录与已保存账号重复：保留原邮箱和续期凭据，重登原邮箱后反复切换', async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  await f.login(a, 'a:v1')
+  await f.authorize(a, 'a:v2')
+  f.setNative('a')
+  const select = (id: string) => f.act(id, 'litch/acp/accounts/select')
+  const list = () => f.call('litch/acp/accounts/list')
+  await assert.rejects(select('default'), /设备.*已保存账号.*默认账号.*原邮箱/)
+  const failed = await list()
+  assert.equal(failed.current, a)
+  assert.equal(failed.accounts[0].state, 'mismatch')
+  assert.equal(failed.accounts[0].email, 'device@example.invalid')
+  assert.equal(f.readActiveToken(), 'a:v2')
+  await f.restart()
+  await assert.rejects(f.authorize('default', 'a'), /已保存账号/)
+  assert.equal((await list()).current, a)
+  assert.equal(f.readActiveToken(), 'a:v2')
+  await f.authorize('default', 'device')
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await list()).current, 'default')
+    assert.equal(f.readActiveToken(), null)
+    await select(a)
+    assert.equal(f.readActiveToken(), 'a:v2')
+    await select('default')
+  }
+})
+
+test('默认登录回填成功但新 ACP 没有身份，不能凭登录日志切换或误记为已退出', async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  await f.login(a, 'a')
+  f.hideNativeIdentity(true)
+  await assert.rejects(f.authorize('default', 'device'), /无法核对/)
+  await assert.rejects(f.act('default', 'litch/acp/accounts/select'), /无法核对/)
+  const roster = await f.call('litch/acp/accounts/list')
+  assert.equal(roster.current, a)
+  assert.equal(roster.accounts[0].state, 'ready')
+  assert.equal(f.readActiveToken(), 'a')
+})
+
+test('当前默认登录有冲突时保留登录入口，不能发回合或用旧身份解除冲突', async (t) => {
+  const f = await fixture(t)
+  await f.act('default', 'litch/acp/auth/read')
+  f.setNative('another')
+  const view = await f.act('default', 'litch/acp/auth/read')
+  assert.equal(view.status, 'signedOut')
+  assert.equal(view.methods[0].id, 'oauth-personal')
+  await assert.rejects(f.call('thread/start'), /不可用/)
+  await f.authorize('default', 'device')
+  assert.equal((await f.call('litch/acp/accounts/list')).accounts[0].state, 'ready')
 })
 
 test('迁移旧 ID 可读取 ACP 历史，发回合时拒绝且不启动旧 agy', async (t) => {

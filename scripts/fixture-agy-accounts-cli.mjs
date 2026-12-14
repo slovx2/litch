@@ -21,6 +21,7 @@ const args = process.argv.slice(2)
 const data = join(home, '.gemini', 'antigravity-cli')
 const forced = process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === 'true'
 const path = join(data, 'antigravity-oauth-token')
+const native = join(root, 'fixture-native')
 const fakeLog = (identity) => {
   const logs = join(data, 'log')
   mkdirSync(logs, { recursive: true })
@@ -37,13 +38,13 @@ if (args.includes('--login')) {
   const input = createInterface({ input: process.stdin })
   const [code] = await once(input, 'line')
   input.close()
-  assert.match(code, /^[ABC]$/)
+  assert.match(code, /^[ABCD]$/)
   mkdirSync(data, { recursive: true })
-  writeFileSync(path, code, { mode: 0o600 })
+  writeFileSync(forced ? path : native, code, { mode: 0o600 })
   process.exit(0)
 }
 const identity = (() => {
-  if (!forced) return 'D'
+  if (!forced) return existsSync(native) ? readFileSync(native, 'utf8') : 'D'
   try {
     return readFileSync(path, 'utf8')
   } catch (error) {
@@ -92,7 +93,7 @@ const profile = `(version 1)
 (allow network-outbound (remote unix-socket (subpath "${realpathSync(root)}")))
 (deny mach-lookup (global-name "com.apple.securityd" "com.apple.secd"))
 (deny file-read* file-write* (subpath "/Users"))
-(deny process-exec (literal "/usr/bin/open"))
+(deny process-exec (literal "/usr/bin/open" "/usr/bin/security"))
 `
 const pathArg = (names, fallback) => {
   const index = args.findIndex((arg) =>

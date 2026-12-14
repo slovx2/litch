@@ -320,6 +320,7 @@ export class AntigravityRouter implements Backend {
       : {
           view: (await this.call('acp', peer, 'litch/acp/auth/read', {})) as AcpAuthView,
           identity: null,
+          pid: undefined,
         }
   }
 
@@ -328,6 +329,7 @@ export class AntigravityRouter implements Backend {
       ? observeAgyLog(this.dataDir)
       : () => ({
           email: undefined,
+          loginEmail: undefined,
           fileMode: false,
           conflict: false,
         })
@@ -339,8 +341,8 @@ export class AntigravityRouter implements Backend {
     observe: ReturnType<AntigravityRouter['observe']>,
     login = false,
   ) {
-    const { view, identity } = await this.probe(peer)
-    const seen = observe()
+    const { view, identity, pid } = await this.probe(peer)
+    const seen = observe(pid, login)
     if (id !== AGY_DEFAULT_ACCOUNT && !seen.fileMode)
       throw new AccountFailure(
         '当前 agy 版本无法确认文件凭据模式，请更新 agy 或使用设备的默认账号',
@@ -359,14 +361,9 @@ export class AntigravityRouter implements Backend {
         state: 'unavailable',
       })
     try {
-      const verified = this.accounts.verify(
-        id,
-        seen.conflict ? { conflict: true } : identity,
-        seen.email,
-        login ||
-          id !== AGY_DEFAULT_ACCOUNT ||
-          !!(this.accounts.find(id).email || this.accounts.find(id).identity),
-      )
+      const reported = seen.conflict ? { conflict: true } : identity
+      if (seen.loginEmail) this.accounts.verify(id, reported, seen.loginEmail, false)
+      const verified = this.accounts.verify(id, reported, seen.email, true)
       return { verified, email: seen.email }
     } catch (error) {
       if (error instanceof AccountIdentityError && error.reason === 'mismatch')
@@ -481,8 +478,8 @@ export class AntigravityRouter implements Backend {
       // 系统钥匙串中的两个集合都留在原位。切走前记住 agy 实际选中的原生身份，
       // 切回时由同一官方入口重新核对；不尝试自行决定哪个集合优先。
       try {
-        const { view, identity } = await this.probe(peer)
-        const seen = this.defaultObservation?.()
+        const { view, identity, pid } = await this.probe(peer)
+        const seen = this.defaultObservation?.(pid)
         if (view.status === 'signedIn' && !seen?.conflict)
           this.accounts.noteIdentity(
             from,
@@ -559,9 +556,13 @@ export class AntigravityRouter implements Backend {
         await this.rollBack()
         if (error instanceof AccountFailure) {
           if (error.state) this.accounts.change(id, error.state)
-        } else if (id === AGY_DEFAULT_ACCOUNT) {
-          this.accounts.change(id, 'signedOut')
         }
+        if (
+          id === AGY_DEFAULT_ACCOUNT &&
+          error instanceof AccountFailure &&
+          error.state === 'mismatch'
+        )
+          throw new ProtocolError(-32004, `Litch 当前账号未切换。${error.message}`)
         throw error
       }
       return { current: id }
@@ -662,20 +663,30 @@ export class AntigravityRouter implements Backend {
           }
         }
         const observe = this.observe()
-        const { view, identity } = await this.probe(peer)
+        const { view, identity, pid } = await this.probe(peer)
         if (view.status === 'signedIn') {
-          const fresh = observe()
-          const seen = fresh.email ? fresh : (this.defaultObservation?.() ?? fresh)
+          const fresh = observe(pid)
+          const seen = fresh.email ? fresh : (this.defaultObservation?.(pid) ?? fresh)
           try {
             this.accounts.noteIdentity(
               id,
-              this.accounts.verify(id, identity, seen.email, false),
+              this.accounts.verify(
+                id,
+                seen.conflict ? { conflict: true } : identity,
+                seen.email,
+                this.accounts.find(id).state === 'mismatch',
+              ),
               seen.email,
             )
             this.accounts.change(id, 'ready')
           } catch (error) {
-            this.accounts.change(id, 'mismatch')
-            throw error
+            if (!(error instanceof AccountIdentityError)) throw error
+            if (error.reason === 'mismatch') this.accounts.change(id, 'mismatch')
+            // 仍提供官方登录方式，让当前默认账号也能从冲突状态重新授权。
+            return {
+              ...signedOutView,
+              issue: { kind: 'authenticationRequired', text: error.message },
+            }
           }
         } else if (view.status === 'signedOut') this.accounts.change(id, 'signedOut')
         return view
@@ -697,8 +708,8 @@ export class AntigravityRouter implements Backend {
             await this.openSwap(peer, id, scratch ?? id)
           if (scratch) {
             const observe = this.observe()
-            await this.probe(peer)
-            if (!observe().fileMode) {
+            const { pid } = await this.probe(peer)
+            if (!observe(pid).fileMode) {
               if (id !== this.accounts.current()) this.accounts.change(id, 'unavailable')
               throw new ProtocolError(-32004, '当前 agy 不支持文件凭据模式，已停止添加账号')
             }
@@ -762,7 +773,13 @@ export class AntigravityRouter implements Backend {
       } catch (error) {
         const nativeLoginChanged = !this.swap && id === AGY_DEFAULT_ACCOUNT
         await this.cancel(attempt)
-        if (nativeLoginChanged) this.accounts.change(id, 'mismatch')
+        if (
+          nativeLoginChanged ||
+          (id === AGY_DEFAULT_ACCOUNT &&
+            error instanceof AccountFailure &&
+            error.state === 'mismatch')
+        )
+          this.accounts.change(id, 'mismatch')
         throw error
       } finally {
         clearTimeout(attempt.timer)

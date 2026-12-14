@@ -12,6 +12,7 @@ import { AgyLoginDialog } from './AgyLoginDialog.tsx'
 import {
   type AgyRow,
   type AgyRowAction,
+  agyActionKey,
   agyRowName,
   agyRowNote,
   agyRows,
@@ -100,6 +101,7 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
       }
     } catch (error) {
       if (action === 'quota') setQuota(null)
+      if (action === 'select') changedAgyAccounts(channel, deviceId)
       setFailure(error)
     } finally {
       setBusy(null)
@@ -329,11 +331,7 @@ function AccountRow({
               title={action === 'select' ? t('agy.currentTip') : undefined}
               onClick={() => onAct(action)}
             >
-              {t(
-                action === 'login' && row.status === 'removed'
-                  ? 'agy.act.relogin'
-                  : `agy.act.${action}`,
-              )}
+              {t(agyActionKey(row, action))}
             </button>
           ))}
         </div>

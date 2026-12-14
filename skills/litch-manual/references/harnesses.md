@@ -253,6 +253,7 @@ Antigravity 订阅使用你安装的官方 `agy acp`。在桌面或手机打开 
 - **添加账号**：在当前桌面或手机打开授权链接，登录对应的 Google 账号，再把授权码或完整回调地址粘贴回 Litch。执行设备可以是本机或远程设备。成功后保存该账号，当前账号保持不变。
 - **切换到此账号**：已有有效登录时无需重新授权。普通会话、经理、工作线和定时任务在同一会话中使用新账号，额度与模型列表也一起切换。有回合或后台任务运行时，请在结束后重试。额度耗尽不会自动换号，也不会重发消息。
 - **默认账号**：使用设备原有的 agy 登录。列表里的「当前」只影响 Litch 启动的 agy。终端里的 agy 仍使用设备的登录；退出默认账号也会让它退出。
+- **切回默认账号时身份冲突**：若设备上的 agy 登录已变成某个已保存账号，Litch 会保留当前账号。无需退出或删除它。在默认账号一行选「重新登录」，授权该行原来的 Google 邮箱；若设备已恢复原登录，直接选「核验并切换」。旧版显示「未登录」时也可这样操作。重新授权会更新设备上的官方登录，Litch 只能在核验通过后切换，无法撤销官方登录的变化。
 - **退出或删除**：清除本设备保存的该账号登录，保留共享会话。账号过期、身份不符或当前 agy 版本不能确认文件凭据模式时，请使用原 Google 账号重新登录，或切回默认账号。
 - **从独立账号目录升级**：共享目录里的会话仍可继续；之前独立账号的会话保留原目录和备份。Litch 已记录的旧会话仍显示在列表中，只供查看；这些账号首次使用新版时需要重新登录。
 
@@ -269,6 +270,11 @@ you gave the account. On mobile, tap a row for its actions.
 - **Default account:** Uses agy's existing device sign-in. The **Current** badge applies to agy started
   by Litch. agy in your terminal keeps its device sign-in; signing out of the default account also
   signs it out.
+- **Conflict when switching back:** If agy on the device now uses a saved account, Litch keeps your
+  current account. On the default row, choose **Sign in again** with its original Google email, or
+  **Verify and switch** if you already restored that sign-in. This also works if an earlier version
+  showed **Signed out**. Authorization updates agy on the device. Litch can verify the account before
+  switching but cannot undo changes to the device sign-in.
 - **Sign out or remove:** Clears that account's saved sign-in on this device and keeps shared conversations.
   If a sign-in expires, the identity does not match, or the installed agy cannot confirm file credential
   mode, sign in with the original Google account or switch to the default account.

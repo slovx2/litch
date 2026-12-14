@@ -99,6 +99,23 @@ test('账号列表：邮箱优先、当前标记、状态与操作；默认账�
   assert.equal(challenged[1].status, 'ready')
 })
 
+test('非当前默认账号：旧版未登录和身份冲突均能重新授权或直接核验切换，不能退出', async () => {
+  const { agyRows, agyActionKey } = await load('../src/devices/hconfig/agy-account-rows.ts')
+  for (const state of ['signedOut', 'mismatch']) {
+    const [row] = agyRows({
+      current: 'a',
+      accounts: [
+        account('default', state, { email: 'original@example.invalid' }),
+        account('a', 'ready'),
+      ],
+    })
+    assert.deepEqual(row.actions.slice(0, 2), ['login', 'select'])
+    assert.equal(row.actions.includes('logout'), false)
+    assert.equal(agyActionKey(row, 'select'), 'agy.act.recheck')
+    assert.equal(agyActionKey(row, 'login'), 'agy.act.relogin')
+  }
+})
+
 test('登录流程：读到状态后自动要链接；只有提交授权码并读到已登录才结束', async () => {
   const hooks = `
     export const useState=(v)=>globalThis.__h.state(v);
@@ -142,7 +159,10 @@ test('登录流程：读到状态后自动要链接；只有提交授权码并�
       calls.push({ name, params })
       if (name === 'acp.auth.authenticate')
         return { login: { attemptId: 'a', url: 'https://accounts.google.com/x' } }
-      if (name === 'acp.auth.continue') status = 'signedIn'
+      if (name === 'acp.auth.continue') {
+        if (params.authorizationCode === 'wrong') throw new Error('身份冲突')
+        status = 'signedIn'
+      }
       if (name === 'agy.accounts.list')
         return { accounts: [], subscription: true, current: 'default' }
       return { status, methods: [{ id: 'oauth-personal', type: 'agent' }], logout: true }
@@ -171,6 +191,17 @@ test('登录流程：读到状态后自动要链接；只有提交授权码并�
     view.setCode('  ')
     render().submit()
     assert.equal(calls.filter((c) => c.name === 'acp.auth.continue').length, 0)
+    render().setCode('wrong')
+    render().submit()
+    await flush()
+    assert.equal(render().error.message, '身份冲突')
+    render().retry()
+    await flush()
+    render()
+    await flush()
+    assert.ok(render().login)
+    assert.equal(done, 0)
+    assert.equal(calls.filter((c) => c.name === 'acp.auth.authenticate').length, 2)
     render().setCode('code-1')
     render().submit()
     await flush()

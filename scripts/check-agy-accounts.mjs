@@ -1,9 +1,9 @@
-// 构建 ACP、Antigravity 与设备后，显式给 TEST_AGY_CLI 指向隔离的官方 agy 1.5.25/1.5.26。
+// 构建 ACP、Antigravity 与设备后，显式给 TEST_AGY_CLI 指向隔离的官方 agy。
 // 模拟 OAuth、身份与额度；官方 CLI 在同一个隔离 HOME 向同一回环模型发请求。
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -23,10 +23,13 @@ const supplied = process.env.TEST_AGY_CLI
 assert.ok(process.platform === 'darwin' && supplied?.startsWith('/'))
 const root = mkdtempSync('/tmp/laga-')
 process.env.TMPDIR = root
-const binary = join(root, 'official-agy')
+const artifacts = fileURLToPath(new URL('../.artifacts/', import.meta.url))
+mkdirSync(artifacts, { recursive: true })
+const tools = mkdtempSync(join(artifacts, 'agy-accounts-'))
+const binary = join(tools, 'official-agy')
 copyFileSync(supplied, binary)
 chmodSync(binary, 0o700)
-const wrapper = join(root, 'accounts-cli.mjs')
+const wrapper = join(tools, 'accounts-cli.mjs')
 copyFileSync(fileURLToPath(new URL('./fixture-agy-accounts-cli.mjs', import.meta.url)), wrapper)
 chmodSync(wrapper, 0o700)
 const work = join(root, 'work')
@@ -107,7 +110,7 @@ const version = execFileSync(process.execPath, [wrapper, '--version'], {
   env,
   encoding: 'utf8',
 }).trim()
-assert.match(version, /1\.5\.2[56](?!\d)/)
+assert.match(version, /1\.5\.(?:2[56]|30)(?!\d)/)
 console.log(`官方 agy ${version}，仅回环模型`)
 const open = async () => {
   router = new AntigravityRouter(join(root, 'router'), { env })
@@ -308,6 +311,25 @@ try {
   expectKey('ACCOUNT_BACK_A', 'A')
   assert.ok(hasHistory('ACCOUNT_BACK_A', 'ACCOUNT_HOLD_B'))
   assert.equal((await client.call('litch/acp/accounts/list', { harness: 'agy' })).current, a)
+  await login(a, 'A')
+  writeFileSync(join(root, 'fixture-native'), 'A')
+  await assert.rejects(select('default'), (error) =>
+    /当前账号未切换.*已保存账号/.test(error.message),
+  )
+  const roster = await client.call('litch/acp/accounts/list', { harness: 'agy' })
+  assert.equal(roster.current, a)
+  assert.equal(roster.accounts[0].state, 'mismatch')
+  await turn(ordinary, 'ACCOUNT_ROLLBACK_A')
+  expectKey('ACCOUNT_ROLLBACK_A', 'A')
+  await login('default', 'D')
+  await turn(ordinary, 'ACCOUNT_NATIVE_D')
+  expectKey('ACCOUNT_NATIVE_D', 'default')
+  await select(a)
+  await select('default')
+  await turn(ordinary, 'ACCOUNT_NATIVE_AGAIN')
+  expectKey('ACCOUNT_NATIVE_AGAIN', 'default')
+  assert.ok(hasHistory('ACCOUNT_NATIVE_AGAIN', 'ACCOUNT_ROLLBACK_A'))
+  console.log('通过：重登当前账号后，原生登录重复时回滚；默认账号重新授权和再次切回均保留原会话。')
   console.log(
     '通过：共享原会话 ID；A → B → A 保留历史；忙碌回合拒绝切换；经理、工作线、定时任务与额度跟随。',
   )
@@ -316,4 +338,5 @@ try {
   await close()
   model.close()
   rmSync(root, { recursive: true, force: true })
+  rmSync(tools, { recursive: true, force: true })
 }

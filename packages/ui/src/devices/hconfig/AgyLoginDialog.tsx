@@ -35,6 +35,7 @@ export function AgyLoginDialog({
         {login ? (
           <>
             <p className="form-note">{t('hc.acp.linkInstruction')}</p>
+            {account === 'default' ? <p className="form-note">{t('agy.defaultLogin')}</p> : null}
             <div className="hc-auth-url">
               <code className="mono ell" title={login.url}>
                 {login.url}

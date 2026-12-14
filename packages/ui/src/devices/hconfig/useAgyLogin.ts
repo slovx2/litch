@@ -32,8 +32,12 @@ export function useAgyLogin(
     setCode('')
   }, [busy, code, run])
   const retry = useCallback(() => {
-    if (method && busy === null) void run('login', method)
-  }, [busy, method, run])
+    if (busy !== null) return
+    // 失败后上次读到的登录方式已经清空；重新读取，不能把重读到的旧登录当成提交成功。
+    submitted.current = false
+    started.current = false
+    void run('read')
+  }, [busy, run])
   /** 还没拿到链接时的进度：读状态、生成链接、提交授权码 */
   const progress =
     busy === 'continue' ? 'hc.acp.continue' : busy === 'read' ? 'hc.acp.read' : 'hc.acp.login'
@@ -45,7 +49,7 @@ export function useAgyLogin(
     code,
     setCode,
     submit,
-    retry: error && method && !login ? retry : null,
+    retry: error && !login ? retry : null,
     progress: progress as 'hc.acp.continue' | 'hc.acp.read' | 'hc.acp.login',
   }
 }

@@ -35,6 +35,9 @@ export const enHconfig: Record<keyof typeof zhHconfig, Entry> = {
     'This account applies to agy started by Litch. agy in your terminal keeps the device sign-in.',
   'agy.act.login': 'Sign in',
   'agy.act.relogin': 'Sign in again',
+  'agy.act.recheck': 'Verify and switch',
+  'agy.defaultLogin':
+    'Use the original email for the default account. Signing in updates agy on this device. Litch switches only after verifying the account.',
   'agy.act.select': 'Switch to account',
   'agy.act.quota': 'Limits',
   'agy.act.rename': 'Rename',

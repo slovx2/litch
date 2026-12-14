@@ -28,6 +28,9 @@ export const zhHconfig = {
   'agy.currentTip': '此账号用于 Litch 启动的 agy。终端里的 agy 保留设备的登录。',
   'agy.act.login': '登录',
   'agy.act.relogin': '重新登录',
+  'agy.act.recheck': '核验并切换',
+  'agy.defaultLogin':
+    '请使用默认账号的原邮箱。授权会更新设备上 agy 的登录，Litch 核验通过后才会切换。',
   'agy.act.select': '切换到此账号',
   'agy.act.quota': '额度',
   'agy.act.rename': '重命名',

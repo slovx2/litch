@@ -7,6 +7,7 @@ import { whyNot } from '../../../../../../packages/ui/src/app/errors.ts'
 import {
   type AgyRow,
   type AgyRowAction,
+  agyActionKey,
   agyRowName,
   agyRowNote,
   agyRows,
@@ -67,6 +68,7 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
       await job()
       changed()
     } catch (error) {
+      changedAgyAccounts(channel, deviceId)
       setFailure(error)
     } finally {
       setBusy(false)
@@ -164,15 +166,15 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
         visible={menu !== null}
         {...(menu ? { title: nameOf(menu) } : {})}
         {...(menu?.current ? { note: t('agy.currentTip') } : {})}
-        actions={(menu?.actions ?? []).map((action) => ({
-          label: t(
-            action === 'login' && menu?.status === 'removed'
-              ? 'agy.act.relogin'
-              : `agy.act.${action}`,
-          ),
-          testID: `hc:agy:act:${action}`,
-          onPress: () => menu && act(menu, action),
-        }))}
+        actions={
+          menu
+            ? menu.actions.map((action) => ({
+                label: t(agyActionKey(menu, action)),
+                testID: `hc:agy:act:${action}`,
+                onPress: () => menu && act(menu, action),
+              }))
+            : []
+        }
         onClose={() => setMenu(null)}
       />
       <Prompt

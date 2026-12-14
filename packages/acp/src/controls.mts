@@ -10,7 +10,9 @@ import { settings } from './envelope.mjs'
 import type { AgentHandle } from './runtime.mjs'
 import type { AcpServer } from './server.mjs'
 
-export async function readAuth(s: AcpServer): Promise<{ view: AcpAuthView; identity: unknown }> {
+export async function readAuth(
+  s: AcpServer,
+): Promise<{ view: AcpAuthView; identity: unknown; pid: number | undefined }> {
   const agent = await s.runtime.agent()
   const result = await readAgentAuth(s, agent)
   if (s.agentId === 'agy' && !s.runtime.isCurrentAccount(agent)) {
@@ -56,6 +58,7 @@ async function readAgentAuth(s: AcpServer, agent: AgentHandle) {
     }
   }
   return {
+    pid: agent.child.pid,
     view: {
       status,
       ...(issue ? { issue } : {}),

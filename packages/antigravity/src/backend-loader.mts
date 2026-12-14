@@ -7,7 +7,7 @@ export interface Backend {
   handle(peer: RpcPeer, message: WireMessage): void | Promise<void>
   closePeer(peer: RpcPeer): void
   close(): Promise<void>
-  probeAccount?(): Promise<{ view: AcpAuthView; identity: unknown }>
+  probeAccount?(): Promise<{ view: AcpAuthView; identity: unknown; pid: number | undefined }>
   accountBusy?(): boolean
   accountGeneration?(): number | null
   cancelTerminalLogin?(id: string): void
