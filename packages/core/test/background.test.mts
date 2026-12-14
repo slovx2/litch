@@ -520,6 +520,50 @@ test('BG-CORE-009 停止按钮看 harness 报的能力：命令、监视要 stop
   )
 })
 
+test('Antigravity 原生后台任务只读不可单独停止，litch_shell 仍保持可停止', () => {
+  const background = projectBackground({
+    wakesOnFinish: false,
+    tasks: [
+      { id: 'shell-1', kind: 'shell', title: 'npm run build', status: 'running', startedAt: 1 },
+      {
+        id: 'agy-native:call-cmd',
+        kind: 'shell',
+        title: 'grep -r foo',
+        status: 'running',
+        itemId: 'turn-1:tool:call-cmd',
+        turnId: 'turn-1',
+        startedAt: 2,
+      },
+      {
+        id: 'agy-native:call-sub',
+        kind: 'agent',
+        title: 'invoke_subagent · Researcher',
+        status: 'running',
+        itemId: 'turn-1:tool:call-sub',
+        turnId: 'turn-1',
+        startedAt: 3,
+      },
+      {
+        id: 'agy-native:call-mon',
+        kind: 'monitor',
+        title: 'watcher',
+        status: 'running',
+        startedAt: 4,
+      },
+    ],
+  })
+  const view = backgroundEntries(background, null)
+  assert.ok(view)
+  const abilities = abilitiesOf(
+    { backgroundTasks: true, stopBackground: true, stopAgent: true } as never,
+    'agy',
+  )
+  assert.deepEqual(
+    view.entries.filter((entry) => backgroundStoppable(entry, abilities)).map((entry) => entry.id),
+    ['shell-1'],
+  )
+})
+
 test('BG-CORE-007 已在列表里的会话再收到 thread/started（没带集合）：后台任务照旧在跑，空了只认变化通知', async () => {
   const codex = harness('codex', {
     declaration: { features: features({ backgroundTasks: true }) },

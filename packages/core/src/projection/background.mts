@@ -3,6 +3,7 @@
 // 不报的（harness 没声明 features.backgroundTasks）：从打开着的会话里派生——已结束的回合里还 inProgress 的命令条目
 // 就是还在后台跑的（Claude、原生 codex 都这么表示）。派生的只认得出还在跑的，跑完的那条命令就不算了。
 import {
+  AGY_NATIVE_BACKGROUND_PREFIX,
   BACKGROUND_ENDED_LIMIT,
   type LitchBackground,
   type LitchTurnOrigin,
@@ -251,6 +252,7 @@ export function backgroundStoppable(
   abilities: HarnessAbilities | null | undefined,
 ): boolean {
   if (entry.status !== 'running') return false
+  if (entry.source === 'task' && entry.id.startsWith(AGY_NATIVE_BACKGROUND_PREFIX)) return false
   if (
     entry.source === 'task' &&
     entry.kind === 'remote' &&
