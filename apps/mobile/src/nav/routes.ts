@@ -34,7 +34,12 @@ export type RootStackParamList = {
    */
   DeviceDetail: { deviceId: string; section?: 'ranking' }
   /** 一台设备上一个 harness 的详情设置：配置、账号（登录、API key、provider）、MCP 与指令文件（只读）。name 是 harness 的名字，首帧就画 */
-  HarnessSettings: { deviceId: string; harness: string; name?: string }
+  HarnessSettings: {
+    deviceId: string
+    harness: string
+    name?: string
+    tab?: 'runtime' | 'config' | 'accounts' | 'models' | 'mcp' | 'instructions'
+  }
   /** 在一台设备上添加飞书应用（创建向导）：填机器人名、打开飞书创建页、等设备检测完成 */
   FeishuAdd: { deviceId: string }
   /** 一台设备上一个飞书应用的详情：状态、启用、经理、能力自检与补申请、移除。title 是机器人名，首帧就画 */

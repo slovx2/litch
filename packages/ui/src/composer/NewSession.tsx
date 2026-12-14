@@ -22,6 +22,7 @@ import { middlePath } from '../app/path-display.ts'
 import { useKey, useServices } from '../app/services.tsx'
 import { showToast } from '../app/toasts.tsx'
 import { useAssistant, warmManualDir } from '../assist/useAssistant.ts'
+import { agySelectedBlock } from '../devices/hconfig/agy-account-rows.ts'
 import { useAgyAccounts } from '../devices/hconfig/useAgyAccounts.ts'
 import { FailureNote, shownState, useReconnect } from '../devices/status.tsx'
 import { parseGoalCommand } from '../goal/logic.ts'
@@ -334,8 +335,7 @@ export function NewSession({ draft, onPlace, onCreated, onDevices, assist }: New
     harnessId === 'agy' && device?.connection === 'online',
   )
   const account = harnessId === 'agy' && roster?.subscription ? roster.current : undefined
-  const accountBlocked =
-    !!account && roster?.accounts.find((row) => row.id === account)?.state !== 'ready'
+  const accountBlock = agySelectedBlock(account, roster)
   const options = useComposeOptions(deviceId, harness?.id, undefined, account)
   /**
    * 用户这次在页上自己选的，连同是在哪个 harness 上选的：模型这些是 harness 自己的，换了 harness 就不作数了
@@ -532,8 +532,8 @@ export function NewSession({ draft, onPlace, onCreated, onDevices, assist }: New
   } else if (!harness) {
     blocked = t('newSession.noHarness')
     down = 'harness'
-  } else if (accountBlocked) {
-    blocked = t('agy.noAccount')
+  } else if (accountBlock) {
+    blocked = t(accountBlock.key)
   } else if (missing) {
     blocked = t('newSession.workspaceGone')
     down = 'workspace'
@@ -596,6 +596,15 @@ export function NewSession({ draft, onPlace, onCreated, onDevices, assist }: New
               cwd={cwd}
               placeholder={t('newSession.placeholder')}
               blocked={blocked}
+              blockedAction={
+                !down && accountBlock?.manageable
+                  ? {
+                      label: t('agy.manageAccounts'),
+                      run: () => requestDevice(deviceId, 'harness:agy:accounts'),
+                      tip: accountBlock.tipKey ? t(accountBlock.tipKey) : undefined,
+                    }
+                  : null
+              }
               fresh
               lead={choice}
               // 发出去之后不再让换去处，这一排收起来：输入区的高度和会话里的一样，建好切过去时不跳

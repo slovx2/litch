@@ -9,6 +9,7 @@ export interface Backend {
   close(): Promise<void>
   probeAccount?(): Promise<{ view: AcpAuthView; identity: unknown }>
   accountBusy?(): boolean
+  accountGeneration?(): number | null
   cancelTerminalLogin?(id: string): void
 }
 // dist/antigravity/src → packages → acp/dist/acp/src。开发构建与安装包保留同一布局。

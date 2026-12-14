@@ -6,24 +6,27 @@ const plural = (n: string | number | undefined, one: string, many: string) =>
   `${n} ${Number(n) === 1 ? one : many}`
 
 export const enHconfig: Record<keyof typeof zhHconfig, Entry> = {
-  'agy.state.unavailable': 'Unavailable',
+  'agy.state.unavailable': 'Antigravity account unavailable',
   'agy.status.unavailable': 'Unavailable',
   'agy.legacyReadOnly':
     'This conversation is read-only because it belongs to a legacy account folder',
   'agy.account': 'Antigravity account',
   'agy.accounts': 'Accounts',
+  'agy.manageAccounts': 'Account settings',
   'agy.default': 'Default account',
   'agy.inherit': 'Inherit account',
   'agy.state.ready': 'Available',
-  'agy.state.signedOut': 'Sign-in required',
-  'agy.state.mismatch': 'Account identity conflict',
-  'agy.state.deleted': 'Account removed',
+  'agy.state.signedOut': 'Antigravity account sign-in required',
+  'agy.state.mismatch': 'Antigravity account identity conflict',
+  'agy.state.deleted': 'Antigravity account removed',
   'agy.status.ready': 'Available',
   'agy.status.verify': 'Verification required',
   'agy.status.signedOut': 'Signed out',
   'agy.status.mismatch': 'Identity conflict',
   'agy.status.removed': 'Removed',
   'agy.statusTip.default': 'The agy sign-in on this device, shared with agy in the terminal',
+  'agy.statusTip.unavailable':
+    'This Antigravity account is unavailable. Check credentials or sign in again.',
   'agy.statusTip.mismatch':
     'The Google account that signed in does not match this account. Sign in with the original account.',
   'agy.statusTip.removed': '{count} conversations kept as read-only history',

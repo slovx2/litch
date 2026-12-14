@@ -3,6 +3,10 @@
 // 草稿解析、MCP 表单这些和桌面共用的，单测在 packages/ui/test/hconfig.test.mjs。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import {
+  agySelectedBlock,
+  agySessionBlock,
+} from '../../../packages/ui/src/devices/hconfig/agy-account-rows.ts'
 import { translate } from '../../../packages/ui/src/i18n/index.ts'
 import { zhCN as desktop } from '../../../packages/ui/src/i18n/zh-CN.ts'
 import {
@@ -173,4 +177,30 @@ test('页面状态：还在订、订不上或没连上、不支持、能用', ()
   assert.equal(pageState({ supported: null }), 'offline')
   assert.equal(pageState({ supported: false }), 'unsupported')
   assert.equal(pageState({ supported: true }), 'ready')
+})
+
+test('移动端 Antigravity 账号异常提示明确说明是 Antigravity 账号状态并给出账号设置入口文案', () => {
+  const en = tr('en')
+  const roster = (state) => ({
+    subscription: true,
+    current: 'acc-1',
+    accounts: [
+      { id: 'default', label: null, state: 'ready', identityVerified: true },
+      { id: 'acc-1', label: '工作', state, identityVerified: false },
+    ],
+  })
+
+  for (const state of ['unavailable', 'signedOut', 'mismatch', 'deleted']) {
+    const sessionBlock = agySessionBlock('default', roster(state))
+    assert.ok(sessionBlock)
+    assert.equal(sessionBlock.manageable, true)
+    assert.match(zh(sessionBlock.key), /Antigravity 账号/)
+    assert.match(en(sessionBlock.key), /Antigravity account/)
+
+    const selectedBlock = agySelectedBlock('acc-1', roster(state))
+    assert.deepEqual(selectedBlock, sessionBlock)
+  }
+
+  assert.equal(zh('agy.manageAccounts'), '账号设置')
+  assert.equal(en('agy.manageAccounts'), 'Account settings')
 })

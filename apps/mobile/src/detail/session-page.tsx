@@ -15,13 +15,21 @@ import {
 import { useNavigation } from '@react-navigation/native'
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { StyleSheet, Text, type TextInput, useWindowDimensions, View } from 'react-native'
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  type TextInput,
+  useWindowDimensions,
+  View,
+} from 'react-native'
 import { KeyboardStickyView, useKeyboardState } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { agyAccountOf } from '../../../../packages/protocol/src/agy-accounts.mjs'
 import { whyNot } from '../../../../packages/ui/src/app/errors.ts'
 import { readWhileOpen } from '../../../../packages/ui/src/app/read.ts'
 import { onCommentFocus } from '../../../../packages/ui/src/composer/comment-focus'
+import { agySessionBlock } from '../../../../packages/ui/src/devices/hconfig/agy-account-rows.ts'
 import { useAgyAccounts } from '../../../../packages/ui/src/devices/hconfig/useAgyAccounts.ts'
 import { acquireStore, releaseStore } from '../core/store-cache'
 import { experiment } from '../experiment'
@@ -143,7 +151,7 @@ export function useSessionPage({
     deviceId,
     !!account && device?.connection === 'online',
   )
-  const slot = accountRoster?.accounts.find((row) => row.id === accountRoster.current)
+  const accountBlock = agySessionBlock(account, accountRoster)
   const summary = useKey<SessionSummary>(keys.summary(deviceId, sessionId))
   const workspaces = useKey<WorkspaceView[]>(keys.workspaces(deviceId))
   const harness = device?.harnesses.find((entry) => entry.id === meta?.harness)
@@ -369,14 +377,12 @@ export function useSessionPage({
         readingMemory={reading}
       />
     ) : null
-  const error =
-    (snapshot.error ? t.text(snapshot.error) : null) ??
-    failure ??
-    (account && account !== 'default'
-      ? t('agy.legacyReadOnly')
-      : slot && slot.state !== 'ready'
-        ? t(`agy.state.${slot.state}`)
-        : null)
+  const ownError = (snapshot.error ? t.text(snapshot.error) : null) ?? failure
+  const error = ownError ?? (accountBlock ? t(accountBlock.key) : null)
+  const openAccountSettings =
+    !ownError && accountBlock?.manageable
+      ? () => navigation.navigate('HarnessSettings', { deviceId, harness: 'agy', tab: 'accounts' })
+      : null
   return {
     title: shownTitle,
     subtitle,
@@ -411,13 +417,22 @@ export function useSessionPage({
               <ProposalsStrip deviceId={deviceId} sessionId={sessionId} title={shownTitle} />
             ) : null}
             {error ? (
-              <Text
-                testID="detail:error"
-                style={[styles.error, { color: c.err, backgroundColor: c.raised }]}
-                numberOfLines={2}
-              >
-                {error}
-              </Text>
+              <View style={[styles.errorBar, { backgroundColor: c.raised }]}>
+                <Text
+                  testID="detail:error"
+                  style={[styles.error, { color: c.err }]}
+                  numberOfLines={2}
+                >
+                  {error}
+                </Text>
+                {openAccountSettings ? (
+                  <Pressable testID="detail:error-action" hitSlop={8} onPress={openAccountSettings}>
+                    <Text style={[styles.errorAction, { color: c.accent }]}>
+                      {t('agy.manageAccounts')}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
             ) : null}
             {experiment.keyboard === 'sticky' ? (
               // 顶上移出去的那一截藏到标题栏后面（标题栏压在上面）
@@ -529,5 +544,14 @@ export function useSessionPage({
 const styles = StyleSheet.create({
   clip: { flex: 1, overflow: 'hidden' },
   list: { flex: 1 },
-  error: { paddingHorizontal: 16, paddingVertical: 8, fontSize: 13 },
+  errorBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  error: { flex: 1, fontSize: 13 },
+  errorAction: { fontSize: 13, fontWeight: '500' },
 })

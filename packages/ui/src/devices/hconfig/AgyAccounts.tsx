@@ -288,9 +288,11 @@ function AccountRow({
       ? t('agy.statusTip.removed', { count: row.sessions })
       : row.status === 'mismatch'
         ? t('agy.statusTip.mismatch')
-        : row.isDefault
-          ? t('agy.statusTip.default')
-          : undefined
+        : row.status === 'unavailable'
+          ? t('agy.statusTip.unavailable')
+          : row.isDefault
+            ? t('agy.statusTip.default')
+            : undefined
   return (
     <li
       className={row.current ? 'agy-row current' : 'agy-row'}

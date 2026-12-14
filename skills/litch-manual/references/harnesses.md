@@ -455,6 +455,9 @@ Antigravity 默认使用订阅（官方 ACP）。只装 `agy`、未配置 API ke
 登录可在账号页通过链接和授权码完成，也可手动运行官方 `agy acp --login`。订阅通过官方 ACP 使用 CLI 登录；第三方客户端在消费套餐下的
 适用范围仍需用户确认，存在账号限制风险。Litch 不读取或转存登录令牌。风险说明显示在“鉴权方式”
 设置项，不另弹确认。API key 模式为低优先级实验选项，只有用户主动选择后才使用 localharness。
+`agy` CLI 自动更新不会改动已保存的 Antigravity 账号凭据，也不会中断运行中的会话；仅在启动或重建 ACP 进程及切换账号时核对文件凭据模式与身份。若账号出现不可用、需登录或身份冲突，会话输入区会明确提示 Antigravity 账号状态并提供直达账号设置的入口。
+
+Antigravity defaults to the official ACP subscription backend. Updating the `agy` CLI does not modify saved Antigravity account credentials or mark active accounts unavailable; file-token mode and account identity are verified when starting or rebuilding an ACP process or switching accounts. When an Antigravity account is unavailable, signed out, or has an identity conflict, the composer shows the specific Antigravity account state with a direct link to account settings.
 
 ### 旧版 Claude Code 的自动压缩窗口
 

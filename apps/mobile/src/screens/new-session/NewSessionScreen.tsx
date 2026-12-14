@@ -21,6 +21,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native'
 import { KeyboardStickyView, useKeyboardState } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { fitFrom } from '../../../../../packages/ui/src/composer/worktree-from.ts'
+import { agySelectedBlock } from '../../../../../packages/ui/src/devices/hconfig/agy-account-rows.ts'
 import { useAgyAccounts } from '../../../../../packages/ui/src/devices/hconfig/useAgyAccounts.ts'
 import { acquireStore, releaseStore } from '../../core/store-cache'
 import { ComposeBox, useDraft } from '../../detail/composer/ComposeBox'
@@ -98,8 +99,7 @@ export function NewSessionScreen({ navigation, route }: Props) {
     harnessId === 'agy' && device?.connection === 'online',
   )
   const account = harnessId === 'agy' && roster?.subscription ? roster.current : undefined
-  const accountBlocked =
-    !!account && roster?.accounts.find((row) => row.id === account)?.state !== 'ready'
+  const accountBlock = agySelectedBlock(account, roster)
   const options = useComposeOptions(deviceId, harness?.id, undefined, account)
   const defaults = useNewSessionDefaults(deviceId, harness?.id, cwd, account)
   const project = useProjectPermission(useServices(), deviceId, cwd, harnessId, options)
@@ -155,8 +155,8 @@ export function NewSessionScreen({ navigation, route }: Props) {
         ? t('newSession.deviceOffline', { name: t.text(device.name) })
         : !harness
           ? t('newSession.noHarness')
-          : accountBlocked
-            ? t('agy.noAccount')
+          : accountBlock
+            ? t(accountBlock.key)
             : missing
               ? t('newSession.workspaceGone')
               : null

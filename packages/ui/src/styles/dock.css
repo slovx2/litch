@@ -694,6 +694,18 @@
 .req-foot .err {
   color: var(--err);
 }
+.cmp-hint-act {
+  margin-left: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.cmp-hint-act:hover {
+  text-decoration: underline;
+}
 
 /* 排着队的消息、停止后的待发：头一行“⏸ N 条待发 · 全部发送”，下面每条一行（单行截断），
    行尾的图标按钮悬停或聚焦这一行时出现；状态不在每行重复 */

@@ -187,3 +187,65 @@ test('登录流程：读到状态后自动要链接；只有提交授权码并�
     delete globalThis.__h
   }
 })
+
+test('会话与新建页的 Antigravity 账号阻塞提示：区分状态、明确指向 Antigravity 账号并提供可跳转标记', async () => {
+  const { agySessionBlock, agySelectedBlock } = await load(
+    '../src/devices/hconfig/agy-account-rows.ts',
+  )
+  const { zhHconfig } = await load('../src/i18n/zh-CN-hconfig.ts')
+  const { enHconfig } = await load('../src/i18n/en-hconfig.ts')
+
+  const roster = (state) => ({
+    subscription: true,
+    current: 'slot-1',
+    accounts: [account('default', 'ready'), account('slot-1', state, { label: '工作号' })],
+  })
+
+  assert.equal(agySessionBlock(undefined, roster('unavailable')), null)
+  assert.equal(agySessionBlock('default', roster('ready')), null)
+  assert.deepEqual(agySessionBlock('legacy-slot', roster('ready')), {
+    key: 'agy.legacyReadOnly',
+    manageable: false,
+  })
+  assert.deepEqual(agySessionBlock('default', roster('unavailable')), {
+    key: 'agy.state.unavailable',
+    manageable: true,
+    tipKey: 'agy.statusTip.unavailable',
+  })
+  assert.deepEqual(agySessionBlock('default', roster('signedOut')), {
+    key: 'agy.state.signedOut',
+    manageable: true,
+  })
+  assert.deepEqual(agySessionBlock('default', roster('mismatch')), {
+    key: 'agy.state.mismatch',
+    manageable: true,
+    tipKey: 'agy.statusTip.mismatch',
+  })
+  assert.deepEqual(agySessionBlock('default', roster('deleted')), {
+    key: 'agy.state.deleted',
+    manageable: true,
+  })
+  assert.deepEqual(agySelectedBlock('missing', roster('ready')), {
+    key: 'agy.noAccount',
+    manageable: true,
+  })
+  assert.deepEqual(agySelectedBlock('slot-1', roster('unavailable')), {
+    key: 'agy.state.unavailable',
+    manageable: true,
+    tipKey: 'agy.statusTip.unavailable',
+  })
+
+  for (const key of [
+    'agy.state.unavailable',
+    'agy.state.signedOut',
+    'agy.state.mismatch',
+    'agy.state.deleted',
+  ]) {
+    assert.match(zhHconfig[key], /Antigravity 账号/)
+    assert.match(enHconfig[key], /Antigravity account/)
+  }
+  assert.ok(zhHconfig['agy.manageAccounts'])
+  assert.ok(enHconfig['agy.manageAccounts'])
+  assert.ok(zhHconfig['agy.statusTip.unavailable'])
+  assert.ok(enHconfig['agy.statusTip.unavailable'])
+})

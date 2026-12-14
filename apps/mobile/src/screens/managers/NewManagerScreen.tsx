@@ -14,6 +14,7 @@ import { StyleSheet, Text, View } from 'react-native'
 import { MANAGER_DEFAULT_DISPATCH } from '../../../../../packages/protocol/src/manager.mjs'
 import { reasonOf } from '../../../../../packages/ui/src/app/errors.ts'
 import { defaultHarness } from '../../../../../packages/ui/src/composer/new-place.ts'
+import { agySelectedBlock } from '../../../../../packages/ui/src/devices/hconfig/agy-account-rows.ts'
 import { useAgyAccounts } from '../../../../../packages/ui/src/devices/hconfig/useAgyAccounts.ts'
 import { managerStepError } from '../../../../../packages/ui/src/manager/form-steps.ts'
 import { useComposeOptions, useNewSessionDefaults } from '../../detail/composer/options'
@@ -89,14 +90,13 @@ export function NewManagerScreen({ navigation, route }: Props) {
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const accountBlocked =
-    !!account && roster?.accounts.find((row) => row.id === account)?.state !== 'ready'
+  const accountBlock = agySelectedBlock(account, roster)
   const blocked = !device
     ? t('manager.noDevice')
     : !harness
       ? t('manager.harnessRequired')
-      : accountBlocked
-        ? t('agy.noAccount')
+      : accountBlock
+        ? t(accountBlock.key)
         : null
   const create = async () => {
     if (blocked || busy) return

@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -38,11 +48,15 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
   const data = join(home, '.gemini', 'antigravity-cli')
   const state = join(home, 'adapter')
   const token = join(data, 'antigravity-oauth-token')
+  const cli = join(home, 'fake-agy')
+  writeFileSync(cli, '#!/bin/sh\n# v1.5.28\n', { mode: 0o700 })
   const threads = new Map<string, string[]>()
   const observations: Array<{ input: string; credential: string; history: string[] }> = []
   let generation = 0
   let running = false
   let ignoreFlag = false
+  let probeError: Error | null = null
+  let activeGeneration: number | null = null
   let native = 'device'
   const writeToken = (value: string) => {
     mkdirSync(data, { recursive: true })
@@ -52,12 +66,15 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
     force && !ignoreFlag ? (existsSync(token) ? readFileSync(token, 'utf8') : '') : native
   const factory = () =>
     new AntigravityRouter(state, {
-      env: { HOME: home, USERPROFILE: home },
+      env: { HOME: home, USERPROFILE: home, CHA_AGY_CLI: cli },
       acp: async (id, env): Promise<Backend> => {
         assert.equal(env[FORCE_FILE_TOKEN], id === 'default' ? undefined : 'true')
         const forced = env[FORCE_FILE_TOKEN] === 'true'
         const log = join(data, 'log', `acp-server-${++generation}.log`)
+        activeGeneration = generation
         const probeAccount = async () => {
+          if (probeError) throw probeError
+          if (activeGeneration === null) activeGeneration = ++generation
           const identity = active(forced).split(':')[0]
           const email = `${identity}@example.invalid`
           mkdirSync(dirname(log), { recursive: true })
@@ -81,9 +98,11 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
         return {
           probeAccount,
           accountBusy: () => running,
+          accountGeneration: () => activeGeneration,
           closePeer() {},
           async close() {
             assert.equal(running, false, '忙碌进程不能被停止')
+            activeGeneration = null
           },
           handle(peer: RpcPeer, message: WireMessage) {
             if (!('method' in message && 'id' in message)) return
@@ -153,8 +172,28 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
     setNative(value: string) {
       native = value
     },
-    ignoreFlag() {
-      ignoreFlag = true
+    ignoreFlag(value = true) {
+      ignoreFlag = value
+    },
+    setProbeError(error: Error | null) {
+      probeError = error
+    },
+    dropGeneration() {
+      activeGeneration = null
+    },
+    updateCli(version: string) {
+      const next = `${cli}.next`
+      writeFileSync(next, `#!/bin/sh\n# ${version} ${'x'.repeat(version.length * 4)}\n`)
+      chmodSync(next, 0o700)
+      const now = new Date(Date.now() + 5_000)
+      utimesSync(next, now, now)
+      renameSync(next, cli)
+    },
+    removeActiveToken() {
+      if (existsSync(token)) unlinkSync(token)
+    },
+    readActiveToken() {
+      return existsSync(token) ? readFileSync(token, 'utf8') : null
     },
     async restart() {
       await router.close()
@@ -392,4 +431,158 @@ test('添加账号保存完整登录后继续用原账号；取消、重复授�
   await f.act(b, 'litch/acp/accounts/select')
   await f.call('turn/start', { threadId: thread.id, input: 'now B' })
   assert.equal(f.observations.at(-1)?.credential, 'b')
+})
+
+test('agy CLI 自动更新替换二进制后，非默认账号保持 ready、不中断对话、不动凭据，重启后仍正常', async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  await f.login(a, 'a:v1')
+  const { thread } = await f.call('thread/start')
+  await f.call('turn/start', { threadId: thread.id, input: 'before update' })
+  assert.equal(f.readActiveToken(), 'a:v1')
+
+  // 模拟 agy CLI 原地替换（mtime、size 与 inode 均改变），且会话正在运行中
+  f.setBusy(true)
+  f.updateCli('1.5.30')
+  await f.call('turn/start', { threadId: thread.id, input: 'during busy update' })
+  f.setBusy(false)
+  await f.call('turn/start', { threadId: thread.id, input: 'after idle update' })
+
+  const roster = await f.call('litch/acp/accounts/list')
+  assert.equal(roster.current, a)
+  assert.equal(roster.accounts.find((row: { id: string }) => row.id === a).state, 'ready')
+  const persisted = JSON.parse(readFileSync(join(f.state, 'accounts.json'), 'utf8'))
+  assert.equal(persisted.accounts.find((row: { id: string }) => row.id === a).state, 'ready')
+  assert.equal(f.readActiveToken(), 'a:v1')
+  assert.deepEqual(
+    f.observations.map((entry) => entry.credential),
+    ['a:v1', 'a:v1', 'a:v1'],
+  )
+
+  // 重启路由后，新 ACP 进程首次启动仍正常核验并继续工作
+  await f.restart()
+  await f.call('turn/start', { threadId: thread.id, input: 'after restart' })
+  assert.equal(f.observations.at(-1)?.credential, 'a:v1')
+  assert.equal(
+    (await f.call('litch/acp/accounts/list')).accounts.find((row: { id: string }) => row.id === a)
+      .state,
+    'ready',
+  )
+})
+
+test('新进程忽略文件模式时拒绝操作并防串号，不破坏凭据；恢复支持后无需重登可继续', async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  await f.login(a, 'a:token')
+  const { thread } = await f.call('thread/start')
+
+  // 模拟旧 ACP 进程退出后，新启动的进程不再支持文件模式
+  f.dropGeneration()
+  f.ignoreFlag(true)
+  await assert.rejects(
+    f.call('turn/start', { threadId: thread.id, input: 'must reject' }),
+    /无法确认文件凭据模式/,
+  )
+  assert.equal(f.observations.length, 0)
+  assert.equal(f.readActiveToken(), 'a:token')
+  assert.equal(
+    (await f.call('litch/acp/accounts/list')).accounts.find((row: { id: string }) => row.id === a)
+      .state,
+    'ready',
+  )
+
+  // 升回支持文件模式的版本后，无需重登即可直接恢复工作
+  f.ignoreFlag(false)
+  await f.call('turn/start', { threadId: thread.id, input: 'recovered' })
+  assert.equal(f.observations.at(-1)?.credential, 'a:token')
+})
+
+test('旧版遗留 unavailable 但凭据仍在时重启自动恢复 ready；真实凭据缺失与身份冲突仍拦截', async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  await f.login(a, 'a:saved')
+
+  // 模拟 accounts.json 中历史被误落盘为 unavailable，但活跃凭据文件完好
+  const file = join(f.state, 'accounts.json')
+  const raw = JSON.parse(readFileSync(file, 'utf8'))
+  raw.accounts = raw.accounts.map((row: { id: string; state: string }) =>
+    row.id === a ? { ...row, state: 'unavailable' } : row,
+  )
+  writeFileSync(file, JSON.stringify(raw))
+  await f.restart()
+
+  const recovered = await f.call('litch/acp/accounts/list')
+  assert.equal(recovered.current, a)
+  assert.equal(recovered.accounts.find((row: { id: string }) => row.id === a).state, 'ready')
+  const { thread } = await f.call('thread/start')
+  await f.call('turn/start', { threadId: thread.id, input: 'auto recovered' })
+  assert.equal(f.observations.at(-1)?.credential, 'a:saved')
+
+  // 暂时性探测失败不把账号持久化写成 unavailable
+  f.dropGeneration()
+  f.setProbeError(new Error('temporary probe timeout'))
+  await assert.rejects(
+    f.call('turn/start', { threadId: thread.id, input: 'transient error' }),
+    /temporary probe timeout/,
+  )
+  assert.equal(
+    JSON.parse(readFileSync(file, 'utf8')).accounts.find((row: { id: string }) => row.id === a)
+      .state,
+    'ready',
+  )
+  f.setProbeError(null)
+  await f.call('turn/start', { threadId: thread.id, input: 'after transient error' })
+  assert.equal(f.observations.at(-1)?.credential, 'a:saved')
+
+  // 真实凭据冲突时拦截并标记 mismatch
+  f.dropGeneration()
+  f.writeToken('other:wrong')
+  await assert.rejects(
+    f.call('turn/start', { threadId: thread.id, input: 'wrong identity' }),
+    /Google 账号与所选账号不符/,
+  )
+  assert.equal(
+    (await f.call('litch/acp/accounts/list')).accounts.find((row: { id: string }) => row.id === a)
+      .state,
+    'mismatch',
+  )
+
+  // 恢复原凭据并模拟活跃凭据文件真正缺失时拦截并标记 unavailable
+  const reset = JSON.parse(readFileSync(file, 'utf8'))
+  reset.accounts = reset.accounts.map((row: { id: string; state: string }) =>
+    row.id === a ? { ...row, state: 'ready' } : row,
+  )
+  writeFileSync(file, JSON.stringify(reset))
+  f.writeToken('a:saved')
+  await f.restart()
+  f.removeActiveToken()
+  await assert.rejects(
+    f.call('turn/start', { threadId: thread.id, input: 'missing token' }),
+    /凭据已缺失/,
+  )
+  assert.equal(
+    (await f.call('litch/acp/accounts/list')).accounts.find((row: { id: string }) => row.id === a)
+      .state,
+    'unavailable',
+  )
+})
+
+test('非当前账号曾因 ignoreFlag 标为 unavailable 但私库凭据仍在，恢复支持后可重新切换并变回 ready', async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  await f.login(a, 'a:vault')
+  await f.act('default', 'litch/acp/accounts/select')
+  f.ignoreFlag(true)
+  await assert.rejects(f.act(a, 'litch/acp/accounts/select'), /无法确认文件凭据模式/)
+  assert.equal(
+    (await f.call('litch/acp/accounts/list')).accounts.find((row: { id: string }) => row.id === a)
+      .state,
+    'unavailable',
+  )
+
+  f.ignoreFlag(false)
+  await f.act(a, 'litch/acp/accounts/select')
+  const roster = await f.call('litch/acp/accounts/list')
+  assert.equal(roster.current, a)
+  assert.equal(roster.accounts.find((row: { id: string }) => row.id === a).state, 'ready')
 })

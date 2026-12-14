@@ -25,7 +25,7 @@ import { AddDevice } from './AddDevice.tsx'
 import { DeviceChromeSection } from './DeviceChromeSection.tsx'
 import { INSTALL_SERVICE } from './guide.ts'
 import { HarnessList } from './HarnessList.tsx'
-import { HarnessSettingsPage } from './hconfig/HarnessSettingsPage.tsx'
+import { HarnessSettingsPage, type HarnessSettingsTab } from './hconfig/HarnessSettingsPage.tsx'
 import { ManagePanel } from './manage/ManagePanel.tsx'
 import { PhonesSection } from './PhonesSection.tsx'
 import { UpgradeButton } from './RemoteUpgrade.tsx'
@@ -58,11 +58,21 @@ export function DeviceDetail({ deviceId, section = null, onBack, onClose }: Devi
   const [guide, setGuide] = useState(false)
   /** 改名、换线色、移除没做成的原因 */
   const [failure, setFailure] = useState<string | null>(null)
-  /** 开着哪个 harness 的详情设置（盖住设备详情的一页） */
-  const [settingsOf, setSettingsOf] = useState<string | null>(
-    section?.startsWith('harness:') ? section.slice('harness:'.length) : null,
-  )
-  const closeSettings = useCallback(() => setSettingsOf(null), [])
+  /** 开着哪个 harness 的详情设置（盖住设备详情的一页）；支持 `harness:<id>` 或 `harness:<id>:<tab>` */
+  const [settingsTarget, setSettingsTarget] = useState<{
+    harnessId: string
+    tab?: HarnessSettingsTab
+  } | null>(() => {
+    if (!section?.startsWith('harness:')) return null
+    const rest = section.slice('harness:'.length)
+    const split = rest.indexOf(':')
+    if (split < 0) return { harnessId: rest }
+    const tab = rest.slice(split + 1) as HarnessSettingsTab
+    return { harnessId: rest.slice(0, split), tab }
+  })
+  const settingsOf = settingsTarget?.harnessId ?? null
+  const openSettings = useCallback((harnessId: string) => setSettingsTarget({ harnessId }), [])
+  const closeSettings = useCallback(() => setSettingsTarget(null), [])
   /** 开着无人值守页（盖住设备详情的一页） */
   const [unattended, setUnattended] = useState(section === 'unattended')
   const closeUnattended = useCallback(() => setUnattended(false), [])
@@ -101,11 +111,12 @@ export function DeviceDetail({ deviceId, section = null, onBack, onClose }: Devi
   }, [onBack, sub])
 
   if (!device) return null
-  if (settingsOf !== null) {
+  if (settingsTarget !== null) {
     return (
       <HarnessSettingsPage
         device={device}
-        harnessId={settingsOf}
+        harnessId={settingsTarget.harnessId}
+        initialTab={settingsTarget.tab}
         onBack={closeSettings}
         onClose={onClose}
       />
@@ -392,7 +403,7 @@ export function DeviceDetail({ deviceId, section = null, onBack, onClose }: Devi
           {managed ? (
             <ManagePanel
               device={device}
-              onSettings={setSettingsOf}
+              onSettings={openSettings}
               revealRanking={section === 'ranking'}
             />
           ) : device.manageable ? (

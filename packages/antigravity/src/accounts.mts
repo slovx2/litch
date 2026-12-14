@@ -12,6 +12,15 @@ import {
 import { ProtocolError } from '../../shared/src/protocol-contract.mjs'
 import { backupLegacyHistory, type LegacyHistory } from './legacy-history.mjs'
 
+export class AccountIdentityError extends ProtocolError {
+  readonly reason: 'mismatch' | 'unverified'
+
+  constructor(reason: 'mismatch' | 'unverified', message: string) {
+    super(-32004, message)
+    this.reason = reason
+  }
+}
+
 const fields = ['subject', 'id', 'email'] as const
 type Identity = Partial<Record<(typeof fields)[number], string>>
 type Contact = Pick<AgyAccount, 'id' | 'label' | 'state' | 'email'> & {
@@ -192,12 +201,15 @@ export class AgyAccounts {
       mismatch ||
       duplicate
     )
-      throw new ProtocolError(
-        -32004,
+      throw new AccountIdentityError(
+        'mismatch',
         '登录的 Google 账号与所选账号不符，或已在列表中。请重新授权并选择正确的邮箱',
       )
     if (explicitLogin && ((expected && !match) || (!email && !Object.keys(identity).length)))
-      throw new ProtocolError(-32004, '无法核对本次登录的 Google 邮箱，请重新授权或检查 agy 版本')
+      throw new AccountIdentityError(
+        'unverified',
+        '无法核对本次登录的 Google 邮箱，请重新授权或检查 agy 版本',
+      )
     return { ...row.identity, ...comparable }
   }
 

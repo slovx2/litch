@@ -95,3 +95,53 @@ export function agyRowNote(row: AgyRow, defaultName: string): string | null {
   if (!row.email) return null
   return row.label ?? (row.isDefault ? defaultName : null)
 }
+
+export type AgyBlockKey =
+  | 'agy.legacyReadOnly'
+  | 'agy.noAccount'
+  | 'agy.state.unavailable'
+  | 'agy.state.signedOut'
+  | 'agy.state.mismatch'
+  | 'agy.state.deleted'
+
+export interface AgyAccountBlock {
+  key: AgyBlockKey
+  /** 是否可通过设备的 Antigravity 账号设置处理（旧目录只读历史不可通过账号设置恢复）。 */
+  manageable: boolean
+  tipKey?: 'agy.statusTip.mismatch' | 'agy.statusTip.unavailable'
+}
+
+function agySlotBlock(slot: Account | undefined): AgyAccountBlock | null {
+  if (!slot || slot.state === 'ready') return null
+  return {
+    key: `agy.state.${slot.state}`,
+    manageable: true,
+    ...(slot.state === 'mismatch'
+      ? { tipKey: 'agy.statusTip.mismatch' as const }
+      : slot.state === 'unavailable'
+        ? { tipKey: 'agy.statusTip.unavailable' as const }
+        : {}),
+  }
+}
+
+/** 已有会话的 Antigravity 账号阻塞原因（桌面与移动端共用）。 */
+export function agySessionBlock(
+  accountId: string | undefined,
+  roster: Roster | null,
+): AgyAccountBlock | null {
+  if (!accountId) return null
+  if (accountId !== 'default') return { key: 'agy.legacyReadOnly', manageable: false }
+  const slot = roster?.accounts.find((row) => row.id === roster.current)
+  return agySlotBlock(slot)
+}
+
+/** 新建会话或经理时生效 Antigravity 账号的阻塞原因。 */
+export function agySelectedBlock(
+  accountId: string | undefined,
+  roster: Roster | null,
+): AgyAccountBlock | null {
+  if (!accountId) return null
+  const slot = roster?.accounts.find((row) => row.id === accountId)
+  if (!slot) return { key: 'agy.noAccount', manageable: true }
+  return agySlotBlock(slot)
+}

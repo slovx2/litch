@@ -20,7 +20,14 @@ import { InstructionsTab } from './InstructionsTab.tsx'
 import { McpTab } from './McpTab.tsx'
 import { ModelsTab } from './ModelsTab.tsx'
 
-type Tab = 'runtime' | 'config' | 'accounts' | 'models' | 'mcp' | 'instructions'
+export type HarnessSettingsTab =
+  | 'runtime'
+  | 'config'
+  | 'accounts'
+  | 'models'
+  | 'mcp'
+  | 'instructions'
+type Tab = HarnessSettingsTab
 const TABS: readonly Tab[] = ['runtime', 'config', 'accounts', 'models', 'mcp', 'instructions']
 
 /** 订阅这个 harness 的详情设置。订不上（设备没了）是 'error' */
@@ -50,18 +57,19 @@ export function useHarnessConfig(
 interface PageProps {
   device: DeviceView
   harnessId: string
+  initialTab?: HarnessSettingsTab | undefined
   /** 回到设备详情 */
   onBack(): void
   /** 回到对话 */
   onClose(): void
 }
 
-export function HarnessSettingsPage({ device, harnessId, onBack, onClose }: PageProps) {
+export function HarnessSettingsPage({ device, harnessId, initialTab, onBack, onClose }: PageProps) {
   const t = useT()
   const view = useHarnessConfig(device.id, harnessId)
   const harness = device.harnesses.find((entry) => entry.id === harnessId)
   const name = t.harness(harnessId, harness?.name)
-  const [tab, setTab] = useState<Tab>('runtime')
+  const [tab, setTab] = useState<Tab>(initialTab ?? 'runtime')
 
   // Esc 回到设备详情。开着对话框的时候 Esc 归对话框
   useEffect(() => {

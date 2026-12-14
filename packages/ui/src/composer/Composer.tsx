@@ -27,7 +27,7 @@ import {
   useState,
 } from 'react'
 import { agyAccountOf } from '../../../protocol/src/agy-accounts.mjs'
-import { requestNewSession } from '../app/actions.ts'
+import { requestDevice, requestNewSession } from '../app/actions.ts'
 import { useT } from '../app/appearance.ts'
 import { nameOf } from '../app/device.ts'
 import { reasonOf } from '../app/errors.ts'
@@ -35,6 +35,7 @@ import { ImageViewer } from '../app/ImageViewer.tsx'
 import { Clip, Close, Icon, Send, Stop } from '../app/icons.tsx'
 import { currentPlatform } from '../app/platform.ts'
 import { useKey, useServices } from '../app/services.tsx'
+import { agySessionBlock } from '../devices/hconfig/agy-account-rows.ts'
 import { useAgyAccounts } from '../devices/hconfig/useAgyAccounts.ts'
 import {
   clearNotes,
@@ -131,6 +132,8 @@ interface ComposerProps {
   placeholder: string
   /** 发不了的原因（设备离线、所属的 harness 现在不可用）。有它的时候输入框还能写，只是不能发 */
   blocked: string | null
+  /** 阻塞提示旁附带的直达动作（如打开 Antigravity 账号设置）及补充 Tooltip */
+  blockedAction?: { label: string; run(): void; tip?: string | undefined } | null | undefined
   /** 底栏最前面另外放的东西（新建会话时选 harness 的那个选择器） */
   lead?: ReactNode
   /** 紧挨在输入框下面另外放的一排（新建对话页上选设备和工作区的那两个选择器） */
@@ -195,14 +198,18 @@ export function Composer(props: ComposerProps) {
   const { channel, replica } = useServices()
   const accountId = agyAccountOf(sessionId ?? '')
   const { roster } = useAgyAccounts(channel, deviceId, !!accountId && !hostBlocked)
-  const slot = roster?.accounts.find((row) => row.id === roster.current)
-  const blocked =
-    hostBlocked ??
-    (accountId && accountId !== 'default'
-      ? t('agy.legacyReadOnly')
-      : slot && slot.state !== 'ready'
-        ? t(`agy.state.${slot.state}`)
-        : null)
+  const agyBlock = hostBlocked ? null : agySessionBlock(accountId, roster)
+  const blocked = hostBlocked ?? (agyBlock ? t(agyBlock.key) : null)
+  const blockedAction =
+    props.blockedAction ??
+    (agyBlock?.manageable
+      ? {
+          label: t('agy.manageAccounts'),
+          run: () => requestDevice(deviceId, 'harness:agy:accounts'),
+          tip: agyBlock.tipKey ? t(agyBlock.tipKey) : undefined,
+        }
+      : null)
+  const blockedTip = blockedAction?.tip ?? (agyBlock?.tipKey ? t(agyBlock.tipKey) : undefined)
 
   /** 选中回答加的评论：按会话存在 drafts.ts 里，对话区也在看（原文上的标记） */
   const comments = useDraftComments(draftKey)
@@ -1267,13 +1274,30 @@ export function Composer(props: ComposerProps) {
         </div>
       ) : null}
       {stopError || error || imageStorageError || imagesRefused || blocked ? (
-        <div className="cmp-hint err">
-          {stopError ??
-            error ??
-            (imageStorageError ? t('composer.image.draftSave') : null) ??
-            (imagesRefused
-              ? t(noImages ? 'composer.image.harness' : 'composer.image.unsupported')
-              : blocked)}
+        <div
+          className="cmp-hint err"
+          title={
+            !stopError && !error && !imageStorageError && !imagesRefused ? blockedTip : undefined
+          }
+        >
+          <span>
+            {stopError ??
+              error ??
+              (imageStorageError ? t('composer.image.draftSave') : null) ??
+              (imagesRefused
+                ? t(noImages ? 'composer.image.harness' : 'composer.image.unsupported')
+                : blocked)}
+          </span>
+          {!stopError && !error && !imageStorageError && !imagesRefused && blockedAction ? (
+            <button
+              type="button"
+              className="cmp-hint-act"
+              data-act="blocked-action"
+              onClick={blockedAction.run}
+            >
+              {blockedAction.label}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </>

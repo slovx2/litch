@@ -1095,6 +1095,10 @@ export class AcpServer {
     )
   }
 
+  accountGeneration(): number | null {
+    return this.runtime.current()?.generation ?? null
+  }
+
   /** 本机和远程统一使用 agy acp --login，不调用 ACP authenticate。 */
   async startTerminalLogin(methodId: string) {
     if (this.agentId !== 'agy' || methodId !== 'oauth-personal')

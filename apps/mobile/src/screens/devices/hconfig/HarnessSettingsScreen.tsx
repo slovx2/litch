@@ -37,7 +37,7 @@ export function HarnessSettingsScreen({ route, navigation }: Props) {
   const t = useT()
   const device = useKey<DeviceView>(keys.device(deviceId))
   const view = useHarnessConfig(deviceId, harnessId)
-  const [tab, setTab] = useState<Tab>('runtime')
+  const [tab, setTab] = useState<Tab>(route.params.tab ?? 'runtime')
   const { leaveThen, unsaved, guards, dialog } = useLeave()
   // 返回（标题栏的、系统的、手势）：有没保存的改动先问，问完了再照原来的动作走；走的那一次不再拦
   const leaving = useRef(false)
