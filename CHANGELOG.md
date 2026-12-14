@@ -5,6 +5,28 @@ The project is still private in `package.json`; this file tracks release notes
 for maintainers preparing the next public release and does not change package
 versioning or publishing metadata.
 
+## 0.60.0（2026-12-14）
+
+### 中文
+
+- Antigravity 订阅会话可从已完成的回合分叉，新会话保留到该回合为止的对话和步骤清单。需要支持分叉和历史回放的 agy 1.5.30 或更高版本。
+- 切回 Antigravity 默认账号时会核对实际登录邮箱。若与已保存的账号冲突，可重新登录或核验后切换，无需删除账号。更新 agy 不再影响已保存的账号状态。
+- 新建或换过会话的 Antigravity 经理可以在原会话中更新自定义指令和刷新工具清单。若操作会使下一轮前缀缓存失效，保存前会提示确认。
+- Antigravity 转到后台的原生命令和子代理会显示在后台任务栏中。修复插话时计时不准、模型报错后回合卡住，以及重开会话后看护标记丢失的问题。
+- 桌面和手机优先显示 ACP 提供的命令摘要，展开后仍可查看原始命令与输出。步骤清单会随会话历史恢复，工具调用、命令输出和行内差异都能切换自动换行。
+- 通过异步审批读取文本文件时，每次最多可读取 64 KiB。超过上限时会提示如何分段读取。
+- 修复定时任务重复跟进后台命令、侧栏偶尔丢失未读或等待状态，以及窄屏看板中关联标记挤压标题的问题。
+
+### English
+
+- Fork an Antigravity subscription session at a completed turn to keep the conversation and plan through that point. Requires agy 1.5.30 or later with fork and history replay support.
+- Litch checks the signed-in email when switching back to the default Antigravity account. If it matches another saved account, sign in again or verify and switch without deleting either account. Updating agy no longer affects saved account status.
+- Antigravity managers can refresh tools and update custom instructions in place in new or reset sessions. Litch asks for confirmation if the change will invalidate the next turn’s prefix cache.
+- Native commands and subagents that Antigravity moves to the background now appear in the background task bar. Fixed inaccurate timing during mid-turn messages, stalled turns after model errors, and missing task monitoring indicators when reopening a session.
+- Desktop and mobile now show command summaries from ACP when available. Expand a step to see the original command and output. Plans are restored with session history, and you can toggle line wrapping for tool calls, command output, and inline diffs.
+- File reads with asynchronous approval now support up to 64 KiB of text per request and explain how to read larger files in chunks.
+- Fixed duplicate follow-ups for scheduled background commands, missing unread and waiting indicators in the sidebar, and crowded board titles on narrow screens.
+
 ## 0.59.0（2026-12-10）
 
 ### 中文
