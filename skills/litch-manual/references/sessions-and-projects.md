@@ -18,12 +18,16 @@ Claude 明确返回安全拒答时，对话区显示“被 Claude 安全策略�
 
 When Claude reports a safety refusal, the conversation shows “Blocked by Claude safety policy” and any available original message. The turn is marked failed and the sidebar shows an error. Reopening preserves the result; a later successful turn clears the error state. Failed automatic wrap-up reminders also show their error. Litch does not bypass the refusal.
 回合结束后若仍有后台任务，继续显示后台任务标识。
+重新载入会话时，即使只能只读打开，设备返回的后台任务也会同步到侧栏和输入框上方的后台任务条。载入期间任务已结束的，以设备发来的最新状态为准。
 从经理建议卡开始的工作线遵循同样的规则；回合中收到追加消息不表示回合结束，运行标识保持到回合完成。
 切换到其他会话后，原会话的侧栏状态仍持续更新。
 
 Sidebar activity follows live turns in open conversations. Selecting a row or clearing unread
 does not hide running, waiting or background-task indicators. Background activity remains visible
 after the foreground turn ends.
+Reloading a conversation, even in read-only mode, updates the sidebar and the background task
+bar above the composer with tasks reported by the device. If a task finishes during loading,
+the latest update takes precedence.
 Worklines started from manager suggestions follow the same rules. Additional messages during
 a turn do not end it; the running indicator stays until the turn finishes.
 Switching to another conversation does not stop sidebar status updates for the previous one.

@@ -961,7 +961,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
   let session = 0
   let online = false
   /** 取目录期间到达的目录通知先攒着，取完再处理，免得被旧的列表结果盖掉 */
-  let held: { method: string; params: unknown }[] | null = null
+  let held: (() => void)[] | null = null
   /** 正在取目录的有几处（全量对账，或者某个 harness 恢复之后的补取）。都取完了才放攒着的通知 */
   let holders = 0
   const unknownNotes = new Set<string>()
@@ -1389,7 +1389,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
   }
 
   /**
-   * 这一刻是谁在改会话对象：收到的通知的方法名、thread/read、thread/list。后台任务数掉到 0 时
+   * 这一刻是谁在改会话对象：收到的通知的方法名、thread/read、thread/resume、thread/list。后台任务数掉到 0 时
    * 写进诊断（background.drop），好分清是哪条消息让输入框上方那一行没了
    */
   let changeCause = 'other'
@@ -1764,7 +1764,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     if (holders > 0) return
     const pending = held ?? []
     held = null
-    for (const entry of pending) route(entry.method, entry.params)
+    for (const apply of pending) apply()
   }
 
   /**
@@ -1979,13 +1979,9 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     'litch/thread/toolLoading/changed': ({ threadId, toolLoading }) =>
       patchThread(threadId, { litchToolLoading: toolLoading } as Partial<Thread>),
     // 后台任务的集合变了（整份）。只发给声明了 backgroundTasks 的连接；没打开过的会话也发，侧栏要标
-    'litch/thread/background/changed': ({ threadId, tasks, wakesOnFinish, nativeWake }) =>
-      patchThread(threadId, {
-        litchBackground:
-          tasks.length > 0 || nativeWake
-            ? { tasks, wakesOnFinish, ...(nativeWake ? { nativeWake } : {}) }
-            : undefined,
-      }),
+    // 空集合也保留独立引用：即使原先没任务，也要能辨别载入期间收到过清空。投影仍按空集合显示。
+    'litch/thread/background/changed': ({ threadId, ...litchBackground }) =>
+      patchThread(threadId, { litchBackground }),
   }
 
   const route = (method: string, params: unknown) => {
@@ -1993,7 +1989,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     const handler = (routes as Record<string, ((params: never) => void) | undefined>)[method]
     if (handler) {
       causedBy(method, () => handler(params as never))
-    } else if (live.notification(method, params)) {
+    } else if (causedBy(method, () => live.notification(method, params))) {
       // 会话里的事，已经交给打开着的那个会话了。子代理线程的回合开始、结束另记一份：
       // 父会话的子代理列表照它写状态，子线程自己开没开着都一样
       if (method === 'turn/started' || method === 'turn/completed') {
@@ -2640,9 +2636,9 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       if (machineProcess(method, params)) return
       // 终端的输出和进程的增减：量大、和会话目录无关，不经下面那几道
       if (terminals.notification(method, params)) return
-      // 目录的通知在对账期间先攒着；会话里的通知不碰目录，不用等
-      if (method in routes) {
-        if (held) held.push({ method, params })
+      // 设置通知也可能携带会话对象，与目录更新按接收顺序一起放出。
+      if (method in routes || method === 'thread/settings/updated') {
+        if (held) held.push(() => route(method, params))
         // 身份重试可能一直没结果；等待期间不攒目录通知，恢复时直接全量取。
         else if (!identificationSlow) route(method, params)
       } else route(method, params)
@@ -2759,6 +2755,39 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       })
     },
     started: (thread) => upsertThread(keepKnownBackground(thread)),
+    beginBackgroundLoad(sessionId) {
+      // 只比较集合引用，标题、已读、前台状态等无关变化不阻止补回。通知每次整份替换（包括清空）。
+      const before = backgroundOf(threads.get(sessionId))
+      return ({ thread, method }) => {
+        const next = backgroundOf(thread)
+        if (
+          thread.id !== sessionId ||
+          !Array.isArray(next?.tasks) ||
+          next.tasks.some((task) => !task?.id || !task.status)
+        )
+          return
+        const apply = () => {
+          const known = threads.get(sessionId)
+          if (!known) return
+          const current = backgroundOf(known)
+          // 对账的列表可能恰好漏了这个字段；有明确集合时才按引用判断是否已更新。
+          if (current && (current !== before || JSON.stringify(current) === JSON.stringify(next)))
+            return
+          // 已有终态的同一任务不能被迟到的运行中快照重新点亮。
+          if (
+            before?.tasks.some(
+              (task) =>
+                task.status !== 'running' &&
+                next.tasks.some((entry) => entry.id === task.id && entry.status === 'running'),
+            )
+          )
+            return
+          causedBy(method, () => patchThread(sessionId, { litchBackground: next }))
+        }
+        if (held) held.push(apply)
+        else apply()
+      }
+    },
     turnStateChanged(sessionId, running) {
       const known = threads.get(sessionId)
       if (!known || (known.status?.type === 'active') === running) return

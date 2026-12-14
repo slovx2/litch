@@ -101,6 +101,12 @@ import {
 import { resumeAfterRecovery } from './resume-retry.mjs'
 import { staleView, trimView, type ViewStore } from './view-store.mjs'
 
+interface LoadedView {
+  view: SessionView
+  thread: Thread
+  method: 'thread/resume' | 'thread/read'
+}
+
 export interface LiveHost {
   beforeInput?(sessionId: string): Promise<void> | undefined
   recoverySupported?(): boolean
@@ -136,6 +142,8 @@ export interface LiveHost {
   touched(sessionId: string, said?: string): void
   /** 刚建了一个会话。设备据此把它放进侧栏，不等对面的通知 */
   started(thread: Thread): void
+  /** 从发起载入到接受快照之间，后台集合可能已由通知更新。 */
+  beginBackgroundLoad(sessionId: string): (snapshot: LoadedView) => void
   /** 已载入的实时回合状态改变，同步侧栏摘要，不依赖另一条状态广播的到达顺序。 */
   turnStateChanged?(sessionId: string, running: boolean): void
   rememberCapabilities?(thread: Thread): void
@@ -1102,8 +1110,6 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
       ]),
     // 其他客户端或引擎改了设置：按通知字段同步，不要求通知额外嵌入 thread。
     'thread/settings/updated': (live, { threadSettings }) => {
-      const thread = (threadSettings as typeof threadSettings & { thread?: Thread })?.thread
-      if (thread) host.started(thread)
       if (live.view) {
         if (live.configurationRollback)
           live.configurationRollback = updatedSettings(
@@ -1327,7 +1333,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
       emit(live, [{ op: 'session.history', history: { ...live.view.history, loading: false } }])
   }
 
-  const fetchView = async (live: Live, cancel: Cancel): Promise<SessionView> => {
+  const fetchView = async (live: Live, cancel: Cancel): Promise<LoadedView> => {
     const scope = (thread: Thread) => {
       host.rememberCapabilities?.(thread)
       return { deviceId: host.deviceId, harness: host.harnessFor(thread) }
@@ -1341,14 +1347,19 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
         history: { hasMore: cursor !== null, loading: false, error: null },
       }
     }
-    const readOnly = async () => {
+    const readOnly = async (note: SessionView['note']): Promise<LoadedView> => {
+      const result = (thread: Thread, view: SessionView): LoadedView => ({
+        method: 'thread/read',
+        thread,
+        view: { ...view, live: false, note },
+      })
       try {
         const { thread } = await host.request(
           'thread/read',
           { threadId: live.id, includeTurns: false },
           options,
         )
-        if (thread.turns?.length) return projectThread(thread, scope(thread))
+        if (thread.turns?.length) return result(thread, projectThread(thread, scope(thread)))
         const page = await host.request(
           'thread/turns/list',
           {
@@ -1358,7 +1369,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
           options,
         )
         const first = historyPage(thread, page)
-        return paged(first.thread, first.cursor)
+        return result(thread, paged(first.thread, first.cursor))
       } catch (error) {
         if (!lacksPaging(error)) throw error
         const { thread } = await host.request(
@@ -1366,16 +1377,12 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
           { threadId: live.id, includeTurns: true },
           options,
         )
-        return projectThread(thread, scope(thread))
+        return result(thread, projectThread(thread, scope(thread)))
       }
     }
     if (live.loadingArchived) {
       // 归档着的会话：只取历史来看，不恢复、不订阅。要接着聊得先把它放回来
-      return {
-        ...(await readOnly()),
-        live: false,
-        note: phrase('session.archived'),
-      }
+      return readOnly(phrase('session.archived'))
     }
     try {
       let paging = true
@@ -1427,10 +1434,14 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
         for (const item of turn.items) reconcileInput(live, item)
       const view = first ? paged(thread, first.cursor) : projectThread(thread, scope(thread))
       return {
-        ...view,
-        settings: projectSettings(resumed, presetsOf(view.harness, live.id)),
-        proposals: await proposalsOf(live.id, options),
-        goal: await goalOf(live.id, view.harness, options),
+        method: 'thread/resume',
+        thread,
+        view: {
+          ...view,
+          settings: projectSettings(resumed, presetsOf(view.harness, live.id)),
+          proposals: await proposalsOf(live.id, options),
+          goal: await goalOf(live.id, view.harness, options),
+        },
       }
     } catch (error) {
       // 只有对面明确说“订阅不了”才退回去只取历史；断线、超时照常报错。
@@ -1448,19 +1459,17 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
           live.loadingArchived = true
           host.archiveFound?.(live.id)
         }
-        return { ...(await readOnly()), live: false, note: phrase('session.archived') }
+        return readOnly(phrase('session.archived'))
       }
       host.log(`订阅会话 ${live.id} 失败，改为只读载入：${error.message}`)
-      return {
-        ...(await readOnly()),
-        live: false,
+      return readOnly(
         // 被别处的 codex 用着：说清楚是怎么回事、该怎么办，不甩一句原话
-        note: isManagerResetWaiting(error)
+        isManagerResetWaiting(error)
           ? phrase('manager.resetWaiting')
           : isHeldElsewhere(error)
             ? phrase('session.heldElsewhere')
             : phrase('session.readOnly', { message: error.message }),
-      }
+      )
     }
   }
 
@@ -1523,10 +1532,13 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
     live.loading = cancel
     live.loadingArchived = host.shelved(live.id)
     live.held = []
+    const syncBackground = host.beginBackgroundLoad(live.id)
     return fetchView(live, cancel).then(
-      (view) => {
+      (snapshot) => {
         if (cancel.signal.aborted) return
+        const { view } = snapshot
         live.loading = null
+        if (!live.loadingArchived) syncBackground(snapshot)
         const reached = live.view?.goalReached ?? null
         live.alias.clear()
         live.echo.clear()
@@ -2567,7 +2579,14 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
       if (!(method in notes)) return false
       const threadId = (params as { threadId?: unknown } | null)?.threadId
       const live = typeof threadId === 'string' ? sessions.get(threadId) : undefined
-      if (live) deliver(live, method, params)
+      if (live) {
+        // 目录跟着通知的到达顺序走。只缓冲视图增量，免得重放旧设置时覆盖后到的后台完成通知。
+        if (method === 'thread/settings/updated') {
+          const thread = (params as { threadSettings?: { thread?: Thread } }).threadSettings?.thread
+          if (thread && thread.id === live.id) host.started(thread)
+        }
+        deliver(live, method, params)
+      }
       return true
     },
 

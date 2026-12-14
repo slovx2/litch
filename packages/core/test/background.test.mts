@@ -2,7 +2,7 @@
 // 不报的从已结束回合里还 inProgress 的命令派生；回合上的 litchOrigin 进 TurnView.origin
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { ThreadItem } from '../../protocol/src/index.mjs'
+import type { LitchBackground, ThreadItem } from '../../protocol/src/index.mjs'
 import { abilitiesOf } from '../src/device/harness.mjs'
 import {
   connectChannel,
@@ -33,6 +33,7 @@ import {
 import { projectTurn } from '../src/projection/session.mjs'
 import { deviceWorld, features } from './device-world.mjs'
 import { harness } from './fake-device.mjs'
+import { type Handler, RpcFailure } from './fake-server.mjs'
 import { thread, turn, userText } from './fixtures.mjs'
 import { fakeClock, settle } from './helpers.mjs'
 import { watchSession } from './wire.mjs'
@@ -53,6 +54,199 @@ const commandItem = (id: string, status: 'inProgress' | 'completed'): ThreadItem
     exitCode: status === 'completed' ? 0 : null,
     durationMs: null,
   }) as ThreadItem
+
+const monitor: LitchBackground = {
+  tasks: [{ id: 'monitor-1', kind: 'monitor', title: '等待构建', status: 'running' }],
+  wakesOnFinish: true,
+}
+const cleared: LitchBackground = { tasks: [], wakesOnFinish: false }
+const completed: LitchBackground = {
+  ...monitor,
+  tasks: monitor.tasks.map((task) => ({ ...task, status: 'completed' })),
+}
+const readOnly = {
+  'thread/resume': () => {
+    throw new RpcFailure(-32000, 'read only')
+  },
+}
+
+async function backgroundWorld(extra: Record<string, Handler> = {}, initial?: LitchBackground) {
+  const source = {
+    ...thread({ id: 'a', name: '目录标题', turns: [turn('t1', [userText('u1', '等构建')])] }),
+    ...(initial ? { litchBackground: initial } : {}),
+  }
+  const agy = harness('agy', {
+    declaration: { features: features({ backgroundTasks: true }) },
+    threads: [source],
+  })
+  const world = deviceWorld([agy], { extra })
+  world.core.start()
+  await settle()
+  return { ...world, source, summary: () => world.side.sessions.get('a') }
+}
+
+for (const method of ['thread/resume', 'thread/read']) {
+  test(`BG-CORE-011 重开时用 ${method} 补回目录漏掉的看护和后台条，只更新后台集合`, async () => {
+    const world = await backgroundWorld(method === 'thread/read' ? readOnly : {})
+    const first = watchSession(world.core)
+    await settle()
+    assert.ok(first.seen.view)
+    first.close()
+    world.time.advance(11 * 60_000)
+    await settle()
+    world.source.litchBackground = monitor
+    world.source.name = '旧标题'
+    const before = world.summary()
+    assert.equal(before?.background, null)
+    const reopened = watchSession(world.core)
+    await settle()
+    const view = reopened.seen.view
+    assert.ok(view)
+    assert.equal(view.live, method === 'thread/resume')
+    assert.equal(world.sent(method).length, 2)
+    const summary = world.summary()
+    assert.ok(summary)
+    assert.deepEqual(summary, { ...before, background: projectBackground(monitor) })
+    const reported = sessionBackground(
+      view.can.backgroundTasks,
+      summary.background,
+      view.turns,
+      view.items,
+    )
+    assert.equal(backgroundHint(backgroundEntries(reported, view.agents)), 1)
+    reopened.close()
+  })
+}
+
+for (const method of ['thread/resume', 'thread/read']) {
+  test(`BG-CORE-012 ${method} 缺字段保留原集合，明确空集合清除并记录来源`, async () => {
+    const world = await backgroundWorld(method === 'thread/read' ? readOnly : {}, monitor)
+    delete world.source.litchBackground
+    const watched = watchSession(world.core)
+    await settle()
+    assert.ok(watched.seen.view)
+    assert.equal(world.summary()?.background?.running, 1)
+    world.source.litchBackground = cleared
+    world.peer.last().notify('thread/reverted', { threadId: 'a' })
+    await settle()
+    assert.equal(world.summary()?.background, null)
+    assert.deepEqual(
+      world.traces.filter((e) => e.event === 'background.drop').map((e) => e.fields.cause),
+      [method],
+    )
+    watched.close()
+  })
+}
+
+// 已经拿到后台快照，但补历史还没返回。这里能同时检查最终采纳时机和通知顺序。
+async function pendingHistory(initial?: LitchBackground) {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const world = await backgroundWorld(
+    {
+      'thread/turns/list': async () => {
+        await gate
+        return { data: [], nextCursor: null }
+      },
+    },
+    initial,
+  )
+  world.source.turns = []
+  world.source.litchBackground = monitor
+  const watched = watchSession(world.core)
+  await settle()
+  assert.equal(world.sent('thread/turns/list').length, 1)
+  assert.equal(watched.seen.view, null)
+  return { ...world, watched, release }
+}
+
+for (const [name, latest] of Object.entries({
+  清空: cleared,
+  完成: completed,
+  新看护: {
+    ...monitor,
+    tasks: monitor.tasks.map((task) => ({ ...task, id: 'monitor-2' })),
+  },
+})) {
+  test(`BG-CORE-013 载入期间收到${name}通知，旧快照不能覆盖`, async () => {
+    const world = await pendingHistory()
+    assert.equal(world.summary()?.background, null)
+    world.peer.last().notify('litch/thread/background/changed', { threadId: 'a', ...latest })
+    await settle()
+    world.release()
+    await settle()
+    assert.ok(world.watched.seen.view)
+    assert.deepEqual(world.summary()?.background, projectBackground(latest))
+    world.watched.close()
+  })
+}
+
+test('BG-CORE-014 载入期间取消订阅，已经返回的看护不能写入目录', async () => {
+  const world = await pendingHistory()
+  world.watched.close()
+  world.release()
+  await settle()
+  assert.equal(world.summary()?.background, null)
+})
+
+test('BG-CORE-015 设置通知的清空按原方法归因，回放设置不能覆盖之后收到的终态', async () => {
+  const world = await pendingHistory(monitor)
+  const settings = (litchBackground: LitchBackground) =>
+    world.peer.last().notify('thread/settings/updated', {
+      threadId: 'a',
+      threadSettings: { thread: { ...world.source, harness: 'agy', litchBackground } },
+    })
+  settings(cleared)
+  settings(monitor)
+  world.peer.last().notify('litch/thread/background/changed', { threadId: 'a', ...completed })
+  await settle()
+  world.release()
+  await settle()
+  assert.ok(world.watched.seen.view)
+  assert.deepEqual(world.summary()?.background, projectBackground(completed))
+  assert.deepEqual(
+    world.traces.filter((e) => e.event === 'background.drop').map((e) => e.fields.cause),
+    ['thread/settings/updated', 'litch/thread/background/changed'],
+  )
+  world.watched.close()
+})
+
+test('BG-CORE-016 已结束的看护不能被同一任务的旧运行快照复活', async () => {
+  const world = await backgroundWorld({}, completed)
+  world.source.litchBackground = monitor
+  const watched = watchSession(world.core)
+  await settle()
+  assert.ok(watched.seen.view)
+  assert.deepEqual(world.summary()?.background, projectBackground(completed))
+  watched.close()
+})
+
+test('BG-CORE-017 会话先于目录返回，目录对账结束时仍能补回看护', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const world = await backgroundWorld({
+    'thread/list': async () => {
+      await gate
+      return {
+        data: [{ ...thread({ id: 'a', name: '目录标题' }), harness: 'agy' }],
+        nextCursor: null,
+      }
+    },
+  })
+  world.source.litchBackground = monitor
+  const watched = watchSession(world.core)
+  await settle()
+  assert.ok(watched.seen.view)
+  assert.equal(world.summary(), undefined)
+  release()
+  await settle()
+  assert.deepEqual(world.summary()?.background, projectBackground(monitor))
+  watched.close()
+})
 
 test('BG-CORE-NATIVE 登记与暂停状态进入任务投影，未知状态不展示', () => {
   const background = projectBackground({
