@@ -425,6 +425,90 @@ async function prompt(params: any): Promise<object> {
       say('\n⚠ Verification Required\n')
       break
     }
+    case 'fixture-native-bg-text': {
+      const holdMs = Number(rest[0] ?? 80)
+      notify(sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'call-native-bg',
+        title: 'grep -r pattern',
+        kind: 'execute',
+        status: 'in_progress',
+        rawInput: { command: 'grep -r pattern' },
+      })
+      await sleep(15)
+      say('命令已后台化，先继续处理')
+      await sleep(holdMs)
+      notify(sessionId, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'call-native-bg',
+        status: 'completed',
+        rawOutput: { exitCode: 0, output: 'done' },
+      })
+      say('后台命令已完成')
+      break
+    }
+    case 'fixture-native-bg-hang': {
+      notify(sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'call-native-hang',
+        title: 'grep foo',
+        kind: 'execute',
+        status: 'in_progress',
+        rawInput: { command: 'grep foo' },
+      })
+      await sleep(10)
+      notify(sessionId, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'call-native-hang',
+        status: 'in_progress',
+        content: [
+          {
+            type: 'content',
+            content: { type: 'text', text: 'Tool is running as a background task.' },
+          },
+        ],
+      })
+      await stopped
+      break
+    }
+    case 'fixture-steer-wait-tool': {
+      notify(sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'call-before-steer',
+        title: '长工具',
+        kind: 'execute',
+        status: 'in_progress',
+        rawInput: { command: 'sleep 1' },
+      })
+      say('工具已起，等待插话')
+      await stopped
+      break
+    }
+    case 'fixture-steer-finish-tool': {
+      notify(sessionId, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'call-before-steer',
+        status: 'completed',
+        rawOutput: { exitCode: 0, output: 'ok' },
+      })
+      notify(sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'call-after-steer',
+        title: '插话后工具',
+        kind: 'execute',
+        status: 'in_progress',
+        rawInput: { command: 'echo after' },
+      })
+      await sleep(10)
+      notify(sessionId, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'call-after-steer',
+        status: 'completed',
+        rawOutput: { exitCode: 0, output: 'after' },
+      })
+      say('插话工具完成')
+      break
+    }
     // 照 agy 的压缩：不推正文，压完报一次占用；历史换成一条摘要
     case '/compact': {
       await Promise.race([stopped, sleep(Number(process.env.FAKE_ACP_COMPACT_MS ?? 0))])
@@ -843,6 +927,25 @@ async function prompt(params: any): Promise<object> {
       say('起好了')
       break
     default:
+      if (process.env.FAKE_ACP_WAKE_TOOL === '1' && /background/i.test(text)) {
+        notify(sessionId, {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'call-wake-tool',
+          title: '唤醒后检查',
+          kind: 'execute',
+          status: 'in_progress',
+          rawInput: { command: 'echo wake' },
+        })
+        await sleep(10)
+        notify(sessionId, {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'call-wake-tool',
+          status: 'completed',
+          rawOutput: { exitCode: 0, output: 'wake' },
+        })
+        say('唤醒工具完成')
+        break
+      }
       say(`收到：${text}`)
   }
   cancels.delete(sessionId)

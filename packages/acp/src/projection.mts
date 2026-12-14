@@ -333,6 +333,7 @@ export class Projection {
     if (type === 'agentMessage') {
       item.text += text
       notify('item/agentMessage/delta', { turnId: turn.id, itemId: item.id, delta: text })
+      if (!this.replaying && text.trim()) this.onAgentText?.(turn.id)
     } else {
       item.summary[0] += text
       notify('item/reasoning/summaryTextDelta', {
@@ -507,6 +508,7 @@ export class Projection {
     let state = this.tools.get(id)
     // 调用号只在一个回合里认：别的回合用过的同一个号（有的 agent 每回合从头数）是新的调用
     if (state && this.active && state.turn !== this.active) state = undefined
+    const isNew = !state
     if (!state) {
       const turn = this.active
       if (!turn) return
@@ -530,13 +532,40 @@ export class Projection {
       this.put(turn, item, false, notify)
       this.toolAdded()
     }
+    const wasInProgress = state.item.status === 'inProgress'
     this.mergeTool(state, update, notify)
+    if (!this.replaying && (isNew || wasInProgress))
+      this.onToolUpdate?.({
+        turnId: state.turn.id,
+        toolCallId: id,
+        item: state.item,
+        update,
+        startedMs: state.startedMs,
+        isNew,
+        declined: state.declined,
+      })
   }
 
   /** 认出会话的动态工具（AcpServer 设，见 client-tools.mts 的 matchDynamicTool） */
   dynamicTool: (toolCall: any) => DynamicToolSpec | null = () => null
   /** 有了新的工具条目（AcpServer 设）：等着认领的 MCP 调用再找一遍 */
   toolAdded: () => void = () => {}
+  /** 非回放回合收到工具创建或更新后通知（仅 agy 用于跟踪原生后台化工具） */
+  onToolUpdate?: (event: {
+    turnId: string
+    toolCallId: string
+    item: any
+    update: any
+    startedMs: number
+    isNew: boolean
+    declined: boolean
+  }) => void
+  /** 非回放回合输出新正文文本后通知 */
+  onAgentText?: (turnId: string) => void
+  /** 未识别条目被认领为动态工具时通知 */
+  onToolClaimedDynamic?: (itemId: string) => void
+  /** 回合收尾残留条目之后、发送 turn/completed 之前通知 */
+  onTurnFinished?: (turnId: string, status: 'completed' | 'interrupted' | 'failed') => void
 
   /** harness 标识：MCP 条目的 server 记成它（AcpServer 设） */
   server = 'acp'
@@ -701,6 +730,7 @@ export class Projection {
       const index = turn.items.indexOf(state.item)
       state.item = dynamicItem(state.item.id, spec, args)
       if (index >= 0) turn.items[index] = state.item
+      this.onToolClaimedDynamic?.(state.item.id)
     } else state.item.arguments = args ?? {}
     if (JSON.stringify(state.item) !== before)
       notify('item/started', { turnId: turn.id, item: state.item })
@@ -852,6 +882,7 @@ export class Projection {
         state.item.error = { message: '工具调用未获允许' }
       notify('item/completed', { turnId: turn.id, item: state.item })
     }
+    if (!this.replaying && !preserveTools) this.onTurnFinished?.(turn.id, turn.status)
     turn.completedAt = Math.floor(time / 1000)
     turn.durationMs = this.replaying
       ? null

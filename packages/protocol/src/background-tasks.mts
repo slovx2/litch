@@ -62,6 +62,9 @@ export const BACKGROUND_TASKS_NOTIFICATION = {
 /** 每个会话最多留多少个结束过的任务 */
 export const BACKGROUND_ENDED_LIMIT = 50
 
+/** Antigravity 原生后台任务在集合里的标识前缀：只读展示，ACP 无按原生任务 ID 单独停止的接口 */
+export const AGY_NATIVE_BACKGROUND_PREFIX = 'agy-native:'
+
 /** 运行中的在前（按开始时间），结束过的在后（按结束时间倒序），结束过的最多留 BACKGROUND_ENDED_LIMIT 个 */
 export function orderBackgroundTasks(tasks: Iterable<LitchBackgroundTask>): LitchBackgroundTask[] {
   const running: LitchBackgroundTask[] = []

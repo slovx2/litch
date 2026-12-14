@@ -39,10 +39,14 @@ export class TurnTiming {
   private readonly now: () => number
   private readonly start: number
   private sent: number | null = null
-  private prompting = false
+  private inFlightPrompts = 0
   private ended = false
   private first = new Set<string>()
   private tools = new Map<string, { start: number | null; ended: boolean }>()
+
+  private get prompting(): boolean {
+    return this.inFlightPrompts > 0
+  }
 
   constructor(
     log: JsonlLog | null,
@@ -69,15 +73,22 @@ export class TurnTiming {
 
   prompt(generation: number): RequestTiming {
     let requestId: number | undefined
+    let active = false
     return {
       sent: (id) => {
         requestId = id
-        this.sent = this.now()
-        this.prompting = true
+        if (!active) {
+          active = true
+          this.inFlightPrompts++
+        }
+        this.sent ??= this.now()
         this.mark('prompt.sent', { method: 'session/prompt', generation, requestId })
       },
       ended: (outcome, stopReason) => {
-        this.prompting = false
+        if (active) {
+          active = false
+          this.inFlightPrompts = Math.max(0, this.inFlightPrompts - 1)
+        }
         this.mark('prompt.ended', {
           method: 'session/prompt',
           generation,

@@ -340,3 +340,173 @@ test('假 agy 端到端：attach/flush、两会话与多回合、审批和终端
     await isolated.restore()
   }
 })
+
+test('TurnTiming 多条在途 session/prompt 交错返回后仍完整记录工具且不误报 unfinished', () => {
+  const { rows, timing, set } = fixture()
+  set(10)
+  const p1 = timing.prompt(1)
+  p1.sent(101)
+  set(20)
+  timing.update({ sessionUpdate: 'tool_call', toolCallId: 'tool-before' })
+  set(30)
+  const p2 = timing.prompt(1)
+  p2.sent(102)
+  set(40)
+  // 第一条 prompt 先结束（模拟 agy 插话后首条 prompt 回 end_turn），此时仍有 p2 在途
+  p1.ended('ok', 'end_turn')
+  // 重复结束不会使引用计数变负
+  p1.ended('ok', 'end_turn')
+  set(50)
+  timing.update({
+    sessionUpdate: 'tool_call_update',
+    toolCallId: 'tool-before',
+    status: 'completed',
+  })
+  set(60)
+  timing.update({ sessionUpdate: 'tool_call', toolCallId: 'tool-after' })
+  const endReq = timing.request({ requestId: 'req-1', method: 'session/request_permission' })
+  assert.ok(endReq, '首条 prompt 返回后只要仍有在途 prompt，反向请求计时不应丢失')
+  set(70)
+  endReq('ok', 'selected')
+  set(80)
+  timing.update({
+    sessionUpdate: 'tool_call_update',
+    toolCallId: 'tool-after',
+    status: 'completed',
+  })
+  set(90)
+  p2.ended('ok', 'end_turn')
+  set(100)
+  timing.finish('completed')
+
+  assert.equal(rows.filter((r) => r.event === 'acp.prompt.sent').length, 2)
+  assert.deepEqual(
+    rows.filter((r) => r.event === 'acp.tool.started').map((r) => r.toolCallId),
+    ['tool-before', 'tool-after'],
+  )
+  assert.deepEqual(
+    rows.filter((r) => r.event === 'acp.tool.ended').map((r) => [r.toolCallId, r.durationMs]),
+    [
+      ['tool-before', 30],
+      ['tool-after', 20],
+    ],
+  )
+  assert.equal(rows.filter((r) => r.event === 'acp.request.ended').length, 1)
+  assert.equal(rows.filter((r) => r.event === 'acp.tool.unfinished').length, 0)
+})
+
+test('假 agy 端到端：turn/steer 插话后首条 prompt 先返，后续工具计时完整且无 tool.unfinished', async () => {
+  const isolated = await isolate({ CHA_ACP_AGENT: 'agy', FAKE_ACP_STEER: '1' })
+  const path = join(isolated.root, 'logs', 'agy', 'rpc.jsonl')
+  const server = new AcpServer(
+    isolated.home,
+    {
+      ...isolated.env,
+      CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
+      CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+    },
+    createJsonlLog(path, { source: 'agy' }),
+  )
+  const desktop = client(server)
+  try {
+    await desktop.call('initialize', { clientInfo: { name: 'test', version: '0' } })
+    const { thread } = await desktop.call('thread/start', { cwd: isolated.cwd })
+    const { turn } = await desktop.call('turn/start', {
+      threadId: thread.id,
+      input: text('fixture-steer-wait-tool'),
+    })
+    await desktop.until('item/agentMessage/delta', (p) => p.delta === '工具已起，等待插话')
+    await desktop.call('turn/steer', {
+      threadId: thread.id,
+      expectedTurnId: turn.id,
+      input: text('fixture-steer-finish-tool'),
+    })
+    await desktop.until('turn/completed', (p) => p.turn.id === turn.id)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    const rows = (await readFile(path, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .filter((r) => r.turnId === turn.id)
+
+    assert.equal(rows.filter((r) => r.event === 'acp.prompt.sent').length, 2)
+    assert.equal(rows.filter((r) => r.event === 'acp.prompt.ended').length, 2)
+    assert.deepEqual(
+      rows.filter((r) => r.event === 'acp.tool.started').map((r) => r.toolCallId),
+      ['call-before-steer', 'call-after-steer'],
+    )
+    assert.deepEqual(
+      rows.filter((r) => r.event === 'acp.tool.ended').map((r) => r.toolCallId),
+      ['call-before-steer', 'call-after-steer'],
+    )
+    assert.equal(rows.filter((r) => r.event === 'acp.tool.unfinished').length, 0)
+  } finally {
+    await server.close()
+    await isolated.restore()
+  }
+})
+
+test('假 agy 端到端：steerShellWake 插话注入后仍记录完整 prompt 与工具计时', async () => {
+  const isolated = await isolate({
+    CHA_ACP_AGENT: 'agy',
+    FAKE_ACP_STEER: '1',
+    FAKE_ACP_WAKE_TOOL: '1',
+  })
+  const path = join(isolated.root, 'logs', 'agy', 'rpc.jsonl')
+  const server = new AcpServer(
+    isolated.home,
+    {
+      ...isolated.env,
+      CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
+      CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+    },
+    createJsonlLog(path, { source: 'agy' }),
+  )
+  const desktop = client(server)
+  try {
+    await desktop.call('initialize', {
+      clientInfo: { name: 'test', version: '0' },
+      capabilities: { litchExtensions: ['backgroundTasks'] },
+    })
+    const { thread } = await desktop.call('thread/start', { cwd: isolated.cwd })
+    const { turn } = await desktop.call('turn/start', {
+      threadId: thread.id,
+      input: text('wait'),
+    })
+    await desktop.until('item/agentMessage/delta', (p) => p.delta === '等着')
+    assert.ok(server.shells)
+    server.shells.start(
+      thread.id,
+      {
+        command: 'echo wake-done',
+        title: 'wake-test',
+        wakeOnExit: true,
+        purpose: 'check wake timing',
+      },
+      isolated.cwd,
+    )
+    await desktop.until('turn/completed', (p) => p.turn.id === turn.id)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    const rows = (await readFile(path, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .filter((r) => r.turnId === turn.id)
+
+    assert.ok(rows.some((r) => r.event === 'acp.shellWake.steered'))
+    assert.equal(rows.filter((r) => r.event === 'acp.prompt.sent').length, 2)
+    assert.equal(rows.filter((r) => r.event === 'acp.prompt.ended').length, 2)
+    assert.deepEqual(
+      rows.filter((r) => r.event === 'acp.tool.started').map((r) => r.toolCallId),
+      ['call-wake-tool'],
+    )
+    assert.deepEqual(
+      rows.filter((r) => r.event === 'acp.tool.ended').map((r) => r.toolCallId),
+      ['call-wake-tool'],
+    )
+    assert.equal(rows.filter((r) => r.event === 'acp.tool.unfinished').length, 0)
+  } finally {
+    await server.close()
+    await isolated.restore()
+  }
+})

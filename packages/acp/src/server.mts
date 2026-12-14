@@ -2,7 +2,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { BACKGROUND_TASKS_NOTIFICATION } from '../../protocol/src/background-tasks.mjs'
+import {
+  BACKGROUND_TASKS_NOTIFICATION,
+  orderBackgroundTasks,
+} from '../../protocol/src/background-tasks.mjs'
 import { AGY_EXTERNAL_NAMESPACE } from '../../protocol/src/client-tools-agy-external.mjs'
 import { EXTENSION } from '../../protocol/src/device.mjs'
 import {
@@ -58,6 +61,7 @@ import {
   readContextUsage,
 } from './agy-compact.mjs'
 import { type AgyFailure, agyRpcFailure, agyTerminalFailure } from './agy-failure.mjs'
+import { AgyNativeBackground } from './agy-native-background.mjs'
 import { AGY_WAIT_RULE } from './agy-shell.mjs'
 import { AGY_AUTO_MODE, allowOnce, reportedMcpTool, requestPermission } from './approvals.mjs'
 import {
@@ -258,6 +262,7 @@ export class AcpServer {
   /** 后台任务的集合、回合的来历怎么加到给声明过 backgroundTasks 的连接的应答和通知上 */
   readonly report: BackgroundReport
   readonly agyBackground: AgyBackgroundWatch | null
+  readonly agyNativeBackground: AgyNativeBackground | null
   private readonly backgroundReplays = new Map<
     string,
     { updates: any[]; bytes: number; overflow: boolean }
@@ -419,12 +424,16 @@ export class AcpServer {
               this.notify(id, 'warning', { message: '未收到后台结果，可发消息询问' }),
           })
         : null
+    this.agyNativeBackground =
+      this.agentId === 'agy' ? new AgyNativeBackground((id) => this.publishBackground(id)) : null
     this.report = {
       declared: (peerId) => this.declared.get(peerId)?.has(EXTENSION.backgroundTasks) === true,
-      tasks: (threadId) => [
-        ...(this.shells?.collection(threadId) ?? []),
-        ...(this.agyBackground?.tasks(threadId) ?? []),
-      ],
+      tasks: (threadId) =>
+        orderBackgroundTasks([
+          ...(this.shells?.collection(threadId) ?? []),
+          ...(this.agyBackground?.tasks(threadId) ?? []),
+          ...(this.agyNativeBackground?.tasks(threadId) ?? []),
+        ]),
       origin: (threadId, turnId) => this.live.get(threadId)?.projection.origins.get(turnId),
       wakes: true,
       ...(this.agentId === 'agy'
@@ -1175,6 +1184,7 @@ export class AcpServer {
       live.running?.errorWatch?.stop()
       if (own) void this.terminals.closeAll(id)
       this.agyBackground?.stop(id)
+      this.agyNativeBackground?.agentClosed(id)
       const spontaneous = this.unsolicited.get(id)
       clearTimeout(spontaneous?.timer)
       this.unsolicited.delete(id)
@@ -1198,6 +1208,13 @@ export class AcpServer {
     projection.server = this.agentId
     projection.dynamicTool = (toolCall) => this.clientTools.detect(thread.id, toolCall)
     projection.toolAdded = () => this.clientTools.wake()
+    if (this.agyNativeBackground) {
+      const native = this.agyNativeBackground
+      projection.onToolUpdate = (event) => native.toolUpdate(thread.id, event)
+      projection.onAgentText = (turnId) => native.agentText(thread.id, turnId)
+      projection.onToolClaimedDynamic = (itemId) => native.toolClaimedDynamic(thread.id, itemId)
+      projection.onTurnFinished = (turnId, status) => native.turnFinished(thread.id, turnId, status)
+    }
     return {
       agyFullAccess:
         this.agentId === 'agy' && this.store.getMeta('agyApproval', thread.id) === true,
@@ -2487,7 +2504,12 @@ export class AcpServer {
     this.remember(threadId, text, input, clientId)
     this.save(live, true)
     this.clearAgyModelError(current)
-    const prompt = this.ask(agent, 'session/prompt', { sessionId: threadId, prompt: blocks })
+    const prompt = this.ask(
+      agent,
+      'session/prompt',
+      { sessionId: threadId, prompt: blocks },
+      current.timing.prompt(agent.generation),
+    )
     // 前面那条还在等时这条先失败：由 drive 的循环取到，这里只防未处理的拒绝
     prompt.catch(() => {})
     current.prompt = prompt
@@ -2578,10 +2600,15 @@ export class AcpServer {
       live.projection.closeCurrent(notify, false)
       this.save(live, true)
       this.clearAgyModelError(busy)
-      const prompt = this.ask(agent, 'session/prompt', {
-        sessionId: threadId,
-        prompt: [{ type: 'text', text }],
-      })
+      const prompt = this.ask(
+        agent,
+        'session/prompt',
+        {
+          sessionId: threadId,
+          prompt: [{ type: 'text', text }],
+        },
+        busy.timing.prompt(agent.generation),
+      )
       // 前面那条还在等时这条先失败：由 drive 的循环取到，这里只防未处理的拒绝
       prompt.catch(() => {})
       busy.prompt = prompt
@@ -2913,6 +2940,7 @@ export class AcpServer {
       if (!(error instanceof AcpError) || error.code !== -32002) throw this.failure(agent, error)
     }
     this.requests.reject((threadId) => threadId === id, '会话已删除')
+    this.agyNativeBackground?.deleteThread(id)
     await this.agents.drop(id)
     await this.terminals.closeAll(id)
     this.clientTools.release(id)
@@ -2965,6 +2993,7 @@ export class AcpServer {
   async close(signalled = false): Promise<void> {
     this.closed = true
     this.agyBackground?.close()
+    this.agyNativeBackground?.close()
     for (const id of this.unsolicited.keys()) this.finishUnsolicited(id, true)
     await this.terminalLogin.close()
     this.requests.reject(() => true, '适配器正在关闭')
