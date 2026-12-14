@@ -90,7 +90,8 @@ import { readAuth } from './controls.mjs'
 import { present } from './declaration.mjs'
 import { elicit } from './elicitation.mjs'
 import { settings } from './envelope.mjs'
-import { type AcpThread, type AcpTurn, Projection } from './projection.mjs'
+import { forkPoint, verifyFork } from './fork.mjs'
+import { type AcpThread, type AcpTurn, firstPreview, Projection } from './projection.mjs'
 import { dispatch } from './protocol.mjs'
 import { AcpRuntime, type AgentHandle } from './runtime.mjs'
 import { SessionAgents } from './session-agents.mjs'
@@ -1258,6 +1259,7 @@ export class AcpServer {
         this.store.getMeta('turns', id) ?? [],
         this.store.getMeta('turnOrigins', id) ?? {},
         this.store.getMeta('turnPlans', id) ?? {},
+        this.store.getMeta('forkAnchors', id) ?? {},
       )
       Object.assign(live.projection, this.store.getMeta('catalog', id) ?? {})
       live.projection.commands =
@@ -1295,12 +1297,15 @@ export class AcpServer {
     projection: Projection,
     mcpServers: unknown[],
     meta: { _meta?: unknown } = {},
+    environment = sessionOptions(
+      this.store.getMeta('environment', projection.thread.id),
+      agent.caps,
+    ),
   ): Promise<any> {
     const { id, cwd } = projection.thread
     projection.startReplay()
     this.replays.set(id, projection)
     try {
-      const environment = sessionOptions(this.store.getMeta('environment', id), agent.caps)
       return await this.ask(agent, 'session/load', {
         sessionId: id,
         cwd,
@@ -1426,7 +1431,11 @@ export class AcpServer {
     raw: unknown,
     inheritsShellRule = false,
     omitMeta = false,
-  ): Promise<{ servers: unknown[]; key: string | null; meta: { _meta?: unknown } }> {
+  ): Promise<{
+    servers: unknown[]
+    key: string | null
+    meta: ReturnType<typeof systemPromptMeta>
+  }> {
     const append = agent.caps.systemPromptAppend
     const { servers, key } = await this.clientTools.mount(threadId, raw, !append, agent.generation)
     if (omitMeta || !append) return { servers, key, meta: {} }
@@ -1708,7 +1717,8 @@ export class AcpServer {
     if (live.projection.thread.ephemeral) return
     const id = live.projection.thread.id
     this.store.setMeta('turns', id, live.projection.snapshot())
-    const { origins, plans } = live.projection
+    const { origins, plans, forkAnchors } = live.projection
+    if (forkAnchors.size) this.store.setMeta('forkAnchors', id, Object.fromEntries(forkAnchors))
     if (origins.size) this.store.setMeta('turnOrigins', id, Object.fromEntries(origins))
     if (plans.size) this.store.setMeta('turnPlans', id, Object.fromEntries(plans))
     else this.store.deleteMeta('turnPlans', id)
@@ -1786,6 +1796,9 @@ export class AcpServer {
       cursor = typeof response?.nextCursor === 'string' ? response.nextCursor : null
       if (cursor === null) break
     }
+    // agy 没有原生删除能力。校验失败或校验中异常退出的副本不能通过清单重新导入。
+    if (this.agentId === 'agy')
+      for (const id of this.store.listMeta('unverifiedFork')) known.delete(id)
     this.known = known
   }
 
@@ -1895,8 +1908,12 @@ export class AcpServer {
     return live
   }
 
-  /** thread/fork：只从会话末尾分（ACP 的 session/fork 不带位置），已经结束的回合照抄过去 */
-  async fork(source: LiveThread): Promise<LiveThread> {
+  /** thread/fork：标准 ACP 只从末尾分；agy 可指定原生回合终点，回读核对后才发布。 */
+  async fork(
+    source: LiveThread,
+    lastTurnId?: unknown,
+    beforeTurnId?: unknown,
+  ): Promise<LiveThread> {
     const agent = this.agyManaged ? await this.attach(source) : await this.attachable()
     if (!agent.caps.fork)
       throw new ProtocolError(
@@ -1904,6 +1921,7 @@ export class AcpServer {
         `${agent.resolved.spec.displayName} 不支持分叉会话（没有 session/fork）`,
       )
     const { thread } = source.projection
+    const { turns, messageId } = forkPoint(source.projection, agent.caps, lastTurnId, beforeTurnId)
     // 分叉出来的会话带着原会话的动态工具
     const tools = this.clientTools.raw(thread.id)
     const environment = sessionOptions(this.store.getMeta('environment', thread.id), agent.caps)
@@ -1922,22 +1940,46 @@ export class AcpServer {
       inheritedShellRule,
       overlay || inheritedPrompt,
     )
+    const mcpServers = [...environment.mcpServers, ...servers]
     const response = await this.ask(agent, 'session/fork', {
       sessionId: thread.id,
       cwd: thread.cwd,
       ...environment,
-      mcpServers: [...environment.mcpServers, ...servers],
-      ...meta,
+      mcpServers,
+      ...(messageId
+        ? { _meta: { ...meta._meta, jetbrains: { air: { fork: { messageId } } } } }
+        : meta),
     }).catch((error) => {
       this.clientTools.bind(key, null)
       throw error
     })
-    if (typeof response?.sessionId !== 'string') {
+    if (
+      typeof response?.sessionId !== 'string' ||
+      !response.sessionId ||
+      response.sessionId === thread.id
+    ) {
       this.clientTools.bind(key, null)
       throw new ProtocolError(
         -32603,
-        `${agent.resolved.spec.displayName} 的 session/fork 没有回会话号`,
+        `${agent.resolved.spec.displayName} 的 session/fork 没有返回新的会话号`,
       )
+    }
+    if (messageId) {
+      const id = response.sessionId
+      this.store.setMeta('unverifiedFork', id, id)
+      this.known.delete(id)
+      const replay = new Projection({ ...thread, id, preview: '' })
+      replay.server = this.agentId
+      try {
+        await this.replay(agent, replay, mcpServers, meta, environment)
+        verifyFork(source.projection, turns, replay)
+      } catch (error) {
+        this.clientTools.bind(key, null)
+        if (agent.caps.close)
+          await this.ask(agent, 'session/close', { sessionId: id }).catch(() => null)
+        this.early.delete(id)
+        throw error
+      }
     }
     this.clientTools.bind(key, response.sessionId)
     this.store.setMeta('environment', response.sessionId, environment)
@@ -1964,15 +2006,17 @@ export class AcpServer {
     const live = this.fresh({
       ...thread,
       id: response.sessionId,
+      preview: messageId ? firstPreview(turns) : thread.preview,
       name: null,
       createdAt: now,
       updatedAt: now,
       forkedFromId: thread.id,
     })
     live.projection.restore(
-      structuredClone(source.projection.snapshot()),
+      structuredClone(turns),
       Object.fromEntries(source.projection.origins),
       structuredClone(Object.fromEntries(source.projection.plans)),
+      Object.fromEntries(source.projection.forkAnchors),
     )
     live.generation = agent.generation
     Object.assign(live.projection, {
@@ -1986,6 +2030,8 @@ export class AcpServer {
     this.live.set(live.projection.thread.id, live)
     this.save(live, true)
     this.saveTurns(live)
+    if (messageId) this.store.deleteMeta('unverifiedFork', response.sessionId)
+    this.early.delete(response.sessionId)
     return live
   }
 
@@ -2966,6 +3012,7 @@ export class AcpServer {
       'turns',
       'turnOrigins',
       'turnPlans',
+      'forkAnchors',
       AGY_COMMANDS_META,
       AGY_CONTEXT_META,
       'agyApproval',

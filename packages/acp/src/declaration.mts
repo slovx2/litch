@@ -11,6 +11,7 @@ import type {
 } from '../../protocol/src/harness-capabilities.mjs'
 import { HARNESS_IDENTITY } from '../../protocol/src/harness-identity.mjs'
 import { builtinPreset, PRESET } from '../../shared/src/harness-declaration.mjs'
+import { isVersionAtLeast } from '../../shared/src/min-version.mjs'
 import type { AcpAgentId } from './agent.mjs'
 import { hasCompactCommand } from './agy-compact.mjs'
 import { type Catalog, modes } from './catalog.mjs'
@@ -113,6 +114,15 @@ function inputTypes(caps: AgentCapabilities | null): HarnessInputType[] {
   return ['text', 'skill', 'mention', ...(caps?.image ? (['image', 'localImage'] as const) : [])]
 }
 
+// agy 的位置参数没有单独的握手能力位。只在实测版本起启用，且必须能回读核对截断结果。
+export function agyTurnFork(caps: AgentCapabilities | null): boolean {
+  return (
+    !!caps?.fork &&
+    caps.loadSession &&
+    isVersionAtLeast(caps.agentInfo?.version ?? undefined, '1.5.30')
+  )
+}
+
 export function featuresOf(caps: AgentCapabilities | null): HarnessFeatures {
   return {
     // ACP 没有往进行中的回合里追加输入的方法：-32601。
@@ -121,7 +131,7 @@ export function featuresOf(caps: AgentCapabilities | null): HarnessFeatures {
     interrupt: true,
     // ACP v1 没有压缩、回退、设备侧队列：-32601。agy 的压缩走它的斜杠命令（declarationFor）。
     compact: false,
-    // agent 声明了 session/fork 才有；只能从会话末尾分（ACP 的分叉不带位置）。
+    // 标准 ACP 的 session/fork 只能从末尾分，agy 的位置扩展见 declarationFor。
     fork: caps?.fork ?? false,
     revert: { byTurnId: false, byCount: false, restoresFiles: false },
     queue: false,
@@ -193,6 +203,7 @@ export function declarationFor(
       // 会话报的斜杠命令里有 compact 才能压缩（agy-compact.mts）；没报过命令清单的按没有算
       ...(id === 'agy'
         ? {
+            fork: agyTurnFork(caps),
             steer: true,
             steerInputTypes: inputTypes(caps),
             compact: hasCompactCommand(catalog?.commands),

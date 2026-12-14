@@ -52,6 +52,17 @@ export interface AcpTurn {
 }
 export type Notify = (method: string, params: any) => void
 
+/** 只从保留的首条输入取预览，不沿用原生会话的标题或截断后的内容。 */
+export function firstPreview(turns: AcpTurn[]): string {
+  const first = turns[0]?.items[0]
+  if (first?.type !== 'userMessage') return ''
+  return first.content
+    .filter((part: any) => part?.type === 'text')
+    .map((part: any) => part.text)
+    .join('\n')
+    .slice(0, 200)
+}
+
 /** 一次更新改了会话层面的什么：设置（模式、配置项）、命令清单、名字 */
 export type SessionChange = 'settings' | 'commands' | 'name' | null
 
@@ -133,6 +144,8 @@ export class Projection {
   readonly origins = new Map<string, LitchTurnOrigin>()
   /** 各回合最新的步骤清单（原生 plan 更新与 agy update_steps 共用，供历史回放还原 turn/plan/updated） */
   readonly plans = new Map<string, AcpPlanStep[]>()
+  /** agy 回合结尾的原生消息号。与回合一起保存，不作为客户端条目或回合字段发送。 */
+  readonly forkAnchors = new Map<string, string>()
   /** 已被映射为计划更新并静默的工具调用（toolCallId -> 所属回合），同回合后续更新不生成噪音条目 */
   private readonly planTools = new Map<string, AcpTurn>()
   /** 回放中：用户的话开始新回合，不发通知 */
@@ -423,14 +436,7 @@ export class Projection {
       // 历史里没收尾的工具调用不会再有下文
       for (const item of turn.items) if (item.status === 'inProgress') item.status = 'completed'
     }
-    const first = this.turns[0]?.items[0]
-    if (first?.type === 'userMessage') {
-      const text = first.content
-        .filter((part: any) => part?.type === 'text')
-        .map((part: any) => part.text)
-        .join('\n')
-      if (text) this.thread.preview = text.slice(0, 200)
-    }
+    this.thread.preview = firstPreview(this.turns) || this.thread.preview
     this.replaying = false
   }
 
@@ -940,6 +946,8 @@ export class Projection {
   finish(outcome: TurnOutcome, notify: Notify, time = Date.now(), preserveTools = false): void {
     const turn = this.active
     if (!turn) return
+    // 工具或插话会关闭之前的流，不能拿中途的思考或说明当作回合终点。
+    const anchor = this.current?.messageId
     this.closeCurrent(notify, true)
     if ('usage' in outcome) this.promptUsage(outcome.usage, notify)
     turn.status =
@@ -948,6 +956,8 @@ export class Projection {
         : 'interrupted' in outcome || outcome.stopReason === 'cancelled'
           ? 'interrupted'
           : 'completed'
+    if (this.server === 'agy' && turn.status === 'completed' && anchor && /^step-\d+$/.test(anchor))
+      this.forkAnchors.set(turn.id, anchor)
     if ('error' in outcome)
       turn.error = { message: outcome.error, codexErrorInfo: null, additionalDetails: null }
     const compaction = turn.items[0]
@@ -999,10 +1009,17 @@ export class Projection {
     turns: AcpTurn[],
     origins: Record<string, LitchTurnOrigin> = {},
     plans: Record<string, AcpPlanStep[]> = {},
+    forkAnchors: Record<string, string> = {},
   ): void {
     this.turns.push(...turns)
-    for (const [turnId, origin] of Object.entries(origins)) this.origins.set(turnId, origin)
-    for (const [turnId, plan] of Object.entries(plans))
-      if (Array.isArray(plan) && plan.length > 0) this.plans.set(turnId, plan)
+    // 分叉只恢复留下的回合；来源、计划和下一次分叉的锚点也按同一边界截断。
+    for (const { id } of turns) {
+      const origin = origins[id]
+      const plan = plans[id]
+      const anchor = forkAnchors[id]
+      if (origin) this.origins.set(id, origin)
+      if (Array.isArray(plan) && plan.length > 0) this.plans.set(id, plan)
+      if (typeof anchor === 'string' && /^step-\d+$/.test(anchor)) this.forkAnchors.set(id, anchor)
+    }
   }
 }

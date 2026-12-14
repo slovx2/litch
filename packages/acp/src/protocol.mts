@@ -430,11 +430,10 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
       const source = await s.load(requiredString(p.threadId, 'threadId'))
       if (source.projection.thread.ephemeral) throw new ProtocolError(-32602, '临时线程不能分叉')
       if (p.ephemeral === true) throw new ProtocolError(-32602, 'ACP 入口不支持临时分叉')
-      // ACP 的 session/fork 不带位置：只能从末尾分
-      const turns = source.projection.snapshot()
-      if (p.beforeTurnId != null || (p.lastTurnId != null && p.lastTurnId !== turns.at(-1)?.id))
-        throw new ProtocolError(-32602, 'ACP 入口只能从会话末尾分叉')
-      const live = await s.fork(source)
+      if (p.beforeItemId != null) throw new ProtocolError(-32602, 'ACP 入口不支持在回合内分叉')
+      if (p.lastTurnId != null && p.beforeTurnId != null)
+        throw new ProtocolError(-32602, 'beforeTurnId 不能与 lastTurnId 同时指定')
+      const live = await s.fork(source, p.lastTurnId, p.beforeTurnId)
       const { thread } = live.projection
       s.subscribe(peer, thread.id)
       const forked = settings(s, live)

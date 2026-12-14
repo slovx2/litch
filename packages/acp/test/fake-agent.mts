@@ -2,6 +2,7 @@
 //（见 PROMPT 那几句），会话记在 FAKE_ACP_STATE 指的文件里，换了进程也能列出来、回放出来。
 // 收到的每条消息记一行到 FAKE_ACP_LOG（用例拿来对：交没交设置、发没发取消）。
 //   FAKE_ACP_VERSION      initialize 回报的协议版本（默认 1）
+//   FAKE_ACP_AGY_FORK     演 agy 的原生消息号和按位置分叉；ignore 演只返回整份历史
 //   FAKE_ACP_CAPS         agentCapabilities 整个换成这一份 JSON
 //   FAKE_ACP_IGNORE_EOF=1 标准输入关了也不退（收场要发信号才走）
 //   FAKE_ACP_IGNORE_TERM=1 收到结束信号也不退（只能强杀）
@@ -67,6 +68,7 @@ const onDisk = (): Record<string, Session> =>
   statePath && existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {}
 const sessions = new Map<string, Session>(Object.entries(onDisk()))
 const deleted = new Set<string>()
+const agyFork = process.env.FAKE_ACP_AGY_FORK
 const persist = () => {
   if (!statePath) return
   const merged = { ...onDisk(), ...Object.fromEntries(sessions) }
@@ -328,10 +330,13 @@ async function prompt(params: any): Promise<object> {
     }),
   )
   const said: string[] = []
+  const messageId =
+    agyFork && text !== 'missing-anchor' ? `step-${current.history.length + 1}` : undefined
   const say = (chunk: string) => {
     said.push(chunk)
     notify(sessionId, {
       sessionUpdate: 'agent_message_chunk',
+      messageId,
       content: { type: 'text', text: chunk },
     })
   }
@@ -971,7 +976,11 @@ async function handle(method: string, params: any): Promise<unknown> {
           { id: 'agent-login', name: 'Agent login' },
           { id: 'terminal-login', name: 'Terminal', type: 'terminal', args: ['--login'] },
         ],
-        agentInfo: { name: 'fake-acp', title: 'Fake ACP', version: '9.9.9' },
+        agentInfo: {
+          name: 'fake-acp',
+          title: 'Fake ACP',
+          version: process.env.FAKE_ACP_BUILD ?? '9.9.9',
+        },
       }
     case 'session/new': {
       if (signedOutAtStart) throw AUTH_REQUIRED
@@ -1026,9 +1035,10 @@ async function handle(method: string, params: any): Promise<unknown> {
     case 'session/load': {
       const found = session(params)
       await mountMcp(found.sessionId, params?.mcpServers)
-      for (const entry of found.history)
+      for (const [index, entry] of found.history.entries())
         notify(found.sessionId, {
           sessionUpdate: entry.role === 'user' ? 'user_message_chunk' : 'agent_message_chunk',
+          ...(agyFork && entry.role === 'agent' ? { messageId: `step-${index}` } : {}),
           content: { type: 'text', text: entry.text },
         })
       return settings(found)
@@ -1058,7 +1068,10 @@ async function handle(method: string, params: any): Promise<unknown> {
     case 'session/fork': {
       const source = session(params)
       const forked = create(source.cwd)
-      forked.history = structuredClone(source.history)
+      const anchor = params?._meta?.jetbrains?.air?.fork?.messageId
+      const end =
+        agyFork === 'honor' && anchor ? Number(anchor.slice(5)) + 1 : source.history.length
+      forked.history = structuredClone(source.history.slice(0, end))
       persist()
       await mountMcp(forked.sessionId, params?.mcpServers)
       announceCommands(forked.sessionId)

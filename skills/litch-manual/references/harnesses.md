@@ -247,6 +247,15 @@ ACP（含 agy 订阅后端）回合慢时，设备日志目录的 `<harness>/rpc
 “其他 ACP Agent”（英文 Other ACP agent）用于接入没有单独适配的、支持 ACP 协议的 Agent，
 比如 Gemini、Qwen 或自定义命令。它的内部标识仍为 `acp`，显示名调整不改变已有会话或协议字段。
 
+**按回合分叉**：Antigravity 订阅会话使用支持分叉和历史回放的 agy 1.5.30 或更高版本时，
+可从已完成的回合分叉。新会话保留到所选回合为止的对话和步骤清单。若旧记录没有回合结束标识，
+或无法核对分叉位置，请改选其他已完成的回合。API key 后端不支持分叉。
+
+**Fork at a turn:** Antigravity subscription sessions can fork at a completed turn with agy 1.5.30
+or later when it supports forking and history replay. The new session keeps the conversation and
+plans through that turn. If the turn has no saved end marker or the fork point cannot be verified,
+choose another completed turn. The API key backend does not support forks.
+
 Antigravity 订阅使用你安装的官方 `agy acp`。在桌面或手机打开 **设置 → 设备 → Antigravity → 账号**。
 账号列表显示 Google 邮箱或你起的名字；手机上点一行打开操作菜单。
 
