@@ -1,0 +1,8 @@
+{
+  "name": "litch-images",
+  "version": "0.0.0",
+  "private": true,
+  "description": "从 Android 系统选择器和相机读取聊天图片",
+  "license": "MIT",
+  "main": "src/index.ts"
+}

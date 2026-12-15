@@ -1,7 +1,8 @@
 // 往消息里加图片：从系统的相册选，读成 data URL。图片内联在消息里发给设备（和桌面端同一条路，不往设备上传文件），
 // 所以照桌面端的规矩卡住类型、单张大小、张数（packages/ui/src/composer/images.ts），核心发之前还会再验一遍。
 import { base64Bytes, decodeBase64, type ImageAttachment, MAX_IMAGES } from '@litch/core'
-import { launchImageLibraryAsync } from 'expo-image-picker'
+import { launchImageLibraryAsync, requestCameraPermissionsAsync } from 'expo-image-picker'
+import { androidImages, type PickedImage } from '../../../modules/litch-images/src'
 import type { Key } from '../../ui/i18n'
 
 export { MAX_IMAGES }
@@ -10,8 +11,8 @@ export { MAX_IMAGES }
 export const MAX_IMAGE_MB = 8
 const MAX_IMAGE_BYTES = MAX_IMAGE_MB * 1024 * 1024
 
-/** 没加成的原因，对着桌面端现成的那几句话 */
-export type ImageRefusal = 'type' | 'size' | 'count' | 'read' | 'open'
+export type ImageSource = 'library' | 'camera'
+export type ImageRefusal = 'type' | 'size' | 'count' | 'read' | 'open' | 'camera' | 'permission'
 
 export const REFUSAL_TEXT: Record<ImageRefusal, Key> = {
   type: 'composer.image.type',
@@ -19,6 +20,8 @@ export const REFUSAL_TEXT: Record<ImageRefusal, Key> = {
   count: 'composer.image.count',
   read: 'compose.image.read',
   open: 'compose.image.open',
+  camera: 'compose.image.cameraOpen',
+  permission: 'compose.image.cameraPermission',
 }
 
 const EXTENSION_TYPE: Record<string, string> = {
@@ -49,46 +52,84 @@ function imageName(name: string | null | undefined, type: string): string | null
   return `${name.replace(/\.[^.]+$/, '')}.${suffix}`
 }
 
-/**
- * 打开系统的相册挑图。room 是还能加几张。用户没选（取消了）返回 null。
- * 只限制实际发送的字节，原文件大小不代表转码后的大小。
- */
+function attachment(asset: PickedImage): ImageAttachment | ImageRefusal {
+  if (asset.refused) return asset.refused
+  if (!asset.base64) return 'read'
+  const type = typeOf(asset.base64)
+  if (!type) return 'type'
+  if (base64Bytes(asset.base64) > MAX_IMAGE_BYTES) return 'size'
+  return {
+    url: `data:${type};base64,${asset.base64}`,
+    name: imageName(asset.fileName, type),
+  }
+}
+
+/** 文件选择器可能把 HEIC 报成 JPEG；复用原生转换，仍由调用方清理缓存副本。 */
+export async function androidFileImage(uri: string, name: string): Promise<ImageAttachment | null> {
+  const native = androidImages()
+  if (!native) return null
+  const asset = await native.read(uri, MAX_IMAGE_BYTES).catch(() => null)
+  if (!asset) throw new Error('imageRead')
+  const image = attachment({ ...asset, fileName: name })
+  if (typeof image === 'string') throw new Error(image === 'size' ? 'imageTooLarge' : 'imageRead')
+  return image
+}
+
+/** 取消返回 null。Android 只在用户点拍照时要相机权限，相册无需申请读取权限。 */
 export async function pickImages(
   room: number,
+  source: ImageSource = 'library',
 ): Promise<{ images: ImageAttachment[]; refused: ImageRefusal | null } | null> {
   if (room <= 0) return { images: [], refused: 'count' }
-  let result: Awaited<ReturnType<typeof launchImageLibraryAsync>>
+  const requestedAt = Date.now()
+  const images: ImageAttachment[] = []
+  let refused: ImageRefusal | null = null
+  function add(asset: PickedImage) {
+    const image = attachment(asset)
+    if (typeof image === 'string') refused ??= image
+    else if (images.length >= room) refused ??= 'count'
+    else images.push(image)
+  }
   try {
-    result = await launchImageLibraryAsync({
+    const native = androidImages()
+    if (source === 'camera') {
+      if (!native) return { images, refused: 'camera' }
+      if (!(await requestCameraPermissionsAsync()).granted) return { images, refused: 'permission' }
+      const photo = await native.capture(MAX_IMAGE_BYTES)
+      if (!photo) return null
+      add(photo)
+      return { images, refused }
+    }
+    if (native) {
+      const uris = await native.select(room, requestedAt)
+      if (!uris) return null
+      if (!uris.length) return { images, refused: 'read' }
+      // 原生端逐张打开、编码、释放；坏图不影响其余项，也不把整批原件留在原生堆上。
+      for (const uri of uris.slice(0, room)) {
+        try {
+          add(await native.read(uri, MAX_IMAGE_BYTES))
+        } catch {
+          refused ??= 'read'
+        }
+      }
+      if (uris.length > room) refused ??= 'count'
+      return { images, refused }
+    }
+    const result = await launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsMultipleSelection: true,
       selectionLimit: room,
       base64: true,
     })
+    if (result.canceled) return null
+    for (const asset of result.assets) add(asset)
+    return { images, refused }
   } catch (error) {
+    if (source === 'camera') return { images, refused: 'camera' }
     // 同一个原生 Promise 也会在选择结束后的读取/编码阶段拒绝，不能全说成相册打不开。
     const code = error && typeof error === 'object' && 'code' in error ? error.code : null
     const reading =
       typeof code === 'string' && /^ERR_FAILED_TO_(READ|WRITE|CREATE|EXPORT|PICK)_/.test(code)
     return { images: [], refused: reading ? 'read' : 'open' }
   }
-  if (result.canceled) return null
-  const images: ImageAttachment[] = []
-  let refused: ImageRefusal | null = null
-  for (const asset of result.assets) {
-    const type = asset.base64 ? typeOf(asset.base64) : null
-    const bytes = asset.base64 ? base64Bytes(asset.base64) : 0
-    let why: ImageRefusal | null = null
-    if (!asset.base64) why = 'read'
-    else if (!type) why = 'type'
-    else if (bytes > MAX_IMAGE_BYTES) why = 'size'
-    else if (images.length >= room) why = 'count'
-    else
-      images.push({
-        url: `data:${type};base64,${asset.base64}`,
-        name: imageName(asset.fileName, type),
-      })
-    refused ??= why
-  }
-  return { images, refused }
 }

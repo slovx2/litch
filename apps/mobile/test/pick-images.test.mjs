@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { options, setResult } from 'expo-image-picker'
+import { allowCamera, options, setResult } from 'expo-image-picker'
+import { natives } from 'expo-modules-core'
 import { pickImages } from '../src/detail/composer/images.ts'
 
 // 原生 Expo iOS 多选返回原文件的 MIME/名称，但 base64 已转成 JPEG。
@@ -14,6 +15,75 @@ const asset = (overrides = {}) => ({
   ...overrides,
 })
 const select = (...assets) => setResult({ canceled: false, assets })
+
+test('Android 直接启动系统选择器；取消、打开失败不读图，混选逐张保留成功项', async (t) => {
+  t.after(() => delete natives.LitchImages)
+  const events = []
+  const uris = ['content://a', 'content://b', 'content://c', 'content://d']
+  const native = {
+    select: async (room) => {
+      events.push(room)
+      return uris
+    },
+    read: async (uri, limit) => {
+      events.push(uri)
+      assert.equal(limit, 8 * 1024 * 1024)
+      if (uri === uris[1]) throw new Error('content denied')
+      if (uri === uris[2]) return { refused: 'size' }
+      return { base64: jpeg, fileName: uri === uris[0] ? 'A.HeIf' : 'B.PNG' }
+    },
+  }
+  natives.LitchImages = native
+  const picking = pickImages(4)
+  assert.deepEqual(events, [4])
+  assert.deepEqual(await picking, {
+    refused: 'read',
+    images: ['A.jpg', 'B.jpg'].map((name) => ({ name, url: `data:image/jpeg;base64,${jpeg}` })),
+  })
+  assert.deepEqual(events, [4, ...uris])
+  events.length = 0
+  assert.equal((await pickImages(1)).refused, 'count')
+  assert.deepEqual(events, [1, uris[0]])
+  native.select = async () => null
+  assert.equal(await pickImages(2), null)
+  native.select = async () => {
+    throw new Error('missing activity')
+  }
+  assert.equal((await pickImages(2)).refused, 'open')
+  assert.deepEqual(events, [1, uris[0]])
+})
+
+test('Android 仅拍照需要授权；拒绝、无相机、取消和读取失败可区分', async (t) => {
+  t.after(() => {
+    delete natives.LitchImages
+    allowCamera(false)
+  })
+  let calls = 0
+  const native = {
+    capture: async () => {
+      calls++
+      return null
+    },
+  }
+  natives.LitchImages = native
+  assert.equal((await pickImages(0, 'camera')).refused, 'count')
+  assert.equal((await pickImages(1, 'camera')).refused, 'permission')
+  assert.equal(calls, 0)
+  allowCamera(true)
+  assert.equal(await pickImages(1, 'camera'), null)
+  assert.equal(calls, 1)
+  native.capture = async () => {
+    throw new Error('no camera')
+  }
+  assert.equal((await pickImages(1, 'camera')).refused, 'camera')
+  native.capture = async () => ({ refused: 'read' })
+  assert.equal((await pickImages(1, 'camera')).refused, 'read')
+  native.capture = async () => asset()
+  assert.deepEqual(await pickImages(2, 'camera'), {
+    images: [{ name: '照片.jpg', url: `data:image/jpeg;base64,${jpeg}` }],
+    refused: null,
+  })
+})
 
 test('iOS HEIC 与 PNG 转出的 JPEG 使用真实 MIME 和名称', async () => {
   for (const extension of ['HEIC', 'PNG']) {

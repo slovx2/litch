@@ -6,6 +6,7 @@ import {
 } from '@litch/core'
 import { getDocumentAsync } from 'expo-document-picker'
 import { File } from 'expo-file-system'
+import { androidFileImage } from './images'
 
 export type FileExtra = Extract<MessageExtra, { kind: 'file' }>
 
@@ -22,6 +23,14 @@ export async function pickFile(): Promise<
     const image = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(
       asset.mimeType ?? '',
     )
+    if (
+      image ||
+      /^image\/hei[cf](-sequence)?$/i.test(asset.mimeType ?? '') ||
+      /\.hei[cf]$/i.test(asset.name)
+    ) {
+      const photo = await androidFileImage(asset.uri, asset.name)
+      if (photo) return { kind: 'image', ...photo }
+    }
     if ((asset.size ?? file.size) > (image ? 8 * 1024 * 1024 : MAX_ATTACHMENT_BYTES))
       throw new Error(image ? 'imageTooLarge' : 'fileTooLarge')
     const data = await file.base64()

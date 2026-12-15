@@ -1,0 +1,85 @@
+# 独立验收：API 35 只读模拟器，后摄用 emulated；E2E 包和模拟核心，不连账号。
+# 用 e2e/ios/image-fixtures.swift 生成色块，依次 adb push PNG、HEIC、JPEG 到
+# /sdcard/Pictures，并逐张广播 MEDIA_SCANNER_SCAN_FILE，保证最新三图只有这三个样本。
+# 例：maestro --udid emulator-5590 test e2e/android/images.yaml
+appId: dev.litch.app
+name: android-images
+---
+- launchApp:
+    clearState: true
+    stopApp: true
+    permissions:
+      all: unset
+- extendedWaitUntil:
+    visible:
+      id: devices
+    timeout: 30000
+- openLink: 'litch://boot?mode=mock&controlled=1'
+- tapOn:
+    id: unread:local:s3
+- tapOn:
+    id: composer-more
+- tapOn:
+    id: composer-image
+- assertVisible:
+    id: '.*:id/icon_thumbnail'
+- back
+- assertNotVisible:
+    id: composer-image-view-0
+- tapOn:
+    id: composer-more
+- tapOn:
+    id: composer-image
+- tapOn:
+    id: '.*:id/icon_thumbnail'
+    index: 0
+- tapOn:
+    id: '.*:id/icon_thumbnail'
+    index: 1
+- tapOn:
+    id: '.*:id/icon_thumbnail'
+    index: 2
+- tapOn:
+    id: '.*:id/button_add'
+- assertVisible:
+    id: composer-image-view-2
+- tapOn:
+    id: composer-more
+- tapOn:
+    id: composer-camera
+- tapOn:
+    id: '.*:id/permission_deny_button'
+- assertVisible:
+    id: composer-note
+- tapOn:
+    id: composer-more
+- tapOn:
+    id: composer-camera
+- tapOn:
+    id: '.*:id/permission_allow_foreground_only_button'
+- assertVisible:
+    id: '.*:id/shutter_button'
+- back
+- assertNotVisible:
+    id: composer-image-view-3
+- assertNotVisible:
+    id: composer-note
+- tapOn:
+    id: composer-more
+- tapOn:
+    id: composer-camera
+- tapOn:
+    id: '.*:id/shutter_button'
+- tapOn:
+    id: '.*:id/done_button'
+- assertVisible:
+    id: composer-image-view-3
+- tapOn:
+    id: composer-send
+- extendedWaitUntil:
+    notVisible:
+      id: composer-image-view-0
+    timeout: 15000
+- assertVisible:
+    text: 'View image|查看图片'
+    index: 3

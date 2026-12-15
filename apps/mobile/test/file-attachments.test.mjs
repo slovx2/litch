@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { MAX_ATTACHMENT_BYTES } from '@litch/core'
 import { setResult } from 'expo-document-picker'
 import { files } from 'expo-file-system'
+import { natives } from 'expo-modules-core'
 import { loadDraftFiles, saveDraftFiles } from '../src/detail/composer/drafts.ts'
 import { pickFile } from '../src/detail/composer/files.ts'
 
@@ -10,6 +11,27 @@ const select = (name = '报告.pdf', mimeType = 'application/pdf', size = 3) => 
   files.set('cache:attachment', Buffer.from([0, 255, 1]))
   setResult({ canceled: false, assets: [{ name, uri: 'cache:attachment', mimeType, size }] })
 }
+test('Android 文件里的 HEIF 使用转换后的大小与类型，失败也删除缓存', async (t) => {
+  t.after(() => delete natives.LitchImages)
+  natives.LitchImages = { read: async () => ({ base64: '/9j/' }) }
+  for (const [name, mime] of [
+    ['a.HeIf', 'application/octet-stream'],
+    ['a.HEIC', 'image/jpeg'],
+    ['a', 'IMAGE/HEIC'],
+  ]) {
+    select(name, mime, 12 * 1024 * 1024)
+    assert.deepEqual(await pickFile(), {
+      kind: 'image',
+      name: 'a.jpg',
+      url: 'data:image/jpeg;base64,/9j/',
+    })
+    assert.equal(files.has('cache:attachment'), false)
+  }
+  natives.LitchImages.read = async () => ({ refused: 'read' })
+  select('bad.HEIC', 'image/heic')
+  await assert.rejects(pickFile(), /imageRead/)
+  assert.equal(files.has('cache:attachment'), false)
+})
 test('离线选文件只读本地并清除缓存副本；附件内容草稿可恢复', async () => {
   select()
   const result = await pickFile()
