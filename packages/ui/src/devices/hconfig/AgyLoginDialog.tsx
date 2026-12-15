@@ -8,30 +8,45 @@ import { useAgyLogin } from './useAgyLogin.ts'
 
 /**
  * 给一个账号槽登录 Google：设备上的 agy 生成链接，在这台客户端的浏览器里完成授权，再把授权码贴回来。
- * 打开就开始；登录成功自动关掉，关掉对话框等于取消这次登录。
+ * 登录成功自动关掉；关掉对话框会停止等待，已提交的请求以设备结果为准。
  */
 export function AgyLoginDialog({
   deviceId,
   account,
+  expectedCurrent,
   name,
   onClose,
+  onDone,
 }: {
   deviceId: string
   account: string
+  expectedCurrent: string
   name: string
   onClose(): void
+  onDone(): void
 }) {
   const t = useT()
   const { channel } = useServices()
-  const { login, issue, error, busy, code, setCode, submit, retry, progress } = useAgyLogin(
-    channel,
-    deviceId,
-    account,
-    onClose,
-  )
+  const {
+    login,
+    issue,
+    error,
+    problem,
+    busy,
+    code,
+    setCode,
+    submit,
+    retry,
+    progress,
+    waiting,
+    closeLabel,
+  } = useAgyLogin(channel, deviceId, account, expectedCurrent, onDone)
   return (
     <SetupDialog title={`${t('hc.acp.title')} · ${name}`} wide onClose={onClose}>
-      <div className="hc-auth-form" data-acp-login-step={login ? 'code' : 'wait'}>
+      <div
+        className="hc-auth-form"
+        data-acp-login-step={login ? 'code' : retry ? 'error' : waiting ? 'wait' : 'progress'}
+      >
         {login ? (
           <>
             <p className="form-note">{t('hc.acp.linkInstruction')}</p>
@@ -68,19 +83,19 @@ export function AgyLoginDialog({
               }}
             />
           </>
-        ) : (
+        ) : progress ? (
           <p className="form-note" role="status">
             {t(progress)}
           </p>
-        )}
+        ) : null}
         {issue ? (
           <p className="form-note">
             <DiagnosticText text={issue} openInSystem />
           </p>
         ) : null}
-        {error ? (
-          <p className="form-note bad" role="alert">
-            {t('hc.acp.failed', { reason: whyNot(error, t) })}
+        {error || problem ? (
+          <p className="form-note err" role="alert">
+            {problem ? t(problem) : whyNot(error, t)}
           </p>
         ) : null}
         <div className="hc-actions">
@@ -96,11 +111,11 @@ export function AgyLoginDialog({
             </button>
           ) : retry ? (
             <button type="button" className="btn primary" data-acp-retry onClick={retry}>
-              {t('agy.act.relogin')}
+              {t('sidebar.retry')}
             </button>
           ) : null}
           <button type="button" className="btn" data-acp-cancel onClick={onClose}>
-            {t('hc.acp.cancel')}
+            {t(closeLabel)}
           </button>
         </div>
       </div>

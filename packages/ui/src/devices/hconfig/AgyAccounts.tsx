@@ -19,11 +19,17 @@ import {
 } from './agy-account-rows.ts'
 import { HcDialog } from './parts.tsx'
 import { useAcpAuth } from './useAcpAuth.ts'
-import { changedAgyAccounts, quotaRows, useAgyAccounts } from './useAgyAccounts.ts'
+import {
+  type AgyLoginTarget,
+  changedAgyAccounts,
+  quotaRows,
+  useAgyAccountAction,
+  useAgyAccounts,
+} from './useAgyAccounts.ts'
 
 type Quota = Commands['agy.accounts.quota']['result']
 type Editing = { kind: 'add' } | { kind: 'rename'; row: AgyRow }
-type Asking = { kind: 'logout' | 'delete'; row: AgyRow }
+type Asking = { kind: 'logout' | 'delete'; row: AgyRow; expectedCurrent: string }
 
 const PILL: Record<AgyRow['status'], string> = {
   ready: 'pill ok',
@@ -38,12 +44,12 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
   const { channel } = useServices()
   const t = useT()
   const { roster, error, refresh } = useAgyAccounts(channel, deviceId, true)
-  // 默认账号的实时登录状态（设备上 agy 的登录，可能在终端里变了）
+  const { run, pending } = useAgyAccountAction(channel, deviceId)
   const currentAuth = useAcpAuth(channel, deviceId, 'agy', roster?.current ?? 'default')
   const [editing, setEditing] = useState<Editing | null>(null)
   const [label, setLabel] = useState('')
   const [asking, setAsking] = useState<Asking | null>(null)
-  const [signingIn, setSigningIn] = useState<AgyRow | { id: string; name: string } | null>(null)
+  const [signingIn, setSigningIn] = useState<AgyLoginTarget | null>(null)
   const [quota, setQuota] = useState<{ id: string; value: Quota | null } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [failure, setFailure] = useState<unknown>(null)
@@ -53,7 +59,7 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
       <div className="hc-tab" data-hc-tab="accounts" data-agy-accounts>
         {error ? (
           <>
-            <p className="form-note bad" role="alert">
+            <p className="form-note err" role="alert">
               {whyNot(error, t)}
             </p>
             <div className="hc-actions">
@@ -77,19 +83,19 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
   }
   const act = async (row: AgyRow, action: AgyRowAction) => {
     setFailure(null)
-    if (action === 'login') return setSigningIn(row)
+    if (action === 'login')
+      return setSigningIn({ id: row.id, name: nameOf(row), expectedCurrent: roster.current })
     if (action === 'rename') {
       setDialogFailure(null)
       setLabel(row.label ?? (row.isDefault ? defaultName : ''))
       return setEditing({ kind: 'rename', row })
     }
-    if (action === 'logout' || action === 'delete') return setAsking({ kind: action, row })
+    if (action === 'logout' || action === 'delete')
+      return setAsking({ kind: action, row, expectedCurrent: roster.current })
     setBusy(row.id)
     try {
       if (action === 'select') {
-        await channel.command('agy.accounts.select', { deviceId, litchAgyAccountId: row.id })
-        setQuota(null)
-        changedAgyAccounts(channel, deviceId)
+        if (await run(action, row.id, roster.current)) setQuota(null)
       } else if (quota?.id === row.id) setQuota(null)
       else {
         setQuota({ id: row.id, value: null })
@@ -101,7 +107,6 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
       }
     } catch (error) {
       if (action === 'quota') setQuota(null)
-      if (action === 'select') changedAgyAccounts(channel, deviceId)
       setFailure(error)
     } finally {
       setBusy(null)
@@ -123,7 +128,11 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
         const { account } = await channel.command('agy.accounts.add', { deviceId, label })
         setEditing(null)
         // 新账号直接进入登录
-        setSigningIn({ id: account.id, name: account.label ?? label })
+        setSigningIn({
+          id: account.id,
+          name: account.label ?? label,
+          expectedCurrent: roster.current,
+        })
       }
       changedAgyAccounts(channel, deviceId)
     } catch (error) {
@@ -134,21 +143,14 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
   }
   const confirm = async () => {
     if (!asking) return
-    const { kind, row } = asking
+    const { kind, row, expectedCurrent } = asking
     setAsking(null)
     setBusy(row.id)
     setFailure(null)
     try {
-      if (kind === 'delete')
-        await channel.command('agy.accounts.delete', { deviceId, litchAgyAccountId: row.id })
-      else
-        await channel.command('acp.auth.logout', {
-          deviceId,
-          harness: 'agy',
-          litchAgyAccountId: row.id,
-        })
+      if (!(await run(kind, row.id, expectedCurrent))) return
       if (quota?.id === row.id) setQuota(null)
-      changed()
+      if (row.current && !currentAuth.busy) void currentAuth.run('read')
     } catch (error) {
       setFailure(error)
     } finally {
@@ -164,8 +166,11 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
           type="button"
           className="btn"
           data-agy-refresh
-          disabled={currentAuth.busy !== null}
-          onClick={changed}
+          disabled={currentAuth.busy !== null || busy !== null}
+          onClick={() => {
+            setFailure(null)
+            changed()
+          }}
         >
           {t('hc.acp.refresh')}
         </button>
@@ -173,7 +178,7 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
           type="button"
           className="btn primary"
           data-agy-add
-          disabled={active >= 12}
+          disabled={busy !== null || active >= 12}
           onClick={() => {
             setDialogFailure(null)
             setLabel(t('agy.newLabel', { n: roster.accounts.length + 1 }))
@@ -190,7 +195,8 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
             row={row}
             name={nameOf(row)}
             note={agyRowNote(row, defaultName)}
-            busy={busy === row.id || (row.current && currentAuth.busy === 'read')}
+            busy={busy !== null || (row.current && currentAuth.busy === 'read')}
+            pending={pending?.id === row.id ? pending : null}
             quota={quota?.id === row.id ? quota : null}
             issue={row.current ? currentAuth.data?.issue?.text : undefined}
             deviceId={deviceId}
@@ -199,7 +205,7 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
         ))}
       </ul>
       {failure ? (
-        <p role="alert" className="form-note bad">
+        <p role="alert" className="form-note err">
           {whyNot(failure, t)}
         </p>
       ) : null}
@@ -254,8 +260,10 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
         <AgyLoginDialog
           deviceId={deviceId}
           account={signingIn.id}
-          name={'status' in signingIn ? nameOf(signingIn) : signingIn.name}
-          onClose={() => {
+          name={signingIn.name}
+          expectedCurrent={signingIn.expectedCurrent}
+          onClose={() => setSigningIn(null)}
+          onDone={() => {
             setSigningIn(null)
             changed()
           }}
@@ -270,6 +278,7 @@ function AccountRow({
   name,
   note,
   busy,
+  pending,
   quota,
   issue,
   deviceId,
@@ -279,6 +288,7 @@ function AccountRow({
   name: string
   note: string | null
   busy: boolean
+  pending: ReturnType<typeof useAgyAccountAction>['pending']
   quota: { value: Quota | null } | null
   issue: string | undefined
   deviceId: string
@@ -336,6 +346,18 @@ function AccountRow({
           ))}
         </div>
       </div>
+      {pending ? (
+        <div className="agy-acts" data-agy-progress>
+          <span className="form-note" role="status">
+            {t(pending.progress)}
+          </span>
+          {pending.cancel ? (
+            <button className="btn" type="button" data-agy-cancel onClick={pending.cancel}>
+              {t('agy.cancelWait')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {issue || (row.status === 'verify' && !row.isDefault) ? (
         <VerifyNote deviceId={deviceId} account={row.id} text={issue} />
       ) : null}

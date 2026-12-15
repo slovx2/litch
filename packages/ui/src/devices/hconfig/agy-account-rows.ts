@@ -67,12 +67,13 @@ function actionsOf(status: AgyRowStatus, isDefault: boolean, current: boolean): 
       return ['login']
     case 'unavailable':
     case 'mismatch':
-      return ['login', ...(isDefault ? (['logout'] as const) : remove)]
+      return ['login', ...(isDefault && current ? (['logout'] as const) : remove)]
     case 'signedOut':
       return ['login', 'rename', ...remove]
     default:
       return [
         ...(current ? (['quota'] as const) : (['select'] as const)),
+        'login',
         'rename',
         ...(current || !isDefault ? (['logout'] as const) : []),
         ...remove,
@@ -83,8 +84,8 @@ function actionsOf(status: AgyRowStatus, isDefault: boolean, current: boolean): 
 export function agyActionKey(row: AgyRow, action: AgyRowAction) {
   if (action === 'select' && row.isDefault && ['signedOut', 'mismatch'].includes(row.status))
     return 'agy.act.recheck'
-  if (action === 'login' && (row.status === 'removed' || row.status === 'mismatch' || row.email))
-    return 'agy.act.relogin'
+  if (action === 'login' && row.isDefault && !row.current) return 'agy.act.reloginSwitch'
+  if (action === 'login' && (row.status !== 'signedOut' || row.email)) return 'agy.act.relogin'
   return `agy.act.${action}` as const
 }
 

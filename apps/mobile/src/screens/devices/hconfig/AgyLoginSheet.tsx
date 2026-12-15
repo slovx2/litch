@@ -1,5 +1,5 @@
 // 给一个 Antigravity 账号槽登录 Google（照桌面端的 AgyLoginDialog）：打开就要登录链接，
-// 在手机浏览器里授权后把授权码贴回来；登录成功自动关掉，关掉等于取消这次登录。
+// 在手机浏览器里授权后把授权码贴回来；关掉会停止等待，已提交的请求以设备结果为准。
 import * as Clipboard from 'expo-clipboard'
 import { Linking, StyleSheet, TextInput } from 'react-native'
 import { whyNot } from '../../../../../../packages/ui/src/app/errors.ts'
@@ -15,25 +15,30 @@ import { Note } from './parts'
 export function AgyLoginSheet({
   deviceId,
   account,
+  expectedCurrent,
   name,
   onClose,
+  onDone,
 }: {
   deviceId: string
   account: string
+  expectedCurrent: string
   name: string
   onClose(): void
+  onDone(): void
 }) {
   const t = useT()
   const channel = useChannel()
   const { c, font } = useTheme()
-  const { login, issue, error, busy, code, setCode, submit, retry, progress } = useAgyLogin(
-    channel,
-    deviceId,
-    account,
-    onClose,
-  )
+  const { login, issue, error, problem, busy, code, setCode, submit, retry, progress, closeLabel } =
+    useAgyLogin(channel, deviceId, account, expectedCurrent, onDone)
   return (
-    <SetupSheet visible title={`${t('hc.acp.title')} · ${name}`} onClose={onClose}>
+    <SetupSheet
+      visible
+      title={`${t('hc.acp.title')} · ${name}`}
+      onClose={onClose}
+      closeLabel={t(closeLabel)}
+    >
       {login ? (
         <>
           <InfoText>{t('hc.acp.linkInstruction')}</InfoText>
@@ -67,14 +72,14 @@ export function AgyLoginSheet({
             onPress={submit}
           />
         </>
-      ) : (
+      ) : progress ? (
         <Note testID="hc:acp:status" text={t(progress)} />
-      )}
+      ) : null}
       {issue ? (
         <DiagnosticText text={issue} style={{ color: c.ink, fontSize: font.size.meta }} />
       ) : null}
-      {error ? <Note text={t('hc.acp.failed', { reason: whyNot(error, t) })} /> : null}
-      {retry ? <Button label={t('agy.act.relogin')} onPress={retry} /> : null}
+      {error || problem ? <Note tone="err" text={problem ? t(problem) : whyNot(error, t)} /> : null}
+      {retry ? <Button label={t('sidebar.retry')} testID="hc:acp:retry" onPress={retry} /> : null}
     </SetupSheet>
   )
 }

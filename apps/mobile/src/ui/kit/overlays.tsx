@@ -291,6 +291,7 @@ export function Prompt({
   visible,
   title,
   initial,
+  allowUnchanged = false,
   placeholder,
   note,
   maxLength,
@@ -301,6 +302,8 @@ export function Prompt({
   visible: boolean
   title: string
   initial: string
+  /** 添加时可直接采用预填的名称；重命名仍需改动。 */
+  allowUnchanged?: boolean
   placeholder?: string
   /** 输入框下的一句说明：存在哪里、有什么不明显的后果 */
   note?: string
@@ -319,7 +322,7 @@ export function Prompt({
   const submit = () => {
     const trimmed = value.trim()
     onClose()
-    if (trimmed && trimmed !== initial) onSubmit(trimmed)
+    if (trimmed && (allowUnchanged || trimmed !== initial)) onSubmit(trimmed)
   }
   return (
     <Dialog visible={visible} onClose={onClose}>

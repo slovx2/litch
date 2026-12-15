@@ -35,6 +35,15 @@ export const enHconfig: Record<keyof typeof zhHconfig, Entry> = {
     'This account applies to agy started by Litch. agy in your terminal keeps the device sign-in.',
   'agy.act.login': 'Sign in',
   'agy.act.relogin': 'Sign in again',
+  'agy.act.reloginSwitch': 'Sign in again and switch',
+  'agy.wait.login': 'Sign-in will resume when Antigravity is idle.',
+  'agy.wait.select': 'The account will switch when Antigravity is idle.',
+  'agy.wait.logout': 'You’ll be signed out when Antigravity is idle.',
+  'agy.wait.delete': 'The account will be removed when Antigravity is idle.',
+  'agy.cancelWait': 'Cancel wait',
+  'agy.running.select': 'Switching accounts…',
+  'agy.running.delete': 'Removing account…',
+  'agy.running.logout': 'Signing out…',
   'agy.act.recheck': 'Verify and switch',
   'agy.defaultLogin':
     'Use the original email for the default account. Signing in updates agy on this device. Litch switches only after verifying the account.',
@@ -71,8 +80,8 @@ export const enHconfig: Record<keyof typeof zhHconfig, Entry> = {
   'hc.acp.login': 'Creating a sign-in link…',
   'hc.acp.continue': 'Submitting the authorization code…',
   'hc.acp.logout': 'Signing out…',
-  'hc.acp.failed':
-    'Operation failed: {reason}. Check agy and the network on that device, or run agy acp --login and refresh the status.',
+  'hc.acp.noLink': 'Couldn’t get a Google sign-in link. Try again.',
+  'hc.acp.unconfirmed': 'Couldn’t confirm sign-in. Refresh the account status or sign in again.',
   'hc.acp.refresh': 'Refresh status',
   'hc.acp.linkInstruction':
     'Copy the link into a browser, finish Google sign-in, then paste the callback URL or authorization code here.',

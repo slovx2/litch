@@ -49,9 +49,11 @@ export function SetupSheet({
   visible,
   title,
   onClose,
+  closeLabel,
   children,
 }: {
   visible: boolean
+  closeLabel?: string
   title?: string
   onClose(): void
   children: ReactNode
@@ -64,7 +66,12 @@ export function SetupSheet({
       onClose={onClose}
       footer={
         <View style={styles.buttons}>
-          <Button kind="plain" label={t('help.close')} testID="setup:close" onPress={onClose} />
+          <Button
+            kind="plain"
+            label={closeLabel ?? t('help.close')}
+            testID="setup:close"
+            onPress={onClose}
+          />
         </View>
       }
     >

@@ -1,5 +1,6 @@
 import type { Commands, CoreChannel } from '@litch/core'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useAgyWait } from './useAgyWait.ts'
 
 type Roster = Commands['agy.accounts.list']['result']
 type Listener = (deviceId: string) => void
@@ -49,4 +50,41 @@ export function quotaRows(quota: Commands['agy.accounts.quota']['result'] | null
   return Object.values(quota?.rateLimitsByLimitId ?? {}).flatMap((row) =>
     row?.primary ? [{ id: row.limitId, name: row.limitName ?? row.limitId, ...row.primary }] : [],
   )
+}
+
+type Action = 'select' | 'logout' | 'delete'
+export type AgyLoginTarget = { id: string; name: string; expectedCurrent: string }
+
+/** 确认后始终使用点击时的当前账号。只有设备明确表示尚未执行才允许取消等待。 */
+export function useAgyAccountAction(channel: CoreChannel, deviceId: string) {
+  const { request, waiting, cancel } = useAgyWait()
+  const lock = useRef(false)
+  const [pending, setPending] = useState<{ action: Action; id: string } | null>(null)
+  const run = async (action: Action, id: string, expectedCurrent: string) => {
+    if (lock.current) return false
+    lock.current = true
+    setPending({ action, id })
+    const params = { deviceId, litchAgyAccountId: id, expectedCurrent }
+    try {
+      const result = await request<unknown>(() => {
+        if (action === 'logout')
+          return channel.command('acp.auth.logout', { ...params, harness: 'agy' })
+        if (action === 'delete') return channel.command('agy.accounts.delete', params)
+        return channel.command('agy.accounts.select', params)
+      })
+      return result !== undefined
+    } finally {
+      lock.current = false
+      setPending(null)
+      changedAgyAccounts(channel, deviceId)
+    }
+  }
+  return {
+    run,
+    pending: pending && {
+      id: pending.id,
+      progress: `agy.${waiting ? 'wait' : 'running'}.${pending.action}` as const,
+      cancel: waiting ? cancel : null,
+    },
+  }
 }

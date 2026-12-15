@@ -117,6 +117,7 @@ for (const [label, path, name] of [
       assert.match(JSON.stringify(render()), /me@example.com/)
       assert.equal(named('hc.acp.submit'), undefined)
       state.busy = null
+      state.progress = null
       state.login = {
         attemptId: 'one',
         url: 'https://accounts.google.com/o/oauth2/auth?state=fake',
@@ -137,15 +138,27 @@ for (const [label, path, name] of [
       state.login = null
       state.error = new Error('device offline')
       state.retry = () => calls.push('retry')
-      assert.match(JSON.stringify(render()), /hc.acp.faileddevice offline/)
-      const retry = named('agy.act.relogin')
+      assert.match(JSON.stringify(render()), /device offline/)
+      assert.doesNotMatch(JSON.stringify(render()), /hc.acp.login|hc.acp.read|hc.acp.continue/)
+      const retry = named('sidebar.retry')
       ;(retry.props.onClick ?? retry.props.onPress)()
       assert.deepEqual(calls.at(-1), 'retry')
-      const cancel = named('hc.acp.cancel')
-      if (cancel) {
-        cancel.props.onClick()
-        assert.equal(closed, 1)
+      state.error = null
+      state.retry = null
+      state.busy = 'continue'
+      state.waiting = true
+      state.closeLabel = 'agy.cancelWait'
+      state.progress = 'agy.wait.login'
+      assert.match(JSON.stringify(render()), /agy.wait.login/)
+      assert.equal(named('hc.acp.submit'), undefined)
+      assert.equal(named('sidebar.retry'), undefined)
+      const cancel = named('agy.cancelWait')
+      if (cancel) cancel.props.onClick()
+      else {
+        assert.equal(render().props.closeLabel, 'agy.cancelWait')
+        render().props.onClose()
       }
+      assert.equal(closed, 1)
     } finally {
       delete globalThis.__agyLogin
       delete globalThis.__authOpened

@@ -35,7 +35,7 @@ export function AccountsTab({
   const slot = view.providers
   const data = slot.data
   if (harnessId === 'agy' && view.config.data?.values.authenticationMode === 'subscription')
-    return <AgyAccounts deviceId={deviceId} />
+    return <AgyAccounts key={deviceId} deviceId={deviceId} />
   if (!data) {
     return (
       <SlotState

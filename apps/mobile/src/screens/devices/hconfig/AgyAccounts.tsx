@@ -14,8 +14,10 @@ import {
 } from '../../../../../../packages/ui/src/devices/hconfig/agy-account-rows.ts'
 import { useAcpAuth } from '../../../../../../packages/ui/src/devices/hconfig/useAcpAuth.ts'
 import {
+  type AgyLoginTarget,
   changedAgyAccounts,
   quotaRows,
+  useAgyAccountAction,
   useAgyAccounts,
 } from '../../../../../../packages/ui/src/devices/hconfig/useAgyAccounts.ts'
 import { DiagnosticText } from '../../../detail/DiagnosticText'
@@ -34,11 +36,16 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
   const t = useT()
   const { c, font } = useTheme()
   const { roster, error, refresh } = useAgyAccounts(channel, deviceId, true)
+  const { run, pending } = useAgyAccountAction(channel, deviceId)
   const currentAuth = useAcpAuth(channel, deviceId, 'agy', roster?.current ?? 'default')
   const [menu, setMenu] = useState<AgyRow | null>(null)
   const [naming, setNaming] = useState<{ row: AgyRow | null; initial: string } | null>(null)
-  const [asking, setAsking] = useState<{ kind: 'logout' | 'delete'; row: AgyRow } | null>(null)
-  const [signingIn, setSigningIn] = useState<{ id: string; name: string } | null>(null)
+  const [asking, setAsking] = useState<{
+    kind: 'logout' | 'delete'
+    row: AgyRow
+    expectedCurrent: string
+  } | null>(null)
+  const [signingIn, setSigningIn] = useState<AgyLoginTarget | null>(null)
   const [quota, setQuota] = useState<{ row: AgyRow; value: Quota | null } | null>(null)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<unknown>(null)
@@ -74,16 +81,30 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
       setBusy(false)
     }
   }
+  const changeAccount = async (
+    action: 'select' | 'logout' | 'delete',
+    row: AgyRow,
+    expectedCurrent: string,
+  ) => {
+    setFailure(null)
+    try {
+      if (!(await run(action, row.id, expectedCurrent))) return
+      if (action === 'select' || quota?.row.id === row.id) setQuota(null)
+      if (row.current && !currentAuth.busy) void currentAuth.run('read')
+    } catch (error) {
+      setFailure(error)
+    }
+  }
   const act = (row: AgyRow, action: AgyRowAction) => {
     setMenu(null)
-    if (action === 'login') return setSigningIn({ id: row.id, name: nameOf(row) })
+    setFailure(null)
+    if (action === 'login')
+      return setSigningIn({ id: row.id, name: nameOf(row), expectedCurrent: roster.current })
     if (action === 'rename')
       return setNaming({ row, initial: row.label ?? (row.isDefault ? defaultName : '') })
-    if (action === 'logout' || action === 'delete') return setAsking({ kind: action, row })
-    if (action === 'select')
-      return void work(() =>
-        channel.command('agy.accounts.select', { deviceId, litchAgyAccountId: row.id }),
-      )
+    if (action === 'logout' || action === 'delete')
+      return setAsking({ kind: action, row, expectedCurrent: roster.current })
+    if (action === 'select') return void changeAccount(action, row, roster.current)
     setQuota({ row, value: null })
     void channel.command('agy.accounts.quota', { deviceId, litchAgyAccountId: row.id }).then(
       (value) => setQuota({ row, value }),
@@ -108,14 +129,28 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
     <ScrollView testID="hc:agy:accounts">
       <SectionLabel>{t('agy.accounts')}</SectionLabel>
       {rows.map((row) => (
-        <Row
-          key={row.id}
-          title={nameOf(row)}
-          detail={detail(row)}
-          {...(row.current ? { meta: t('agy.current') } : {})}
-          testID={`hc:agy:slot:${row.id}`}
-          onPress={busy ? undefined : () => setMenu(row)}
-        />
+        <View key={row.id}>
+          <Row
+            title={nameOf(row)}
+            detail={detail(row)}
+            {...(row.current ? { meta: t('agy.current') } : {})}
+            testID={`hc:agy:slot:${row.id}`}
+            onPress={busy || pending ? undefined : () => setMenu(row)}
+          />
+          {pending?.id === row.id ? (
+            <View style={styles.note}>
+              <Note text={t(pending.progress)} testID="hc:agy:progress" />
+              {pending.cancel ? (
+                <Button
+                  kind="plain"
+                  label={t('agy.cancelWait')}
+                  testID="hc:agy:cancel"
+                  onPress={pending.cancel}
+                />
+              ) : null}
+            </View>
+          ) : null}
+        </View>
       ))}
       {issue ? (
         <View style={styles.note}>
@@ -123,7 +158,7 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
         </View>
       ) : null}
       {rows
-        .filter((row) => row.status === 'verify' && !row.isDefault)
+        .filter((row) => row.status === 'verify' && !row.isDefault && !row.current)
         .map((row) => (
           <SlotIssue key={row.id} deviceId={deviceId} account={row.id} name={nameOf(row)} />
         ))}
@@ -144,12 +179,12 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
           )}
         </View>
       ) : null}
-      {failure ? <Note text={whyNot(failure, t)} /> : null}
+      {failure ? <Note tone="err" text={whyNot(failure, t)} /> : null}
       <View style={styles.actions}>
         <Button
           label={t('agy.add')}
           testID="hc:agy:add"
-          disabled={busy || active >= 12}
+          disabled={busy || pending !== null || active >= 12}
           onPress={() =>
             setNaming({ row: null, initial: t('agy.newLabel', { n: roster.accounts.length + 1 }) })
           }
@@ -158,8 +193,11 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
           kind="plain"
           label={t('hc.acp.refresh')}
           testID="hc:agy:refresh"
-          disabled={busy || currentAuth.busy !== null}
-          onPress={changed}
+          disabled={busy || pending !== null || currentAuth.busy !== null}
+          onPress={() => {
+            setFailure(null)
+            changed()
+          }}
         />
       </View>
       <Sheet
@@ -181,6 +219,7 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
         visible={naming !== null}
         title={t(naming?.row ? 'agy.rename' : 'agy.add')}
         initial={naming?.initial ?? ''}
+        allowUnchanged={naming?.row === null}
         placeholder={t('agy.label')}
         note={t('agy.labelNote')}
         maxLength={80}
@@ -197,7 +236,11 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
             )
           void work(async () => {
             const { account } = await channel.command('agy.accounts.add', { deviceId, label })
-            setSigningIn({ id: account.id, name: account.label ?? label })
+            setSigningIn({
+              id: account.id,
+              name: account.label ?? label,
+              expectedCurrent: roster.current,
+            })
           })
         }}
         onClose={() => setNaming(null)}
@@ -223,19 +266,7 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
         onConfirm={() => {
           const target = asking
           if (!target) return
-          if (quota?.row.id === target.row.id) setQuota(null)
-          void work(() =>
-            target.kind === 'delete'
-              ? channel.command('agy.accounts.delete', {
-                  deviceId,
-                  litchAgyAccountId: target.row.id,
-                })
-              : channel.command('acp.auth.logout', {
-                  deviceId,
-                  harness: 'agy',
-                  litchAgyAccountId: target.row.id,
-                }),
-          )
+          void changeAccount(target.kind, target.row, target.expectedCurrent)
         }}
         onClose={() => setAsking(null)}
       />
@@ -243,8 +274,10 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
         <AgyLoginSheet
           deviceId={deviceId}
           account={signingIn.id}
+          expectedCurrent={signingIn.expectedCurrent}
           name={signingIn.name}
-          onClose={() => {
+          onClose={() => setSigningIn(null)}
+          onDone={() => {
             setSigningIn(null)
             changed()
           }}

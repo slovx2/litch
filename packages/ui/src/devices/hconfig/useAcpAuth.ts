@@ -1,6 +1,7 @@
 import type { AcpAuthLogin, AcpAuthView, CoreChannel } from '@litch/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { changedAgyAccounts } from './useAgyAccounts.ts'
+import { useAgyWait } from './useAgyWait.ts'
 
 type Action = 'read' | 'login' | 'continue' | 'cancel' | 'logout'
 
@@ -10,7 +11,9 @@ export function useAcpAuth(
   deviceId: string,
   harness: string,
   account?: string,
+  expectedCurrent?: string,
 ) {
+  const { request, waiting, cancel } = useAgyWait()
   const [data, setData] = useState<AcpAuthView | null>(null)
   const [busy, setBusy] = useState<Action | null>('read')
   const [error, setError] = useState<unknown>(null)
@@ -36,11 +39,15 @@ export function useAcpAuth(
       try {
         const params = { deviceId, harness, ...(account ? { litchAgyAccountId: account } : {}) }
         if (action === 'login' && value) {
-          const result = await channel.command('acp.auth.authenticate', {
-            ...params,
-            methodId: value,
-          })
-          if (result?.login) {
+          const result = await request(() =>
+            channel.command('acp.auth.authenticate', {
+              ...params,
+              ...(expectedCurrent ? { expectedCurrent } : {}),
+              methodId: value,
+            }),
+          )
+          if (!result) return
+          if (result.login) {
             if (current()) {
               active.current = result.login
               setLogin(result.login)
@@ -53,23 +60,33 @@ export function useAcpAuth(
             return
           }
         }
-        if (action === 'continue' && attempt && value)
-          await channel.command('acp.auth.continue', {
-            ...params,
-            attemptId: attempt.attemptId,
-            authorizationCode: value,
-          })
-        if (action === 'cancel' && attempt)
+        if (action === 'continue' && attempt && value) {
+          await request(() =>
+            channel.command('acp.auth.continue', {
+              ...params,
+              attemptId: attempt.attemptId,
+              authorizationCode: value,
+            }),
+          )
+        }
+        if (action === 'cancel' && attempt) {
+          cancel()
           await channel.command('acp.auth.cancel', { ...params, attemptId: attempt.attemptId })
+        }
         if (action === 'logout') await channel.command('acp.auth.logout', params)
-        if (!current()) return
+        if (!current()) {
+          // 提交期间关窗，结果仍可能已生效；刷新名单，不在撤销前先读到临时未登录。
+          if (action === 'continue' && account) changedAgyAccounts(channel, deviceId)
+          return
+        }
         if (action === 'continue' || action === 'cancel') clearLogin()
         const next = await channel.command('acp.auth.read', params)
         if (current()) setData(next)
         if (account) changedAgyAccounts(channel, deviceId)
       } catch (failure) {
         // 校验失败或连接超时也不能遗留仍在等输入的 CLI。
-        if (action === 'continue' && attempt)
+        if (action === 'continue' && attempt && active.current === attempt && current()) {
+          clearLogin()
           await channel
             .command('acp.auth.cancel', {
               deviceId,
@@ -78,6 +95,7 @@ export function useAcpAuth(
               attemptId: attempt.attemptId,
             })
             .catch(() => {})
+        }
         if (current()) {
           if (action === 'continue' || action === 'cancel') clearLogin()
           setData(null)
@@ -91,7 +109,7 @@ export function useAcpAuth(
         }
       }
     },
-    [channel, deviceId, harness, account],
+    [channel, deviceId, harness, account, expectedCurrent, request, cancel],
   )
   useEffect(() => {
     generation.current++
@@ -119,5 +137,5 @@ export function useAcpAuth(
   const methods =
     data?.methods.filter((method) => method.type === 'agent' && method.id === 'oauth-personal') ??
     []
-  return { data, busy, error, methods, login, run }
+  return { data, busy, error, methods, login, run, waiting }
 }

@@ -260,9 +260,11 @@ Antigravity 订阅使用你安装的官方 `agy acp`。在桌面或手机打开 
 账号列表显示 Google 邮箱或你起的名字；手机上点一行打开操作菜单。
 
 - **添加账号**：在当前桌面或手机打开授权链接，登录对应的 Google 账号，再把授权码或完整回调地址粘贴回 Litch。执行设备可以是本机或远程设备。成功后保存该账号，当前账号保持不变。
-- **切换到此账号**：已有有效登录时无需重新授权。普通会话、经理、工作线和定时任务在同一会话中使用新账号，额度与模型列表也一起切换。有回合或后台任务运行时，请在结束后重试。额度耗尽不会自动换号，也不会重发消息。
+- **重新登录**：添加账号、重新登录或删除非当前的已保存账号，无需等待回合结束，也不会切换账号。重新登录当前的已保存账号时，可以先完成浏览器授权，登录在 Antigravity 空闲后生效。
+- **切换到此账号**：已有有效登录时无需重新授权。普通会话、经理、工作线和定时任务在同一会话中使用新账号，额度与模型列表也一起切换。额度耗尽不会自动换号，也不会重发消息。
+- **等待与取消**：切换、更新、退出或删除当前账号时，如果 Antigravity 有回合、后台任务或其他操作正在进行，请保持账号页和登录框打开，空闲后会自动继续。点「取消等待」或离开页面可停止等待。已经提交的操作请刷新状态确认结果。登录失败时按提示处理，再点「重试」获取新链接。
 - **默认账号**：使用设备原有的 agy 登录。列表里的「当前」只影响 Litch 启动的 agy。终端里的 agy 仍使用设备的登录；退出默认账号也会让它退出。
-- **切回默认账号时身份冲突**：若设备上的 agy 登录已变成某个已保存账号，Litch 会保留当前账号。无需退出或删除它。在默认账号一行选「重新登录」，授权该行原来的 Google 邮箱；若设备已恢复原登录，直接选「核验并切换」。旧版显示「未登录」时也可这样操作。重新授权会更新设备上的官方登录，Litch 只能在核验通过后切换，无法撤销官方登录的变化。
+- **切回默认账号时身份冲突**：若设备上的 agy 登录已变成某个已保存账号，Litch 会保留当前账号。无需退出或删除它。在默认账号一行选「重新登录并切换」，授权该行原来的 Google 邮箱；若设备已恢复原登录，直接选「核验并切换」。旧版显示「未登录」时也可这样操作。重新授权会更新设备上的官方登录，Litch 只能在空闲且核验通过后切换，无法撤销官方登录的变化。
 - **退出或删除**：清除本设备保存的该账号登录，保留共享会话。账号过期、身份不符或当前 agy 版本不能确认文件凭据模式时，请使用原 Google 账号重新登录，或切回默认账号。
 - **从独立账号目录升级**：共享目录里的会话仍可继续；之前独立账号的会话保留原目录和备份。Litch 已记录的旧会话仍显示在列表中，只供查看；这些账号首次使用新版时需要重新登录。
 
@@ -272,15 +274,22 @@ you gave the account. On mobile, tap a row for its actions.
 
 - **Add account:** Open the authorization link on your desktop or phone, then paste the code or full
   callback URL into Litch. This works on local and remote devices. The sign-in is saved and your current account stays active.
+- **Sign in again:** Adding, signing in to, or removing a saved account other than the current one
+  doesn’t interrupt a turn or switch accounts. For the current saved account, you can authorize in
+  the browser first. The new sign-in takes effect when Antigravity is idle.
 - **Switch to account:** A valid saved sign-in needs no new authorization. Conversations, managers,
   worklines, and scheduled tasks continue in the same sessions using the new account. Limits and model
-  choices switch too. If a turn or background task is running, try again when it finishes. Reaching a
-  limit never triggers an automatic switch or message replay.
+  choices switch too. Reaching a limit never triggers an automatic switch or message replay.
+- **Waiting and cancellation:** Antigravity must be idle to switch accounts, sign in again to the
+  current account, sign out of it, or remove it. If a turn, background task, or other operation is
+  running, stay on the Accounts page and leave any sign-in dialog open to resume automatically. Choose
+  **Cancel wait** or leave the page to stop waiting. Refresh the status to check an operation already
+  submitted. If sign-in fails, address the reported issue and choose **Retry** for a new link.
 - **Default account:** Uses agy's existing device sign-in. The **Current** badge applies to agy started
   by Litch. agy in your terminal keeps its device sign-in; signing out of the default account also
   signs it out.
 - **Conflict when switching back:** If agy on the device now uses a saved account, Litch keeps your
-  current account. On the default row, choose **Sign in again** with its original Google email, or
+  current account. On the default row, choose **Sign in again and switch** with its original Google email, or
   **Verify and switch** if you already restored that sign-in. This also works if an earlier version
   showed **Signed out**. Authorization updates agy on the device. Litch can verify the account before
   switching but cannot undo changes to the device sign-in.

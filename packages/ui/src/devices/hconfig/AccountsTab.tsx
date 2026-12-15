@@ -61,7 +61,7 @@ export function AccountsTab({ device, harnessId, view }: AccountsTabProps) {
   const [showOthers, setShowOthers] = useState(false)
   const [filter, setFilter] = useState('')
   if (harnessId === 'agy' && view.config.data?.values.authenticationMode === 'subscription')
-    return <AgyAccounts deviceId={device.id} />
+    return <AgyAccounts key={device.id} deviceId={device.id} />
   if (!data) {
     return (
       <SlotState
