@@ -1,6 +1,5 @@
 // 草稿图片的共同存储边界。外壳提供应用私有目录中的持久化文件；浏览器预览可用本地存储。
 import type { ImageAttachment } from './model.mjs'
-import { utf8Length } from './text/output-cap.mjs'
 
 /** 按序列化后的 UTF-8 字节计，包含 base64 膨胀；不自动淘汰其他未发送草稿。 */
 export const DRAFT_IMAGE_LIMIT = 128 * 1024 * 1024
@@ -25,13 +24,17 @@ const valid = (image: unknown): image is ImageAttachment => {
 /** 只从计量用的 JSON 里省去无需转义的 ASCII URL 正文；引号、键名和额外字段仍由 JSON 序列化。
  * 旧草稿只校验过 URL 前缀，含引号、反斜杠、控制字符或非 ASCII 的内容必须按原样计量。 */
 function serializedBytes(entries: DraftImageEntries): number {
-  let urls = 0
+  let bytes = 0
   const rest = JSON.stringify(entries, (key, value: unknown) => {
     if (key !== 'url' || typeof value !== 'string' || /[^ -~]|["\\]/.test(value)) return value
-    urls += value.length
+    bytes += value.length
     return ''
   })
-  return urls + utf8Length(rest)
+  for (const char of rest) {
+    const code = char.codePointAt(0) as number
+    bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4
+  }
+  return bytes
 }
 
 export class DraftImages {
