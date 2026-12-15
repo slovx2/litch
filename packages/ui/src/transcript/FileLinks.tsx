@@ -196,17 +196,20 @@ export function Link({
   href,
   title,
   children,
+  unrecognized = 'explain',
 }: {
   href: string
   title?: string | undefined
   children: ReactNode
+  /** 看板延续原来的禁用样式，对话则可点开查看未识别原因。 */
+  unrecognized?: 'explain' | 'disable'
 }) {
   const links = useContext(Context)
   const [failure, setFailure] = useState<FileLinkResolution | null>(null)
   let target: FileRef | null = null
   if (links) target = explicitFileRef(href, links.scope)
   if (!links || !target) {
-    if (/^https?:\/\//i.test(href))
+    if (unrecognized === 'disable' || /^https?:\/\//i.test(href))
       return (
         <ExternalLink href={href} title={title}>
           {children}

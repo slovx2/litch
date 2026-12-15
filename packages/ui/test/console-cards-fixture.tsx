@@ -19,7 +19,7 @@ import { BoardReferencesContext } from '../src/manager/BoardReferences.tsx'
 import { ManagerFeaturesContext } from '../src/manager/data.ts'
 import { setIssueOrder } from '../src/manager/issue-order.tsx'
 import { PagedBoard } from '../src/manager/PagedBoard.tsx'
-import { RelationsContext } from '../src/manager/Relations.tsx'
+import { BoardRelationsProvider } from '../src/manager/Relations.tsx'
 import { SideSlot } from '../src/side/SideSlot.tsx'
 
 const fixture = consoleCardsFixture(createMockCore({ clock: browserClock, lang: 'zh-CN' }))
@@ -139,7 +139,7 @@ function Board() {
 createRoot(document.getElementById('root')!).render(
   <ServicesProvider value={{ channel, replica, shell: 'browser' }}>
     <ManagerFeaturesContext.Provider value={view.features}>
-      <RelationsContext.Provider value={{ manager, board }}>
+      <BoardRelationsProvider manager={manager} board={board}>
         <BoardReferencesContext.Provider
           value={{
             ids: new Set(['D-15', 'I-2']),
@@ -161,7 +161,7 @@ createRoot(document.getElementById('root')!).render(
             <SideSlot selection={selection} managerCwd={manager.cwd} draft={null} page={null} />
           </div>
         </BoardReferencesContext.Provider>
-      </RelationsContext.Provider>
+      </BoardRelationsProvider>
     </ManagerFeaturesContext.Provider>
   </ServicesProvider>,
 )

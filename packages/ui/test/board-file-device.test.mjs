@@ -67,13 +67,13 @@ for (const known of [false, true])
         commands.push([name, args])
         return {
           status: 'ready',
-          candidates: [{ root: '/tmp', path: '/tmp/result.md', kind: 'file' }],
+          candidates: [{ root: '/tmp', path: args.ref.path, kind: 'file' }],
         }
       },
     }
     const react = {
-      createContext: () => ({}),
-      useContext: () => null,
+      createContext: () => ({ Provider: {} }),
+      useContext: (context) => context.Provider?.value ?? null,
       useMemo: (fn) => fn(),
       useState: (value) => [
         value,
@@ -93,9 +93,23 @@ for (const known of [false, true])
       '../app/services.tsx': { useKey, useServices: () => ({ channel }) },
       '../app/appearance.ts': { useT: () => (key) => key },
       '../files/FileLinkDialog.tsx': {},
-      './ExternalLink.tsx': {},
+      './ExternalLink.tsx': { ExternalLink: 'external' },
       '../files/state.ts': { openInFiles: (value) => opened.push(value) },
     })
+    const { BoardRelationsProvider } = load('../src/manager/Relations.tsx', {
+      '@litch/core': core,
+      react,
+      'react/jsx-runtime': jsx,
+      '../../../core/src/projection/manager-relations.mts': {},
+      '../app/appearance.ts': {},
+      '../app/services.tsx': { useKey },
+      '../transcript/FileLinks.tsx': files,
+      './data.ts': {},
+      './RelationLink.tsx': {},
+    })
+    const provider = BoardRelationsProvider({ manager, board: {} }).props.children
+    assert.equal(provider.type, files.FileLinksProvider)
+    files.FileLinksProvider.value = provider.props.value
     const { RelationLink } = load('../src/manager/RelationLink.tsx', {
       '@litch/core': core,
       react,
@@ -124,6 +138,37 @@ for (const known of [false, true])
     assert.equal(opened[0].sessionId, manager.threadId)
     assert.equal(opened[0].line, 12)
     assert.equal(opened[0].root, '/tmp')
+
+    // 看板正文中明确指定的相对路径，和关联使用同一台设备、同一个会话。
+    const { BoardMarkdown } = load('../src/manager/BoardMarkdown.tsx', {
+      'react/jsx-runtime': jsx,
+      '../transcript/ExternalLink.tsx': { ExternalLink: 'external' },
+      '../transcript/FileLinks.tsx': files,
+      '../transcript/highlight.tsx': {},
+      '../transcript/Markdown.tsx': {},
+      '../transcript/Mermaid.tsx': {},
+      '../transcript/markdown-policy.ts': { MarkdownPolicyContext: {} },
+      './BoardReferences.tsx': { BoardReferences: 'references' },
+    })
+    const policy = BoardMarkdown({ text: '' }).props.children.props.value
+    const renderLink = (href) => {
+      const link = policy.link(href, 'D-15').props.children
+      return link.type(link.props)
+    }
+    const body = renderLink('docs/记录%20甲.md#L3')
+    const anchor = body.type(body.props).props.children[0]
+    assert.equal(anchor.type, 'a')
+    assert.equal(commands.length, 1, '渲染时不读取文件')
+    anchor.props.onClick({ preventDefault() {} })
+    await new Promise(setImmediate)
+    assert.equal(commands[1][0], 'files.resolve')
+    assert.equal(commands[1][1].deviceId, 'remote')
+    assert.equal(commands[1][1].ref.path, `${known ? summary.cwd : manager.cwd}/docs/记录 甲.md`)
+    assert.equal(opened[1].sessionId, manager.threadId)
+    assert.equal(opened[1].line, 3)
+    assert.equal(renderLink('file:///example.md').type, 'external')
+    assert.equal(policy.image('img.png', '图').type, 'external')
+    assert.equal(policy.text('docs/path.md').type, 'references')
 
     const { useBoardFile } = load(
       '../../../apps/mobile/src/screens/managers/use-board-reference.ts',

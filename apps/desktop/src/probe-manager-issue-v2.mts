@@ -164,7 +164,10 @@ export async function managerIssueV2Probe() {
     one<HTMLTextAreaElement>('[data-iv2-capture] [data-iv2-capture-input]'),
   )
   assert(document.activeElement === input, '快速记录的输入框没拿到焦点')
-  await fill('[data-iv2-capture-input]', '冒烟：快速记录一条')
+  await fill(
+    '[data-iv2-capture-input]',
+    '冒烟：快速记录一条\n[**D-15**](cmd/codex-harness-adapter/serve.go#L131) · [禁用](file:///example.md) · docs/guide.md',
+  )
   assert(
     !key(input, { key: 'Enter', code: 'Enter', isComposing: true }),
     '输入法组字中的回车被拿去提交了',
@@ -183,6 +186,20 @@ export async function managerIssueV2Probe() {
   const id = fresh.dataset.iv2Issue ?? ''
   await click(`[data-iv2-issue="${id}"]`)
   await until(`${id} 详情`, () => one(`[data-iv2-detail="${id}"] .iv2-head`))
+  await click('.iv2-body summary')
+  const body = await until('issue 正文', () => one('.iv2-body .mg-markdown'))
+  assert(
+    all('a, button', body).length === 1 && one('.md-dead', body)?.textContent === '禁用',
+    '链接标题内嵌了编号、禁用协议可点或普通路径被自动识别',
+  )
+  await click('.iv2-body a.file-link')
+  await until('正文文件链接打开经理设备的文件并定位行号', () =>
+    one('.side .files[data-device="local"] .cl.hl[data-line="131"]')?.textContent?.includes(
+      'listenFailure',
+    ),
+  )
+  await click('.side [data-tool="hide"]')
+  passed.push('看板正文显式文件链接、行号与禁用协议')
   await click('[data-act="iv2-menu"]')
   await click('[data-act="iv2-menu-drop"]')
   const submit = await until('放弃表单', () =>

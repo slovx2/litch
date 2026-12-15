@@ -1068,6 +1068,10 @@ With the system's reduce-motion setting on, these transitions are skipped and ch
 请你做与事项的依据、相关链接统一显示在“关联”中，同一目标只显示一次。桌面和手机都可以打开看板上的文件关联：文件查看器从经理会话所属设备读取文件，也支持工作区外的绝对路径。目录在文件树中定位；带 `#L131` 的文件链接直接跳到第 131 行。
 
 On desktop and mobile, board file links open in the file viewer on the manager's device. Directory links open the file tree. A suffix such as `#L131` jumps to that line.
+
+桌面端看板正文里的 Markdown 文件链接也会在经理所在的设备上打开。相对路径按经理会话的工作目录和项目根目录查找，工作树会话使用对应工作树。路径含空格可写成 `[现场记录](<docs/现场 记录.md#L12>)`。正文里的普通路径文字不会自动变成文件链接。
+
+On desktop, Markdown file links in board posts also open on the manager’s device. Relative paths use the manager session’s working directory and project roots, including its worktree when applicable. For spaces, use `[Notes](<docs/Field notes.md#L12>)`. Plain paths in the text stay as text.
 网址沿用浏览器偏好，分支与提交显示 Git 原文，会话与看板编号跳到对应对象。
 桌面悬停显示完整目标，手机长按查看；无法读取时显示原因。
 

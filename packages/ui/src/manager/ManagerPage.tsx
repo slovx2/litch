@@ -88,7 +88,7 @@ import {
 } from './Overview.tsx'
 import { PagedBoard } from './PagedBoard.tsx'
 import { RefreshDot } from './RefreshDot.tsx'
-import { RelationsContext } from './Relations.tsx'
+import { BoardRelationsProvider } from './Relations.tsx'
 import { Reports } from './Reports.tsx'
 import { Requests } from './Requests.tsx'
 import { ResetManager } from './ResetManager.tsx'
@@ -1014,7 +1014,7 @@ export function ManagerPage({
                   <BoardError error={view.loadError} onRetry={retryBoard} />
                 ) : null}
                 <ManagerFeaturesContext.Provider value={features}>
-                  <RelationsContext.Provider value={{ board, manager }}>
+                  <BoardRelationsProvider board={board} manager={manager}>
                     <BoardReferencesContext.Provider
                       value={{
                         deferred: Boolean(view.paging),
@@ -1235,7 +1235,7 @@ export function ManagerPage({
                         />
                       ) : null}
                     </BoardReferencesContext.Provider>
-                  </RelationsContext.Provider>
+                  </BoardRelationsProvider>
                 </ManagerFeaturesContext.Provider>
               </DiscussionPaneContext.Provider>
             )}

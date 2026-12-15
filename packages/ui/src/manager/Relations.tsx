@@ -1,8 +1,11 @@
-import { createContext, useContext } from 'react'
+import { keys, type SessionSummary } from '@litch/core'
+import { createContext, type ReactNode, useContext } from 'react'
 import type { ManagerBoardView, ManagerView } from '../../../core/src/model-manager.mts'
 import { managerRelationGroups } from '../../../core/src/projection/manager-relations.mts'
 import type { ManagerRelationTarget } from '../../../protocol/src/manager-posts.mjs'
 import { useT } from '../app/appearance.ts'
+import { useKey } from '../app/services.tsx'
+import { FileLinksProvider, useSessionFileLinks } from '../transcript/FileLinks.tsx'
 import { useManagerFeatures } from './data.ts'
 import { RelationLink } from './RelationLink.tsx'
 
@@ -10,6 +13,29 @@ export const RelationsContext = createContext<{
   board: ManagerBoardView
   manager: ManagerView
 } | null>(null)
+
+/** 正文和关联共用经理会话的文件范围；摘要尚未到达时按经理目录解析。 */
+export function BoardRelationsProvider({
+  manager,
+  board,
+  children,
+}: {
+  manager: ManagerView
+  board: ManagerBoardView
+  children: ReactNode
+}) {
+  const summary = useKey<SessionSummary>(keys.summary(manager.deviceId, manager.threadId))
+  const files = useSessionFileLinks(
+    manager.deviceId,
+    summary ?? { id: manager.threadId, cwd: manager.cwd, workspaceId: null, worktree: null },
+  )
+  return (
+    <RelationsContext.Provider value={{ board, manager }}>
+      <FileLinksProvider value={files}>{children}</FileLinksProvider>
+    </RelationsContext.Provider>
+  )
+}
+
 export function Relations({
   id,
   kind = 'issue',

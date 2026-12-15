@@ -19,7 +19,7 @@ import { DiscussionPane } from '../src/manager/DiscussionPane.tsx'
 import { ManagerFeaturesContext } from '../src/manager/data.ts'
 import { DiscussionPaneContext } from '../src/manager/discussion-pane.ts'
 import { IssueConsole } from '../src/manager/issues/IssueConsole.tsx'
-import { RelationsContext } from '../src/manager/Relations.tsx'
+import { BoardRelationsProvider } from '../src/manager/Relations.tsx'
 
 const fixture = consoleCardsFixture(createMockCore({ clock: browserClock, lang: 'zh-CN' }))
 const { manager, board } = fixture
@@ -117,7 +117,7 @@ function Fixture() {
   return (
     <ServicesProvider value={{ channel, replica, shell: 'browser' }}>
       <ManagerFeaturesContext.Provider value={fixture.view.features}>
-        <RelationsContext.Provider value={{ manager, board }}>
+        <BoardRelationsProvider manager={manager} board={board}>
           <DiscussionPaneContext.Provider
             value={{ host, openId: talk, open: setTalk, close: () => setTalk(null) }}
           >
@@ -153,7 +153,7 @@ function Fixture() {
               ) : null}
             </main>
           </DiscussionPaneContext.Provider>
-        </RelationsContext.Provider>
+        </BoardRelationsProvider>
       </ManagerFeaturesContext.Provider>
     </ServicesProvider>
   )

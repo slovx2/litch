@@ -2,8 +2,6 @@ import {
   explicitFileRef,
   type FileLinkResolution,
   type FileRef,
-  keys,
-  type SessionSummary,
   sessionDestination,
 } from '@litch/core'
 import { useContext, useState } from 'react'
@@ -12,10 +10,10 @@ import type { ManagerRelationTarget } from '../../../protocol/src/manager-posts.
 import { requestOpenSession } from '../app/actions.ts'
 import { useT } from '../app/appearance.ts'
 import { reasonOf } from '../app/errors.ts'
-import { useKey, useServices } from '../app/services.tsx'
+import { useServices } from '../app/services.tsx'
 import { FileLinkDialog } from '../files/FileLinkDialog.tsx'
 import { ExternalLink } from '../transcript/ExternalLink.tsx'
-import { useSessionFileLinks } from '../transcript/FileLinks.tsx'
+import { useFileLinks } from '../transcript/FileLinks.tsx'
 import { BoardMarkdown } from './BoardMarkdown.tsx'
 import { BoardReferencesContext } from './BoardReferences.tsx'
 import type { BoardReference } from './references.ts'
@@ -39,11 +37,7 @@ export function RelationLink({
   const [result, setResult] = useState<{ ref: FileRef; resolution: FileLinkResolution } | null>(
     null,
   )
-  const summary = useKey<SessionSummary>(keys.summary(manager.deviceId, manager.threadId))
-  const files = useSessionFileLinks(
-    manager.deviceId,
-    summary ?? { id: manager.threadId, cwd: manager.cwd, workspaceId: null, worktree: null },
-  )
+  const files = useFileLinks()
   const [preview, setPreview] = useState<string | null>(null)
   const content = (
     <>
