@@ -4,8 +4,10 @@ import {
   linkSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   renameSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -14,7 +16,7 @@ import { isAgyAccountId } from '../../protocol/src/agy-accounts.mjs'
 import { ProtocolError } from '../../shared/src/protocol-contract.mjs'
 
 export const FORCE_FILE_TOKEN = 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE'
-const filenames = ['antigravity-oauth-token', join('cache', 'acp-auth-state.json')]
+const filenames = ['antigravity-oauth-token', join('cache', 'acp-auth-state.json')] as const
 const unsafe = () => new ProtocolError(-32004, 'Antigravity 凭据路径重定向或不一致，已停止切换')
 const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false })
 
@@ -81,14 +83,14 @@ export class AgyCredentialVault {
   }
 
   has(id: string): boolean {
-    return this.layout(false) && file(join(this.location(id), filenames[0]!))
+    return this.layout(false) && file(join(this.location(id), filenames[0]))
   }
 
   activeFile(): boolean {
     return (
       checkedDirectory(dirname(this.data)) &&
       checkedDirectory(this.data) &&
-      file(join(this.data, filenames[0]!), false)
+      file(join(this.data, filenames[0]), false)
     )
   }
 
@@ -152,7 +154,7 @@ export class AgyCredentialVault {
     return journal.id
   }
 
-  recover(committed: string | undefined, preserveTemporary = false): void {
+  recover(committed: string | undefined): void {
     const journal = this.read()
     if (!journal) return
     if (journal.owner !== process.pid) {
@@ -180,17 +182,50 @@ export class AgyCredentialVault {
       }
       for (const name of filenames) move(join(from, name), join(this.data, name))
     }
-    if (journal.temporary && journal.id !== committed && !preserveTemporary)
-      this.deleteParked(journal.to)
+    if (journal.temporary) this.deleteParked(journal.id === committed ? journal.from : journal.to)
     unlinkSync(this.journal)
   }
 
-  /** 新授权先用临时名字存好，再按目录提交给账号。只核对改名是否保留同一份文件。 */
-  save(scratch: string, id: string): void {
+  /** 同卷的独立 HOME 和适配库。官方进程退出后只取两份凭据，不带入日志、设置和会话库。 */
+  createLogin() {
+    this.layout(true)
+    if (this.read()) throw unsafe()
+    const home = mkdtempSync(join(this.root, 'login-'))
+    const data = join(home, '.gemini', 'antigravity-cli')
+    const scratch = randomUUID()
+    return {
+      home,
+      data,
+      scratch,
+      stage: () => {
+        if (
+          !this.layout(false) ||
+          this.read() ||
+          !checkedDirectory(home) ||
+          !checkedDirectory(dirname(data)) ||
+          !checkedDirectory(data) ||
+          !file(join(data, filenames[0]))
+        )
+          throw unsafe()
+        const slot = this.location(scratch)
+        mkdirSync(slot, { mode: 0o700 })
+        for (const name of filenames) move(join(data, name), join(slot, name))
+      },
+      remove: () => {
+        if (!this.layout(false)) throw unsafe()
+        if (checkedDirectory(home)) rmSync(home, { recursive: true, force: true })
+        if (!this.read() && checkedDirectory(this.location(scratch)))
+          rmSync(this.location(scratch), { recursive: true, force: true })
+      },
+    }
+  }
+
+  /** 清单写成功后才清旧凭据；写入失败仍能按目录退回。 */
+  save(scratch: string, id: string, remember: () => void): void {
     if (!this.layout(false) || this.read()) throw unsafe()
     const source = this.location(scratch),
       target = this.location(id)
-    const token = filenames[0]!
+    const token = filenames[0]
     if (!file(join(source, token))) throw unsafe()
     const fileIdentity = (path: string) =>
       filenames.map((name) => {
@@ -198,20 +233,23 @@ export class AgyCredentialVault {
         return info ? [info.dev, info.ino, info.size] : null
       })
     const before = JSON.stringify(fileIdentity(source))
-    const previous = this.location(randomUUID())
+    const previousId = randomUUID()
+    const previous = this.location(previousId)
     const replacing = checkedDirectory(target)
+    if (replacing) for (const name of filenames) file(join(target, name))
     if (replacing) renameSync(target, previous)
     let installed = false
     try {
       renameSync(source, target)
       installed = true
       if (JSON.stringify(fileIdentity(target)) !== before) throw unsafe()
+      remember()
     } catch (error) {
       if (installed) renameSync(target, source)
       if (replacing) renameSync(previous, target)
       throw error
     }
-    if (replacing) this.deleteParked(previous)
+    if (replacing) this.deleteParked(previousId)
   }
 
   delete(id: string): void {

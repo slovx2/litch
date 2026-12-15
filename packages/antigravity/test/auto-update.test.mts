@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -147,7 +147,8 @@ else if (kind === 'login') {
         const loginHomes = launches.filter((row) => row.kind === 'login').map((row) => row.home)
         assert.equal(loginHomes.length, 2)
         assert.equal(loginHomes[0], home)
-        assert.equal(loginHomes[1], home)
+        assert.notEqual(loginHomes[1], home)
+        await assert.rejects(stat(loginHomes[1]), { code: 'ENOENT' })
         for (const forced of [null, 'true']) {
           assert.deepEqual(
             new Set(launches.filter((row) => row.forced === forced).map((row) => row.kind)),

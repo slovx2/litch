@@ -275,6 +275,8 @@ export class AcpServer {
   private readonly stoppedUnsolicited = new Set<string>()
   /** agy 忙时的各批完成合并，回合空闲后只启动一次接续。 */
   private readonly agyShellWake = new Map<string, ShellTask[]>()
+  /** 会话即使已经取消订阅，仍可能有刚结束、尚在等日志落盘和合批的命令。 */
+  private readonly agyPendingWake = new Set<string>()
   /** 各连接握手时声明认识的扩展：服务端主动给的扩展内容只发给声明过的连接 */
   readonly declared = new Map<string, Set<string>>()
   /** 本适配器进程的工具清单实例号与逐会话版本（对齐 ResumeTools 协议） */
@@ -356,6 +358,9 @@ export class AcpServer {
               ? {
                   read: (id) => this.store.getMeta(AGY_SHELL_JOURNAL, id),
                   write: (id, tasks) => {
+                    if (tasks.some((task) => task.continuation?.state === 'registered'))
+                      this.agyPendingWake.add(id)
+                    else this.agyPendingWake.delete(id)
                     if (tasks.length) this.store.setMeta(AGY_SHELL_JOURNAL, id, tasks)
                     else this.store.deleteMeta(AGY_SHELL_JOURNAL, id)
                   },
@@ -1101,14 +1106,17 @@ export class AcpServer {
   }
 
   accountBusy(): boolean {
-    return [...this.live.values()].some(
-      (live) =>
-        !!this.shells
-          ?.collection(live.projection.thread.id)
-          .some((task) => task.status === 'running') ||
-        !!live.running ||
-        !!live.projection.active ||
-        !!this.agyBackground?.tasks(live.projection.thread.id).length,
+    // 后台命令退出到唤醒开回合之间也不能关掉运行时。
+    return (
+      !!this.shells?.runningCount() ||
+      !!this.agyPendingWake.size ||
+      !!this.agyShellWake.size ||
+      [...this.live.values()].some(
+        (live) =>
+          !!live.running ||
+          !!live.projection.active ||
+          !!this.agyBackground?.tasks(live.projection.thread.id).length,
+      )
     )
   }
 

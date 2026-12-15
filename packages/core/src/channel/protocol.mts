@@ -1,5 +1,6 @@
 import type { AcpAuthView, AcpControlsRequests } from '../../../protocol/src/acp-controls.mjs'
 import type {
+  AgyAccountGuard,
   AgyAccountHandover,
   AgyAccountSelection,
 } from '../../../protocol/src/agy-accounts.mjs'
@@ -1716,7 +1717,8 @@ export interface Commands
     result: AcpAuthView
   }
   'acp.auth.authenticate': {
-    params: AgyAccountSelection & { deviceId: string; harness: string; methodId: string }
+    params: AgyAccountSelection &
+      AgyAccountGuard & { deviceId: string; harness: string; methodId: string }
     result: import('../../../protocol/src/acp-controls.mjs').AcpControlsRequests['litch/acp/auth/authenticate']['result']
   }
   'acp.auth.continue': {
@@ -1733,7 +1735,7 @@ export interface Commands
     result: Record<string, never>
   }
   'acp.auth.logout': {
-    params: AgyAccountSelection & { deviceId: string; harness: string }
+    params: AgyAccountSelection & AgyAccountGuard & { deviceId: string; harness: string }
     result: Record<string, never>
   }
   'harnessConfig.reload': {
@@ -1933,7 +1935,7 @@ export interface ChannelErrorShape {
   text?: Phrase
   /** 设备服务把原因的两种语言版本都给了的时候带上：界面按当前语言说它，不显示 message */
   said?: Bilingual
-  /** invalid：哪一项设置 */
+  /** invalid：哪一项设置；busy：可重试的特定操作。 */
   key?: string
   pairingHostKey?: PairingHostKeyWarning
   /** 出码失败时仍允许用户修改手机入口。 */

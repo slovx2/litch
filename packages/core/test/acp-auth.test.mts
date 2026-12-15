@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createCore } from '../src/index.mjs'
+import { connectChannel, createCore, createPortPair, serveChannel } from '../src/index.mjs'
 import { fakeDevice, harness } from './fake-device.mjs'
 import { fakeOpener, RpcFailure } from './fake-server.mjs'
 import { fakeClock, settle } from './helpers.mjs'
@@ -16,6 +16,9 @@ test('账号命令经真实核心路由到指定设备与 harness；只透传方
   let rejectLogin = false
   const peer = fakeOpener({
     ...fake.handlers,
+    'litch/acp/accounts/select': () => {
+      throw new RpcFailure(-32071, 'waiting')
+    },
     'litch/acp/auth/read': () => ({
       methods: [{ id: 'oauth-personal', name: 'Google', type: 'agent', description: null }],
       logout: true,
@@ -71,6 +74,31 @@ test('账号命令经真实核心路由到指定设备与 harness；只透传方
     rejectLogin = true
     await assert.rejects(call('acp.auth.authenticate', { methodId: 'oauth-personal' }))
     await assert.rejects(call('acp.auth.read', { harness: 'pi' }), { code: 'unsupported' })
+    const [ui, host] = createPortPair()
+    const stop = serveChannel(host, core, { clock: fakeClock().clock })
+    const channel = connectChannel(ui)
+    try {
+      const params = { deviceId: 'dev', litchAgyAccountId: 'target', expectedCurrent: 'default' }
+      await assert.rejects(channel.command('agy.accounts.select', params), {
+        code: 'busy',
+        key: 'agyAccountIdle',
+      })
+      assert.deepEqual(
+        peer.last().seen.find((r) => r.method === 'litch/acp/accounts/select')?.params,
+        { harness: 'agy', litchAgyAccountId: 'target', expectedCurrent: 'default' },
+      )
+      await assert.rejects(
+        channel.command('acp.auth.authenticate', {
+          ...params,
+          harness: 'agy',
+          methodId: 'oauth-personal',
+        }),
+        { code: 'remote' },
+      )
+    } finally {
+      channel.close()
+      stop()
+    }
   } finally {
     core.stop()
   }

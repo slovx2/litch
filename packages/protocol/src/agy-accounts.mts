@@ -2,6 +2,11 @@
 export const AGY_ACCOUNTS = 'litchAgyAccounts'
 export const AGY_DEFAULT_ACCOUNT = 'default'
 export const AGY_ACCOUNT_FIELD = 'litchAgyAccountId'
+/** 只在尚未执行、尚未消费授权码时返回。发起界面等待空闲时可重试原请求。 */
+export const AGY_ACCOUNT_BUSY = -32071
+export interface AgyAccountGuard {
+  expectedCurrent?: string | undefined
+}
 export const AGY_ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export function isAgyAccountId(value: unknown): value is string {
   return value === AGY_DEFAULT_ACCOUNT || (typeof value === 'string' && AGY_ACCOUNT_ID.test(value))

@@ -5,6 +5,7 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   unlinkSync,
@@ -31,11 +32,15 @@ function client(router: AntigravityRouter, id: string) {
     const request = ++seq
     await router.handle(peer, { id: request, method, params })
     const response = messages.find((message) => message.id === request)
-    if (!response || response.error) throw new Error(response?.error?.message ?? 'missing reply')
+    if (!response || response.error)
+      throw Object.assign(new Error(response?.error?.message ?? 'missing reply'), {
+        code: response?.error?.code,
+      })
     return response.result
   }
   return {
     call,
+    disconnect: () => router.closePeer(peer),
     init: () =>
       call('initialize', { capabilities: { litchExtensions: ['acpControls', AGY_ACCOUNTS] } }),
   }
@@ -54,6 +59,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
   let running = false
   let ignoreFlag = false
   let probeError: Error | null = null
+  let holdProbe: (() => Promise<void>) | undefined
   let activeGeneration: number | null = null
   let native = 'device'
   let hideNativeIdentity = false
@@ -61,21 +67,30 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
     mkdirSync(data, { recursive: true })
     writeFileSync(token, value, { mode: 0o600 })
   }
-  const active = (force: boolean) =>
-    force && !ignoreFlag ? (existsSync(token) ? readFileSync(token, 'utf8') : '') : native
+  const active = (force: boolean, path: string) =>
+    force && !ignoreFlag ? (existsSync(path) ? readFileSync(path, 'utf8') : '') : native
   const factory = () =>
     new AntigravityRouter(state, {
       env: { HOME: home, USERPROFILE: home, CHA_AGY_CLI: cli },
       acp: async (id, env): Promise<Backend> => {
         assert.equal(env[FORCE_FILE_TOKEN], id === 'default' ? undefined : 'true')
         const forced = env[FORCE_FILE_TOKEN] === 'true'
+        const isolated = env.HOME !== home
+        assert.ok(env.HOME)
+        const data = join(env.HOME, '.gemini', 'antigravity-cli')
+        const path = join(data, 'antigravity-oauth-token')
         const pid = ++generation
         const log = join(data, 'log', `acp-server-20261214_144633-${pid}.log`)
-        activeGeneration = generation
+        if (!isolated) activeGeneration = generation
         const probeAccount = async () => {
+          if (!isolated && holdProbe) {
+            const hold = holdProbe
+            holdProbe = undefined
+            await hold()
+          }
           if (probeError) throw probeError
-          if (activeGeneration === null) activeGeneration = ++generation
-          const identity = active(forced).split(':')[0]
+          if (!isolated && activeGeneration === null) activeGeneration = ++generation
+          const identity = active(forced, path).split(':')[0]
           const email = `${identity}@example.invalid`
           mkdirSync(dirname(log), { recursive: true })
           if (forced && !ignoreFlag)
@@ -107,10 +122,11 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
         }
         return {
           probeAccount,
-          accountBusy: () => running,
+          accountBusy: () => !isolated && running,
           accountGeneration: () => activeGeneration,
           closePeer() {},
           async close() {
+            if (isolated) return
             assert.equal(running, false, '忙碌进程不能被停止')
             activeGeneration = null
           },
@@ -121,8 +137,10 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
             if (message.method === 'litch/acp/auth/authenticate')
               result = { login: { attemptId: 'fixture' } }
             if (message.method === 'litch/acp/auth/continue') {
-              if (forced) writeToken(params.authorizationCode)
-              else {
+              if (forced) {
+                assert.ok(isolated)
+                writeFileSync(path, params.authorizationCode)
+              } else {
                 native = params.authorizationCode
                 appendFileSync(
                   join(data, 'log', 'acp-login-123.log'),
@@ -142,7 +160,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
               assert.ok(history)
               observations.push({
                 input: params.input,
-                credential: active(forced),
+                credential: active(forced, path),
                 history: [...history],
               })
               history.push(params.input)
@@ -186,6 +204,27 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
     call,
     writeToken,
     observations,
+    disconnect: () => channel.disconnect(),
+    generation: () => activeGeneration,
+    holdProbe() {
+      let notify!: () => void
+      let release!: () => void
+      const started = new Promise<void>((resolve) => {
+        notify = resolve
+      })
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      holdProbe = () => {
+        notify()
+        return gate
+      }
+      return { started, release }
+    },
+    pending: () =>
+      readdirSync(join(data, 'litch-account-credentials')).filter((name) =>
+        name.startsWith('login-'),
+      ),
     setBusy(value: boolean) {
       running = value
     },
@@ -240,7 +279,8 @@ test('手动 A → B → A：同一会话、经理和工作线保留 ID，回到
     await f.call('turn/start', { threadId: thread.id, input: `A ${role}` })
   }
   f.setBusy(true)
-  await assert.rejects(f.login(b, 'b'), /运行中的回合/)
+  await f.authorize(b, 'b')
+  await assert.rejects(f.act(b, 'litch/acp/accounts/select'), { code: -32071 })
   f.setBusy(false)
   f.writeToken('a:refreshed')
   await f.login(b, 'b')
@@ -509,6 +549,171 @@ test('添加账号保存完整登录后继续用原账号；取消、重复授�
   await f.act(b, 'litch/acp/accounts/select')
   await f.call('turn/start', { threadId: thread.id, input: 'now B' })
   assert.equal(f.observations.at(-1)?.credential, 'b')
+})
+
+test('非当前账号清单落盘失败时，原凭据和登录方式缓存一起回滚', async (t) => {
+  const f = await fixture(t)
+  const id = await f.add('A')
+  const vault = new AgyCredentialVault(f.data)
+  const slot = join(f.data, 'litch-account-credentials', id)
+  const install = (value: string, remember: () => void) => {
+    const login = vault.createLogin()
+    try {
+      mkdirSync(join(login.data, 'cache'), { recursive: true })
+      writeFileSync(join(login.data, 'antigravity-oauth-token'), value)
+      writeFileSync(join(login.data, 'cache', 'acp-auth-state.json'), value)
+      login.stage()
+      vault.save(login.scratch, id, remember)
+    } finally {
+      login.remove()
+    }
+  }
+  install('old', () => {})
+  assert.throws(
+    () =>
+      install('new', () => {
+        throw new Error('write failed')
+      }),
+    /write failed/,
+  )
+  assert.equal(readFileSync(join(slot, 'antigravity-oauth-token'), 'utf8'), 'old')
+  assert.equal(readFileSync(join(slot, 'cache', 'acp-auth-state.json'), 'utf8'), 'old')
+  assert.deepEqual(f.pending(), [])
+})
+
+test('忙时独立登录、重登、失败和删除均不换活跃进程；回填期间原账号仍可发消息', async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  const b = await f.add('B')
+  await f.login(a, 'a:one')
+  const generation = f.generation()
+  f.setBusy(true)
+  const begin = () => f.act(b, 'litch/acp/auth/authenticate', { methodId: 'oauth-personal' })
+  const { login } = await begin()
+  assert.equal(f.pending().length, 1)
+  await assert.rejects(f.act(b, 'litch/acp/accounts/delete'), { code: -32004 })
+  const { thread } = await f.call('thread/start')
+  await f.call('turn/start', { threadId: thread.id, input: 'during' })
+  assert.equal((await f.act(a, 'litch/acp/auth/read')).status, 'signedIn')
+  await f.act(b, 'litch/acp/auth/cancel', { attemptId: login.attemptId })
+  assert.deepEqual(f.pending(), [])
+  await f.authorize(b, 'b:v1')
+  await f.authorize(b, 'b:v2')
+  await assert.rejects(f.authorize(b, 'other'), /与所选账号不符/)
+  await assert.rejects(f.authorize(b, 'a'), /已在列表中/)
+  f.ignoreFlag()
+  await assert.rejects(begin(), /不支持文件凭据模式/)
+  f.ignoreFlag(false)
+  const token = join(f.data, 'litch-account-credentials', b, 'antigravity-oauth-token')
+  assert.equal(readFileSync(token, 'utf8'), 'b:v2')
+  assert.equal((await f.act(b, 'litch/acp/auth/read')).status, 'signedIn')
+  await f.act(b, 'litch/acp/accounts/delete')
+  assert.equal(existsSync(token), false)
+  assert.equal(f.generation(), generation)
+  assert.equal(f.readActiveToken(), 'a:one')
+  await f.call('turn/start', { threadId: thread.id, input: 'after' })
+  assert.deepEqual(f.observations.at(-1), {
+    input: 'after',
+    credential: 'a:one',
+    history: ['during'],
+  })
+  assert.deepEqual(f.pending(), [])
+})
+
+test('忙时不消费当前账号授权码；仅重试才应用，过时的选择及原生登录不能反向覆盖', async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  const b = await f.add('B')
+  await f.login(a, 'a:old')
+  await f.authorize(b, 'b')
+  const select = () => f.act(b, 'litch/acp/accounts/select', { expectedCurrent: a })
+  const native = () =>
+    f.act('default', 'litch/acp/auth/authenticate', {
+      methodId: 'oauth-personal',
+      expectedCurrent: a,
+    })
+  f.setBusy(true)
+  await assert.rejects(select(), { code: -32071 })
+  await assert.rejects(native(), { code: -32071 })
+  const { login } = await f.act(a, 'litch/acp/auth/authenticate', { methodId: 'oauth-personal' })
+  const submit = () =>
+    f.act(a, 'litch/acp/auth/continue', { attemptId: login.attemptId, authorizationCode: 'a:new' })
+  await assert.rejects(submit(), { code: -32071 })
+  assert.equal(f.readActiveToken(), 'a:old')
+  f.setBusy(false)
+  assert.equal(f.readActiveToken(), 'a:old')
+  await submit()
+  assert.equal(f.readActiveToken(), 'a:new')
+  await assert.rejects(f.authorize(a, 'other'), /与所选账号不符/)
+  assert.equal(f.readActiveToken(), 'a:new')
+  await select()
+  await assert.rejects(native(), /当前账号已变化/)
+  await assert.rejects(
+    f.act(a, 'litch/acp/accounts/select', { expectedCurrent: a }),
+    /当前账号已变化/,
+  )
+  assert.equal(f.readActiveToken(), 'b')
+})
+
+test('隔离授权断连或超时会回收临时 HOME，不打断当前账号', async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  const b = await f.add('B')
+  await f.login(a, 'a')
+  f.setBusy(true)
+  const begin = () => f.act(b, 'litch/acp/auth/authenticate', { methodId: 'oauth-personal' })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await begin()
+  t.mock.timers.tick(600_001)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(f.pending(), [])
+  await begin()
+  f.disconnect()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(f.pending(), [])
+  assert.equal(f.readActiveToken(), 'a')
+})
+
+test('当前账号在共享目录复验失败时回滚，已到达的回合只使用原凭据', async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  const b = await f.add('B')
+  await f.login(a, 'a:old')
+  await f.authorize(b, 'b')
+  const { thread } = await f.call('thread/start')
+  const hold = f.holdProbe()
+  const refreshing = f.authorize(a, 'a:new')
+  await hold.started
+  assert.equal(f.readActiveToken(), 'a:new')
+  const turn = f.call('turn/start', { threadId: thread.id, input: 'queued' })
+  await assert.rejects(f.act(b, 'litch/acp/accounts/delete'), { code: -32004 })
+  assert.equal(f.observations.length, 0)
+  f.writeToken('other')
+  hold.release()
+  await assert.rejects(refreshing, /与所选账号不符/)
+  await turn
+  assert.equal(f.observations.at(-1)?.credential, 'a:old')
+  assert.equal(f.readActiveToken(), 'a:old')
+  assert.deepEqual(f.pending(), [])
+})
+
+test('授权码已经提交后取消：晚到的核验结果不能激活，原凭据和清单不变', async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  await f.login(a, 'a:old')
+  const { login } = await f.act(a, 'litch/acp/auth/authenticate', { methodId: 'oauth-personal' })
+  const hold = f.holdProbe()
+  const refreshing = f.act(a, 'litch/acp/auth/continue', {
+    attemptId: login.attemptId,
+    authorizationCode: 'a:new',
+  })
+  await hold.started
+  const cancel = f.act(a, 'litch/acp/auth/cancel', { attemptId: login.attemptId })
+  hold.release()
+  await assert.rejects(refreshing, /登录已取消/)
+  await cancel
+  assert.equal(f.readActiveToken(), 'a:old')
+  assert.deepEqual(f.pending(), [])
 })
 
 test('agy CLI 自动更新替换二进制后，非默认账号保持 ready、不中断对话、不动凭据，重启后仍正常', async (t) => {

@@ -2041,11 +2041,11 @@ export function createCore(options: CoreOptions): Core {
         }
         case 'agy.accounts.delete': {
           const p = params as Commands['agy.accounts.delete']['params']
-          return deviceOf(p.deviceId).acpAuth.delete(p.litchAgyAccountId)
+          return deviceOf(p.deviceId).acpAuth.delete(p.litchAgyAccountId, p.expectedCurrent)
         }
         case 'agy.accounts.select': {
           const p = params as Commands['agy.accounts.select']['params']
-          return deviceOf(p.deviceId).acpAuth.select(p.litchAgyAccountId)
+          return deviceOf(p.deviceId).acpAuth.select(p.litchAgyAccountId, p.expectedCurrent)
         }
         case 'agy.accounts.quota': {
           const p = params as Commands['agy.accounts.quota']['params']
@@ -2064,6 +2064,7 @@ export function createCore(options: CoreOptions): Core {
             String(p.harness),
             String(p.methodId),
             agyAccountParam(p.litchAgyAccountId),
+            p.expectedCurrent,
           )
         }
         case 'acp.auth.continue': {
@@ -2088,6 +2089,7 @@ export function createCore(options: CoreOptions): Core {
           return deviceOf(p.deviceId).acpAuth.logout(
             String(p.harness),
             agyAccountParam(p.litchAgyAccountId),
+            p.expectedCurrent,
           )
         }
         case 'harnessConfig.reload': {

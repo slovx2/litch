@@ -3,7 +3,15 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -157,6 +165,64 @@ const waitDevice = () =>
     }
   }, '设备识别 agy')
 const scope = (id) => ({ harness: 'agy', litchAgyAccountId: id })
+// 独立空目录直接跑未模拟的官方 session/list 和 --login：只确认生成链接，随即取消。
+async function officialLogin() {
+  const cli = join(tools, 'sandbox-agy')
+  writeFileSync(
+    cli,
+    '#!/bin/sh\nexec /usr/bin/sandbox-exec -p "$AGY_PROBE_PROFILE" "$AGY_ACCOUNTS_REAL" "$@" --disable-telemetry\n',
+    { mode: 0o700 },
+  )
+  const home = join(root, 'probe')
+  const server = new AntigravityRouter(join(home, 'adapter'), {
+    env: {
+      ...env,
+      HOME: home,
+      USERPROFILE: home,
+      CHA_AGY_CLI: cli,
+      AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+      AGY_PROBE_PROFILE: `(version 1)
+(allow default)
+(deny network-outbound)
+(deny mach-lookup (global-name "com.apple.securityd" "com.apple.secd"))
+(deny file-read* file-write* (subpath "/Users"))
+(deny process-exec (literal "/usr/bin/open" "/usr/bin/security"))`,
+    },
+  })
+  let reply
+  const peer = {
+    id: 'probe',
+    close() {},
+    send: (message) => {
+      if (!message.method) reply = message
+    },
+  }
+  const call = async (method, params) => {
+    reply = null
+    await server.handle(peer, { id: 1, method, params })
+    assert.ok(reply && !reply.error, `${method} 失败（${reply?.error?.code}）`)
+    return reply.result
+  }
+  try {
+    await call('initialize', {
+      capabilities: { litchExtensions: ['acpControls', 'litchAgyAccounts'] },
+    })
+    const { account } = await call('litch/acp/accounts/add', { label: '临时账号' })
+    const { login } = await call('litch/acp/auth/authenticate', {
+      ...scope(account.id),
+      methodId: 'oauth-personal',
+    })
+    assert.ok(login.url.startsWith('https://accounts.google.com/'))
+    await call('litch/acp/auth/cancel', { ...scope(account.id), attemptId: login.attemptId })
+    assert.deepEqual(
+      readdirSync(join(home, '.gemini', 'antigravity-cli', 'litch-account-credentials')),
+      [],
+    )
+    console.log('通过：官方 CLI 独立文件模式预检、生成链接和取消回收，未提交授权码。')
+  } finally {
+    await server.close()
+  }
+}
 const input = (text) => [{ type: 'text', text, text_elements: [] }]
 const until = async (test, name, ms = 35_000) => {
   const end = Date.now() + ms
@@ -166,18 +232,19 @@ const until = async (test, name, ms = 35_000) => {
   }
   assert.fail(`等待超时：${name}`)
 }
-const login = async (id, code) => {
+const begin = async (id) => {
   const { login: one } = await client.call('litch/acp/auth/authenticate', {
     ...scope(id),
     methodId: 'oauth-personal',
   })
   assert.match(one.url, /^https:\/\/accounts.google.com\//)
-  return client.call('litch/acp/auth/continue', {
-    ...scope(id),
-    attemptId: one.attemptId,
+  return { ...scope(id), attemptId: one.attemptId }
+}
+const login = async (id, code) =>
+  client.call('litch/acp/auth/continue', {
+    ...(await begin(id)),
     authorizationCode: code,
   })
-}
 const start = async (id) =>
   (await client.call('thread/start', { ...scope(id), cwd: work })).thread.id
 const turn = async (id, text) => {
@@ -210,6 +277,7 @@ const expectKey = (marker, key) =>
     }),
   )
 try {
+  await officialLogin()
   await open()
   await waitDevice()
   const add = async (label) =>
@@ -261,16 +329,31 @@ try {
   await quota(b, 70)
   gate = { started: Promise.withResolvers(), release: Promise.withResolvers() }
   const held = turn(ordinary, 'ACCOUNT_HOLD_B')
+  let refresh
   try {
     await Promise.race([
       gate.started.promise,
       sleep(15_000).then(() => assert.fail('回合未到回环')),
     ])
-    await assert.rejects(select(a), (error) => /运行中的|进行中的/.test(error.message))
+    const c = await add('试验丙')
+    const pending = await begin(c)
+    const parallel = await start(b)
+    await turn(parallel, 'ACCOUNT_PARALLEL_B')
+    expectKey('ACCOUNT_PARALLEL_B', 'B')
+    await client.call('litch/acp/auth/continue', { ...pending, authorizationCode: 'C' })
+    await login(a, 'A')
+    await assert.rejects(login(a, 'C'), { message: /已在列表中/ })
+    await client.call('litch/acp/auth/cancel', await begin(a))
+    await client.call('litch/acp/accounts/delete', scope(c))
+    await assert.rejects(select(a), { code: -32071 })
+    refresh = { ...(await begin(b)), authorizationCode: 'B' }
+    await assert.rejects(client.call('litch/acp/auth/continue', refresh), { code: -32071 })
+    assert.equal((await client.call('litch/acp/accounts/list', { harness: 'agy' })).current, b)
   } finally {
     gate.release.resolve()
   }
   await held
+  await client.call('litch/acp/auth/continue', refresh)
   expectKey('ACCOUNT_HOLD_B', 'B')
   const hasHistory = (marker, history) =>
     requests.some((row) => row.prompt.includes(marker) && row.context.includes(history))
@@ -331,7 +414,7 @@ try {
   assert.ok(hasHistory('ACCOUNT_NATIVE_AGAIN', 'ACCOUNT_ROLLBACK_A'))
   console.log('通过：重登当前账号后，原生登录重复时回滚；默认账号重新授权和再次切回均保留原会话。')
   console.log(
-    '通过：共享原会话 ID；A → B → A 保留历史；忙碌回合拒绝切换；经理、工作线、定时任务与额度跟随。',
+    '通过：B 运行中新增、重登、取消、删除其他账号并开并行回合；空闲后重登 B。A → B → A 保留历史；经理、工作线、定时任务与额度跟随。',
   )
 } finally {
   gate?.release.resolve()

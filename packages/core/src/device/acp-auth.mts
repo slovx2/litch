@@ -1,7 +1,7 @@
 import type { AcpControlsRequests } from '../../../protocol/src/acp-controls.mjs'
-import type { AgyAccountSelection } from '../../../protocol/src/agy-accounts.mjs'
+import { AGY_ACCOUNT_BUSY, type AgyAccountSelection } from '../../../protocol/src/agy-accounts.mjs'
 import { ChannelError } from '../channel/protocol.mjs'
-import type { RpcRequestOptions } from '../connection/rpc.mjs'
+import { RpcError, type RpcRequestOptions } from '../connection/rpc.mjs'
 
 type Method = keyof Pick<
   AcpControlsRequests,
@@ -16,6 +16,15 @@ type Method = keyof Pick<
   | 'litch/acp/auth/cancel'
   | 'litch/acp/auth/logout'
 >
+
+// 等空闲由发起界面分次重试；单次请求覆盖官方授权、候选核验和共享进程复验。
+const timeouts: Partial<Record<Method, number>> = {
+  'litch/acp/auth/continue': 300_000,
+  'litch/acp/auth/authenticate': 180_000,
+  'litch/acp/accounts/select': 180_000,
+  'litch/acp/accounts/delete': 180_000,
+  'litch/acp/auth/logout': 180_000,
+}
 
 /** 只转交显式账号操作，参数不接受密钥、令牌或任意附加字段。 */
 export function createAcpAuth(host: {
@@ -34,12 +43,12 @@ export function createAcpAuth(host: {
       throw new ChannelError('unsupported', 'ACP authentication unavailable')
     try {
       return await host.request(method, params, {
-        timeoutMs:
-          method === 'litch/acp/auth/authenticate' || method === 'litch/acp/auth/continue'
-            ? 150000
-            : 30000,
+        timeoutMs: timeouts[method] ?? 30_000,
+        sensitive: method === 'litch/acp/auth/continue',
       })
     } catch (error) {
+      if (params.harness === 'agy' && error instanceof RpcError && error.code === AGY_ACCOUNT_BUSY)
+        throw new ChannelError('busy', error.message, undefined, { key: 'agyAccountIdle' })
       throw host.fail(error)
     }
   }
@@ -48,14 +57,18 @@ export function createAcpAuth(host: {
     add: (label: string) => call('litch/acp/accounts/add', { harness: 'agy', label }),
     rename: (litchAgyAccountId: string, label: string) =>
       call('litch/acp/accounts/rename', { harness: 'agy', litchAgyAccountId, label }),
-    delete: (litchAgyAccountId: string) =>
-      call('litch/acp/accounts/delete', { harness: 'agy', litchAgyAccountId }),
-    select: (litchAgyAccountId: string) =>
-      call('litch/acp/accounts/select', { harness: 'agy', litchAgyAccountId }),
+    delete: (litchAgyAccountId: string, expectedCurrent?: string) =>
+      call('litch/acp/accounts/delete', { harness: 'agy', litchAgyAccountId, expectedCurrent }),
+    select: (litchAgyAccountId: string, expectedCurrent?: string) =>
+      call('litch/acp/accounts/select', { harness: 'agy', litchAgyAccountId, expectedCurrent }),
     read: (harness: string, account: AgyAccountSelection = {}) =>
       call('litch/acp/auth/read', { harness, ...account }),
-    authenticate: (harness: string, methodId: string, account: AgyAccountSelection = {}) =>
-      call('litch/acp/auth/authenticate', { harness, methodId, ...account }),
+    authenticate: (
+      harness: string,
+      methodId: string,
+      account: AgyAccountSelection = {},
+      expectedCurrent?: string,
+    ) => call('litch/acp/auth/authenticate', { harness, methodId, ...account, expectedCurrent }),
     continue: (
       harness: string,
       attemptId: string,
@@ -64,7 +77,7 @@ export function createAcpAuth(host: {
     ) => call('litch/acp/auth/continue', { harness, attemptId, authorizationCode, ...account }),
     cancel: (harness: string, attemptId: string, account: AgyAccountSelection = {}) =>
       call('litch/acp/auth/cancel', { harness, attemptId, ...account }),
-    logout: (harness: string, account: AgyAccountSelection = {}) =>
-      call('litch/acp/auth/logout', { harness, ...account }),
+    logout: (harness: string, account: AgyAccountSelection = {}, expectedCurrent?: string) =>
+      call('litch/acp/auth/logout', { harness, ...account, expectedCurrent }),
   }
 }

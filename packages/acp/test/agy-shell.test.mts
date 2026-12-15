@@ -7,7 +7,7 @@ import { dispose, FAKE_AGENT, isolate, scene, text, turn } from './client.mjs'
 
 const shell = (tool: string, args: object) =>
   text(`tool gemini shell_${tool} ${JSON.stringify(args)}`)
-const caps = JSON.stringify({ loadSession: true, sessionCapabilities: { resume: {} } })
+const caps = JSON.stringify({ loadSession: true, sessionCapabilities: { resume: {}, close: {} } })
 
 const agyScene = () =>
   scene({
@@ -70,6 +70,26 @@ test('agy 在当前回合读到完成结果，消费接续；没有重复唤醒'
     await sleep(500)
     assert.equal(s.desktop.notifications.filter((row) => row.method === 'turn/completed').length, 2)
     assert.equal(s.desktop.requests.length, 0)
+  } finally {
+    await dispose(s)
+  }
+})
+
+test('agy：会话已释放，后台命令退出到交付接续之间仍不能切换账号', async () => {
+  const s = await agyScene()
+  try {
+    const { thread } = await s.desktop.call('thread/start', { cwd: s.cwd })
+    await s.desktop.call('thread/unsubscribe', { threadId: thread.id })
+    assert.equal(s.server.live.has(thread.id), false)
+    const shells = s.server.shells
+    assert.ok(shells)
+    const task = shells.start(thread.id, { command: 'printf done' }, s.cwd)
+    assert.equal(s.server.accountBusy(), true)
+    await shells.read(thread.id, task.id, { waitSeconds: 5 })
+    assert.equal(shells.runningCount(), 0)
+    assert.equal(s.server.accountBusy(), true)
+    assert.ok(shells.cancelWake(thread.id, task.id))
+    assert.equal(s.server.accountBusy(), false)
   } finally {
     await dispose(s)
   }

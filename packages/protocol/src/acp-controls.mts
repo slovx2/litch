@@ -1,4 +1,4 @@
-import type { AgyAccount, AgyAccountSelection } from './agy-accounts.mjs'
+import type { AgyAccount, AgyAccountGuard, AgyAccountSelection } from './agy-accounts.mjs'
 
 /** 命令条目上的可选可读摘要字段（仅向声明 acpControls 的连接发送）。 */
 export interface CommandExecutionSummaryField {
@@ -46,7 +46,7 @@ export interface AcpControlsRequests {
     result: { accounts: AgyAccount[]; subscription: boolean; current: string }
   }
   'litch/acp/accounts/select': {
-    params: { harness: 'agy'; litchAgyAccountId: string }
+    params: AgyAccountGuard & { harness: 'agy'; litchAgyAccountId: string }
     result: { current: string }
   }
   'litch/acp/accounts/add': {
@@ -58,7 +58,7 @@ export interface AcpControlsRequests {
     result: { account: AgyAccount }
   }
   'litch/acp/accounts/delete': {
-    params: { harness: 'agy'; litchAgyAccountId: string }
+    params: AgyAccountGuard & { harness: 'agy'; litchAgyAccountId: string }
     result: { account: AgyAccount }
   }
   'litch/acp/auth/read': {
@@ -66,7 +66,7 @@ export interface AcpControlsRequests {
     result: AcpAuthView
   }
   'litch/acp/auth/authenticate': {
-    params: AgyAccountSelection & { harness?: string; methodId: string }
+    params: AgyAccountSelection & AgyAccountGuard & { harness?: string; methodId: string }
     result: { login?: AcpAuthLogin }
   }
   'litch/acp/auth/continue': {
@@ -78,7 +78,7 @@ export interface AcpControlsRequests {
     result: Record<string, never>
   }
   'litch/acp/auth/logout': {
-    params: AgyAccountSelection & { harness?: string }
+    params: AgyAccountSelection & AgyAccountGuard & { harness?: string }
     result: Record<string, never>
   }
   'litch/acp/config/read': {
