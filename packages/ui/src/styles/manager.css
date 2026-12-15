@@ -957,7 +957,8 @@
 .mg-app .body > .side:not([hidden]) {
   position: absolute;
   inset: 0 0 0 auto;
-  z-index: 3;
+  /* 经理页的侧面板浮在看板吸顶栏（4）之上，仍低于引用预览和快速记录弹窗。 */
+  z-index: 5;
   max-width: 100%;
 }
 .mg-app .tb-term,
