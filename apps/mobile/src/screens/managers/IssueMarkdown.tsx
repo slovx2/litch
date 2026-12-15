@@ -1,4 +1,4 @@
-import { managerRequestStatus } from '@litch/core'
+import { type ManagerView, managerRequestStatus } from '@litch/core'
 // 议题正文：沿用对话 Markdown，#D-n 等编号点按跳转、长按看标题与状态。
 import { useContext, useMemo, useState } from 'react'
 import { Alert, Linking, StyleSheet, View } from 'react-native'
@@ -13,12 +13,23 @@ import { useTheme } from '../../ui/theme'
 import { IssueContext } from './IssueRelations'
 import { issueMarkdownStyle, situationMarkdownStyle } from './presentation'
 import { issueLinks } from './relations'
+import { useBoardFile } from './use-board-reference'
 
 /** situation：概览现状用的排版（小标题更醒目、行距更宽） */
-export function Markdown({ text, situation }: { text: string; situation?: boolean }) {
+export function Markdown({
+  text,
+  situation,
+  manager,
+}: {
+  text: string
+  situation?: boolean
+  /** 独立议题页与讨论抽屉不一定在 IssueContext 内。 */
+  manager?: ManagerView
+}) {
   const theme = useTheme()
   const t = useT()
   const context = useContext(IssueContext)
+  const openFile = useBoardFile(manager ?? context?.manager)
   const segments = useMemo(() => splitMermaid(text), [text])
   const [shown, setShown] = useState<MermaidShown | null>(null)
   const ids = new Set([
@@ -60,6 +71,14 @@ export function Markdown({ text, situation }: { text: string; situation?: boolea
       onLinkPress={({ url }) => {
         if (url.startsWith('litch-issue:')) context?.open(url.slice('litch-issue:'.length))
         else if (isWebUrl(url)) void Linking.openURL(url)
+        else {
+          // 只解析原始链接地址；不接受正文提供的 litch-file: 内部导航参数。
+          try {
+            openFile(url, 'markdown')
+          } catch {
+            Alert.alert(t('manager.linkUnavailable'))
+          }
+        }
       }}
     />
   )

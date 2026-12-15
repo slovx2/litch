@@ -1069,9 +1069,9 @@ With the system's reduce-motion setting on, these transitions are skipped and ch
 
 On desktop and mobile, board file links open in the file viewer on the manager's device. Directory links open the file tree. A suffix such as `#L131` jumps to that line.
 
-桌面端看板正文里的 Markdown 文件链接也会在经理所在的设备上打开。相对路径按经理会话的工作目录和项目根目录查找，工作树会话使用对应工作树。路径含空格可写成 `[现场记录](<docs/现场 记录.md#L12>)`。正文里的普通路径文字不会自动变成文件链接。
+桌面和手机都可以直接点看板正文里的 Markdown 文件链接，在经理所在的设备上只读打开文件，无需先添加关联。相对路径按经理会话的工作目录和项目根目录查找，工作树会话使用对应工作树。路径含空格可写成 `[现场记录](<docs/现场 记录.md#L12>)`。正文里的普通路径文字不会自动变成文件链接。
 
-On desktop, Markdown file links in board posts also open on the manager’s device. Relative paths use the manager session’s working directory and project roots, including its worktree when applicable. For spaces, use `[Notes](<docs/Field notes.md#L12>)`. Plain paths in the text stay as text.
+On desktop and mobile, Markdown file links in board posts open a read-only view of the file on the manager’s device, even if the file isn’t listed under Links. Relative paths use the manager session’s working directory and project roots, including its worktree when applicable. For spaces, use `[Notes](<docs/Field notes.md#L12>)`. Plain paths in the text stay as text.
 网址沿用浏览器偏好，分支与提交显示 Git 原文，会话与看板编号跳到对应对象。
 桌面悬停显示完整目标，手机长按查看；无法读取时显示原因。
 

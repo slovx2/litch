@@ -321,7 +321,7 @@ export function IssueThread({
         <View testID="issue-original" style={styles.thread}>
           {quick ??
             (issue.body ? (
-              <Markdown text={issue.body} />
+              <Markdown text={issue.body} manager={manager} />
             ) : (
               <Text style={{ color: c.ink3 }}>{t('issue.noBody')}</Text>
             ))}
@@ -502,12 +502,12 @@ export function IssueThread({
                   }
                   at={row.at}
                 />
-                <Markdown text={row.body} />
+                <Markdown text={row.body} manager={manager} />
                 {row.kind === 'question' && row.answer ? (
                   <View
                     style={[styles.answer, { borderLeftColor: c.accent, backgroundColor: c.panel }]}
                   >
-                    <Markdown text={row.answer} />
+                    <Markdown text={row.answer} manager={manager} />
                   </View>
                 ) : null}
               </View>

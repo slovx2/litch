@@ -166,7 +166,7 @@ export function IssueBlocks({
           </Pressable>
           {bodyOpen ? (
             <View style={styles.bodyContent} testID="iv2-body">
-              {bodySection.body ? <Markdown text={bodySection.body} /> : null}
+              {bodySection.body ? <Markdown text={bodySection.body} manager={manager} /> : null}
               {bodySection.raw ? (
                 <Text
                   accessibilityLabel={t('mgr.x.sec.raw')}

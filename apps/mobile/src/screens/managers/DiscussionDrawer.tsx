@@ -2,6 +2,7 @@
 // 背后压一层皮肤的半透明遮罩：遮罩随弹层淡入，抽屉自己从底部滑上来。
 // 内容和桌面看板底部的讨论分屏一致：标题（点了回到卡片）、按时间排的问答、追问输入。草稿和提交仍在卡片组件里。
 // 对话里点 #D-n 拉起的半屏议题卡（IssueSheet）也用它：标题和“在别处打开”图标是“在控制台打开”，内容不自动滚到底。
+import { useIsFocused } from '@react-navigation/native'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import {
   Animated,
@@ -33,7 +34,7 @@ const RATIO = 0.8
 const RISE_MS = 260
 
 export function DiscussionDrawer({
-  visible,
+  visible: openDrawer,
   id,
   title,
   onClose,
@@ -78,6 +79,9 @@ export function DiscussionDrawer({
   testID?: string
 }) {
   const t = useT()
+  // 原生 Modal 在导航栈之上。打开正文文件时让出屏幕，返回后恢复原抽屉。
+  const focused = useIsFocused()
+  const visible = openDrawer && focused
   const theme = useTheme()
   const { c, font, hit, radius } = theme
   const insets = useSafeAreaInsets()

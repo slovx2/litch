@@ -177,7 +177,7 @@ for (const known of [false, true])
         '@react-navigation/native': {
           useNavigation: () => ({ navigate: (...args) => navigated.push(args) }),
         },
-        '../../shell/services': { useKey },
+        '../../shell/services': { useReplica: () => ({ store: { get: useKey } }) },
         '../../ui/i18n': { useT: () => (key) => key },
       },
     )

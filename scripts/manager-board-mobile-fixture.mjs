@@ -19,16 +19,13 @@ export async function installManagerBoardMobileFixture({
   let source = readFileSync(boot, 'utf8')
   source = `import { managerBoardFixture } from '../preview/ManagerBoardFixture.web'\n${drafts ? "import { jsonFile } from './json-file'\n" : ''}${source}`
   if (links || consoleCards) source = `import { navigationRef } from './dev-links'\n${source}`
+  // 保留正式入口的全部模拟选项，不依赖最后一项的名字。
+  const bootMock = /const served = serve\(\n {6}(createMockCore\(\{[\s\S]*?\n {6}\}\)),\n {4}\)/
+  if (!bootMock.test(source)) throw new Error('手机 boot 结构已变化，需要更新看板夹具')
   source = source.replace(
-    'const served = serve(\n      createMockCore({',
-    'const fixture = managerBoardFixture(\n      createMockCore({',
-  )
-  const end = '...(controlled ? { scenarioClock: controlled.clock } : {}),\n      }),\n    )'
-  if (!source.includes(end)) throw new Error('手机 boot 结构已变化，需要更新看板夹具')
-  source = source.replace(
-    end,
-    `...(controlled ? { scenarioClock: controlled.clock } : {}),
-      }),
+    bootMock,
+    `const fixture = managerBoardFixture(
+      $1,
       ${consoleCards || links || issues ? '' : "await fetch('/__manager_board_data').then(r => r.json()),"}
     )
     ${drafts ? 'for (const [name, value] of Object.entries(fixture.drafts.mobile)) jsonFile(name).write(value)' : ''}
