@@ -240,15 +240,22 @@ messages arrived while you were away. Other board tabs retain their own scroll p
   Plan mode is on, the + button carries an accent dot. The same applies on the New session page.
   手机输入框旁的“+”里是添加图片和对话参数（模型、强度、速度、权限、计划模式），每项写着当前值；计划模式开着时“+”上有强调色圆点。
 
-  “添加图片”打开系统照片选择器；iOS 的 HEIC 照片转为 JPEG 后加入草稿，单张按转换后大小限制为 8 MiB。
-  无法打开相册与无法读取选中图片会分别提示；读取失败时先在系统照片中下载原图，再重新选择。
-  照片选择器只读取用户选中的项目，不要求开放整个照片库。聊天目前没有直接拍照入口。
+  “添加图片”打开系统照片选择器，只读取选中的图片，不要求开放整个照片库。
+  Android 还可点“＋”→“拍照”，确认照片后加入当前草稿。若相机权限被拒绝，可在系统设置中允许 Litch 使用相机。
+  每条消息最多 8 张图片，每张不超过 8 MiB。iOS 和支持解码的 Android 设备会将 HEIC/HEIF 照片转为 JPEG，按转换后大小计算。
+  Android 也可通过“添加文件”选择 HEIC/HEIF 照片，并会尝试缩小超过上限的 JPEG 照片。
+  图片添加完成前不能发送，取消选择会保留原草稿。若无法读取图片，请先下载原图或转为 JPEG 后重试。
   设备未连接时仍可选图、预览图片、移除附件、编辑草稿和选项；只有发送需要连接。图片随消息发往会话设备；普通文件先留在本地草稿，点发送时才上传。发送失败会保留草稿并显示原因。
 
-  **Add images** opens the system photo picker. iOS HEIC photos are converted to JPEG, with an
-  8 MiB limit per converted image. Separate messages explain picker and image-reading failures;
-  download a cloud-only original in Photos before selecting it again. Full-library access is not
-  required. Chat does not currently offer a camera action. Images travel with the message, while
+  **Add images** opens the system photo picker. Only the selected photos are read; full library
+  access isn't required. On Android, choose **+ → Take photo** and confirm the shot to add it
+  to the current draft. If access was denied, allow Litch to use the camera in system settings.
+  Each message can include up to 8 images, each up to 8 MiB. On iOS and Android devices that
+  can decode HEIC/HEIF, the limit applies after conversion to JPEG. Android also accepts HEIC/HEIF
+  photos through **Add file** and tries to resize oversized JPEG photos.
+  Wait for the images to finish loading before sending. Canceling leaves the draft intact.
+  If an image can't be read, download the
+  original or convert it to JPEG and try again. Images travel with the message, while
   ordinary files selected through **Add file** stay in the local draft and upload on send. Offline drafts still support image picking, image preview, removal and editing. Failed sends
   retain the draft and show the reason.
 - **Scheduled task**: a session run by a scheduled task (or targeted by one) shows a ⏱ clock in the

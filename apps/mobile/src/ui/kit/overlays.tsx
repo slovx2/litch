@@ -1,7 +1,16 @@
 // 浮层：底部动作单（长按一行出来的菜单）、确认框、单行输入框（改名）。都用 RN 自带的 Modal，
 // 系统返回键关掉。系统的 Alert 样式改不了、也不跟主题，所以不用它。
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import {
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ModalConsentHost } from '../../privacy/ConsentPresentation'
 import { useT } from '../i18n'
@@ -38,6 +47,7 @@ export function Sheet({
   title,
   note,
   actions,
+  scrollable = false,
   onClose,
 }: {
   visible: boolean
@@ -45,12 +55,15 @@ export function Sheet({
   /** 标题下的一句说明：选项各是什么意思、选了有什么不明显的后果 */
   note?: string
   actions: SheetAction[]
+  /** 长菜单在小屏上允许滚动，不让排在前面的动作移出窗口。 */
+  scrollable?: boolean
   onClose(): void
 }) {
   const insets = useSafeAreaInsets()
   const theme = useTheme()
   const t = useT()
   const { c } = theme
+  const Surface = scrollable ? ScrollView : View
   const pending = useRef<(() => void) | null>(null)
   useEffect(
     () => () => {
@@ -71,9 +84,11 @@ export function Sheet({
       }}
     >
       <Pressable style={styles.scrim} onPress={onClose} testID="sheet:scrim" />
-      <View
+      <Surface
+        {...(scrollable ? { keyboardShouldPersistTaps: 'handled' as const } : {})}
         style={[
           styles.sheet,
+          scrollable && { maxHeight: '100%' },
           {
             backgroundColor: c.raised,
             borderColor: c.line3,
@@ -175,7 +190,7 @@ export function Sheet({
         >
           <Text style={[styles.sheetText, { color: c.ink2 }]}>{t('app.cancel')}</Text>
         </Pressable>
-      </View>
+      </Surface>
     </Modal>
   )
 }

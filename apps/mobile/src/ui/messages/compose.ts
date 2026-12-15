@@ -9,8 +9,12 @@ export const zhCN = {
   'compose.placeholder.queue': '排队发送…',
   'compose.pendingShort': '含 {n} 条',
   'compose.addImage': '添加图片',
+  'compose.takePhoto': '拍照',
+  'compose.image.adding': '正在添加图片…',
+  'compose.image.cameraOpen': '无法打开相机。请检查系统相机是否可用后重试。',
+  'compose.image.cameraPermission': '未获相机权限。请在系统设置中允许 Litch 使用相机。',
   'compose.image.open': '无法打开系统相册。请重试，或重启应用后重新选择。',
-  'compose.image.read': '无法读取所选图片。请在系统照片中下载原图后重试，或选择其他图片。',
+  'compose.image.read': '无法读取图片。请下载原图或转为 JPEG 后重试。',
   'compose.context': '上下文',
   'compose.ring': '上下文已用 {n}%',
   'compose.more': '添加与对话设置',
@@ -36,10 +40,16 @@ export const en: Record<keyof typeof zhCN, Entry> = {
   'compose.placeholder.queue': 'Queue a message…',
   'compose.pendingShort': '+{n} pending',
   'compose.addImage': 'Add images',
+  'compose.takePhoto': 'Take photo',
+  'compose.image.adding': 'Adding images…',
+  'compose.image.cameraOpen':
+    'Could not open the camera. Check that the camera app is available and try again.',
+  'compose.image.cameraPermission':
+    'Camera access denied. Allow Litch to use the camera in system settings.',
   'compose.image.open':
     'Could not open the photo picker. Try again, or restart the app and select again.',
   'compose.image.read':
-    'Could not read the selected image. Download the original in Photos and try again, or choose another image.',
+    'Could not read the image. Download the original or convert it to JPEG and try again.',
   'compose.context': 'Context',
   'compose.ring': 'Context {n}% used',
   'compose.more': 'Add and conversation settings',

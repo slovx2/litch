@@ -19,6 +19,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -27,6 +28,7 @@ import {
 import {
   ActivityIndicator,
   Image,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -67,7 +69,7 @@ import {
 } from './drafts'
 import { type FileExtra, pickFile } from './files'
 import { useGrow } from './grow'
-import { MAX_IMAGE_MB, MAX_IMAGES, pickImages, REFUSAL_TEXT } from './images'
+import { type ImageSource, MAX_IMAGE_MB, MAX_IMAGES, pickImages, REFUSAL_TEXT } from './images'
 import { rowLayout } from './layout'
 import { useMentionInput } from './MentionInput'
 import { MentionList, mentionTrigger } from './MentionList'
@@ -76,6 +78,7 @@ import { sendButton, sendsHeld, takesSend } from './send-mode'
 import { UsageRing } from './UsageRing'
 
 export interface Draft {
+  key: string
   imageStorageError?: boolean
   text: string
   images: ImageAttachment[]
@@ -153,8 +156,8 @@ export function useDraft(key: string): Draft {
   )
   const setImages = useCallback(
     (update: (list: ImageAttachment[]) => ImageAttachment[]) =>
-      setState((s) => ({ ...s, images: update(s.images) })),
-    [],
+      setState((s) => (s.key === key ? { ...s, images: update(s.images) } : s)),
+    [key],
   )
   const setFiles = useCallback(
     (update: (list: FileExtra[]) => FileExtra[]) =>
@@ -194,6 +197,7 @@ export function useDraft(key: string): Draft {
     setState((s) => ({ ...s, text: '', images: [], sessions: [], files: [] }))
   }, [key])
   return {
+    key,
     imageStorageError,
     text: current.text,
     images: current.images,
@@ -282,8 +286,16 @@ export function ComposeBox({
   const { c } = theme
   const [sending, setSending] = useState(false)
   const { channel } = useServices()
-  const [uploading, setUploading] = useState(false)
-  const uploadingRef = useRef(false)
+  const [picking, setPicking] = useState<ImageSource | 'file' | null>(null)
+  // 同一次渲染的连点也要互斥。切换草稿时换掉整个对象，切回原会话也不接上次的结果。
+  const picker = useRef<{ key: string; busy: boolean } | null>(null)
+  useLayoutEffect(() => {
+    picker.current = { key: draft.key, busy: false }
+    setPicking(null)
+    return () => {
+      picker.current = null
+    }
+  }, [draft.key])
   // 草稿的这一版：内容一变就换一个。发出去时记下，连点时第二下拿到的还是这一版，不再发一次
   // biome-ignore lint/correctness/useExhaustiveDependencies: 依赖就是草稿的内容，内容一变换一个新的对象
   const version = useMemo(
@@ -319,7 +331,7 @@ export function ComposeBox({
   })
   const heldSend =
     onSendHeld !== undefined &&
-    sendsHeld({ filled, held: pending?.count ?? 0, running, blocked: !!blocked || uploading })
+    sendsHeld({ filled, held: pending?.count ?? 0, running, blocked: !!blocked || !!picking })
 
   const send = () => {
     if (mode === 'stop') {
@@ -327,11 +339,11 @@ export function ComposeBox({
       onStop?.()
       return
     }
+    if (picker.current?.busy || picking) return
     if (heldSend) {
       onSendHeld?.()
       return
     }
-    if (uploadingRef.current) return
     const text = draft.text.trim()
     const images = draft.images
     const comments = draft.comments
@@ -358,74 +370,89 @@ export function ComposeBox({
       .finally(() => setSending(false))
   }
 
-  const addImages = async () => {
-    const picked = await pickImages(MAX_IMAGES - draft.images.length)
-    if (!picked) return
-    if (picked.images.length)
-      draft.setImages((list) => [...list, ...picked.images].slice(0, MAX_IMAGES))
-    onError(
-      picked.refused
-        ? t(REFUSAL_TEXT[picked.refused], {
-            max: picked.refused === 'size' ? MAX_IMAGE_MB : MAX_IMAGES,
-          })
-        : null,
-    )
-  }
-
-  const addFile = async () => {
-    if (!mentions || uploadingRef.current) return
-    if (draft.files.length + draft.comments.length + draft.sessions.length >= 16) {
+  const addAttachment = async (source: ImageSource | 'file') => {
+    const target = picker.current
+    if (!target || target.key !== draft.key || target.busy) return
+    if (
+      source === 'file' &&
+      draft.files.length + draft.comments.length + draft.sessions.length >= 16
+    ) {
       onError(t('composer.extra.count', { max: 16 }))
       return
     }
-    uploadingRef.current = true
-    setUploading(true)
-    onError(null)
+    target.busy = true
     try {
-      const file = await pickFile()
+      // 同一次点击先发起系统调用，再更新输入框；大对话的重绘不应排在选择器前面。
+      const request =
+        source === 'file'
+          ? { file: pickFile() }
+          : { images: pickImages(MAX_IMAGES - draft.images.length, source) }
+      setPicking(source)
+      onError(null)
+      if (request.images) {
+        const picked = await request.images
+        if (!picked || picker.current !== target) return
+        if (picked.images.length)
+          draft.setImages((list) => [...list, ...picked.images].slice(0, MAX_IMAGES))
+        if (picked.refused)
+          onError(
+            t(REFUSAL_TEXT[picked.refused], {
+              max: picked.refused === 'size' ? MAX_IMAGE_MB : MAX_IMAGES,
+            }),
+          )
+        return
+      }
+      const file = await request.file
+      if (picker.current !== target) return
       if (file?.kind === 'image') {
         if (draft.images.length >= MAX_IMAGES)
           onError(t('composer.image.count', { max: MAX_IMAGES }))
-        else draft.setImages((list) => [...list, { name: file.name, url: file.url }])
+        else
+          draft.setImages((list) =>
+            [...list, { name: file.name, url: file.url }].slice(0, MAX_IMAGES),
+          )
       } else if (file) draft.setFiles((list) => [...list, file])
     } catch (reason) {
+      if (picker.current !== target) return
+      const code = reason instanceof Error ? reason.message : null
       onError(
-        reason instanceof Error && reason.message === 'imageTooLarge'
-          ? t('composer.image.size', { max: MAX_IMAGE_MB })
-          : reason instanceof Error && reason.message === 'fileTooLarge'
-            ? t('composer.file.uploadSize', {
-                name: t('attachment.file'),
-                max: MAX_ATTACHMENT_BYTES / 1024 / 1024,
-              })
-            : t('composer.failed', { reason: whyNot(reason, t) }),
+        code === 'imageRead'
+          ? t('compose.image.read')
+          : code === 'imageTooLarge'
+            ? t('composer.image.size', { max: MAX_IMAGE_MB })
+            : code === 'fileTooLarge'
+              ? t('composer.file.uploadSize', {
+                  name: t('attachment.file'),
+                  max: MAX_ATTACHMENT_BYTES / 1024 / 1024,
+                })
+              : t('composer.failed', { reason: whyNot(reason, t) }),
       )
     } finally {
-      uploadingRef.current = false
-      setUploading(false)
+      if (picker.current === target) {
+        target.busy = false
+        setPicking(null)
+      }
     }
   }
   const config = useComposeSettings(settings)
   const [moreOpen, setMoreOpen] = useState(false)
   const planOn = config.plan?.on ?? false
   const usage = contextLine(settings?.usage, t)
-  const moreActions: SheetAction[] = [
-    ...(mentions
-      ? [
-          {
-            label: t('compose.addFile'),
-            testID: `${testID}-file`,
-            afterDismiss: true,
-            onPress: () => void addFile(),
-            ...(uploading ? { disabled: t('composer.file.uploading') } : {}),
-          },
-        ]
-      : []),
-    {
-      label: t('compose.addImage'),
-      testID: `${testID}-image`,
-      afterDismiss: true,
-      onPress: () => void addImages(),
+  const attachmentAction = (source: ImageSource | 'file', label: string): SheetAction => ({
+    label,
+    testID: `${testID}-${source === 'library' ? 'image' : source}`,
+    // Android 自己在发起选择后关菜单。iOS 必须由 Sheet 等原生 Modal 关闭。
+    stay: Platform.OS === 'android',
+    afterDismiss: true,
+    onPress: () => {
+      void addAttachment(source)
+      if (Platform.OS === 'android') setMoreOpen(false)
     },
+  })
+  const moreActions: SheetAction[] = [
+    ...(mentions ? [attachmentAction('file', t('compose.addFile'))] : []),
+    attachmentAction('library', t('compose.addImage')),
+    ...(Platform.OS === 'android' ? [attachmentAction('camera', t('compose.takePhoto'))] : []),
     ...(settings?.onUsage
       ? [
           {
@@ -457,6 +484,7 @@ export function ComposeBox({
                 ? { disabled: t('mgr.x.composer.files') }
                 : {}),
             onPress: () => {
+              if (picker.current?.busy) return
               const text = draft.text
               void asIssue(text).then(
                 () => {
@@ -502,7 +530,12 @@ export function ComposeBox({
           {t('composer.stopping')}
         </Text>
       ) : null}
-      {uploading ? <Loading text={t('composer.file.uploading')} /> : null}
+      {picking ? (
+        <Loading
+          testID={`${testID}-adding`}
+          text={t(picking === 'file' ? 'composer.file.uploading' : 'compose.image.adding')}
+        />
+      ) : null}
       {draft.files.map((file, index) => (
         <FileCard
           key={file.path}
@@ -579,6 +612,7 @@ export function ComposeBox({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t(planOn ? 'compose.more.plan' : 'compose.more')}
+          disabled={!!picking}
           testID={`${testID}-more`}
           hitSlop={6}
           onPress={() => setMoreOpen(true)}
@@ -597,7 +631,7 @@ export function ComposeBox({
         </Pressable>
         <HardwareKeyboard
           style={styles.keyboard}
-          submitEnabled={(filled && !blocked && !uploading) || heldSend}
+          submitEnabled={(filled && !blocked && !picking) || heldSend}
           onSubmit={send}
         >
           <TextInput
@@ -654,10 +688,10 @@ export function ComposeBox({
             accessibilityLabel={sendLabel}
             accessibilityState={{
               disabled:
-                mode === 'stop' ? stopping : !heldSend && (!filled || !!blocked || uploading),
+                mode === 'stop' ? stopping : !heldSend && (!filled || !!blocked || !!picking),
               busy: mode === 'stop' && stopping,
             }}
-            disabled={mode === 'stop' && stopping}
+            disabled={mode === 'stop' ? stopping : !!picking}
             testID={`${testID}-send`}
             // 36 见方，四边放 4：可点 44
             hitSlop={4}
@@ -668,7 +702,7 @@ export function ComposeBox({
                 backgroundColor: mode === 'stop' ? 'transparent' : c.accentSolid,
                 borderColor: mode === 'stop' ? c.err : c.accentSolid,
                 opacity:
-                  mode !== 'stop' && !heldSend && (!filled || blocked || uploading)
+                  mode !== 'stop' && !heldSend && (!filled || blocked || picking)
                     ? 0.45
                     : pressed
                       ? 0.75
@@ -697,6 +731,7 @@ export function ComposeBox({
       />
       <Sheet
         visible={moreOpen}
+        scrollable={Platform.OS === 'android'}
         title={t('compose.more.title')}
         actions={moreActions}
         onClose={() => setMoreOpen(false)}
