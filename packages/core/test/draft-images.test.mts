@@ -46,6 +46,35 @@ test('超过总上限不丢当前内存图片、不淘汰其他草稿，旧版�
   assert.equal(drafts.save('a', [image]), null)
 })
 
+test('总上限按完整 JSON 的 UTF-8 字节计算，保留历史字段与转义，刚好等于可存、多一字节拒绝', () => {
+  const old = { url: `${image.url}"\\\n\u0000雪📷`, name: null, extra: '旧字段' }
+  const history: DraftImageEntries = [['旧会话', [old]]]
+  let disk = history
+  const drafts = new DraftImages({
+    read: () => history,
+    write: (entries) => {
+      disk = entries
+    },
+    remove: () => assert.fail('其他会话应保留'),
+  })
+  const key = '设备\n"会话"'
+  const part = { ...image, name: '照片📷\t\\\ud800.png' }
+  // 只序列化小样本作为基准；复用相同的 ASCII 段填满预算，避免测试分配整份大 JSON。
+  const count = 16
+  const base = Buffer.byteLength(JSON.stringify([...history, [key, Array(count).fill(part)]]))
+  const room = DRAFT_IMAGE_LIMIT - base
+  const url = part.url + 'A'.repeat(Math.floor(room / count))
+  const photos = Array(count).fill({ ...part, url })
+  photos[0] = { ...part, url: url + 'A'.repeat(room % count) }
+  assert.equal(drafts.save(key, photos), null)
+  assert.equal(disk[1]?.[1], photos)
+  assert.equal(
+    drafts.save(key, [{ ...photos[0], name: `${part.name}!` }, ...photos.slice(1)]),
+    'limit',
+  )
+  assert.deepEqual(disk, history)
+})
+
 test('磁盘写入失败可明确提示且当前草稿仍然可发送', () => {
   const drafts = new DraftImages({
     read: () => null,
