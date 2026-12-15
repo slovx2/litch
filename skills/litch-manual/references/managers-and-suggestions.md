@@ -633,12 +633,14 @@ The manager page has the conversation beside **Overview**, **Manager items** and
 Console contains four kinds of issue: **Decisions**, **Suggestions**, **For you** and **Reports**.
 Suggestions shows the reviewed pending count and lets you start, edit or dismiss cards from the
 manager and its entire workline subtree. Unreviewed cards remain in their collapsed group.
-Use **Hide board** to give the conversation the full area, and **Show board** to bring it back.
+On desktop, click **Hide board** (›) at the right end of the board tabs to give chat the full area.
+Click **Show board** in the manager header to return to the same tab, filters and reading position.
+In narrow layouts, the arrow switches to **Chat**. Select **Board** to return without changing
+your wide layout. Clicking a board reference in chat opens the corresponding entry.
 Drag the divider to resize the board, or focus it and use the arrow keys (Home/End reach its limits).
 Board width and visibility are saved on this computer. The board stays between 360 and 900 pixels
 while reserving at least 460 pixels for chat; smaller spaces compress the board without changing
 the saved preference. Both chat width settings continue to apply inside the available space.
-Narrow windows keep the Chat/Board switch, independently of desktop board visibility.
 Opening Files covers the board; the info rail is hidden.
 Overview starts with one row for the four console kinds (Decisions, For you, Reports, Suggestions),
 each showing its open count; open counts are highlighted, and an all-zero row stays muted. Clicking
@@ -859,6 +861,8 @@ N work lines running, then N background tasks running, then Idle. When there is 
 the desktop row shows "N to handle" instead; hovering it adds the status text ("4 to handle · 1 work
 line running") and the breakdown by kind. In the Human skin the background mark is a double ring,
 the running mark a single ring.
+
+桌面端点击看板页签行最右侧的“收起看板”（›），对话会占满主区。点击经理标题栏的“展开看板”，可回到原来的页签、筛选条件和阅读位置。空间较窄时，箭头切回“对话”，点“看板”即可返回，不改变宽屏下的开合状态。点击对话中的看板编号会打开对应条目。
 
 侧栏、窄窗口的“看板”和收起后的“展开看板”数字，合计待定决策、待做的“请你做”和经理已审核待开始建议；报告未读不计入。
 已回复、已交付或已取消的请求不重复计入；已回复但尚未交付的请求仍计入“请你做”的未完成数。

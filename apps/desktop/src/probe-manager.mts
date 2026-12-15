@@ -285,8 +285,8 @@ export async function managerProbe(captureQuestions = false): Promise<ManagerSee
       .join(',') !== 'inbox,overview,items'
   )
     throw new Error('经理看板页签应为控制台、概览、事项')
-  await click('[data-act="manager-board-toggle"]')
-  const boardToggle = await until('看板收起入口', () =>
+  await click('[data-act="manager-board-hide"]')
+  const boardToggle = await until('看板展开入口', () =>
     one<HTMLButtonElement>('[data-act="manager-board-toggle"][aria-expanded="false"]'),
   )
   const pendingTooltip = Boolean(
@@ -1328,7 +1328,7 @@ export async function managerProbe(captureQuestions = false): Promise<ManagerSee
       !one('[data-decision="D-15"] [data-act="manager-answer"]'),
   )
   // 当前夹具没有预置建议，先通过经理真实输入入口生成一张，再检查看板摘要。
-  await click('[data-act="manager-board-toggle"]')
+  await click('[data-act="manager-board-hide"]')
   const proposalInput = await until('经理提卡输入框', () =>
     one<HTMLTextAreaElement>('.main .dock textarea.cmp-text'),
   )
@@ -1476,8 +1476,8 @@ export async function managerProbe(captureQuestions = false): Promise<ManagerSee
   })
   await until('工作线提卡回合结束', () => !one('.main .dock .send.stop'))
   await click('.mg-origin > button')
-  await until('返回经理看板', () => one('[data-act="manager-board-toggle"]'))
-  if (!one('[data-board-tab="suggestions"]')) await click('[data-act="manager-board-toggle"]')
+  await until('返回经理看板', () => one('.mg-board'))
+  if (one('[data-act="manager-board-toggle"]')) await click('[data-act="manager-board-toggle"]')
   await click('[data-board-tab="suggestions"]')
   const lineCard = await until('默认看板直接显示工作线建议', () =>
     one(`.suggestion-row [data-proposal="${proposalIds[0]}"]`),

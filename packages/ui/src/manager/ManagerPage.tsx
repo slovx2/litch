@@ -202,6 +202,22 @@ export function ManagerPage({
     onLocation({ ...location, tab })
   }
   const setNarrow = (narrow: ManagerPageLocation['narrow']) => onLocation({ ...location, narrow })
+  const chatTab = useRef<HTMLButtonElement>(null)
+  const showButton = useRef<HTMLButtonElement>(null)
+  const hideButton = useRef<HTMLButtonElement>(null)
+  // 以 CSS 实际显示的分段为准：窗口窄或主区被侧栏挤窄时，切换对话和看板不改宽屏偏好。
+  const revealBoard = () => {
+    if (!chatTab.current?.offsetWidth) setBoardLayout({ open: true })
+  }
+  const hideBoard = () => {
+    if (chatTab.current?.offsetWidth) {
+      setNarrow('chat')
+      chatTab.current.focus({ preventScroll: true })
+    } else {
+      setBoardLayout({ open: false })
+      requestAnimationFrame(() => showButton.current?.focus({ preventScroll: true }))
+    }
+  }
   const setSettings = (settings: boolean) => onLocation({ ...location, settings })
   const [decisionTarget, setDecisionTarget] = useState<{ id: ManagerDecisionId } | null>(null)
   const decisionLocated = useCallback(() => setDecisionTarget(null), [])
@@ -263,14 +279,13 @@ export function ManagerPage({
     reading.ordinary = true
     renderCategory((value) => value + 1)
     setIssuePreset((now) => ({ patch, version: (now?.version ?? 0) + 1 }))
-    setBoardLayout({ open: true })
     onLocation({ ...location, tab: 'inbox', narrow: 'board' })
   }
   /** 第二版：打开 issue 详情（列表行、组头 ↗、“属于 X-n”、编号跳转、提示条） */
   const openIssueV2 = (id: NonNullable<typeof v2Open>) => {
     setOutside(null)
     setV2Open(id)
-    setBoardLayout({ open: true })
+    revealBoard()
     onLocation({ ...location, tab: 'issues', narrow: 'board', settings: false })
   }
   const openReference = (ref: BoardReference | 'overview') => {
@@ -285,19 +300,19 @@ export function ManagerPage({
         ref[0] as 'D'
       ]
       if (kindTab) {
-        setBoardLayout({ open: true })
+        revealBoard()
         setIssueTarget(ref)
         onLocation({ ...location, tab: kindTab, narrow: 'board', settings: false })
         return
       }
     }
     if (ref === 'overview') {
-      setBoardLayout({ open: true })
+      revealBoard()
       onLocation({ ...location, tab: 'overview', narrow: 'board', settings: false })
       return
     }
     if (issueMode && !ref.startsWith('I-')) {
-      setBoardLayout({ open: true })
+      revealBoard()
       setIssueTarget(ref)
       onLocation({ ...location, tab: 'inbox', narrow: 'board' })
       return
@@ -307,7 +322,7 @@ export function ManagerPage({
     const id = ref as Exclude<BoardReference, `X-${number}`>
     if (view?.paging) setPagingTarget(id)
     if (boardBody.current && !view?.paging) boardBody.current.scrollTop = 0
-    setBoardLayout({ open: true })
+    revealBoard()
     if (id.startsWith('P-') || id.startsWith('S-')) {
       onLocation({
         ...location,
@@ -472,7 +487,7 @@ export function ManagerPage({
   useLayoutEffect(() => {
     if (!location.draftFocus || location.draftFocus === focusedDraft.current || tab !== 'decisions')
       return
-    if (!layout.open) {
+    if (!layout.open && !chatTab.current?.offsetWidth) {
       setBoardLayout({ open: true })
       return
     }
@@ -537,7 +552,6 @@ export function ManagerPage({
           } as const
         )[kind],
       )
-      setBoardLayout({ open: true })
       return
     }
     setInboxTab(kind)
@@ -727,22 +741,28 @@ export function ManagerPage({
               onCaptured={v2Captured}
             />
           ) : null}
-          <button
-            type="button"
-            className="btn ghost mg-board-toggle"
-            data-act="manager-board-toggle"
-            title={!layout.open && attention > 0 ? attentionTitle : undefined}
-            aria-expanded={layout.open}
-            aria-controls={`manager-board-${manager.id}`}
-            onClick={() => setBoardLayout({ open: !layout.open })}
-          >
-            {t(layout.open ? 'manager.hideBoard' : 'manager.showBoard')}
-            {!layout.open && attention ? (
-              <span className="pill wait" title={attentionTitle}>
-                {t('manager.pending', { n: attention })}
-              </span>
-            ) : null}
-          </button>
+          {!layout.open ? (
+            <button
+              ref={showButton}
+              type="button"
+              className="btn ghost mg-board-toggle"
+              data-act="manager-board-toggle"
+              title={attention > 0 ? attentionTitle : undefined}
+              aria-expanded={false}
+              aria-controls={`manager-board-${manager.id}`}
+              onClick={() => {
+                setBoardLayout({ open: true })
+                requestAnimationFrame(() => hideButton.current?.focus({ preventScroll: true }))
+              }}
+            >
+              {t('manager.showBoard')}
+              {attention ? (
+                <span className="pill wait" title={attentionTitle}>
+                  {t('manager.pending', { n: attention })}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
           {manager.status === 'active' ? (
             <>
               <ResetManager
@@ -798,6 +818,7 @@ export function ManagerPage({
             <button
               type="button"
               key={key}
+              ref={key === 'chat' ? chatTab : undefined}
               title={key === 'board' ? attentionTitle : undefined}
               aria-pressed={narrow === key}
               onClick={() => setNarrow(key)}
@@ -883,6 +904,19 @@ export function ManagerPage({
                 )}
               </span>
             ) : null}
+            <button
+              ref={hideButton}
+              type="button"
+              className="ibtn mg-board-hide"
+              data-act="manager-board-hide"
+              title={t('manager.hideBoard')}
+              aria-label={t('manager.hideBoard')}
+              aria-expanded={true}
+              aria-controls={`manager-board-${manager.id}`}
+              onClick={hideBoard}
+            >
+              <Icon name="next" />
+            </button>
             {/* 已有内容时的后台重读：右上角的小呼吸点，不占高度、不挡内容 */}
             <RefreshDot active={refreshing} />
           </div>

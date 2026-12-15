@@ -538,7 +538,7 @@ try {
   })
   await read("window.__litchLook.set({lang:'zh-CN'})")
   await until(async () => Math.abs((await widthOf('.mg-board')) - resized) < 1, '恢复拖动宽度')
-  await click('[data-act="manager-board-toggle"]')
+  await click('[data-act="manager-board-hide"]')
   assert.equal(await shown('.mg-board'), false)
   assert.ok(Math.abs((await widthOf('.mg-chat')) - (await widthOf('.mg-page'))) < 1)
   for (const chatWidth of ['compact', 'wide']) {
@@ -618,14 +618,14 @@ try {
         }
       }
       await click('[data-board-tab="items"]')
-      await click('[data-act="manager-board-toggle"]')
+      await click('[data-act="manager-board-hide"]')
       await size(900)
       await click('.mg-narrow button:last-child')
       assert.equal(await shown('.mg-board'), true, '窄窗口不受桌面收起状态影响')
       assert.equal(await shown('.mg-board-grip'), false)
       await noOverflow()
       await shot(`board-narrow-${skin}-${theme}`)
-      await click('.mg-narrow button:first-child')
+      await click('[data-act="manager-board-hide"]')
       assert.equal(await shown('.mg-chat'), true)
       assert.equal(await shown('.mg-board'), false)
       await size(1600)
@@ -865,7 +865,7 @@ try {
     await shot(`question-narrow-${skin}`)
     await size(1600)
   }
-  await click('[data-act="manager-board-toggle"]')
+  await click('[data-act="manager-board-hide"]')
   assert.equal(
     await read('document.querySelector(\'[data-act="manager-board-toggle"] .pill\').textContent'),
     '2 待处理',

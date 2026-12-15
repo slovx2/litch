@@ -157,8 +157,7 @@ try {
   // 从经理建议页真实点击开始；只订阅父会话，子会话一次都不打开。
   await run(() => window.__managerOpen.open({ deviceId: 'local', sessionId: 'm1' }))
   await until(() => has('[data-manager="session"][data-manager-id="m1"]'), '经理来源会话')
-  if (await has('[data-act="manager-board-toggle"][aria-expanded="true"]'))
-    await click('[data-act="manager-board-toggle"]')
+  if (await has('.mg-page[data-board-open="true"]')) await click('[data-act="manager-board-hide"]')
   await until(() => has('.main .dock textarea.cmp-text'), '经理输入框')
   await run(() => {
     const input = document.querySelector('.main .dock textarea.cmp-text')

@@ -94,6 +94,35 @@ export async function managerIssueV2Probe() {
     () => rows().length > 0 && rows().every((row) => row.dataset.state === 'stuck'),
   )
   assert(one('[data-filter="states"], .iv2-chip-filter'), '筛选没有显示成小标签')
+  const hide = await until('页签右端的收起入口', () =>
+    one('.side-tabs[data-iv2-board] > [data-act="manager-board-hide"]'),
+  )
+  const rect = hide.getBoundingClientRect()
+  assert(
+    hide.title === '收起看板' &&
+      hide.getAttribute('aria-label') === hide.title &&
+      hide.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
+    '收起按钮缺少名称或被页签遮挡',
+  )
+  const width = one('.mg-board')?.offsetWidth
+  hide.click()
+  const show = await until('收起后焦点回到展开入口', () => {
+    const button = one('[data-act="manager-board-toggle"]')
+    return button && document.activeElement === button ? button : null
+  })
+  assert(
+    !one('.mg-board')?.offsetWidth &&
+      one('.mg-chat')?.offsetWidth === one('.mg-page')?.offsetWidth &&
+      show.querySelector('.pill'),
+    '看板收起后对话未占满主区或待处理数丢失',
+  )
+  show.click()
+  await until('展开后焦点回到收起入口', () => document.activeElement === hide)
+  assert(
+    one('.mg-board')?.offsetWidth === width && one('[data-filter="state"]'),
+    '重新展开后看板宽度或筛选丢失',
+  )
+  passed.push('看板收起与展开、待处理数、焦点和筛选恢复')
   await click('[data-act="iv2-filter-clear"]')
   await until('筛选清除后复原', () => rows().length === before)
   passed.push('状态单选与清除')

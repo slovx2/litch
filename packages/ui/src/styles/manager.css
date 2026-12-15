@@ -346,9 +346,17 @@
   height: auto;
   min-height: 34px;
   padding-block: 4px;
+  padding-inline-end: 16px;
 }
 .mg-board .side-tab {
   white-space: nowrap;
+}
+/* 收起入口在横向滚动的页签组外，靠右固定，给右上角的刷新提示留位置。 */
+.ibtn.mg-board-hide {
+  margin-inline-start: auto;
+  width: 26px;
+  height: 26px;
+  color: var(--ink-2);
 }
 .mg-stack {
   display: flex;
