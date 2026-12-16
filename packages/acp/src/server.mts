@@ -63,7 +63,7 @@ import {
 import { type AgyFailure, agyRpcFailure, agyTerminalFailure } from './agy-failure.mjs'
 import { AgyNativeBackground } from './agy-native-background.mjs'
 import { AGY_WAIT_RULE } from './agy-shell.mjs'
-import { AGY_AUTO_MODE, allowOnce, reportedMcpTool, requestPermission } from './approvals.mjs'
+import { allowOnce, reportedMcpTool, requestPermission } from './approvals.mjs'
 import {
   type Catalog,
   currentEffort,
@@ -135,6 +135,8 @@ export interface LiveThread {
     effort: string | null
     mode: 'plan' | 'default' | null
     agentMode?: string
+    /** 切换成功才开始代答。用请求标识防止回合启动时的迟到应答覆盖后来的权限选择。 */
+    grantAgyFullAccess?: symbol
   }
   /** 本进程里受理过的提交标识：同一条消息再发一遍回的是同一个回合 */
   submitted: Map<string, AcpTurn>
@@ -2393,6 +2395,7 @@ export class AcpServer {
     announce?: Promise<void>,
   ): void {
     const { projection } = live
+    const grant = live.pending.grantAgyFullAccess
     const threadId = projection.thread.id
     const notify = (method: string, value: any) => this.notify(threadId, method, value)
     const timing = new TurnTiming(this.timingLog, {
@@ -2505,6 +2508,8 @@ export class AcpServer {
           )
       } finally {
         silence?.stop()
+        if (grant && live.pending.grantAgyFullAccess === grant)
+          delete live.pending.grantAgyFullAccess
         errorWatch?.stop()
         running.errorWatch = null
         accept(false)
@@ -2786,10 +2791,8 @@ export class AcpServer {
     } else if (params.permissions && params.permissions !== ':danger-full-access') {
       throw new ProtocolError(-32602, 'ACP 入口不提供此沙箱权限档')
     } else if (this.agentId === 'agy' && params.permissions === ':danger-full-access') {
-      // 完全访问由 Litch 代答；有原生 Auto 时继续使用它的终端沙箱。
-      // 不停在原生 Plan；只改变这条会话，不改进程参数或 agy 配置。
-      const target = [AGY_AUTO_MODE, 'default'].find((mode) => hasMode(catalog, mode))
-      if (target) live.pending.agentMode = target
+      // 接回会话时原生模式可能变化；等 flush 拿到实际清单再决定是否需要切换。
+      delete live.pending.agentMode
       live.pending.mode = null
     }
     const mode = params.collaborationMode?.mode
@@ -2814,9 +2817,15 @@ export class AcpServer {
       else live.pending.mode = mode
     }
     if (this.agentId === 'agy' && typeof params.permissions === 'string') {
-      live.agyFullAccess = params.permissions === ':danger-full-access'
-      if (!live.projection.thread.ephemeral)
-        this.store.setMeta('agyApproval', live.projection.thread.id, live.agyFullAccess)
+      const full = params.permissions === ':danger-full-access'
+      if (live.projection.thread.ephemeral) live.agyFullAccess = full
+      else if (full) live.pending.grantAgyFullAccess = Symbol()
+      else {
+        // 撤销不等原生模式切换，切换失败也不能继续代答。
+        delete live.pending.grantAgyFullAccess
+        live.agyFullAccess = false
+        this.store.setMeta('agyApproval', live.projection.thread.id, false)
+      }
     }
   }
 
@@ -2859,27 +2868,18 @@ export class AcpServer {
     const { projection, pending } = live
     const id = projection.thread.id
     const send = (method: string, params: unknown) => this.ask(agent, method, params)
-    const { model, effort, mode } = pending
+    const { model, effort, mode, grantAgyFullAccess: grant } = pending
     pending.model = pending.effort = pending.mode = null
-    // 早先选了完全访问的会话接上时也沿用原生 Auto；Litch 负责 Auto 剩余的审批。
-    if (
-      this.agentId === 'agy' &&
-      live.agyFullAccess &&
-      !pending.agentMode &&
-      hasMode(projection, AGY_AUTO_MODE) &&
-      currentMode(projection) !== AGY_AUTO_MODE
-    )
-      pending.agentMode = AGY_AUTO_MODE
     if (pending.agentMode) {
+      const target = pending.agentMode
       try {
-        await setMode(send, id, projection, pending.agentMode)
+        await setMode(send, id, projection, target)
       } catch (error) {
-        // 报了 Auto 却切不过去（agy 回 -32602，例如终端沙箱此刻不可用）：完全访问退回 Litch 代答，回合照跑
-        if (pending.agentMode !== AGY_AUTO_MODE || !live.agyFullAccess) throw error
-        if (currentMode(projection) === planMode(projection) && hasMode(projection, 'default'))
-          await setMode(send, id, projection, 'default')
+        // 撤销完全访问后，即使 agy 拒绝目标模式，也不能把失败的选择显示为已生效或在下一轮重试。
+        if (this.agentId === 'agy' && pending.agentMode === target) delete pending.agentMode
+        throw error
       }
-      delete pending.agentMode
+      if (pending.agentMode === target) delete pending.agentMode
     }
     if (model && model !== currentModel(projection)) {
       const previousModel = currentModel(projection)
@@ -2890,9 +2890,21 @@ export class AcpServer {
       await setEffort(send, id, projection, effort)
     const plan = planMode(projection)
     const now = currentMode(projection)
+    const keepPlan = mode === 'plan' || (!mode && !grant && plan && now === plan)
     if (mode === 'plan' && plan && now !== plan) {
       live.previousMode = now
       await setMode(send, id, projection, plan)
+    } else if ((live.agyFullAccess || grant) && !keepPlan) {
+      // Auto 在转交审批前还会做原生审查。旧会话、定时任务和后台唤醒可能不再传权限，
+      // 同样在交出提示词前切回本会话的 Default，不改共享进程的权限。
+      if (now !== 'default' && (now || modes(projection).length)) {
+        if (!hasMode(projection, 'default'))
+          throw new ProtocolError(-32602, 'Antigravity 未提供 Default 模式')
+        await setMode(send, id, projection, 'default')
+        if (currentMode(projection) !== 'default')
+          throw new ProtocolError(-32602, 'Antigravity 未切换到 Default 模式')
+      }
+      live.previousMode = null
     } else if (mode === 'default' && plan && now === plan) {
       const back =
         live.previousMode ?? modes(projection).find((choice) => choice.value !== plan)?.value
@@ -2900,20 +2912,26 @@ export class AcpServer {
       if (back) await setMode(send, id, projection, back)
     }
     this.saveCatalog(live)
+    if (grant && pending.grantAgyFullAccess === grant) {
+      this.store.setMeta('agyApproval', id, true)
+      live.agyFullAccess = true
+      delete pending.grantAgyFullAccess
+    }
   }
 
-  /** 改设置：会话接上着就立刻交给 agent，没接上的等下一回合 */
+  /** 改设置：新授权要等原生设置成功；其他设置还没接上的等下一回合。 */
   async updateSettings(live: LiveThread, params: any): Promise<void> {
     this.applySettings(live, params, false)
     const id = live.projection.thread.id
     const agent = this.agyManaged ? this.currentAgyAgent(id) : this.agents.host(id).current()
-    if (
-      !live.projection.thread.ephemeral &&
-      agent &&
-      live.generation === agent.generation &&
-      (!live.running || this.agentId === 'agy')
-    )
-      await this.flush(live, agent)
+    if (live.projection.thread.ephemeral || (live.running && this.agentId !== 'agy')) return
+    const grant = live.pending.grantAgyFullAccess
+    try {
+      if (agent && live.generation === agent.generation) await this.flush(live, agent)
+      else if (grant) await this.flush(live, await this.attach(live))
+    } finally {
+      if (grant && live.pending.grantAgyFullAccess === grant) delete live.pending.grantAgyFullAccess
+    }
   }
 
   async interrupt(id: string): Promise<void> {

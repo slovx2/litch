@@ -337,8 +337,8 @@ agy CLI 的具体能力以当前握手为准，不能套用独立 ACP 包的能�
 资源且文件较小、可读为 UTF-8 时附正文，否则作为文件链接。
 
 Antigravity 的 ACP 入口默认按 agy 配置审批。原生 Auto 是 agy 的自动审查模式，仍可能询问工作区外
-写入、命令和 MCP。「完全访问」则由 Litch 在本会话中对 agy 发来的工具审批选择「仅允许本次」，
-不显示审批卡或自动批准提示。agy 提供 Auto 时仍使用它的终端沙箱和原生规则。Litch 不改 agy
+写入、命令和 MCP。「完全访问」使用原生 Default，不经过 Auto 的终端沙箱和自动审查。
+Litch 仅在该会话中对 agy 发来的工具审批选择「仅允许本次」，不显示审批卡或自动批准提示。Litch 不改 agy
 配置或进程参数；没有一次性允许选项时取消该请求。切换权限后，下一条审批立即按新选择处理。
 不提供只读或工作区沙箱。文件审批显示绝对路径；选择「本会话允许」后，同一会话中的同类文件
 操作不再询问（编辑、移动、删除分别记），直到该会话关闭或服务重启。Litch 不把这项选择写进
@@ -369,9 +369,9 @@ ACP 在回合外推来的正文会显示为“后台续跑”，不再等下一�
 撤掉检查行，只有一直没收到内容才提示“未收到后台结果，可发消息询问”。
 
 Antigravity ACP uses agy's permission settings by default. Native Auto is agy's own review mode and
-can still ask about writes outside the workspace, commands, and MCP calls. In Full access, Litch
-answers agy's tool permission requests with **Allow once** in that session without showing cards
-or approval messages. When Auto is available, agy's terminal sandbox and native rules still apply.
+can still ask about writes outside the workspace, commands, and MCP calls. Full access uses agy's
+Default mode without Auto's terminal sandbox or automatic review. Litch answers agy's tool requests
+with **Allow once** in that session only, without showing cards or approval messages.
 Litch leaves agy's configuration and process flags alone. A request with no one-time allow option
 is cancelled. Switching permission takes effect with the next request, even during a turn. No
 read-only or workspace sandbox is provided. File approvals show absolute paths. **Allow for this

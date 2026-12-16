@@ -115,8 +115,9 @@ TEST_AGY_CLI=/absolute/path/to/agy node --test packages/acp/dist/acp/test/manual
 TEST_AGY_CLI=/absolute/path/to/agy node --test packages/acp/dist/acp/test/manual/agy-litch-instructions.mjs
 ```
 
-完全访问在 agy 报了 `auto` 模式时切到原生 Auto，不再由 Litch 代答；没报（API key、企业账号、旧版、
-没有终端沙箱）或切换被拒时才选 `allow_once`。假 key 的会话没有 Auto，Auto 那条只有假 agent 的用例覆盖。
+显式完全访问使用本会话的原生 Default，避免 Auto 在转交命令审批前进行沙箱审查。Litch 只选
+`allow_once`，没有该选项就取消。旧完全访问会话在接回后、交出下一条普通提示词前切回 Default。
+原生 Auto 仍可单独选择，不代表授权 Litch 代答。假 key 的会话没有 Auto，Auto 切换和恢复用假 agent 验证。
 
 它用隔离 HOME 和回环假 Gemini 验证默认审批、免审批启动参数、`toolPermission` 配置、
 空闲时切换原生模式及同进程另一会话的行为。未提供 CLI 时直接失败。当前免审批参数和

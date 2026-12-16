@@ -7,7 +7,9 @@
 //   FAKE_ACP_IGNORE_EOF=1 标准输入关了也不退（收场要发信号才走）
 //   FAKE_ACP_IGNORE_TERM=1 收到结束信号也不退（只能强杀）
 //   FAKE_ACP_MODES        availableModes 整个换成这一份 JSON（演 agy 报 auto）
-//   FAKE_ACP_REJECT_MODE  切到这个模式时回 -32602（演 agy 报了 Auto 却切不过去）
+//   FAKE_ACP_DEFAULT_MODE 新会话的原生初始模式
+//   FAKE_ACP_CONFIG_MODE  同时通过 configOptions 报告模式，模拟官方 agy
+//   FAKE_ACP_REJECT_MODE  切到这个模式时回 -32602
 //   FAKE_ACP_STEER=1      照 agy 插话：回合进行中又来一条 prompt，前一条立刻回 end_turn，新这条接着演
 //   FAKE_ACP_COMMANDS     available_commands_update 的命令清单整个换成这一份 JSON（演 agy 报 compact）
 //   FAKE_ACP_COMPACT_MS   “/compact”（照 agy 的压缩）要等多久才回，默认立刻
@@ -83,6 +85,20 @@ const defaultCaps = {
 }
 
 const configOptions = (session: Session) => [
+  ...(process.env.FAKE_ACP_CONFIG_MODE
+    ? [
+        {
+          id: 'mode',
+          name: '模式',
+          category: 'mode',
+          type: 'select',
+          currentValue: session.mode,
+          options: modes(session).availableModes.map(
+            ({ id, name }: { id: string; name: string }) => ({ value: id, name }),
+          ),
+        },
+      ]
+    : []),
   { id: 'enabled', name: '开关', type: 'boolean', currentValue: session.enabled ?? false },
   {
     id: 'model',
@@ -267,7 +283,7 @@ function create(cwd: string): Session {
     updatedAt: new Date().toISOString(),
     model: process.env.FAKE_ACP_DEFAULT_MODEL ?? 'fake-small',
     effort: 'low',
-    mode: 'default',
+    mode: process.env.FAKE_ACP_DEFAULT_MODE ?? 'default',
     history: [],
   }
   sessions.set(created.sessionId, created)
@@ -1080,6 +1096,8 @@ async function handle(method: string, params: any): Promise<unknown> {
     case 'session/set_config_option': {
       const found = session(params)
       if (params.configId === 'model') found.model = params.value
+      else if (params.configId === 'mode' && process.env.FAKE_ACP_CONFIG_MODE)
+        found.mode = params.value
       else if (params.configId === 'effort') found.effort = params.value
       else if (params.configId === 'enabled') found.enabled = params.value
       else throw { code: -32602, message: `unknown config ${params.configId}` }

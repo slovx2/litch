@@ -230,8 +230,8 @@ export function declarationFor(
               PRESET.fullAccess,
               {
                 'zh-CN':
-                  'Litch 自动批准本会话的工具请求，不显示审批卡。agy 的终端沙箱和持久规则保持不变',
-                en: 'Litch approves tool requests in this session without showing approval cards. agy’s terminal sandbox and saved rules stay in effect',
+                  '使用 agy 的 Default 模式，不经过 Auto 的终端沙箱和审查。Litch 仅在本会话内逐次自动批准工具请求',
+                en: 'Uses agy’s Default mode without Auto’s terminal sandbox or review. Litch automatically approves tools one request at a time in this session only',
               },
               { switchInSession: true, switchDuringTurn: true },
             ),

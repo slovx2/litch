@@ -120,7 +120,7 @@ test('agy 完全访问只放行当前会话且零审批事件；默认权限不�
 })
 
 test('agy 同一活动回合按最新权限处理下一次请求；没有 allow_once 不扩大为永久允许', async () => {
-  const s = await setup({ FAKE_ACP_MODES: AUTO_MODES })
+  const s = await setup({ FAKE_ACP_MODES: AUTO_MODES, FAKE_ACP_DEFAULT_MODE: 'auto' })
   try {
     const { thread } = await s.desktop.call('thread/start', { cwd: s.cwd })
     await s.desktop.call('turn/start', { threadId: thread.id, input: text('wait') })
@@ -149,6 +149,7 @@ test('agy 同一活动回合按最新权限处理下一次请求；没有 allow_
       )
     for (const [permissions, expectedCards] of [
       [':danger-full-access', 0],
+      ['acp:mode:auto', 1],
       ['acp:mode:default', 1],
       [':danger-full-access', 0],
     ] as const) {
@@ -389,7 +390,7 @@ test('agy 第三方 MCP 走工具审批，保留允许/拒绝语义；完全访�
   }
 })
 
-test('agy 原生 Auto 下完全访问：目录内外写文件、命令、MCP 都不产生待答审批', async () => {
+test('agy 提供 Auto 时完全访问仍用 Default：目录内外写文件、命令、MCP 都不产生待答审批', async () => {
   const s = await setup({ FAKE_ACP_MODES: AUTO_MODES })
   try {
     const { thread } = await s.desktop.call('thread/start', {
@@ -423,6 +424,7 @@ test('agy 原生 Auto 下完全访问：目录内外写文件、命令、MCP 都
       ['command', []],
       ['mcp', []],
     ])
+    assert.ok(!(await s.received()).some((m) => m.method === 'session/set_mode'))
     assert.ok(
       !s.desktop.notifications.some((n) =>
         n.params.status?.activeFlags?.includes('waitingOnApproval'),
@@ -470,8 +472,8 @@ test('agy 文件本会话允许不发 allow_always，作用于同会话同类；
   }
 })
 
-test('agy 原生 Auto 和 Litch 完全访问分开；选过完全访问的会话恢复后继续代答', async () => {
-  const s = await setup({ FAKE_ACP_MODES: AUTO_MODES })
+test('agy 默认在 Auto：只切完全访问的会话，切回原生模式后不再代答', async () => {
+  const s = await setup({ FAKE_ACP_MODES: AUTO_MODES, FAKE_ACP_DEFAULT_MODE: 'auto' })
   const { desktop, server } = s
   try {
     const started = await desktop.call('thread/start', {
@@ -497,60 +499,157 @@ test('agy 原生 Auto 和 Litch 完全访问分开；选过完全访问的会话
       (await s.received())
         .filter((m) => m.method === 'session/set_mode')
         .map((m) => m.params.modeId)
-    assert.deepEqual(await modeCalls(), ['auto'])
+    assert.deepEqual(await modeCalls(), ['default'])
     await turn(s, id, text('run'))
     assert.equal(desktop.requests.length, 0)
-    // 较低档：切回原生模式；再回完全访问又切到 Auto
-    await desktop.call('thread/settings/update', { threadId: id, permissions: 'acp:mode:default' })
-    await desktop.call('thread/settings/update', {
-      threadId: id,
-      permissions: ':danger-full-access',
-    })
-    assert.deepEqual(await modeCalls(), ['auto', 'default', 'auto'])
-    const native = await desktop.call('thread/start', { cwd: s.cwd, permissions: 'acp:mode:auto' })
+    const native = await desktop.call('thread/start', { cwd: s.cwd })
     assert.equal(native.activePermissionProfile.id, 'acp:mode:auto')
     assert.equal(native.approvalPolicy, 'on-request')
-    desktop.onRequest(() => ({ decision: 'accept' }))
+    desktop.onRequest(() => ({ decision: 'decline' }))
     await turn(s, native.thread.id, text('run'))
     assert.equal(desktop.requests.at(-1)?.method, 'item/commandExecution/requestApproval')
-    // 以前在代答时期选了完全访问、还停在 Default 的会话：接上时补切 Auto
-    const old = await desktop.call('thread/start', { cwd: s.cwd })
-    assert.equal(old.activePermissionProfile.id, 'acp:mode:default')
-    server.store.setMeta('agyApproval', old.thread.id, true)
-    server.live.delete(old.thread.id)
-    const reopened = await server.load(old.thread.id)
-    assert.equal(reopened.agyFullAccess, true)
-    await server.flush(reopened, await server.attach(reopened))
-    assert.deepEqual((await modeCalls()).at(-1), 'auto')
+    assert.deepEqual(await modeCalls(), ['default'])
+    for (const mode of ['auto', 'accept-edits', 'plan']) {
+      await desktop.call('thread/settings/update', {
+        threadId: id,
+        permissions: `acp:mode:${mode}`,
+      })
+      const before: number = desktop.requests.length
+      await turn(s, id, text('run'))
+      assert.equal(desktop.requests.length, before + 1)
+      assert.equal(server.store.getMeta('agyApproval', id), false)
+      assert.equal((await modeCalls()).at(-1), mode)
+      await desktop.call('thread/settings/update', {
+        threadId: id,
+        permissions: ':danger-full-access',
+      })
+      assert.equal((await modeCalls()).at(-1), 'default')
+      await turn(s, id, text('run'))
+      assert.equal(desktop.requests.length, before + 1)
+    }
     assert.deepEqual([...violations], [])
   } finally {
     await dispose(s)
   }
 })
 
-test('agy 报了 Auto 却切不过去：完全访问退回 Litch 代答，回合不失败', async () => {
-  const isolated = await isolate({
-    CHA_ACP_AGENT: 'agy',
-    FAKE_ACP_MODES: AUTO_MODES,
-    FAKE_ACP_REJECT_MODE: 'auto',
+for (const entry of ['定时任务', '后台唤醒']) {
+  test(`agy ${entry}接回旧完全访问会话：不重传权限也在首条 prompt 前从 Auto 切回 Default`, async () => {
+    const s = await setup({
+      FAKE_ACP_MODES: AUTO_MODES,
+      FAKE_ACP_DEFAULT_MODE: 'auto',
+      FAKE_ACP_CONFIG_MODE: '1',
+      FAKE_ACP_CAPS: JSON.stringify({
+        loadSession: true,
+        sessionCapabilities: { resume: {}, close: {} },
+      }),
+    })
+    const { desktop, server } = s
+    try {
+      const old = await desktop.call('thread/start', { cwd: s.cwd })
+      const threadId = old.thread.id
+      assert.equal(old.activePermissionProfile.id, 'acp:mode:auto')
+      server.store.setMeta('agyApproval', threadId, true)
+      await desktop.call('thread/unsubscribe', { threadId })
+      assert.ok(!server.live.has(threadId))
+      const resumed = await desktop.call('thread/resume', { threadId, excludeTurns: true })
+      assert.equal(resumed.activePermissionProfile.id, ':danger-full-access')
+      if (entry === '定时任务') {
+        assert.equal((await turn(s, threadId, text('run'))).status, 'completed')
+      } else {
+        assert.ok(server.shells)
+        server.shells.start(threadId, { command: 'printf done', wakeOnExit: true }, s.cwd)
+        const { turn: wake } = await desktop.until('turn/completed', (p) => p.threadId === threadId)
+        assert.equal(wake.status, 'completed')
+        assert.equal(server.live.get(threadId)?.projection.origins.get(wake.id), 'backgroundTask')
+      }
+      assert.equal(desktop.requests.length, 0)
+      const wire = await s.received()
+      assert.deepEqual(
+        wire
+          .filter(
+            (m) =>
+              m.params?.sessionId === threadId &&
+              [
+                'session/resume',
+                'session/set_config_option',
+                'session/set_mode',
+                'session/prompt',
+              ].includes(m.method),
+          )
+          .map((m) => (m.params.configId === 'mode' ? m.params.value : m.method)),
+        ['session/resume', 'default', 'session/prompt'],
+      )
+      if (entry === '后台唤醒') return
+      assert.ok(wire.some((m) => m.result?.outcome?.optionId === 'once'))
+      await turn(s, threadId, text('hello'), { collaborationMode: { mode: 'plan' } })
+      await turn(s, threadId, text('hello'), { collaborationMode: { mode: 'default' } })
+      assert.deepEqual(
+        (await s.received())
+          .filter((m) => m.method === 'session/set_config_option' && m.params.configId === 'mode')
+          .map((m) => m.params.value),
+        ['default', 'plan', 'default'],
+      )
+      assert.deepEqual([...violations], [])
+    } finally {
+      await dispose(s)
+    }
   })
-  isolated.env.CHA_AGY_CLI = isolated.env.CHA_ACP_CLI
-  isolated.env.CHA_AGY_ARGS = isolated.env.CHA_ACP_ARGS
-  const server = new AcpServer(isolated.home, isolated.env)
-  const desktop = client(server)
-  const s = { ...isolated, server, desktop }
+}
+
+test('agy 从 Auto 切到 Default 被拒：不保存新授权，下一回合仍按原生 Auto 审批', async () => {
+  const s = await setup({
+    FAKE_ACP_MODES: AUTO_MODES,
+    FAKE_ACP_DEFAULT_MODE: 'auto',
+    FAKE_ACP_REJECT_MODE: 'default',
+  })
+  const { desktop, server } = s
   try {
-    await desktop.call('initialize', { capabilities: { litchExtensions: ['threadCapabilities'] } })
-    const started = await desktop.call('thread/start', {
+    const { thread } = await desktop.call('thread/start', {
+      cwd: s.cwd,
+      permissions: 'acp:mode:auto',
+    })
+    const threadId = thread.id
+    const permissions = ':danger-full-access'
+    await assert.rejects(
+      desktop.call('thread/settings/update', { threadId, permissions }),
+      /Mode default is not available/,
+    )
+    assert.equal((await turn(s, threadId, text('run'), { permissions })).status, 'failed')
+    assert.ok(!(await s.received()).some((m) => m.method === 'session/prompt'))
+    assert.equal(server.store.getMeta('agyApproval', threadId), false)
+    const resumed = await desktop.call('thread/resume', { threadId })
+    assert.equal(resumed.activePermissionProfile.id, 'acp:mode:auto')
+    assert.equal(resumed.approvalPolicy, 'on-request')
+    desktop.onRequest(() => ({ decision: 'decline' }))
+    await turn(s, threadId, text('run'))
+    assert.equal(desktop.requests.length, 1)
+    assert.ok(!(await s.received()).some((m) => m.result?.outcome?.optionId === 'once'))
+    assert.deepEqual([...violations], [])
+  } finally {
+    await dispose(s)
+  }
+})
+
+test('agy 撤销完全访问时 Auto 切换失败：仍撤销代答，保留原生 Default', async () => {
+  const s = await setup({ FAKE_ACP_MODES: AUTO_MODES, FAKE_ACP_REJECT_MODE: 'auto' })
+  const { desktop, server } = s
+  try {
+    const { thread } = await desktop.call('thread/start', {
       cwd: s.cwd,
       permissions: ':danger-full-access',
     })
-    assert.equal(started.activePermissionProfile.id, ':danger-full-access')
-    assert.equal(started.approvalPolicy, 'never')
-    const done = await turn(s, started.thread.id, text('run'))
-    assert.equal(done.status, 'completed')
-    assert.equal(desktop.requests.length, 0)
-    assert.ok((await s.received()).some((m) => m.result?.outcome?.optionId === 'once'))
+    const threadId = thread.id
+    await assert.rejects(
+      desktop.call('thread/settings/update', { threadId, permissions: 'acp:mode:auto' }),
+      /Mode auto is not available/,
+    )
+    assert.equal(server.store.getMeta('agyApproval', threadId), false)
+    const resumed = await desktop.call('thread/resume', { threadId })
+    assert.equal(resumed.activePermissionProfile.id, 'acp:mode:default')
+    desktop.onRequest(() => ({ decision: 'decline' }))
+    assert.equal((await turn(s, threadId, text('run'))).status, 'completed')
+    assert.equal(desktop.requests.length, 1)
     assert.deepEqual([...violations], [])
   } finally {
     await dispose(s)

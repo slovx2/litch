@@ -9,9 +9,6 @@ import { agyMcpCall } from './tools.mjs'
 
 const CANCELLED = { outcome: { outcome: 'cancelled' } }
 
-/** agy 原生 Auto 保留终端沙箱，但仍可能发出审批。 */
-export const AGY_AUTO_MODE = 'auto'
-
 const FILE_KINDS = new Set(['edit', 'delete', 'move'])
 
 /** agy 会把标题里的路径写成相对于会话目录的形式。只改卡片显示，不改工具参数。 */
