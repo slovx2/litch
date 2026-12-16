@@ -17,13 +17,40 @@ export function iosEnvironment(env = process.env) {
   })
 }
 
+// 图片选择器只为 Android 补原生入口，iOS 使用 Expo。若开始声明 Apple 平台，仍按常规模块检查。
+function checkAndroidImages(dir, config) {
+  assert.deepEqual(config.platforms, ['android'], 'litch-images 必须明确声明 Android 单平台')
+  assert.ok(
+    Array.isArray(config.android?.modules) &&
+      config.android.modules.includes('dev.litch.images.LitchImagesModule'),
+    'litch-images 缺少 Android 模块声明',
+  )
+  assert.ok(!('ios' in config || 'apple' in config), 'litch-images 存在未声明的 Apple 配置')
+  const files = readdirSync(dir, { recursive: true })
+  assert.ok(
+    !files.some((path) =>
+      /(^|[\\/])(ios|apple)([\\/]|$)|\.(podspec(?:\.json)?|swift|m|mm)$/i.test(path),
+    ),
+    'litch-images 存在未声明的 Apple 源码或 podspec',
+  )
+}
+
 export function iosReadiness(root = fileURLToPath(new URL('../../apps/mobile/', import.meta.url))) {
-  const names = readdirSync(join(root, 'modules')).filter((name) => name.startsWith('litch-'))
+  const names = []
+  const declared = []
+  for (const name of readdirSync(join(root, 'modules'))) {
+    if (!name.startsWith('litch-')) continue
+    const dir = join(root, 'modules', name)
+    const config = JSON.parse(readFileSync(join(dir, 'expo-module.config.json')))
+    if (config.platforms?.some((platform) => ['ios', 'apple'].includes(platform))) {
+      declared.push(name)
+    } else if (name === 'litch-images') {
+      checkAndroidImages(dir, config)
+      continue
+    }
+    names.push(name)
+  }
   assert.ok(names.length > 0, '缺少本地原生模块目录')
-  const declared = names.filter((name) => {
-    const config = JSON.parse(readFileSync(join(root, 'modules', name, 'expo-module.config.json')))
-    return config.platforms?.some((platform) => ['ios', 'apple'].includes(platform))
-  })
   if (!declared.length) {
     assert.ok(
       names.every((name) => {

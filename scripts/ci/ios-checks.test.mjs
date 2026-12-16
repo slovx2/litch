@@ -73,6 +73,46 @@ test('iOS原生未落地只延后构建；部分合入或缺podspec不能伪装�
     rmSync(root, { recursive: true, force: true })
   }
 })
+test('Android 图片选择器不阻断已有的 iOS 构建，平台声明和原生文件必须一致', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'litch-ios-images-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const ssh = join(root, 'modules/litch-ssh')
+  const images = join(root, 'modules/litch-images')
+  mkdirSync(join(ssh, 'ios'), { recursive: true })
+  writeFileSync(join(ssh, 'expo-module.config.json'), JSON.stringify({ platforms: ['apple'] }))
+  writeFileSync(join(ssh, 'ios/Module.podspec'), 'spec')
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: {} }))
+  mkdirSync(images)
+  const android = {
+    platforms: ['android'],
+    android: { modules: ['dev.litch.images.LitchImagesModule'] },
+  }
+  const configure = (config) =>
+    writeFileSync(join(images, 'expo-module.config.json'), JSON.stringify(config))
+  configure(android)
+  assert.equal(iosReadiness(root).ready, true)
+  assert.ok(iosCommands(root).commands.some(([cmd]) => cmd === 'xcodebuild'))
+  configure({ ...android, platforms: [] })
+  assert.throws(() => iosReadiness(root), /单平台/)
+  configure({ ...android, android: { modules: ['other'] } })
+  assert.throws(() => iosReadiness(root), /Android 模块声明/)
+  for (const platform of ['ios', 'apple']) {
+    configure({ ...android, [platform]: {} })
+    assert.throws(() => iosReadiness(root), /Apple 配置/)
+  }
+  configure(android)
+  mkdirSync(join(images, 'ios'))
+  writeFileSync(join(images, 'ios/Module.swift'), 'source')
+  assert.throws(() => iosReadiness(root), /Apple 源码/)
+  for (const platform of ['ios', 'apple']) {
+    configure({ ...android, platforms: ['android', platform] })
+    assert.throws(() => iosReadiness(root), /缺少litch-images的iOS podspec/)
+    writeFileSync(join(images, 'ios/Module.podspec'), 'spec')
+    assert.equal(iosReadiness(root).ready, true)
+    rmSync(join(images, 'ios/Module.podspec'))
+  }
+})
+
 test('iOS原生构建只在Full手机领域跑，CI与候选门禁不占模拟器构建资源', () => {
   assert.deepEqual(selectedNative('[]', true), ['browser'])
   assert.ok(
