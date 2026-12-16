@@ -1,6 +1,11 @@
 import type { Entry } from '../../../../../packages/ui/src/i18n/types.ts'
 
 export const zhCN = {
+  'mobilePreview.autoLimit': '本条消息已达自动预览上限。',
+  'mobilePreview.loadImage': '加载此图',
+  'mobilePreview.imageEmpty': '缩略图没有可见内容，点按打开原文件。',
+  'mobilePreview.svgInvalid': '仅支持安全的静态 SVG（400 万像素，单边 16384），请在桌面查看。',
+  'mobilePreview.imageSize': '单图超过读取上限（图片 8 MiB，SVG 1 MiB），请在桌面查看。',
   'mobilePreview.play': '播放',
   'mobilePreview.pause': '暂停',
   'mobilePreview.mediaInvalid': '无法播放：文件已损坏，或系统不支持其编码。',
@@ -40,6 +45,13 @@ export const zhCN = {
 } as const
 
 export const en: Record<keyof typeof zhCN, Entry> = {
+  'mobilePreview.autoLimit': 'Automatic preview limit reached for this message.',
+  'mobilePreview.loadImage': 'Load this image',
+  'mobilePreview.imageEmpty': 'The thumbnail is blank. Tap to open the original.',
+  'mobilePreview.svgInvalid':
+    'Only safe, static SVGs up to 4 million pixels and 16,384 per side are supported. View it on desktop.',
+  'mobilePreview.imageSize':
+    'This image exceeds the file limit (8 MiB, or 1 MiB for SVG). Open it on desktop.',
   'mobilePreview.play': 'Play',
   'mobilePreview.pause': 'Pause',
   'mobilePreview.mediaInvalid': 'The file is damaged or its codec is not supported by this device.',

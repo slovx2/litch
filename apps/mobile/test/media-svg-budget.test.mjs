@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 
 const source = readFileSync(new URL('../src/web/file-preview-image.js', import.meta.url), 'utf8')
-function fixture(width = 320, height = 160, format = 'svg') {
+function fixture(width = 320, height = 160, format = 'svg', alpha = 255) {
   const messages = [],
     images = [],
     viewports = []
@@ -40,7 +40,10 @@ function fixture(width = 320, height = 160, format = 'svg') {
       createElement: (tag) => {
         if (tag === 'canvas')
           return {
-            getContext: () => ({ drawImage() {} }),
+            getContext: () => ({
+              drawImage() {},
+              getImageData: () => ({ data: new Uint8Array([0, 0, 0, 0, 0, 0, 0, alpha]) }),
+            }),
             toDataURL: () => 'data:image/png;base64,AAAA',
           }
         const image = { naturalWidth: width, naturalHeight: height }
@@ -72,6 +75,18 @@ test('拒绝累计预算或单图超过手机上限时不创建图片', () => {
   const huge = fixture(4000, 4000)
   assert.equal(huge.images.length, 0)
   assert.equal(huge.messages[0].kind, 'failed')
+})
+
+test('收到 onload 却只画出全透明缩略图时不报就绪；有非透明像素仍显示', () => {
+  for (const alpha of [0, 1]) {
+    const f = fixture(1536, 1024, 'image', alpha)
+    f.win.__litchImageAuthorize(true)
+    f.images[0].onload()
+    assert.deepEqual(
+      f.messages.map((m) => m.kind),
+      alpha ? ['imageInfo', 'thumbnail', 'ready'] : ['imageInfo', 'empty'],
+    )
+  }
 })
 
 test('JPEG EXIF 旋转后，视口与缩略图沿用实际解码宽高', () => {

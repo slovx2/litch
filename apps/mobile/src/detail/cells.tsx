@@ -59,7 +59,7 @@ import { linkIssues } from './issue-links'
 import { fileHref, linkify } from './links'
 import { MessageCopy } from './MessageCopy'
 import { markdownStyleOf } from './markdownStyle'
-import { EnrichedMarkdownText } from './media/MediaMarkdown'
+import { EnrichedMarkdownText, MessageMedia } from './media/MediaMarkdown'
 import { MermaidCard } from './mermaid/MermaidCard'
 import { splitMermaid } from './mermaid/segments'
 import { outsideHtml } from './protect-html'
@@ -397,7 +397,9 @@ const MarkdownBody = memo(function MarkdownBody({ row }: Props<'md'>) {
             {t('plan.title')}
           </Text>
         ) : null}
-        {body}
+        <MessageMedia key={row.itemId} message={row.open ? null : markdown}>
+          {body}
+        </MessageMedia>
       </Pressable>
     </View>
   )

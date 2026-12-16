@@ -383,6 +383,18 @@ Network failures, key-file write failures and enrollment-command failures have s
 The desktop obtains the server address through the current authenticated SSH connection. The device probes that listener’s public keys, including custom sshd HostKey files, containers, and forwarded ports.
 If the entry key differs, is unknown, or cannot be checked directly, Litch shows the address, fingerprints, and risk before creating a code. The user must explicitly confirm this code; cancelling creates no code.
 Confirmation is not saved, does not change known_hosts, and must be repeated for a new code or changed address or keys. The QR code and login check pin the same entry key. The phone must still reach that address directly; desktop ProxyJump settings are not transferred.
+## 回复中的图片 / Images in replies
+
+滚动到图片附近时，手机从会话设备读取图片并生成缩略图。点缩略图查看原图，双击或双指缩放，单击关闭。图片上方的路径链接可单独打开文件。
+
+每条回复自动预览最多 16 张图片，合计不超过 16 MiB、1000 万像素。达到任一上限后，可点「加载此图」单独预览一张。单张位图仍限 8 MiB、2000 万像素，静态 SVG 限 1 MiB、400 万像素，单边最多 16384 像素。超过单图上限时，请在桌面查看。
+
+As you scroll, the phone reads nearby images from the conversation device and creates thumbnails.
+Tap a thumbnail to view the original, double-tap or pinch to zoom, and tap once to close. The path link above an image opens the file separately.
+
+Each reply automatically previews up to 16 images totaling at most 16 MiB and 10 million pixels.
+Tap **Load this image** to preview an individual image beyond these totals. Each bitmap is still limited to 8 MiB and 20 million pixels, and each static SVG to 1 MiB and 4 million pixels. Neither dimension can exceed 16,384 pixels. Open larger images on desktop.
+
 ## 工具图片 / Tool images
 
 手机在工具摘要右侧显示 AI 读取的图片；窄屏保留最后一张，“+N”打开同组图库。点击后全屏查看，

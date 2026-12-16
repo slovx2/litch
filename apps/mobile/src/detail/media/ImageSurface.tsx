@@ -16,6 +16,7 @@ export function ImageSurface({
   onFail,
   claimPixels,
   onRaster,
+  onEmpty,
   onClose,
 }: {
   data: Extract<FilePreview, { kind: 'ready' }>
@@ -23,7 +24,8 @@ export function ImageSurface({
   onReady?(): void
   onFail(): void
   claimPixels?(width: number, height: number): boolean
-  onRaster?(uri: string): void
+  onRaster?(uri: string, ratio: number): void
+  onEmpty?(): void
   onClose?(): void
 }) {
   const { c, font } = useTheme()
@@ -106,6 +108,11 @@ export function ImageSurface({
         onMessage={({ nativeEvent }) => {
           try {
             const info = JSON.parse(nativeEvent.data)
+            if (info.kind === 'empty' && thumbnail) {
+              if (onEmpty) onEmpty()
+              else onFail()
+              return
+            }
             if (info.kind === 'dismiss' && !thumbnail && onClose) {
               onClose()
               return
@@ -124,9 +131,13 @@ export function ImageSurface({
               onRaster &&
               typeof info.uri === 'string' &&
               info.uri.length <= 1024 * 1024 &&
-              /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(info.uri)
+              /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(info.uri) &&
+              Number.isFinite(info.width) &&
+              info.width > 0 &&
+              Number.isFinite(info.height) &&
+              info.height > 0
             ) {
-              onRaster(info.uri)
+              onRaster(info.uri, info.width / info.height)
               return
             }
             if (info.kind === 'imageInfo' && claimPixels) {
@@ -135,7 +146,9 @@ export function ImageSurface({
                 Number.isFinite(info.height) &&
                 info.width > 0 &&
                 info.height > 0 &&
-                info.width * info.height <= 4_000_000
+                info.width <= 16384 &&
+                info.height <= 16384 &&
+                info.width * info.height <= (data.format === 'svg' ? 4_000_000 : 20_000_000)
               const allowed = valid && claimPixels(info.width, info.height)
               web.current?.injectJavaScript(`window.__litchImageAuthorize?.(${allowed});true;`)
               return

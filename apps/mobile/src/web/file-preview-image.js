@@ -6,7 +6,10 @@
   const timer = setTimeout(() => post({ kind: 'failed', reason: 'timeout' }), 20000)
   try {
     document.body.style.background = config.background
-    const bytes = Uint8Array.from(atob(config.data), (char) => char.charCodeAt(0))
+    // 不用 Uint8Array.from 的字符串迭代器：多 MiB 图片会临时分配逐字符数组。
+    const binary = atob(config.data)
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i)
     config.data = ''
     const info =
       config.format === 'svg'
@@ -62,7 +65,16 @@
             return
           }
           context.drawImage(image, 0, 0, canvas.width, canvas.height)
-          post({ kind: 'thumbnail', uri: canvas.toDataURL('image/png') })
+          // Android WebView 对部分损坏的 PNG 也会触发 onload，但画布完全透明。
+          // 只检查已经缩小的画布（最多 512×360），不为原图再分配像素副本。
+          const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
+          let alpha = 3
+          while (alpha < pixels.length && pixels[alpha] === 0) alpha += 4
+          if (alpha >= pixels.length) {
+            post({ kind: 'empty' })
+            return
+          }
+          post({ kind: 'thumbnail', uri: canvas.toDataURL('image/png'), width, height })
         }
         post({ kind: 'ready', page: 1, pages: 1 })
       }
