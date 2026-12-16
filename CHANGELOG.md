@@ -5,6 +5,26 @@ The project is still private in `package.json`; this file tracks release notes
 for maintainers preparing the next public release and does not change package
 versioning or publishing metadata.
 
+## 0.61.0（2026-12-16）
+
+### 中文
+
+- 桌面端可以收起经理看板，让对话占满主区。再次展开时会恢复页签、筛选和阅读位置。修复了看板筛选栏遮挡右侧面板的问题。
+- 桌面和手机都能点击看板正文中的 Markdown 文件链接，在经理所在的设备上只读查看文件。相对路径按经理会话的工作目录和项目根目录查找。
+- Antigravity 已保存账号的登录相互隔离。添加或重新登录其他账号不会切换当前账号；需要等待空闲的操作可以取消。登录失败时会显示具体原因和重试入口。
+- Antigravity「完全访问」改用会话级 Default 模式。Litch 仅在该会话中逐次允许工具请求，避免等待 Auto 自动审查，不更改全局设置。
+- Android 可直接从系统照片选择器添加图片或拍照。支持解码的设备会将 HEIC/HEIF 转为 JPEG，并尝试缩小过大的 JPEG 照片。取消选择会保留原草稿。
+- 修复手机查看多图回复时出现空白的问题。滚动到图片附近时会加载缩略图，超出自动预览额度后可逐张加载。图片草稿的大小计算也更准确，减少了添加大图时的卡顿。
+
+### English
+
+- Collapse the manager board on desktop to give the conversation more room. Reopening the board restores your tab, filters, and reading position. Fixed the filter bar covering the right panel.
+- Open Markdown file links in board posts on desktop and mobile to read files on the manager’s device. Relative paths resolve from the manager session’s working directory and project roots.
+- Saved Antigravity accounts now sign in separately. Adding or signing in to another account leaves the active account in place. You can cancel operations that are waiting for Antigravity to become idle, and sign-in errors now explain what went wrong and how to retry.
+- Full access in Antigravity now uses Default mode for that session. Litch allows each tool request once in the session, avoiding delays from Auto review without changing global settings.
+- On Android, take a photo or add images directly from the system photo picker. Supported devices convert HEIC and HEIF images to JPEG and try to shrink oversized JPEG photos. Canceling keeps your draft intact.
+- Fixed blank images in replies with multiple pictures on mobile. Thumbnails load as you scroll, and you can load individual images beyond the automatic preview limit. Drafts measure image size more accurately and stay responsive when you add large pictures.
+
 ## 0.60.0（2026-12-14）
 
 ### 中文
