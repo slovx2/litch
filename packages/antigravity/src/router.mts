@@ -11,6 +11,7 @@ import {
 } from '../../protocol/src/agy-accounts.mjs'
 import type { HarnessDeclaration } from '../../protocol/src/harness-capabilities.mjs'
 import { HARNESS_IDENTITY } from '../../protocol/src/harness-identity.mjs'
+import type { AgyAccountProof } from '../../shared/src/agy-account-proof.mjs'
 import { declaredExtensions } from '../../shared/src/harness-declaration.mjs'
 import type { JsonlLog } from '../../shared/src/log-file.mjs'
 import { applyNotificationOptOut } from '../../shared/src/notification-opt-out.mjs'
@@ -159,16 +160,17 @@ export class AntigravityRouter implements Backend {
   private readonly dataDir: string | undefined
   private readonly vault: AgyCredentialVault | undefined
   private work = 0
-  private checkingWaiters = 0
   private switching: Promise<void> | undefined
   private blocked = false
-  private verified:
-    | { account: string; backend: Promise<Backend>; generation: number | null | undefined }
-    | undefined
   private autoRecoverTried: string | undefined
-  private checking: Promise<void> | undefined
   private defaultObservation: ReturnType<AntigravityRouter['observe']> | undefined
-  private swap: { target: string; transaction: string } | undefined
+  private swap:
+    | {
+        target: string
+        transaction: string
+        identity?: ReturnType<AntigravityRouter['validate']>
+      }
+    | undefined
   private attempt: LoginAttempt | undefined
   private get nativeLogin() {
     return this.attempt?.id === AGY_DEFAULT_ACCOUNT
@@ -275,6 +277,11 @@ export class AntigravityRouter implements Backend {
           )
         })
         .then((resolved) => {
+          if (id === 'acp' && account !== AGY_DEFAULT_ACCOUNT) {
+            if (!resolved.setAccountGuard || !resolved.ensureAccount)
+              throw new ProtocolError(-32004, '无法核验 Antigravity 登录')
+            resolved.setAccountGuard(() => this.guardAccount(account, created))
+          }
           // 活跃 ACP 后端首次启动或切换账号重建后，把所有已握手的连接都挂上，
           // 避免未重新发 ACP 请求的客户端或设备编排连接收不到状态与后台任务广播。
           if (id === 'acp' && !this.closed && this.acp.get('acp') === created)
@@ -298,7 +305,6 @@ export class AntigravityRouter implements Backend {
   private async discardActive(): Promise<void> {
     const server = this.acp.get('acp')
     this.quotas.get(this.accounts.current())?.invalidate()
-    this.verified = undefined
     if (server) {
       try {
         await (await server).close()
@@ -352,8 +358,16 @@ export class AntigravityRouter implements Backend {
   ) {
     const proof = isolated ? await isolated.probeAccount?.() : await this.probe(peer)
     if (!proof) throw new ProtocolError(-32004, '无法核验 Antigravity 登录')
-    const { view, identity, pid } = proof
-    const seen = observe(pid, login)
+    return this.validate(id, proof, observe(proof.pid, login), !!isolated)
+  }
+
+  private validate(
+    id: string,
+    proof: AgyAccountProof,
+    seen: ReturnType<ReturnType<AntigravityRouter['observe']>>,
+    isolated = false,
+  ) {
+    const { view, identity } = proof
     if (id !== AGY_DEFAULT_ACCOUNT && !seen.fileMode)
       throw new AccountFailure(
         '当前 agy 版本无法确认文件凭据模式，请更新 agy 或使用设备的默认账号',
@@ -390,53 +404,39 @@ export class AntigravityRouter implements Backend {
     return id === this.accounts.current() ? !!this.vault?.activeFile() : !!this.vault?.has(id)
   }
 
-  private async isVerified(id: string): Promise<boolean> {
-    const current = this.verified
-    const backend = this.acp.get('acp')
-    if (!current || current.account !== id || !backend || current.backend !== backend) return false
-    if (!this.vault?.activeFile()) return false
-    const generation = (await backend).accountGeneration?.()
-    return generation === current.generation
-  }
-
-  private async verifyCurrent(id: string, peer: RpcPeer): Promise<void> {
-    const active = this.acp.get('acp')
-    if (active) {
-      const server = await active
-      // 旧进程尚在运行时，需在空闲时重建以获取新进程的首次日志来确认文件模式；忙碌进程绝不强杀。
-      if (server.accountGeneration?.() !== null) {
-        if (this.work > this.checkingWaiters || server.accountBusy?.())
-          throw new ProtocolError(-32004, 'Antigravity 有进行中的操作，请稍后重试')
-        await this.discardActive()
-      }
-    }
+  // 进程可以由列表、动态工具或后台唤醒在路由请求之外换代。每次启动都独立记录
+  // 日志起点，核验失败只拒绝这个候选进程，不关闭承载后台命令和订阅的 ACP 后端。
+  private guardAccount(id: string, owner: Promise<Backend>) {
     const observe = this.observe()
-    try {
-      const identity = await this.inspect(id, peer, observe)
-      if (this.accounts.current() !== id) return
-      if (this.accounts.find(id).state !== 'ready')
-        this.accounts.remember(id, identity.verified, identity.email)
-      if (this.autoRecoverTried === id) this.autoRecoverTried = undefined
-      const backend = this.acp.get('acp')
-      if (backend)
-        this.verified = {
-          account: id,
-          backend,
-          generation: (await backend).accountGeneration?.(),
+    return (proof: AgyAccountProof) => {
+      if (
+        this.closed ||
+        this.acp.get('acp') !== owner ||
+        (this.swap?.target ?? this.accounts.current()) !== id
+      )
+        throw new ProtocolError(-32004, 'Antigravity 当前账号已变化，请重新读取账号')
+      try {
+        const identity = this.validate(id, proof, observe(proof.pid))
+        if (this.swap) {
+          this.swap.identity = identity
+          return
         }
-    } catch (error) {
-      if (error instanceof AccountFailure) {
-        if (error.cliUnsupported) await this.discardActive().catch(() => {})
-        // 仅凭据缺失、signedOut、mismatch 等真实凭据问题落盘状态；
-        // 非凭据问题（如新版 CLI 暂不支持文件模式）仅拒绝当次操作并停掉未确认进程，不污染账号状态。
-        if (error.state && !error.cliUnsupported && this.accounts.current() === id)
+        const state = this.accounts.find(id).state
+        if (state !== 'ready') {
+          if (!this.recoverable(id))
+            throw new ProtocolError(-32004, '此 Antigravity 账号不可用，请重新登录或切换账号')
+          this.accounts.remember(id, identity.verified, identity.email)
+        }
+        if (this.autoRecoverTried === id) this.autoRecoverTried = undefined
+      } catch (error) {
+        if (!this.swap && error instanceof AccountFailure && error.state && !error.cliUnsupported)
           this.accounts.change(id, error.state)
+        throw error
       }
-      throw error
     }
   }
 
-  private async checkReady(peer: RpcPeer): Promise<void> {
+  private async checkReady(): Promise<void> {
     if (this.blocked)
       throw new ProtocolError(
         -32004,
@@ -449,21 +449,26 @@ export class AntigravityRouter implements Backend {
     if (id === AGY_DEFAULT_ACCOUNT && account.state !== 'mismatch') return
     if (account.state !== 'ready' && !this.recoverable(id))
       throw new ProtocolError(-32004, '此 Antigravity 账号不可用，请重新登录或切换账号')
-    if (id !== AGY_DEFAULT_ACCOUNT && !this.vault?.activeFile()) {
-      this.verified = undefined
+    if (!this.vault?.activeFile()) {
       this.accounts.change(id, 'unavailable')
       throw new ProtocolError(-32004, 'Antigravity 文件凭据已缺失，请重新登录或切换账号')
     }
-    if (await this.isVerified(id)) return
-    this.checkingWaiters++
-    try {
-      this.checking ??= this.verifyCurrent(id, peer).finally(() => {
-        this.checking = undefined
-      })
-      await this.checking
-    } finally {
-      this.checkingWaiters--
-    }
+    await this.ensureSavedAccount()
+  }
+
+  private async ensureSavedAccount() {
+    const server = await this.backend('acp')
+    if (!server.ensureAccount) throw new ProtocolError(-32004, '无法核验 Antigravity 登录')
+    await server.ensureAccount()
+  }
+
+  private async inspectSwap(id: string, peer: RpcPeer) {
+    if (id === AGY_DEFAULT_ACCOUNT) return this.inspect(id, peer, this.observe())
+    // 事务期间只有目标后端能启动。复用启动时已核验的身份，不再请求一次 session/list。
+    await this.ensureSavedAccount()
+    if (this.swap?.target !== id || !this.swap.identity)
+      throw new ProtocolError(-32004, '无法核验 Antigravity 登录')
+    return this.swap.identity
   }
 
   private async exclusive<T>(action: () => Promise<T>): Promise<T> {
@@ -538,10 +543,6 @@ export class AntigravityRouter implements Backend {
     this.vault?.recover(transaction)
     this.swap = undefined
     if (this.autoRecoverTried === id) this.autoRecoverTried = undefined
-    const backend = this.acp.get('acp')
-    this.verified = backend
-      ? { account: id, backend, generation: (await backend).accountGeneration?.() }
-      : undefined
     // 已打开额度的客户端继续跟随同一个设备主题，不需要重新开合用量面板。
     if (this.quotaPeers.size && this.settings.mode() === 'subscription')
       setImmediate(() => {
@@ -557,7 +558,7 @@ export class AntigravityRouter implements Backend {
       if (this.recoverable(id)) {
         this.work++
         try {
-          await this.checkReady(peer)
+          await this.checkReady()
         } finally {
           this.work--
         }
@@ -572,7 +573,7 @@ export class AntigravityRouter implements Backend {
     return this.exclusive(async () => {
       const transaction = await this.openSwap(peer, id, id)
       try {
-        const identity = await this.inspect(id, peer, this.observe())
+        const identity = await this.inspectSwap(id, peer)
         if (!this.peers.has(peer.id) || this.closed) throw new ProtocolError(-32004, '连接已断开')
         await this.commit(id, transaction, identity.verified, identity.email)
       } catch (error) {
@@ -605,7 +606,7 @@ export class AntigravityRouter implements Backend {
         this.autoRecoverTried = current
         this.work++
         try {
-          await this.checkReady(peer)
+          await this.checkReady()
         } catch {
           // 复验失败时返回最新状态，不阻断账号列表读取。
         } finally {
@@ -807,7 +808,7 @@ export class AntigravityRouter implements Backend {
         } else {
           // 当前账号的旧文件仍在。此刻才停进程做事务，在共享目录用新 ACP 再核验一次。
           const transaction = await this.openSwap(peer, id, isolated.scratch)
-          const active = await this.inspect(id, peer, this.observe())
+          const active = await this.inspectSwap(id, peer)
           this.checkAttempt(attempt)
           await this.commit(id, transaction, active.verified, active.email)
         }
@@ -849,7 +850,7 @@ export class AntigravityRouter implements Backend {
       try {
         if (id !== AGY_DEFAULT_ACCOUNT) {
           try {
-            await this.checkReady(peer)
+            await this.checkReady()
             const { view } = await this.probe(peer)
             if (view.status === 'signedOut') this.accounts.change(id, 'signedOut')
             return view
@@ -1150,7 +1151,7 @@ export class AntigravityRouter implements Backend {
       this.work++
       try {
         try {
-          await this.checkReady(peer)
+          await this.checkReady()
         } catch (error) {
           if (state !== 'ready') return emptyQuota()
           throw error
@@ -1239,15 +1240,7 @@ export class AntigravityRouter implements Backend {
     }
     this.work++
     try {
-      if (accountWork.has(method) || !accountReads.has(method)) await this.checkReady(peer)
-      else if (this.checking) {
-        this.checkingWaiters++
-        try {
-          await this.checking.catch(() => {})
-        } finally {
-          this.checkingWaiters--
-        }
-      }
+      if (accountWork.has(method) || !accountReads.has(method)) await this.checkReady()
       return await this.forward(peer, method, params, backend)
     } finally {
       this.work--
@@ -1316,7 +1309,7 @@ export class AntigravityRouter implements Backend {
           usingShared = true
           this.work++
           try {
-            await this.checkReady(peer)
+            await this.checkReady()
           } catch {
             localOnly = true
           }

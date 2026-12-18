@@ -44,6 +44,7 @@ export interface RuntimeEvents {
   retirable?(agent: AgentHandle): boolean
   /** 登录状态的标记（只看登录文件的元数据）；和进程启动时的不一样，说明在别处换过账号 */
   account?(): string
+  beforeStart?(): ((candidate: AgentHandle) => Promise<void>) | undefined
 }
 
 /** 握手的时限：有的 agent 起来要装载一大堆东西（Gemini CLI 冷启动要好几秒） */
@@ -176,6 +177,7 @@ export class AcpRuntime {
     // agy 自己起的 shell 没有会话号，范围由所在的 ACP 进程决定。
     if (resolved.spec.id === 'agy')
       env[AGY_ACP_SHELL_ENVIRONMENT] = this.managedAgyShell ? '1' : 'host'
+    const verify = this.events.beforeStart?.()
     const child = spawn(command, args, {
       cwd: this.home,
       env,
@@ -253,8 +255,7 @@ export class AcpRuntime {
         `ACP 协议版本不符：适配器支持 ${versions.acpProtocol}，${resolved.spec.displayName} 回报 ${String(response?.protocolVersion)}`,
       )
     }
-    this.known = caps
-    handle = {
+    const candidate: AgentHandle = {
       connection,
       caps,
       resolved,
@@ -264,6 +265,18 @@ export class AcpRuntime {
         ? { accountIdentity: agyIdentity(response), managedAgyShell: this.managedAgyShell }
         : {}),
     }
+    // 所有入口（包括后台唤醒）共用 starting。核验前不发布句柄，也不接收它的反向请求。
+    if (verify) {
+      try {
+        await verify(candidate)
+        if (connection.closed) throw new Error('Antigravity 核验期间进程已退出')
+      } catch (error) {
+        await this.stop(candidate, false)
+        throw error
+      }
+    }
+    this.known = caps
+    handle = candidate
     this.running = handle
     return handle
   }
@@ -284,6 +297,10 @@ export class AcpRuntime {
     const handle = this.running
     this.running = null
     if (!handle) return
+    await this.stop(handle, signalled)
+  }
+
+  private async stop(handle: AgentHandle, signalled: boolean): Promise<void> {
     const { child } = handle
     if (child.exitCode !== null || child.signalCode !== null) return
     const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))

@@ -14,6 +14,7 @@ import {
   MANAGER_IDLE_COMPACT_EXTENSION,
 } from '../../protocol/src/manager-idle-compact.mjs'
 import { RESUME_TOOLS_CHANGED, type ResumeToolsSnapshot } from '../../protocol/src/resume-tools.mjs'
+import type { AgyStartupGuard } from '../../shared/src/agy-account-proof.mjs'
 import {
   type BackgroundReport,
   notificationWithBackground,
@@ -86,7 +87,7 @@ import {
   toolInstructions,
 } from './client-tools.mjs'
 import { AcpError, HandlerError, type RequestTiming } from './connection.mjs'
-import { readAuth } from './controls.mjs'
+import { readAgentAuth, readAuth } from './controls.mjs'
 import { present } from './declaration.mjs'
 import { elicit } from './elicitation.mjs'
 import { settings } from './envelope.mjs'
@@ -302,6 +303,7 @@ export class AcpServer {
     this.notify(threadId, method, params),
   )
   private readonly timingLog: JsonlLog | null
+  private accountGuard?: AgyStartupGuard
   private readonly env: NodeJS.ProcessEnv
 
   constructor(
@@ -487,6 +489,14 @@ export class AcpServer {
         this.agentNotification(method, params, agent),
       closed: (error: Error, agent: AgentHandle) => this.agentClosed(error, agent, own),
       retirable: (agent: AgentHandle) => this.idleIn(agent),
+      beforeStart: () => {
+        const check = this.accountGuard?.()
+        if (!check) return
+        return async (candidate: AgentHandle) => {
+          const proof = await readAgentAuth(this, candidate, () => !candidate.connection.closed)
+          check(proof)
+        }
+      },
       ...(this.agentId === 'agy' ? { account: () => this.agyCatalog?.account() ?? '' } : {}),
     })
     const generations = { value: 0 }
@@ -1122,8 +1132,12 @@ export class AcpServer {
     )
   }
 
-  accountGeneration(): number | null {
-    return this.runtime.current()?.generation ?? null
+  setAccountGuard(guard: AgyStartupGuard): void {
+    this.accountGuard = guard
+  }
+
+  async ensureAccount(): Promise<void> {
+    await this.runtime.agent()
   }
 
   /** 本机和远程统一使用 agy acp --login，不调用 ACP authenticate。 */

@@ -1,6 +1,7 @@
 // 标准 app-server 无对应字段的 ACP 控制。只能由声明 acpControls 的客户端显式调用。
 
 import type { AcpAuthView } from '../../protocol/src/acp-controls.mjs'
+import type { AgyAccountProof } from '../../shared/src/agy-account-proof.mjs'
 import { ProtocolError, requiredString } from '../../shared/src/protocol-contract.mjs'
 import { agyRpcFailure } from './agy-failure.mjs'
 import { agyIdentity } from './agy-identity.mjs'
@@ -10,9 +11,7 @@ import { settings } from './envelope.mjs'
 import type { AgentHandle } from './runtime.mjs'
 import type { AcpServer } from './server.mjs'
 
-export async function readAuth(
-  s: AcpServer,
-): Promise<{ view: AcpAuthView; identity: unknown; pid: number | undefined }> {
+export async function readAuth(s: AcpServer): Promise<AgyAccountProof> {
   const agent = await s.runtime.agent()
   const result = await readAgentAuth(s, agent)
   if (s.agentId === 'agy' && !s.runtime.isCurrentAccount(agent)) {
@@ -23,7 +22,11 @@ export async function readAuth(
   return result
 }
 
-async function readAgentAuth(s: AcpServer, agent: AgentHandle) {
+export async function readAgentAuth(
+  s: AcpServer,
+  agent: AgentHandle,
+  current = () => s.runtime.isCurrentAccount(agent),
+): Promise<AgyAccountProof> {
   let status: AcpAuthView['status'] = 'unknown'
   let issue: AcpAuthView['issue']
   let identity = agent.accountIdentity
@@ -32,7 +35,7 @@ async function readAgentAuth(s: AcpServer, agent: AgentHandle) {
   if (s.agentId === 'agy' && agent.caps.list) {
     try {
       const page = await agent.connection.request('session/list', {}, 10000)
-      if (s.runtime.isCurrentAccount(agent)) {
+      if (current()) {
         const observed = agyIdentity(page)
         const existing = identity
         conflict = (['subject', 'id', 'email'] as const).some(
@@ -47,10 +50,9 @@ async function readAgentAuth(s: AcpServer, agent: AgentHandle) {
       if (!(error instanceof AcpError)) throw error
       const failure = agyRpcFailure(error)
       if (failure.kind === 'verification') {
-        if (s.runtime.isCurrentAccount(agent))
-          issue = { kind: 'verificationRequired', text: failure.text }
+        if (current()) issue = { kind: 'verificationRequired', text: failure.text }
       } else if (failure.kind === 'authentication') {
-        if (s.runtime.isCurrentAccount(agent)) {
+        if (current()) {
           status = 'signedOut'
           issue = { kind: 'authenticationRequired', text: failure.text }
         }

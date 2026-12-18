@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { AcpAuthView } from '../../protocol/src/acp-controls.mjs'
+import type { AgyAccountProof, AgyStartupGuard } from '../../shared/src/agy-account-proof.mjs'
 import type { JsonlLog } from '../../shared/src/log-file.mjs'
 import type { RpcPeer, WireMessage } from '../../shared/src/types.mjs'
 
@@ -7,9 +7,10 @@ export interface Backend {
   handle(peer: RpcPeer, message: WireMessage): void | Promise<void>
   closePeer(peer: RpcPeer): void
   close(): Promise<void>
-  probeAccount?(): Promise<{ view: AcpAuthView; identity: unknown; pid: number | undefined }>
+  probeAccount?(): Promise<AgyAccountProof>
   accountBusy?(): boolean
-  accountGeneration?(): number | null
+  setAccountGuard?(guard: AgyStartupGuard): void
+  ensureAccount?(): Promise<void>
   cancelTerminalLogin?(id: string): void
 }
 // dist/antigravity/src → packages → acp/dist/acp/src。开发构建与安装包保留同一布局。

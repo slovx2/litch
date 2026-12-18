@@ -260,6 +260,7 @@ Antigravity 订阅使用你安装的官方 `agy acp`。在桌面或手机打开 
 账号列表显示 Google 邮箱或你起的名字；手机上点一行打开操作菜单。
 
 - **添加账号**：在当前桌面或手机打开授权链接，登录对应的 Google 账号，再把授权码或完整回调地址粘贴回 Litch。执行设备可以是本机或远程设备。成功后保存该账号，当前账号保持不变。
+- **凭据续期**：已保存账号的 agy 进程重启时，Litch 会自动核对身份。核对通过后，即使有后台命令在运行，也可以继续原会话。
 - **重新登录**：添加账号、重新登录或删除非当前的已保存账号，无需等待回合结束，也不会切换账号。重新登录当前的已保存账号时，可以先完成浏览器授权，登录在 Antigravity 空闲后生效。
 - **切换到此账号**：已有有效登录时无需重新授权。普通会话、经理、工作线和定时任务在同一会话中使用新账号，额度与模型列表也一起切换。额度耗尽不会自动换号，也不会重发消息。
 - **等待与取消**：切换、更新、退出或删除当前账号时，如果 Antigravity 有回合、后台任务或其他操作正在进行，请保持账号页和登录框打开，空闲后会自动继续。点「取消等待」或离开页面可停止等待。已经提交的操作请刷新状态确认结果。登录失败时按提示处理，再点「重试」获取新链接。
@@ -272,6 +273,8 @@ The subscription integration uses your installed copy of official `agy acp`. On 
 go to **Settings → Devices → Antigravity → Accounts**. The list shows each Google email or the name
 you gave the account. On mobile, tap a row for its actions.
 
+- **Credential renewal:** When agy restarts for a saved account, Litch verifies its identity automatically.
+  Once verified, you can continue the same session while background commands are running.
 - **Add account:** Open the authorization link on your desktop or phone, then paste the code or full
   callback URL into Litch. This works on local and remote devices. The sign-in is saved and your current account stays active.
 - **Sign in again:** Adding, signing in to, or removing a saved account other than the current one

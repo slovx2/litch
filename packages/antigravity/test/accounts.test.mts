@@ -17,7 +17,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { AGY_ACCOUNTS } from '../../protocol/src/agy-accounts.mjs'
+import { RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
 import type { RpcPeer, WireMessage } from '../../shared/src/types.mjs'
 import { AgyAccounts } from '../src/accounts.mjs'
 import { type Backend, loadAcp } from '../src/backend-loader.mjs'
@@ -40,6 +42,14 @@ function client(router: AntigravityRouter, id: string) {
   }
   return {
     call,
+    async completed() {
+      for (let i = 0; i < 500; i++) {
+        const done = messages.find((m) => m.method === 'turn/completed')
+        if (done) return done.params.turn
+        await delay(20)
+      }
+      assert.fail('后台任务没有唤醒会话')
+    },
     disconnect: () => router.closePeer(peer),
     init: () =>
       call('initialize', { capabilities: { litchExtensions: ['acpControls', AGY_ACCOUNTS] } }),
@@ -82,6 +92,8 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
         const pid = ++generation
         const log = join(data, 'log', `acp-server-20261214_144633-${pid}.log`)
         if (!isolated) activeGeneration = generation
+        let guard: Parameters<NonNullable<Backend['setAccountGuard']>>[0] | undefined
+        let verifiedGeneration: number | null = null
         const probeAccount = async () => {
           if (!isolated && holdProbe) {
             const hold = holdProbe
@@ -123,7 +135,16 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
         return {
           probeAccount,
           accountBusy: () => !isolated && running,
-          accountGeneration: () => activeGeneration,
+          setAccountGuard(check) {
+            guard = check
+          },
+          async ensureAccount() {
+            if (activeGeneration !== null && verifiedGeneration === activeGeneration) return
+            assert.ok(guard)
+            const validate = guard()
+            validate(await probeAccount())
+            verifiedGeneration = activeGeneration
+          },
           closePeer() {},
           async close() {
             if (isolated) return
@@ -203,6 +224,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
     },
     call,
     writeToken,
+    completed: () => channel.completed(),
     observations,
     disconnect: () => channel.disconnect(),
     generation: () => activeGeneration,
@@ -242,6 +264,25 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
     },
     dropGeneration() {
       activeGeneration = null
+    },
+    async useCli(source: string) {
+      await router.close()
+      const file = join(home, 'fixture.mjs')
+      writeFileSync(file, source, { mode: 0o700 })
+      let acp!: Backend
+      router = new AntigravityRouter(state, {
+        env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH, CHA_AGY_CLI: file },
+        acp: async (_, env) => {
+          acp = await loadAcp(state, env)
+          return acp
+        },
+      })
+      channel = client(router, 'owner')
+      await channel.init()
+      await call('runtime/info')
+      return acp as Backend & {
+        shells: { start(id: string, options: object, cwd: string): { status: string } }
+      }
     },
     updateCli(version: string) {
       const next = `${cli}.next`
@@ -751,6 +792,117 @@ test('agy CLI 自动更新替换二进制后，非默认账号保持 ready、不
       .state,
     'ready',
   )
+})
+
+// 每个子进程只在启动时留下自己的文件模式和身份，session/list 不重复写入日志。
+const rotatingCli = `import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+const home = process.env.HOME
+const data = join(home, '.gemini', 'antigravity-cli')
+const mode = process.env.LITCH_AGY_ACP_SHELL
+const token = readFileSync(join(data, 'antigravity-oauth-token'), 'utf8')
+const identity = token.split(':')[0]
+const log = join(data, 'log', 'acp-server-' + process.pid + '.log')
+mkdirSync(join(data, 'log'), { recursive: true })
+if (process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === 'true' && !token.includes('unsupported'))
+  appendFileSync(log, 'Using file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set\\n')
+const email = (mode === '1' && token.includes('bad-managed') ? 'wrong' : identity) + '@example.invalid'
+appendFileSync(log, 'applyAuthResult: email=' + email + ', authMethod=consumer\\n')
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method } = JSON.parse(line)
+  if (id === undefined) continue
+  appendFileSync(join(home, 'events'), [mode, process.pid, method].join(' ') + '\\n')
+  let result = {}
+  if (method === 'initialize') result = {
+    protocolVersion: 1, agentCapabilities: { sessionCapabilities: { list: {}, resume: {} } }
+  }
+  if (method === 'session/list') result = { sessions: [] }
+  if (method === 'session/new') result = {
+    sessionId: 'session-' + process.pid,
+    models: { currentModelId: 'fake', availableModels: [{ modelId: 'fake', name: 'Fake' }] },
+  }
+  if (method === 'session/prompt') result = { stopReason: 'end_turn' }
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\\n')
+}
+`
+
+test('保存账号续期后列表触发换代，有后台命令也可并发握手和恢复，不重建后端', async (t) => {
+  const f = await fixture(t)
+  await f.login(await f.add('A'), 'a:original')
+  const server = await f.useCli(rotatingCli)
+  const { thread } = await f.call('thread/start', { cwd: f.home })
+  const params = { threadId: thread.id }
+  const shell = server.shells.start(
+    thread.id.slice('agy:acp:'.length),
+    { command: 'node -e "setTimeout(() => {}, 30000)"', wakeOnExit: false },
+    f.home,
+  )
+  const launches = () =>
+    readFileSync(join(f.home, 'events'), 'utf8').match(/^host .* initialize$/gm) ?? []
+  assert.equal(launches().length, 1)
+  f.writeToken('a:refreshed')
+  await f.call('thread/list', { limit: 10 })
+  assert.equal(launches().length, 2)
+  assert.equal(server.accountBusy?.(), true)
+  await Promise.all([f.call(RESUME_TOOLS_READ, params), f.call('runtime/info')])
+  assert.equal((await f.call('thread/resume', params)).thread.id, thread.id)
+  await f.call(RESUME_TOOLS_READ, params)
+  assert.equal(shell.status, 'running')
+  assert.equal(launches().length, 2)
+
+  // 缺少新进程自己的文件模式证据时，不能沿用前一代的成功记录。
+  f.writeToken('a:unsupported')
+  await assert.rejects(
+    f.call('turn/start', { ...params, input: [{ type: 'text', text: 'blocked' }] }),
+    /无法确认文件凭据模式/,
+  )
+  assert.doesNotMatch(readFileSync(join(f.home, 'events'), 'utf8'), /session\/prompt/)
+  f.writeToken('a:restored')
+  await Promise.all([
+    f.call(RESUME_TOOLS_READ, params),
+    f.call('runtime/info'),
+    f.call('thread/resume', params),
+  ])
+  assert.equal(shell.status, 'running')
+  assert.equal(launches().length, 4)
+})
+
+test('保存账号后台命令自行唤醒：新进程先核验再恢复会话，后续订阅复用同一进程', async (t) => {
+  const f = await fixture(t)
+  await f.login(await f.add('A'), 'a:original')
+  const server = await f.useCli(rotatingCli)
+  const { thread } = await f.call('thread/start', { cwd: f.home })
+  f.writeToken('a:renewed')
+  server.shells.start(
+    thread.id.slice('agy:acp:'.length),
+    { command: 'echo done', wakeOnExit: true },
+    f.home,
+  )
+  const turn = await f.completed()
+  assert.equal(turn.status, 'completed', JSON.stringify(turn.error))
+  await f.call(RESUME_TOOLS_READ, { threadId: thread.id })
+  const events = readFileSync(join(f.home, 'events'), 'utf8').trim().split('\n')
+  const launches = events.filter((e) => e.endsWith(' initialize'))
+  assert.equal(launches.length, 2, events.join('\n'))
+  const pid = launches[1]?.split(' ')[1]
+  const methods = events.filter((e) => e.split(' ')[1] === pid).map((e) => e.split(' ')[2])
+  assert.deepEqual(methods.slice(0, 2), ['initialize', 'session/list'])
+  assert.ok(methods.includes('session/resume'))
+  assert.equal(methods.filter((method) => method === 'session/prompt').length, 1)
+})
+
+test('受管进程也要独立核验，身份冲突时不能拿到 session/new', async (t) => {
+  const f = await fixture(t)
+  await f.login(await f.add('A'), 'a:original')
+  await f.useCli(rotatingCli)
+  const start = () => f.call('thread/start', { cwd: f.home, litchAgyManagedShell: true })
+  await start()
+  f.writeToken('a:bad-managed')
+  await assert.rejects(start(), /账号与所选账号不符/)
+  const events = readFileSync(join(f.home, 'events'), 'utf8')
+  assert.equal(events.match(/^1 .* initialize$/gm)?.length, 2)
+  assert.equal(events.match(/session\/new/g)?.length, 1)
 })
 
 test('新进程忽略文件模式时拒绝操作并防串号，不破坏凭据；恢复支持后无需重登可继续', async (t) => {
