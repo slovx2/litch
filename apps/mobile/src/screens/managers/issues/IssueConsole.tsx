@@ -122,6 +122,8 @@ export interface IssuePreset {
   version: number
 }
 
+export type OpenIssue = (id: string, target: 'preview' | 'locate') => void
+
 export function useIssueConsole({
   manager,
   board,
@@ -154,7 +156,7 @@ export function useIssueConsole({
   active?: boolean
   onQuery?(memory: BoardPageMemory, ready: boolean): void
   v2?: ItemsV2
-}): { header: ReactNode; body: ReactNode; overlays: ReactNode; open(id: string): void } {
+}): { header: ReactNode; body: ReactNode; overlays: ReactNode; open: OpenIssue } {
   const t = useT()
   const theme = useTheme()
   const { c, font, radius } = theme
@@ -163,7 +165,8 @@ export function useIssueConsole({
   const [saved, setSaved] = useState(
     () => memory.get(key) ?? { kind: 'decision' as ManagerIssueKind, filters: {} },
   )
-  const kind = v2?.kind ?? saved.kind
+  const tabKind = v2?.kind
+  const kind = tabKind ?? saved.kind
   const viewKey = `${key}:${kind}`
   const [itemView, setItemViewState] = useState<ItemView>(() => itemViews.get(viewKey) ?? ITEM_VIEW)
   useEffect(() => setItemViewState(itemViews.get(viewKey) ?? ITEM_VIEW), [viewKey])
@@ -238,20 +241,29 @@ export function useIssueConsole({
   const linkedIssue = linked ? issues.details[linked as keyof typeof issues.details] : undefined
   useEffect(() => {
     if (!linkedIssue) return
+    // 第二版的类别由页签决定，写 saved.kind 不能切页。跳转时抽屉可能先到；
+    // 关抽屉后改看另一类，就停止跟随旧编号（包括晚到的详情）。
+    if (tabKind && tabKind !== linkedIssue.kind) {
+      if (!sheet) setLinked(null)
+      return
+    }
     const next = managerIssueLinkFilter(linkedIssue, saved.filters[linkedIssue.kind])
     if (kind === linkedIssue.kind && managerIssueFilterKey(next) === managerIssueFilterKey(filter))
       return
     save({ kind: linkedIssue.kind, filters: { ...saved.filters, [linkedIssue.kind]: next } })
-  }, [linkedIssue, kind, filter, saved.filters, save])
+  }, [linkedIssue, tabKind, sheet, kind, filter, saved.filters, save])
   // 普通 issue 正文长、带评论，直接进完整讨论页；特殊 issue 打开半屏抽屉
-  const open = useCallback(
-    (id: string) => {
+  const open = useCallback<OpenIssue>(
+    (id, target) => {
       if (managerIssueRefKind(id) === 'ordinary') {
         onFull(id)
         return
       }
-      located.current = false
-      setLinked(id)
+      // 对话里预览只打开抽屉，不改列表的定位和筛选。
+      if (target === 'locate') {
+        located.current = false
+        setLinked(id)
+      }
       setSheet(id)
       void commands.read(id, { manual: true }).catch((cause) => setError(cause))
     },

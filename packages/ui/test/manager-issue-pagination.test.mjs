@@ -84,6 +84,7 @@ const compiledFilters = Object.fromEntries(
 let fixtureSeq = 0
 function fixture(platform) {
   let discussions = true
+  let tabKind
   let active = true
   let load = 'normal'
   const positions = []
@@ -153,6 +154,8 @@ function fixture(platform) {
         usePopover: () => ({ open: false, setOpen() {}, root: {}, trigger: {}, pop: {} }),
       }
     if (name.endsWith('/manager-issue-list.mts')) return list
+    if (name.endsWith('/manager-issue-v2-rows.mts'))
+      return { groupManagerItemsByIssue: (heads) => heads.map((head) => ({ kind: 'item', head })) }
     if (name.endsWith('/protocol/src/manager-issues.mts')) return protocolIssues
     if (name.endsWith('/manager-board-memory.mts')) return boardMemory
     if (name.endsWith('/appearance.ts') || name.endsWith('/i18n')) return { useT: () => t }
@@ -169,6 +172,7 @@ function fixture(platform) {
         },
         // 不带第二版范围（issue、groupBy）时与核心的页键相同
         issuePageKey: (managerId, filter) => list.managerIssuePageKey(managerId, filter),
+        itemPageKey: (managerId, filter) => list.managerIssuePageKey(managerId, filter),
       }
     // 第二版的分组键：这里的控制台不分组，只需要能调用
     if (name.endsWith('/issue-v2/data.ts')) return { groupKeys: () => (issue) => issue }
@@ -254,6 +258,7 @@ function fixture(platform) {
     const props = {
       manager,
       kind,
+      ...(tabKind ? { v2: { kind: tabKind } } : {}),
       view: { board: { decisions: [], changes: [] } },
       issues: {
         supported: true,
@@ -323,12 +328,16 @@ function fixture(platform) {
       return expand(tree).some((node) => node.props?.testID === id)
     },
     render,
+    itemTab(value) {
+      tabKind = value
+      render()
+    },
     link(issue, options = {}) {
       linkedIssue = issue
       offPage = options.offPage === true
       details = options.delayed ? {} : { [issue.id]: issue }
       if (platform === 'desktop') target = issue.id
-      else result.open(issue.id)
+      else result.open(issue.id, options.preview ? 'preview' : 'locate')
       for (let i = 0; i < 4; i++) render()
     },
     deliverDetail() {
@@ -487,6 +496,43 @@ function fixture(platform) {
     },
   }
 }
+
+test('手机第二版：对话预览报告不改后台决策列表，报告定位后切回决策停止跟随', () => {
+  const f = fixture('mobile')
+  const report = {
+    id: 'P-79',
+    kind: 'report',
+    status: 'unread',
+    title: '模拟报告',
+    body: '测试正文',
+    author: { kind: 'manager' },
+    followUp: { state: 'on' },
+    discussion: { comments: [] },
+    quick: {},
+  }
+  f.itemTab('decision')
+  f.setActive(false)
+  const before = f.requests.length
+  f.link(report, { preview: true, delayed: true })
+  f.deliverDetail()
+  f.close(report.id)
+  assert.equal(f.requests.length, before, '详情回填不能触发列表重读')
+  assert.equal(f.watched().ids.length, 0, '预览关闭后不再订阅报告')
+
+  f.itemTab('report')
+  f.setActive(true)
+  f.link(report, { offPage: true })
+  f.close(report.id)
+  f.changeStatus('read')
+  assert.equal(f.visible(report.id), true)
+  assert.deepEqual(f.filters.at(-1).statuses, ['read'])
+  f.itemTab('decision')
+  const switched = f.requests.length
+  f.render()
+  f.render()
+  assert.equal(f.requests.length, switched, '不能反复重写已离开的报告筛选')
+  assert.equal(f.watched().ids.length, 0)
+})
 
 test('手机 issue 控制台接入滚动恢复，加载/错误/空列表仍有可见反馈，离页不抢恢复位置', () => {
   const f = fixture('mobile')

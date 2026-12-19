@@ -79,6 +79,8 @@ AVD、SDK 和 KVM 信息在 `android-host.json`，传输层 trace 在 `adb-serve
 
 `mock/38-manager-board-references.yaml` 在模拟经理的对话里点击决策、请你做、报告、建议和 issue 的链接，确认打开对应详情；不存在的编号和其他经理的链接会提示无法打开。
 
+`mock/41-manager-chat-report.yaml` 在第二版经理工作台默认对话里点击报告，复查关闭重开、手动已阅和切回决策。此时后台条目类别是决策，预览报告不应反复改写列表筛选。
+
 | 流程 | 走的路径 | 本机耗时 |
 |---|---|---|
 | `mock/01-home` | 模拟核心：首页四台设备 → 会话列表 | 6 秒 |

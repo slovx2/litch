@@ -62,6 +62,7 @@ On desktop and mobile, the first page refreshes first. During a burst of board c
 - 决策、建议、请你做、报告页顶上一行两个按钮：左边“全部 issue”打开底部弹层选 issue（可搜索，也可选“无 issue”），右边“筛选”打开原有的底部抽屉（状态、排序，另有“按 issue 分组”开关）。
 - 工作线页同样按归属 issue 分组，顶上只有“全部 issue”选择器（选一个 issue 时也列出与它相关的线）。各页组头在编号前标出该 issue 的状态。
 - 经理对话里点 X-n 拉起半屏卡，只显示状态和现状、需要你、最近 5 条时间线；标题行的图标打开完整详情。
+- 对话中点决策、建议、请你做或报告的编号，会在当前对话上打开条目卡，保留列表的筛选条件。查看报告不会自动标记已阅。
 - “发成 issue”在对话输入框的更多菜单（＋）里，没有快捷键；输入框为空或带图片、附件时不能点，菜单项写明原因。
 - 时间线里条目上的讨论写成一行，如“你 在 D-40 追问”；同一条目上连续几条折成“D-40 上讨论 3 条”。点开在原处展开完整讨论，这一段的几条高亮，更早的收成“更早 n 条”，底部“打开卡片 ↗”进条目页。已作答的条目有讨论时，行尾有“展开”。
 - 经理从对话里归纳的你的话显示为“你 · 经理归纳”和引号里的文字。点“原文 ↗”切到对话页签，滚到那条消息并闪一下；对话里找不到（更早的历史、经理重置前的会话）时弹出设备保存的原文，设备保留 90 天。
@@ -93,6 +94,7 @@ On the phone:
 - Decisions, Suggestions, For you and Reports have two buttons on top: **All issues** opens a searchable bottom sheet to pick an issue (or **No issue**), and **Filters** opens the existing drawer with Status, Sort and a **Group by issue** switch.
 - Lines are grouped by owning issue too, with only the **All issues** picker on top (picking an issue also lists lines related to it). Group headers on every tab show the issue's state before its number.
 - Tapping X-n in the manager chat opens a half-height card with the state and summary, Needs you and the last 5 timeline entries; the icon in its title row opens the full issue.
+- Tap a decision, suggestion, request or report number in chat to open its card over the conversation. The list keeps its filters. A report stays unread until you mark it as read.
 - **Send as issue** is in the composer's more menu (+) with no shortcut. It is disabled, with the reason shown, when the box is empty or has images or attachments.
 - Discussion on an item appears in the timeline as one line, such as "You asked on D-40"; consecutive entries on the same item fold into "3 messages on D-40". Tap to expand the full discussion in place: entries from that stretch are highlighted, older ones fold into "n earlier", and **Open card ↗** at the bottom opens the item. Answered items with a discussion get **Expand** at the end of the row.
 - Your words that the manager recorded from the chat show as "You · Distilled" with the quoted text. **Original ↗** switches to Chat, scrolls to that message and flashes it; if the chat no longer has it (older history, or a session from before a manager reset), the copy saved on the device opens instead. The device keeps it for 90 days.

@@ -81,7 +81,7 @@ import { useIssueList } from './issue-v2/IssueList'
 import { IssueV2Sheet, Toast } from './issue-v2/IssueV2Sheet'
 import { OriginalSheet } from './issue-v2/OriginalSheet'
 import { useIssueCounts, useManagerIssues } from './issues/data'
-import { type IssuePreset, useIssueConsole } from './issues/IssueConsole'
+import { type IssuePreset, type OpenIssue, useIssueConsole } from './issues/IssueConsole'
 import { type LinesByIssue, LinesIssueContext, ManagerLines } from './ManagerLines'
 import {
   ManagerOverview,
@@ -371,7 +371,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
   }
   // 定位到一条议题：经理事项到概览展开那一项，其他到控制台只列这一条（点类别或页签恢复整列）
   // issue 模式（设备支持 litchManagerIssues）：编号都交给 issue 控制台的抽屉；下面建好后填上
-  const issueOpen = useRef<((id: string) => void) | null>(null)
+  const issueOpen = useRef<OpenIssue | null>(null)
   const openIssue = useCallback(
     (id: string, talk = false) => {
       diagnostics.mark('manager-open', id)
@@ -387,7 +387,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
         } else if (id === 'overview' || id.startsWith('I-')) setTab('issues')
         else {
           setTab(itemTabOf(id))
-          issueOpen.current?.(id)
+          issueOpen.current?.(id, 'locate')
         }
         return
       }
@@ -400,7 +400,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
       if (issueOpen.current && !id.startsWith('I-')) {
         setFocusItem(null)
         setTab('console')
-        issueOpen.current(id)
+        issueOpen.current(id, 'locate')
         return
       }
       if (id.startsWith('I-')) {
@@ -466,7 +466,7 @@ function Workbench({ manager, route, navigation }: Props & { manager: ManagerVie
         Keyboard.dismiss()
         if (v2On && id.startsWith('X-')) setV2Sheet(id as ManagerIssueNumber)
         else if (id === 'overview' || id.startsWith('I-')) openIssue(id)
-        else if (issueOpen.current) issueOpen.current(id)
+        else if (issueOpen.current) issueOpen.current(id, 'preview')
         else setSheet(id)
       },
     }

@@ -1,0 +1,45 @@
+appId: dev.litch.app
+name: mock-第二版经理对话跨类别打开报告
+tags: [mock]
+---
+- runFlow:
+    file: ../_shared/fresh.yaml
+    env:
+      MODE: mock
+      CONTROLLED: "1"
+      ISSUE_V2: "1"
+      READY: device:local
+- scrollUntilVisible:
+    element:
+      id: devices:managers
+    direction: UP
+- tapOn:
+    id: devices:managers
+- tapOn:
+    id: manager:m1
+# 默认在对话，后台条目页是决策。报告只开抽屉，不能让隐藏的列表反复切换类别。
+- assertVisible:
+    id: composer-input
+- openLink: 'litch://test-send?device=local&session=m1&text=show%20board%20references'
+- tapOn:
+    text: '^P-1$'
+- assertVisible:
+    id: report-read:P-1
+- tapOn:
+    id: discussion-drawer:close
+- assertVisible:
+    id: composer-input
+- tapOn:
+    text: '^P-1$'
+- tapOn:
+    id: report-read:P-1
+- assertNotVisible:
+    id: report-read:P-1
+- tapOn:
+    id: discussion-drawer:close
+- tapOn:
+    id: manager-tab:decision
+- assertVisible:
+    id: issue-card:D-17
+- assertNotVisible:
+    id: diagnostics:render-error
