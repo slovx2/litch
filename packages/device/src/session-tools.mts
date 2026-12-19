@@ -1397,6 +1397,8 @@ export function sessionToolsHandler(
   archives: SessionArchives,
 ): DeviceToolHandler {
   return async (call, { signal }) => {
+    const restrictedRefusal = tree.restricted?.toolRefusal(call.threadId, 'litch_sessions')
+    if (restrictedRefusal) return clientToolFailure('blocked', restrictedRefusal)
     const refusal = tree.managers?.resets.refusal(call.threadId)
     if (refusal) return clientToolFailure('blocked', refusal)
     if (

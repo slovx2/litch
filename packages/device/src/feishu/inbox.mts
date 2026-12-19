@@ -6,11 +6,12 @@
 // 回复的那条本地没有时先标“待分拣”，后台回源读一次再判；设备重启时把待分拣的重新判一遍。
 // 收件箱只存消息 ID 和判定结果，不存正文；正文在消息库里，进了收件箱的消息过保留期只清正文。
 import type { FeishuInboxEntry, FeishuInboxTrigger } from '../../../protocol/src/feishu.mjs'
+import { checkManagerDirectAccess } from '../im-dual-mode.mjs'
 import type { FeishuChats } from './chats.mjs'
 import type { FeishuIssueThreads } from './issue-threads.mjs'
 import type { ImMessages, MessageSource, StoredMessage } from './messages.mjs'
 import type { FeishuRecords } from './records.mjs'
-import type { FeishuStore } from './store.mjs'
+import type { FeishuAppRecord, FeishuStore } from './store.mjs'
 
 export const FEISHU_INBOX_MIGRATION = `
 CREATE TABLE feishu_inbox(
@@ -57,6 +58,12 @@ export class FeishuInbox {
   /** 每条进收件箱后通知投递（排定叫醒时间） */
   private readonly queuedHooks: ((entry: FeishuInboxEntry) => void)[] = []
   bound: FeishuBoundLookup = () => null
+  /** 绑定受限服务的应用来信直通受限分发器，完全绕开经理收件箱与攒批。 */
+  onRestrictedMessage:
+    | ((app: FeishuAppRecord, message: StoredMessage, trigger: FeishuInboxTrigger) => void)
+    | null = null
+  /** 直连私人助手未确认对外开放时拦截非本人来信的审计回调。 */
+  onManagerOthersBlocked: ((app: FeishuAppRecord, message: StoredMessage) => void) | null = null
 
   constructor(options: FeishuInboxOptions) {
     this.options = options
@@ -182,10 +189,22 @@ export class FeishuInbox {
     return this.options.issueThreads.issueFor(message, managerId)
   }
 
-  /** 私聊：发送人还绑着就进收件箱 */
+  /** 私聊：受限服务直通受限分发器；私人助手检查非本人风险确认闸后再进收件箱。 */
   private direct(message: StoredMessage, wake: boolean): void {
     const app = this.options.store.app(message.appId)
-    if (!app?.managerId || !app.enabled) return
+    if (!app?.enabled) return
+    if (app.binding?.targetKind === 'restricted_service') {
+      if (wake) this.onRestrictedMessage?.(app, message, 'p2p')
+      return
+    }
+    if (!app.managerId) return
+    if (app.binding?.targetKind === 'manager') {
+      const access = checkManagerDirectAccess(app.binding, message.senderId, 'p2p')
+      if (!access.allowed) {
+        this.onManagerOthersBlocked?.(app, message)
+        return
+      }
+    }
     const bound = this.bound(message.appId, message.senderId)
     if (bound) {
       this.options.issueThreads.received(message, app.managerId, bound.name || message.senderId)
@@ -197,10 +216,19 @@ export class FeishuInbox {
     const { store, chats, messages } = this.options
     const app = store.app(message.appId)
     const chat = chats.record(message.appId, message.chatId)
-    if (!app?.managerId || !app.enabled || !chat?.access) return
+    if (!app?.enabled || !chat?.access) return
+    const restricted = app.binding?.targetKind === 'restricted_service'
+    if (!restricted && !app.managerId) return
+    if (!restricted && app.binding?.targetKind === 'manager') {
+      const access = checkManagerDirectAccess(app.binding, message.senderId, 'group')
+      if (!access.allowed) {
+        this.onManagerOthersBlocked?.(app, message)
+        return
+      }
+    }
     const paired = this.bound(message.appId, message.senderId)
     const listed = chat.access.wakers.some((waker) => waker.openId === message.senderId)
-    if (this.issueFor(message, app.managerId)) {
+    if (!restricted && app.managerId && this.issueFor(message, app.managerId)) {
       const member = messages.presentMemberName(message.appId, message.chatId, message.senderId)
       if (member !== null || listed || paired)
         this.options.issueThreads.received(
@@ -224,9 +252,13 @@ export class FeishuInbox {
       if (parent.senderType === 'app' && parent.senderId === message.appId) trigger = 'reply'
     }
     if (!trigger) return
+    if (restricted) {
+      this.onRestrictedMessage?.(app, message, trigger)
+      return
+    }
     const bound = chat.access.wakeBound ? paired : null
     if (!listed && !bound) return
-    this.enqueue(message, app.managerId, trigger, bound)
+    this.enqueue(message, app.managerId as string, trigger, bound)
   }
 
   private async resolve(message: StoredMessage): Promise<void> {

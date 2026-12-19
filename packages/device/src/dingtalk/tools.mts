@@ -53,8 +53,8 @@ export class DingTalkTools {
 
   private async run(call: DeviceToolCall, signal: AbortSignal): Promise<ClientToolCallResponse> {
     const { store } = this.service
-    const config = store.config()
     const actor = this.host.actor(call)
+    const config = actor ? store.botForManager(actor.managerId) : null
     if (!actor || !config?.enabled || config.managerId !== actor.managerId || signal.aborted)
       return dingTalkProblem('DingTalk is unavailable for this session.')
     const args = object(call.arguments)
@@ -128,7 +128,7 @@ export class DingTalkTools {
       )
       return ok({ id: result.id, status: result.status, reviewId: result.reviewId })
     }
-    const api = this.service.api
+    const api = this.service.botApi(config.botId)
     const index = args.index
     const attachment =
       Number.isInteger(index) && Number(index) > 0 && Number(index) <= 24
@@ -137,7 +137,7 @@ export class DingTalkTools {
     if (!api || !attachment) return dingTalkProblem('Attachment is unavailable.')
     if (this.downloads >= downloadedLimit)
       return dingTalkProblem('DingTalk attachment download is busy.')
-    const canceled = AbortSignal.any([signal, this.service.signal])
+    const canceled = AbortSignal.any([signal, this.service.botSignal(config.botId)])
     const allowed = () =>
       !canceled.aborted &&
       delegated(record.seq) &&

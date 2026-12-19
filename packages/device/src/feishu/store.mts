@@ -1,6 +1,7 @@
 // manager.sqlite 里的飞书表：应用配置、幂等记录、审计。键列加 body JSON，照经理库的写法。
 // 连接状态是运行时的，只在内存里（service.mts），不进库。
 import type { FeishuAckReaction, FeishuCapability } from '../../../protocol/src/feishu.mjs'
+import type { ImBotTarget } from '../im-dual-mode.mjs'
 import type { ManagerStore } from '../manager-store.mjs'
 
 export const FEISHU_APPS_MIGRATION = `
@@ -27,6 +28,8 @@ export interface FeishuAppRecord {
   createdAt: number
   /** 收到消息时加的表情；没设过（含升级前的应用）按默认敲键盘 */
   ackReaction?: FeishuAckReaction
+  /** 双模式绑定目标（私人助手直连 vs 受限服务）；未设置时按 managerId 保持旧版经理兼容行为。 */
+  binding?: ImBotTarget
 }
 
 export type FeishuAuditAction =
@@ -65,6 +68,10 @@ export type FeishuAuditAction =
   | 'grant_failed'
   | 'grant_expired'
   | 'grant_revoked'
+  | 'app_target_updated'
+  | 'restricted_dispatched'
+  | 'restricted_rejected'
+  | 'manager_others_blocked'
 
 export interface FeishuAuditEntry {
   action: FeishuAuditAction

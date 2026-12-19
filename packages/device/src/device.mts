@@ -15,6 +15,7 @@ import { AttachmentRetention } from './attachment-retention.mjs'
 import { registerAutomationGuide } from './automation-guide.mjs'
 import { DeviceDingTalkService, type DingTalkOptions } from './dingtalk/service.mjs'
 import { DingTalkTools } from './dingtalk/tools.mjs'
+import { RestrictedImDispatcher } from './im-dual-mode.mjs'
 import type { ImWakeHost } from './im-wake-policy.mjs'
 import { DeviceModelRanking } from './model-ranking.mjs'
 import { ResumeTools } from './resume-tools.mjs'
@@ -112,6 +113,11 @@ import { DeviceChromeRuntime } from './remote-chrome-runtime.mjs'
 import { RepositoryTools } from './repository-tools.mjs'
 import { RestartResume } from './restart-resume.mjs'
 import { RestartStore } from './restart-store.mjs'
+import {
+  RESTRICTED_IM_TOOLS_NAMESPACE,
+  RESTRICTED_SESSION_FIELD,
+  RestrictedSessionRegistry,
+} from './restricted-session.mjs'
 import { DeviceReviews, DeviceReviewsRpc } from './reviews.mjs'
 import { ACTIVITY_METHOD, type DeviceActivity, serviceInfo } from './service-info.mjs'
 import {
@@ -136,6 +142,7 @@ import { ThreadIndex } from './thread-index.mjs'
 import { TimedApprovals } from './timed-approvals.mjs'
 import { ToolImages } from './tool-images.mjs'
 import { TurnNotices } from './turn-notices.mjs'
+import { TurnPrincipalRegistry } from './turn-principal-policy.mjs'
 import { TurnRecoveryObserver } from './turn-recovery.mjs'
 import { unattendedReply } from './unattended.mjs'
 import {
@@ -329,15 +336,17 @@ export class DeviceServer {
     native: boolean,
     chromeRouting = true,
     computerRouting = true,
+    restricted = false,
   ): Record<string, unknown> {
     const values = this.control?.state?.snapshot.values ?? this.options.clientToolSettings
     return prepareSessionTools(params, harness, runtime, native, values, {
       tasks: this.tasks !== null,
       deviceChrome: chromeRouting && this.chrome?.status.enabled === true,
       deviceComputerUse: computerRouting && this.computerUse?.status.enabled === true,
-      desktopNamespaces: this.host.clientTools
-        .executors(null)
-        .flatMap((peer) => [...peer.clientToolNamespaces]),
+      restricted,
+      desktopNamespaces: restricted
+        ? []
+        : this.host.clientTools.executors(null).flatMap((peer) => [...peer.clientToolNamespaces]),
     })
   }
 
@@ -384,6 +393,9 @@ export class DeviceServer {
   /** 会话树：父子关系、提案、回报与唤醒（session-tree.mts） */
   readonly modelRanking: DeviceModelRanking
   readonly sessionTree: SessionTree
+  readonly restrictedSessions: RestrictedSessionRegistry
+  readonly turnPolicies: TurnPrincipalRegistry
+  readonly restrictedIm: RestrictedImDispatcher
   readonly managers: DeviceManagers
   readonly external: DeviceExternalService | null
   readonly feishu: DeviceFeishuService | null
@@ -802,6 +814,43 @@ export class DeviceServer {
       ? options.loopWatch.measure('manager.startup', openManagers)
       : openManagers()
     this.sessionTree.managers = this.managers
+    this.restrictedSessions = new RestrictedSessionRegistry(this.sessionTree.store)
+    this.turnPolicies = new TurnPrincipalRegistry()
+    this.sessionTree.restricted = this.restrictedSessions
+    this.sessionTree.turnPolicies = this.turnPolicies
+    this.restrictedIm = new RestrictedImDispatcher({
+      restrictedSessions: this.restrictedSessions,
+      turnPolicies: this.turnPolicies,
+      openEngineLink: (harness) => this.openEngineLink(harness),
+      prepareSession: (
+        params,
+        harness,
+        runtime,
+        native,
+        chromeRouting,
+        computerRouting,
+        restricted,
+      ) =>
+        this.prepareSession(
+          params,
+          harness,
+          runtime,
+          native,
+          chromeRouting,
+          computerRouting,
+          restricted,
+        ),
+      seeThread: (thread, harness) => {
+        if (typeof thread.id === 'string') {
+          this.index.see(
+            { id: thread.id, updatedAt: thread.updatedAt, ephemeral: thread.ephemeral },
+            harness,
+          )
+        }
+      },
+      rememberTools: (threadId, tools) => this.sessionTree.store.setTools(threadId, tools),
+      log,
+    })
     this.timedApprovals.managerRoot = (id) => this.managers.store.forThread(id)?.id
     // 遇到另一位经理的主会话就止步，不能因两棵树有祖先关系把授权扩到另一位经理。
     const timedOwner = (id: string, roots: ReadonlyMap<string, string>) => {
@@ -917,8 +966,18 @@ export class DeviceServer {
     )
     this.deviceTools.allowed = (threadId, namespace, tool) =>
       this.managers.questions.allowed(threadId, namespace, tool) &&
-      this.managers.resets.toolsAllowed(threadId, namespace, tool)
-    this.deviceTools.refusal = (threadId) => this.managers.resets.refusal(threadId)
+      this.managers.resets.toolsAllowed(threadId, namespace, tool) &&
+      this.restrictedSessions.isToolAllowed(threadId, namespace) &&
+      (!this.restrictedSessions.isRestricted(threadId) || this.turnPolicies.hasPolicy(threadId))
+    this.deviceTools.refusal = (threadId) => {
+      if (this.restrictedSessions.isRestricted(threadId)) {
+        if (!this.turnPolicies.hasPolicy(threadId)) {
+          return `[PRINCIPAL_POLICY_MISSING] Restricted session "${threadId}" has no verified turn principal policy.`
+        }
+        return `[PRINCIPAL_POLICY_TOOL_FORBIDDEN] Tool call is blocked by restricted session "${threadId}" boundary.`
+      }
+      return this.managers.resets.refusal(threadId)
+    }
     info.extensions.push(
       EXTENSION.manager,
       EXTENSION.managerResetTarget,
@@ -940,6 +999,8 @@ export class DeviceServer {
     this.deviceTools.register(REPOSITORY_NAMESPACE, new RepositoryTools(this.managers).handle)
     if (this.feishu) this.wireFeishu(this.feishu)
     if (this.dingtalk) this.wireDingTalk(this.dingtalk)
+    if (this.feishu || this.dingtalk)
+      this.deviceTools.register(RESTRICTED_IM_TOOLS_NAMESPACE, this.restrictedIm.toolHandler)
     // 以前删会话时没删它带的动态工具（每个几十 KB）：设备不认识的会话的那一行清一次。
     // 索引是空的（device.sqlite 刚建、刚换过）时分不出哪些会话还在，留到下次启动
     const sessionStore = this.sessionTree.store
@@ -1051,10 +1112,19 @@ export class DeviceServer {
               : true
       },
       unattended: (threadId) => this.sessionTree.unattended(threadId),
+      restrictedPolicy: (threadId, turnId) => ({
+        restricted: this.restrictedSessions.isRestricted(threadId),
+        policy: this.turnPolicies.getTurnPolicy(threadId, turnId),
+      }),
       graceMs: options.timing?.clientToolGraceMs ?? DEFAULT_TIMING.clientToolGraceMs,
       log,
     })
-    const clientInvoke = new ClientToolInvoker({ router, index: this.index, log })
+    const clientInvoke = new ClientToolInvoker({
+      router,
+      index: this.index,
+      isRestricted: (threadId) => this.restrictedSessions.isRestricted(threadId),
+      log,
+    })
     this.machineApprovals = new DeviceMachineApprovals({
       db: this.sessionsDb,
       line: (threadId) => {
@@ -1167,8 +1237,26 @@ export class DeviceServer {
             .map((source) => source.id),
         )
       },
-      prepareSession: (params, harness, runtime, native, chromeRouting, computerRouting) =>
-        this.prepareSession(params, harness, runtime, native, chromeRouting, computerRouting),
+      prepareSession: (
+        params,
+        harness,
+        runtime,
+        native,
+        chromeRouting,
+        computerRouting,
+        restricted,
+      ) =>
+        this.prepareSession(
+          params,
+          harness,
+          runtime,
+          native,
+          chromeRouting,
+          computerRouting,
+          restricted,
+        ),
+      restrictedSessions: this.restrictedSessions,
+      turnPolicies: this.turnPolicies,
       resumeTools: this.resumeTools,
       clientTools: router,
       clientInvoke,
@@ -1496,6 +1584,7 @@ export class DeviceServer {
   private wireFeishu(feishu: DeviceFeishuService): void {
     const managers = this.managers
     managers.feishu = feishu
+    feishu.restrictedDispatcher = this.restrictedIm
     // lark-cli 的租约经设备的命令入口（和 gh、git 同一个）发出
     const agent = this.external?.agent
     if (agent) {
@@ -1562,6 +1651,7 @@ export class DeviceServer {
   private wireDingTalk(service: DeviceDingTalkService): void {
     const managers = this.managers
     managers.dingtalk = service
+    service.restrictedDispatcher = this.restrictedIm
     const { bound, host } = this.imWakeHost(DINGTALK_TOOLS_NAMESPACE)
     service.host = host
     service.managerBound = bound
@@ -1749,8 +1839,28 @@ export class DeviceServer {
         isObject(params) &&
         (method === 'thread/start' ||
           (method === 'thread/fork' && !link.native && link.runtime?.engine === 'claude-code'))
-      )
-        params = this.prepareSession(params, link.harness, link.runtime, link.native)
+      ) {
+        const isRestrictedStart =
+          (method === 'thread/start' && RESTRICTED_SESSION_FIELD in params) ||
+          (method === 'thread/fork' &&
+            typeof params.threadId === 'string' &&
+            this.restrictedSessions.isRestricted(params.threadId))
+        const cleaned =
+          RESTRICTED_SESSION_FIELD in params
+            ? Object.fromEntries(
+                Object.entries(params).filter(([key]) => key !== RESTRICTED_SESSION_FIELD),
+              )
+            : params
+        params = this.prepareSession(
+          cleaned,
+          link.harness,
+          link.runtime,
+          link.native,
+          true,
+          true,
+          isRestrictedStart,
+        )
+      }
       if (
         !restarting &&
         (method === 'turn/start' || method === 'thread/resume') &&
@@ -1864,6 +1974,7 @@ export class DeviceServer {
     const externalClose = this.external?.close()
     const feishuClose = this.feishu?.close()
     this.dingtalk?.close()
+    this.restrictedIm.close()
     this.resumeTools.close()
     this.restart.close()
     this.nativeBackground.close()

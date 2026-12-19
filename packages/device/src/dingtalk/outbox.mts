@@ -122,7 +122,7 @@ export class DingTalkOutbox {
   }
 
   tick(): void {
-    if (this.running || !this.service.api || this.service.signal.aborted) return
+    if (this.running || this.service.signal.aborted) return
     this.running = true
     void this.sendOne()
       .catch(() => {})
@@ -132,64 +132,69 @@ export class DingTalkOutbox {
   }
 
   private async sendOne(): Promise<void> {
-    const { api, signal, store } = this.service
-    const config = store.config()
-    if (!api || !config?.enabled || signal.aborted) return
-    const next = store.db
-      .prepare(
-        "SELECT body FROM dt_outbox WHERE scope=? AND status='queued' ORDER BY at,rowid LIMIT 1",
-      )
-      .get(config.scope)
-    if (!next) return
-    const row = JSON.parse(String(next.body)) as Outbound
-    const record = store.request(row.scope, requestLabel(row.request))
-    const allowed = () => {
-      if (!record || signal.aborted || !this.service.allowed(record)) return false
-      const manager = store.managers.manager(config.managerId)
-      if (
-        row.threadId !== manager?.threadId &&
-        (!this.service.attachedLine(config.managerId, row.threadId) ||
-          !store.db
-            .prepare('SELECT 1 FROM dt_lines WHERE scope=? AND seq=? AND thread=?')
-            .get(row.scope, row.request, row.threadId))
-      )
-        return false
-      if (!record.message.group) return true
-      const mode = this.service.speech.decide(
-        DINGTALK_PROVIDER,
-        `${row.scope}/${record.message.conversation}`,
-      )
-      if (mode === 'denied') return false
-      if (row.reviewId) {
-        const review = this.service.reviews.get(row.reviewId)
-        return review?.state === 'approved' && review.payloadHash === frozen(row)
+    const { store } = this.service
+    for (const config of store.bots()) {
+      if (!config.enabled || config.binding?.targetKind === 'restricted_service') continue
+      const api = this.service.botApi(config.botId)
+      const signal = this.service.botSignal(config.botId)
+      if (!api || signal.aborted) continue
+      const next = store.db
+        .prepare(
+          "SELECT body FROM dt_outbox WHERE scope=? AND status='queued' ORDER BY at,rowid LIMIT 1",
+        )
+        .get(config.scope)
+      if (!next) continue
+      const row = JSON.parse(String(next.body)) as Outbound
+      const record = store.request(row.scope, requestLabel(row.request))
+      const allowed = () => {
+        if (!record || signal.aborted || !this.service.allowed(record)) return false
+        const manager = store.managers.manager(config.managerId)
+        if (
+          row.threadId !== manager?.threadId &&
+          (!this.service.attachedLine(config.managerId, row.threadId) ||
+            !store.db
+              .prepare('SELECT 1 FROM dt_lines WHERE scope=? AND seq=? AND thread=?')
+              .get(row.scope, row.request, row.threadId))
+        )
+          return false
+        if (!record.message.group) return true
+        const mode = this.service.speech.decide(
+          DINGTALK_PROVIDER,
+          `${row.scope}/${record.message.conversation}`,
+        )
+        if (mode === 'denied') return false
+        if (row.reviewId) {
+          const review = this.service.reviews.get(row.reviewId)
+          return review?.state === 'approved' && review.payloadHash === frozen(row)
+        }
+        return mode === 'free'
       }
-      return mode === 'free'
+      store.saveOutbox({ ...row, status: 'sending' }, this.service.seconds)
+      let updated: Outbound
+      try {
+        if (!record || !allowed()) throw new DingTalkError('permission')
+        const result = await api.send(
+          record.message,
+          {
+            body: row.text,
+            title: requestLabel(row.request),
+            mention: row.mention,
+            format: row.format,
+          },
+          signal,
+          allowed,
+        )
+        updated = { ...row, status: 'sent', ...result }
+      } catch (error) {
+        const failure = error instanceof DingTalkError ? error.kind : 'unknown'
+        updated = { ...row, failure, status: failure === 'unknown' ? 'check' : 'failed' }
+      }
+      if (this.service.stopped) return
+      store.saveOutbox(updated, this.service.seconds)
+      if (updated.status === 'failed' && row.reviewId && updated.failure)
+        this.service.reviews.executionFailed(row.reviewId, updated.failure)
+      this.service.changed()
+      return
     }
-    store.saveOutbox({ ...row, status: 'sending' }, this.service.seconds)
-    let updated: Outbound
-    try {
-      if (!record || !allowed()) throw new DingTalkError('permission')
-      const result = await api.send(
-        record.message,
-        {
-          body: row.text,
-          title: requestLabel(row.request),
-          mention: row.mention,
-          format: row.format,
-        },
-        signal,
-        allowed,
-      )
-      updated = { ...row, status: 'sent', ...result }
-    } catch (error) {
-      const failure = error instanceof DingTalkError ? error.kind : 'unknown'
-      updated = { ...row, failure, status: failure === 'unknown' ? 'check' : 'failed' }
-    }
-    if (this.service.stopped) return
-    store.saveOutbox(updated, this.service.seconds)
-    if (updated.status === 'failed' && row.reviewId && updated.failure)
-      this.service.reviews.executionFailed(row.reviewId, updated.failure)
-    this.service.changed()
   }
 }

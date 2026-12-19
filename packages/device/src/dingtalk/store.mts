@@ -1,5 +1,6 @@
 import type { SQLInputValue } from 'node:sqlite'
 import type { DingTalkGroup, DingTalkMember } from '../../../protocol/src/dingtalk.mjs'
+import type { ImBotTarget } from '../im-dual-mode.mjs'
 import type { ManagerStore } from '../manager-store.mjs'
 import type { DingTalkMessage } from './content.mjs'
 
@@ -24,13 +25,34 @@ CREATE TABLE dt_gaps(seq INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL,
 CREATE INDEX dt_gaps_scope ON dt_gaps(scope,seq);
 `
 
+export const DINGTALK_MULTIBOT_MIGRATION = `
+CREATE TABLE dt_bots(
+  bot_id TEXT PRIMARY KEY NOT NULL,
+  position INTEGER NOT NULL DEFAULT 0,
+  body TEXT NOT NULL
+);
+INSERT OR IGNORE INTO dt_bots(bot_id, position, body)
+SELECT 'default', 0, body FROM dt_config WHERE singleton=1;
+`
+
+export const DEFAULT_DINGTALK_BOT_ID = 'default'
+
 export interface DingTalkConfig {
+  botId?: string
+  name?: string
   app: string
   corpId: string
+  /** 绑定私人经理时非空；绑定受限服务时为空串。 */
   managerId: string
   scope: string
   credential: string
   enabled: boolean
+  /** 双模式绑定目标；省略时按 managerId 保持旧版经理兼容模式。 */
+  binding?: ImBotTarget
+}
+
+export interface DingTalkBotConfig extends DingTalkConfig {
+  botId: string
 }
 export type Member = DingTalkMember & { grant: string }
 export type Group = DingTalkGroup & { grant: string }
@@ -80,12 +102,71 @@ export class DingTalkStore {
     return this.managers.db
   }
 
-  config(): DingTalkConfig | null {
-    return json(this.db.prepare('SELECT body FROM dt_config WHERE singleton=1').get())
+  config(): DingTalkBotConfig | null {
+    return this.bot(DEFAULT_DINGTALK_BOT_ID) ?? this.bots()[0] ?? null
+  }
+
+  bots(): DingTalkBotConfig[] {
+    return this.db
+      .prepare('SELECT bot_id, body FROM dt_bots ORDER BY position, rowid')
+      .all()
+      .map((row) => {
+        const parsed = json<DingTalkConfig>(row) as DingTalkConfig
+        return { ...parsed, botId: String(row.bot_id) }
+      })
+  }
+
+  bot(botId: string): DingTalkBotConfig | null {
+    const row = this.db.prepare('SELECT bot_id, body FROM dt_bots WHERE bot_id=?').get(botId)
+    if (!row) return null
+    const parsed = json<DingTalkConfig>(row) as DingTalkConfig
+    return { ...parsed, botId: String(row.bot_id) }
+  }
+
+  botByScope(scope: string): DingTalkBotConfig | null {
+    return this.bots().find((one) => one.scope === scope) ?? null
+  }
+
+  botForManager(managerId: string): DingTalkBotConfig | null {
+    return (
+      this.bots().find(
+        (one) => one.managerId === managerId && one.binding?.targetKind !== 'restricted_service',
+      ) ?? null
+    )
+  }
+
+  saveBot(bot: DingTalkBotConfig): void {
+    const record: DingTalkBotConfig = { ...bot, botId: bot.botId.trim() || DEFAULT_DINGTALK_BOT_ID }
+    const existing = this.db
+      .prepare('SELECT position FROM dt_bots WHERE bot_id=?')
+      .get(record.botId)
+    const position =
+      existing?.position !== undefined
+        ? Number(existing.position)
+        : Number(
+            this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM dt_bots').get()
+              ?.next ?? 0,
+          )
+    this.db
+      .prepare(
+        `INSERT INTO dt_bots(bot_id, position, body) VALUES(?,?,?)
+         ON CONFLICT(bot_id) DO UPDATE SET body=excluded.body`,
+      )
+      .run(record.botId, position, JSON.stringify(record))
+    if (record.botId === DEFAULT_DINGTALK_BOT_ID) {
+      this.db.prepare('INSERT OR REPLACE INTO dt_config VALUES(1,?)').run(JSON.stringify(record))
+    }
+  }
+
+  removeBot(botId: string): void {
+    this.db.prepare('DELETE FROM dt_bots WHERE bot_id=?').run(botId)
+    if (botId === DEFAULT_DINGTALK_BOT_ID) {
+      this.db.prepare('DELETE FROM dt_config WHERE singleton=1').run()
+    }
   }
 
   configure(config: DingTalkConfig): void {
-    this.db.prepare('INSERT OR REPLACE INTO dt_config VALUES(1,?)').run(JSON.stringify(config))
+    this.saveBot({ ...config, botId: config.botId?.trim() || DEFAULT_DINGTALK_BOT_ID })
   }
 
   member(scope: string, id: string): Member | null {
@@ -115,9 +196,10 @@ export class DingTalkStore {
   insert(
     config: DingTalkConfig,
     message: DingTalkMessage,
-    member: Member,
+    member: Member | null,
     group: Group | null,
     at: number,
+    state: 'queued' | 'restricted_dispatched' = 'queued',
   ): boolean {
     if (
       this.db
@@ -128,7 +210,7 @@ export class DingTalkStore {
     const inserted = this.db
       .prepare(`
       INSERT INTO dt_inbox (app,corp,message,scope,conversation,received,state,body)
-      VALUES(?,?,?,?,?,?,'queued',?) ON CONFLICT(app,corp,message) DO NOTHING
+      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(app,corp,message) DO NOTHING
     `)
       .run(
         config.app,
@@ -137,7 +219,12 @@ export class DingTalkStore {
         config.scope,
         message.conversation,
         at,
-        JSON.stringify({ message, memberGrant: member.grant, groupGrant: group?.grant }),
+        state,
+        JSON.stringify({
+          message,
+          memberGrant: member?.grant ?? '',
+          groupGrant: group?.grant,
+        }),
       )
     return Number(inserted.changes) > 0
   }

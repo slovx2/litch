@@ -45,6 +45,8 @@ interface Pending {
 export interface ClientToolInvokerOptions {
   router: ClientToolRouter
   index: ThreadIndex
+  /** 判定目标会话是否受限；受限会话禁止经命令行 litch/clientTool/invoke 转交控制端桌面。 */
+  isRestricted?(threadId: string): boolean
   log(line: string): void
 }
 
@@ -113,6 +115,14 @@ export class ClientToolInvoker {
   /** litch/clientTool/invoke。参数不对抛 ProtocolError；挑不出执行方时回失败答复（不是错误） */
   invoke(caller: InvokeCaller, raw: unknown): Promise<InvokeOutcome> {
     const params = parseParams(raw)
+    if (params.threadId && this.options.isRestricted?.(params.threadId)) {
+      return Promise.resolve({
+        result: clientToolFailure(
+          'blocked',
+          `[PRINCIPAL_POLICY_CONTROLLER_FORBIDDEN] Restricted session "${params.threadId}" cannot invoke controller desktop tool "${params.namespace}.${params.tool}".`,
+        ),
+      })
+    }
     const { router, index } = this.options
     let candidates = router
       .executors(params.namespace)
