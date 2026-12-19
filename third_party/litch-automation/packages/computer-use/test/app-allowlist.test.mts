@@ -12,7 +12,10 @@ import {
 
 test('appAllowlist 规范化与精确匹配边界：Bundle ID、进程名、路径、AUMID 与防伪造', () => {
   assert.equal(normalizeAppIdentifier('  Com.Apple.TextEdit  '), 'com.apple.textedit')
-  assert.equal(normalizeAppIdentifier('C:\\Windows\\System32\\Notepad.EXE'), 'c:/windows/system32/notepad.exe')
+  assert.equal(
+    normalizeAppIdentifier('C:\\Windows\\System32\\Notepad.EXE'),
+    'c:/windows/system32/notepad.exe',
+  )
 
   // macOS Bundle ID 严格匹配，拒绝伪造后缀/前缀
   assert.equal(isAppAllowed({ bundleId: 'com.apple.TextEdit' }, ['com.apple.textedit']), true)
@@ -22,13 +25,21 @@ test('appAllowlist 规范化与精确匹配边界：Bundle ID、进程名、路�
   // 进程名 / .exe / .app 规范化匹配，拒绝子串伪造
   assert.equal(isAppAllowed({ exe: 'C:\\Windows\\System32\\notepad.exe' }, ['notepad']), true)
   assert.equal(isAppAllowed({ exe: 'C:\\Windows\\System32\\notepad.exe' }, ['Notepad.EXE']), true)
-  assert.equal(isAppAllowed({ exe: 'C:\\Windows\\System32\\evil-notepad.exe' }, ['notepad.exe']), false)
+  assert.equal(
+    isAppAllowed({ exe: 'C:\\Windows\\System32\\evil-notepad.exe' }, ['notepad.exe']),
+    false,
+  )
   assert.equal(isAppAllowed({ fileName: 'TextEdit', name: '文本编辑' }, ['TextEdit.app']), true)
-  assert.equal(isAppAllowed({ fileName: 'TextEditHelper', name: 'TextEditHelper' }, ['TextEdit']), false)
+  assert.equal(
+    isAppAllowed({ fileName: 'TextEditHelper', name: 'TextEditHelper' }, ['TextEdit']),
+    false,
+  )
 
   // 完整路径规则必须全路径一致，不因同名 exe 放行其他目录
   assert.equal(
-    isAppAllowed({ exe: 'C:\\Windows\\System32\\notepad.exe' }, ['C:\\Windows\\System32\\notepad.exe']),
+    isAppAllowed({ exe: 'C:\\Windows\\System32\\notepad.exe' }, [
+      'C:\\Windows\\System32\\notepad.exe',
+    ]),
     true,
   )
   assert.equal(
@@ -100,7 +111,13 @@ test('macOS 执行器：按回合注入 appAllowlist 拦截越权点击/输入/�
     helper: { client: async () => helper, connected: helper, restart: async () => {} },
     disposeHelper: async () => {},
   })
-  const scope = { hostId: 'host-mac', deviceId: 'dev-1', sessionId: 's1', turnId: 't1', callId: 'c1' }
+  const scope = {
+    hostId: 'host-mac',
+    deviceId: 'dev-1',
+    sessionId: 's1',
+    turnId: 't1',
+    callId: 'c1',
+  }
   const makeContext = (appAllowlist?: readonly string[]): InvocationContext => ({
     signal: new AbortController().signal,
     hold: () => () => {},
@@ -121,7 +138,9 @@ test('macOS 执行器：按回合注入 appAllowlist 拦截越权点击/输入/�
   // 允许名单内通过显示名或 Bundle ID 均放行
   const allowedState = await invoke('get_app_state', { app: '文本编辑' }, ['com.apple.TextEdit'])
   assert.equal(allowedState.success, true)
-  const allowedClick = await invoke('click', { app: 'TextEdit', x: 10, y: 10 }, ['com.apple.TextEdit'])
+  const allowedClick = await invoke('click', { app: 'TextEdit', x: 10, y: 10 }, [
+    'com.apple.TextEdit',
+  ])
   assert.equal(allowedClick.success, true)
 
   // 越权点击、输入、快捷键、聚焦全部拒绝，且绝不向助手发送动作
@@ -242,7 +261,10 @@ test('Windows 执行器：解析真实应用元数据后校验 appAllowlist，�
     appAllowlist: ['notepad.exe'],
   }
 
-  const ok = await executor.call({ ...base, tool: 'type_text', arguments: { app: 'Notepad', text: 'hi' } }, ctx)
+  const ok = await executor.call(
+    { ...base, tool: 'type_text', arguments: { app: 'Notepad', text: 'hi' } },
+    ctx,
+  )
   assert.equal(ok.success, true)
 
   requests.length = 0

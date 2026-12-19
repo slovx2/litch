@@ -54,7 +54,7 @@ export function parseStrictDomainRule(input: string): StrictDomainRule | null {
 
   // 禁止协议非 http/https 的完整 URL
   let body = trimmed
-  let implicitSchemePort: string | null = null
+  const implicitSchemePort: string | null = null
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(body)) {
     const parsed = parseUrl(body)
     if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) return null
@@ -172,7 +172,10 @@ export function isUrlAllowedByStrictDomainAllowlist(
     } else if (rule.kind === 'subdomain') {
       if (host.length > rule.host.length + 1 && host.endsWith(`.${rule.host}`)) return true
     } else if (rule.kind === 'domainAndSubdomains') {
-      if (host === rule.host || (host.length > rule.host.length + 1 && host.endsWith(`.${rule.host}`)))
+      if (
+        host === rule.host ||
+        (host.length > rule.host.length + 1 && host.endsWith(`.${rule.host}`))
+      )
         return true
     }
   }

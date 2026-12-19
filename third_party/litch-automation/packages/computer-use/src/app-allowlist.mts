@@ -191,10 +191,7 @@ function collectCandidateFields(target: ComputerAppTarget) {
 }
 
 /** 判定目标应用是否命中白名单（空数组表示全部拒绝） */
-export function isAppAllowed(
-  target: ComputerAppTarget,
-  allowlist: ComputerAppAllowlist,
-): boolean {
+export function isAppAllowed(target: ComputerAppTarget, allowlist: ComputerAppAllowlist): boolean {
   const rules = allowlist
     .filter((entry): entry is string => typeof entry === 'string')
     .map(classifyRule)

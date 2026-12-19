@@ -527,7 +527,12 @@ export function createBrowserExecutor(options: BrowserExecutorOptions): BrowserE
         const lines = [text]
         if (
           page &&
-          !strictRefusal(page.info().url, owner, invocation.turnId, context.strictDomainAllowlist) &&
+          !strictRefusal(
+            page.info().url,
+            owner,
+            invocation.turnId,
+            context.strictDomainAllowlist,
+          ) &&
           (!needsApproval(page.info().url) ||
             sites.verdict(session, invocation.turnId, originOf(page.info().url) ?? '') === 'allow')
         ) {

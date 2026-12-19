@@ -9,8 +9,8 @@ import type {
   TurnScope,
 } from '../../automation-contracts/src/runtime.mjs'
 import {
-  AppNotAllowedError,
   type AppAllowlistErrorDetail,
+  AppNotAllowedError,
   assertAppAllowed,
   type ComputerAppAllowlist,
   type ComputerAppTarget,
@@ -31,6 +31,10 @@ export type {
   ToolResult,
   TurnScope,
 } from '../../automation-contracts/src/runtime.mjs'
+export type { HelperAccess, HelperRequester } from './executor-shared.mjs'
+export type { ComputerPresentation, ComputerToolsOptions } from './tools.mjs'
+export { computerTools } from './tools.mjs'
+export type { AppAllowlistErrorDetail, ComputerAppAllowlist, ComputerAppTarget }
 export {
   AppNotAllowedError,
   assertAppAllowed,
@@ -38,10 +42,6 @@ export {
   normalizeAllowlist,
   normalizeAppIdentifier,
 }
-export type { AppAllowlistErrorDetail, ComputerAppAllowlist, ComputerAppTarget }
-export type { HelperAccess, HelperRequester } from './executor-shared.mjs'
-export type { ComputerPresentation, ComputerToolsOptions } from './tools.mjs'
-export { computerTools } from './tools.mjs'
 
 export interface ComputerUseOptions extends ComputerToolsOptions {
   /** 一个 runtime 只属于一个可信宿主实例。 */

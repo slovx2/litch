@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type { BrowserHost, BrowserPage, TabInfo, TabOwner } from '../src/browser/model.mjs'
 import {
   compileStrictDomainAllowlist,
   createBrowserExecutor,
@@ -9,12 +10,24 @@ import {
   parseStrictDomainRule,
   sessionKey,
 } from '../src/index.mjs'
-import type { BrowserHost, BrowserPage, TabInfo, TabOwner } from '../src/browser/model.mjs'
 import type { ClientToolInvocation } from '../src/tool-port.mjs'
 
 test('strictDomainAllowlist 规则解析与匹配边界：精确、子域名、端口、大小写与伪造后缀', () => {
   // 畸形与过宽通配规则一律拒绝
-  for (const invalid of ['', '   ', '*', '*.*', '*.', '*example.com', 'a.*.example.com', '*.localhost', '*.127.0.0.1', 'ftp://example.com', 'example.com:99999', 'user@example.com']) {
+  for (const invalid of [
+    '',
+    '   ',
+    '*',
+    '*.*',
+    '*.',
+    '*example.com',
+    'a.*.example.com',
+    '*.localhost',
+    '*.127.0.0.1',
+    'ftp://example.com',
+    'example.com:99999',
+    'user@example.com',
+  ]) {
     assert.equal(parseStrictDomainRule(invalid), null, `应拒绝畸形规则: ${invalid}`)
   }
 
@@ -36,7 +49,10 @@ test('strictDomainAllowlist 规则解析与匹配边界：精确、子域名、�
   assert.equal(isUrlAllowedByStrictDomainAllowlist('https://a.b.EXAMPLE.com/', wildcard), true)
   assert.equal(isUrlAllowedByStrictDomainAllowlist('https://example.com/', wildcard), false)
   assert.equal(isUrlAllowedByStrictDomainAllowlist('https://evil-example.com/', wildcard), false)
-  assert.equal(isUrlAllowedByStrictDomainAllowlist('https://example.com.evil.com/', wildcard), false)
+  assert.equal(
+    isUrlAllowedByStrictDomainAllowlist('https://example.com.evil.com/', wildcard),
+    false,
+  )
 
   // .example.com 同时匹配裸域与子域名，仍拒绝伪造后缀
   const dotDomain = compileStrictDomainAllowlist(['.example.com'])
@@ -49,8 +65,14 @@ test('strictDomainAllowlist 规则解析与匹配边界：精确、子域名、�
   assert.equal(isUrlAllowedByStrictDomainAllowlist('https://example.com:8443/ok', pinned), true)
   assert.equal(isUrlAllowedByStrictDomainAllowlist('https://example.com/nope', pinned), false)
   assert.equal(isUrlAllowedByStrictDomainAllowlist('https://example.com:9000/nope', pinned), false)
-  assert.equal(isUrlAllowedByStrictDomainAllowlist('https://app.corp.test/default-443', pinned), true)
-  assert.equal(isUrlAllowedByStrictDomainAllowlist('http://app.corp.test/default-80', pinned), false)
+  assert.equal(
+    isUrlAllowedByStrictDomainAllowlist('https://app.corp.test/default-443', pinned),
+    true,
+  )
+  assert.equal(
+    isUrlAllowedByStrictDomainAllowlist('http://app.corp.test/default-80', pinned),
+    false,
+  )
   assert.equal(isUrlAllowedByStrictDomainAllowlist('http://[::1]:8080/ok', pinned), true)
   assert.equal(isUrlAllowedByStrictDomainAllowlist('http://[::1]:8081/nope', pinned), false)
 
@@ -63,12 +85,19 @@ test('strictDomainAllowlist 规则解析与匹配边界：精确、子域名、�
 function mockHost() {
   let seq = 0
   let gate: (page: BrowserPage, url: string) => boolean = () => true
-  const pages = new Map<string, { page: BrowserPage; info: TabInfo; history: string[]; cursor: number }>()
+  const pages = new Map<
+    string,
+    { page: BrowserPage; info: TabInfo; history: string[]; cursor: number }
+  >()
   let redirectMap = new Map<string, string>()
   let onEval: ((page: { info: TabInfo }, expression: string) => void) | null = null
   let onClick: ((page: { info: TabInfo }) => void) | null = null
 
-  const open = (owner: TabOwner, kind: 'agent' | 'user', options: { keep?: boolean; url?: string } = {}) => {
+  const open = (
+    owner: TabOwner,
+    kind: 'agent' | 'user',
+    options: { keep?: boolean; url?: string } = {},
+  ) => {
     const id = `t${++seq}`
     const info: TabInfo = {
       id,
@@ -111,7 +140,9 @@ function mockHost() {
           return { frameTree: { frame: { id: 'f1', url: entry.info.url }, childFrames: [] } } as T
         }
         if (method === 'Page.getLayoutMetrics') {
-          return { cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 800, clientHeight: 600 } } as T
+          return {
+            cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 800, clientHeight: 600 },
+          } as T
         }
         if (method === 'Emulation.setFocusEmulationEnabled') return {} as T
         if (method === 'Runtime.evaluate') {
@@ -181,7 +212,11 @@ test('BrowserExecutor：严格域名白名单覆盖导航、新开页、重定�
   sites.allowAlways('https://evil.com')
 
   const executor = createBrowserExecutor({ host: mock.host, sites })
-  const base = (tool: string, args: Record<string, unknown>, turnId = 'turn-1'): ClientToolInvocation => ({
+  const base = (
+    tool: string,
+    args: Record<string, unknown>,
+    turnId = 'turn-1',
+  ): ClientToolInvocation => ({
     id: `${turnId}-${tool}`,
     callId: `${turnId}-${tool}`,
     threadId: 'thread-1',
@@ -201,7 +236,10 @@ test('BrowserExecutor：严格域名白名单覆盖导航、新开页、重定�
   })
 
   // 1. 允许精确域名与子域名导航
-  const ok1 = await executor.call(base('navigate', { url: 'https://example.com/home' }), ctx(allowlist))
+  const ok1 = await executor.call(
+    base('navigate', { url: 'https://example.com/home' }),
+    ctx(allowlist),
+  )
   assert.equal(ok1.success, true)
   const ok2 = await executor.call(
     base('tabs', { action: 'new', url: 'https://sub.allowed.test/app' }),
@@ -260,7 +298,10 @@ test('BrowserExecutor：严格域名白名单覆盖导航、新开页、重定�
     entry.info.url = 'https://evil-example.com/script-nav'
   })
   const scriptEscape = await executor.call(
-    base('evaluate', { tabId: safePage.id, expression: 'location.href = "https://evil-example.com/script-nav"' }),
+    base('evaluate', {
+      tabId: safePage.id,
+      expression: 'location.href = "https://evil-example.com/script-nav"',
+    }),
     ctx(allowlist),
   )
   assert.equal(scriptEscape.success, false)
@@ -269,7 +310,10 @@ test('BrowserExecutor：严格域名白名单覆盖导航、新开页、重定�
 
   // 6. 回合结束后，新回合不传 strictDomainAllowlist 时恢复默认行为（向后兼容）
   executor.turnEnded({ deviceId: 'dev-1', threadId: 'thread-1', turnId: 'turn-1' })
-  const compat = await executor.call(base('navigate', { url: 'https://evil.com/ok-now' }, 'turn-2'), ctx())
+  const compat = await executor.call(
+    base('navigate', { url: 'https://evil.com/ok-now' }, 'turn-2'),
+    ctx(),
+  )
   assert.equal(compat.success, true)
 })
 
@@ -303,7 +347,9 @@ test('SiteBook 与 CdpDriver：回合/会话级严格域名白名单隔离与清
     { kind: 'agent', keep: false },
     op,
   )
-  assert.deepEqual(await runtime.driver.navigate(pageId, 'https://example.com/ok', 5000, op), { ok: true })
+  assert.deepEqual(await runtime.driver.navigate(pageId, 'https://example.com/ok', 5000, op), {
+    ok: true,
+  })
   await assert.rejects(
     runtime.driver.navigate(pageId, 'https://evil-example.com/bad', 5000, op),
     /not approved/i,
