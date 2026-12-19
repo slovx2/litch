@@ -37,7 +37,9 @@ type configuration struct {
 	detached bool
 	// 仅 device-start 显式登记该状态目录为本机服务；普通 SSH 启动不登记。
 	localService bool
-	// 启动参数里“设置没写过时的默认值”那一部分（--ssh、各端口、--harness），照命令行给的原样记着，
+	// 可选直连 WSS/TLS 入口参数；默认空（不启用、不透传）。
+	directWs directWsOptions
+	// 启动参数里“设置没写过时的默认值”那一部分（--ssh、各端口、--harness、直连 WSS 选项），照命令行给的原样记着，
 	// 不掺设置里的值。device-start 照它拉起常驻服务，服务把它报出来，换版本重新拉起时原样带上。
 	launch []string
 	// device-stop --if-idle：有回合、属于设备的终端在跑，或者有客户端连着时不停。
@@ -103,6 +105,7 @@ func usage() string {
 			"原生 Codex: 检测到本机装有 codex 时启用（在 Litch 的设置里可以关掉），用它起一个 app-server，只经聚合面提供，没有 SSH 入口\n"+
 			"公共选项: --home DIR --node PATH --root DIR\n"+
 			"SSH 入口: --ssh=on|off（默认 on）；off 时不启动给 Codex 桌面端的内置 SSH 服务，不占端口\n"+
+			"直连 WSS 入口（可选，默认关闭）: start / device-start 支持 --direct-ws-port PORT（启用时必选，0 由系统分配）、--direct-ws-bind HOST（默认 127.0.0.1）、--direct-ws-jwks-url URL、--direct-ws-issuer-key [kid=]base64url（可重复）、--direct-ws-issuer ISS（可重复）\n"+
 			"给 Litch 客户端: version 打印版本号；device-start 让常驻服务在后台运行（已在运行就直接成功）；device-proxy 把标准输入输出接到聚合面\n"+
 			"设备服务自启: device-autostart get|enable|disable；变更参数以 JSON 从标准输入提供\n"+
 			"操作用户的 Litch 桌面端: machine（短名 litch-machine）经设备服务请连着的 Litch 执行命令、读写文件，详见 litch-machine --help\n"+
@@ -123,6 +126,7 @@ func usage() string {
 			"Native Codex: on when codex is installed on this machine (it can be turned off in Litch's settings); an app-server is started with it, offered through the aggregate endpoint only, with no SSH entry\n"+
 			"Common options: --home DIR --node PATH --root DIR\n"+
 			"SSH entries: --ssh=on|off (default on); off starts none of the built-in SSH servers for the Codex desktop app and takes no port\n"+
+			"Direct WSS entry (optional, off by default): start and device-start accept --direct-ws-port PORT (required to enable, 0 for an ephemeral port), --direct-ws-bind HOST (default 127.0.0.1), --direct-ws-jwks-url URL, --direct-ws-issuer-key [kid=]base64url (repeatable), and --direct-ws-issuer ISS (repeatable)\n"+
 			"For the Litch client: version prints the version; device-start keeps the service running in the background (succeeds at once if it already is); device-proxy connects stdin and stdout to the aggregate endpoint\n"+
 			"Device autostart: device-autostart get|enable|disable; pass mutation parameters as JSON on stdin\n"+
 			"Operating the user's Litch desktop: machine (short name litch-machine) asks the connected Litch to run commands and read or write files through the device service; see litch-machine --help\n"+
@@ -207,6 +211,9 @@ func run(ctx context.Context, args []string) error {
 	if cfg.localService && command != "device-start" {
 		return errors.New(tr("--local-service 只用于 device-start", "--local-service is only valid for device-start"))
 	}
+	if cfg.directWs.enabled() && command != "start" && command != "device-start" {
+		return errors.New(tr("--direct-ws-* 选项只用于 start 和 device-start", "--direct-ws-* options are only valid for start and device-start"))
+	}
 	// device-start 只是把参数原样交给它拉起的 start，device-stop 只是请服务自己停，device-proxy 只转发字节，都用不着设置。
 	if command != "device-start" && command != "device-stop" && command != "device-proxy" {
 		if cfg.settings, err = loadSettings(cfg.home); err != nil {
@@ -290,11 +297,15 @@ func parseConfiguration(args []string) (configuration, error) {
 	flags.BoolVar(&cfg.ifIdle, "if-idle", false, tr("device-stop：有回合或终端在跑、有客户端连着时不停", "device-stop: leave the service alone while a turn or a terminal is running or a client is connected"))
 	flags.BoolVar(&cfg.detached, "detached", false, tr("内部使用：device-start 拉起常驻服务时带上", "internal: set by device-start on the service it launches"))
 	flags.BoolVar(&cfg.localService, "local-service", false, tr("device-start：将该服务登记为本机设备并启用本机电源设置", "device-start: register this service as local and make local power settings available"))
+	directWsFlags := registerDirectWsFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		return cfg, err
 	}
 	if flags.NArg() != 0 {
 		return cfg, errors.New(tr("不接受位置参数", "positional arguments are not accepted"))
+	}
+	if cfg.directWs, err = directWsFlags.validate(); err != nil {
+		return cfg, err
 	}
 	switch sshMode {
 	case "on":

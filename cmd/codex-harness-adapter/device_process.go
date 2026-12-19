@@ -25,14 +25,16 @@ const (
 //	<node> <root>/packages/device/dist/packages/device/src/main.mjs \
 //	  --listen unix://<home>/device/device.sock --state <home>/device \
 //	  --process-buffer-bytes N --process-limit N --process-idle-ms N --process-exited-ms N \
+//	  [--direct-ws-bind HOST --direct-ws-port PORT ...] \
 //	  --upstream <harness>=unix://<home>/<harness>/runtime.sock …
 //
 // 中间那四个是属于设备的进程（可重连的终端）的上限和期限，取设置的现行值（settings_processes.go）。
-// 之后设置再改，不重启设备进程，经控制通道把新值推给它。
+// 之后设置再改，不重启设备进程，经控制通道把新值推给它。直连 WSS 参数仅在显式提供时透传。
 func (d *deviceService) command(upstreams []configuration) *exec.Cmd {
 	c := d.c
 	args := []string{c.deviceMain(), "--listen", hostplatform.ListenURL(c.deviceSocket()), "--state", c.deviceDirectory()}
 	args = append(args, c.processArguments()...)
+	args = append(args, c.directWs.arguments()...)
 	for _, upstream := range upstreams {
 		// 原生 codex 不走启动参数：它是不是原生的只有控制通道说得清，设备进程从那里的名单知道它。
 		if upstream.native() {
