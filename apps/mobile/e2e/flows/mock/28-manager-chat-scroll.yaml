@@ -91,8 +91,33 @@ tags: [mock]
 - assertVisible: '停止|Stop'
 - assertNotVisible:
     id: detail:toBottom
+# 外部收件箱和审批把工作线推到屏外。只横滑页签栏，不能滚动对话来找回末尾。
+- repeat:
+    times: 3
+    while:
+      notVisible:
+        id: manager-tab:lines
+    commands:
+      - swipe:
+          from:
+            id: 'manager-tab:.*'
+            index: 1
+          direction: LEFT
+          duration: 160
 - tapOn:
     id: manager-tab:lines
+- repeat:
+    times: 3
+    while:
+      notVisible:
+        id: manager-tab:chat
+    commands:
+      - swipe:
+          from:
+            id: 'manager-tab:.*'
+            index: 1
+          direction: RIGHT
+          duration: 160
 - tapOn:
     id: manager-tab:chat
 - assertNotVisible:
