@@ -52,6 +52,9 @@ async function resolve(call: Call, raw: string) {
 
 async function loadInto(call: Call, page: BrowserPage, url: string) {
   const outcome = await page.load(url, LOAD_MS)
+  // 加载后再次核验落点 URL，拦截服务端重定向或历史回退离开白名单域名
+  const postRefusal = await call.admit(page.info().url)
+  if (postRefusal) return postRefusal
   const lines = [
     outcome.ok ? 'Loaded.' : `The page did not load: ${outcome.error ?? 'unknown error'}`,
   ]
@@ -154,6 +157,8 @@ export const navigate: Tool = async (call) => {
   if (action) {
     const page = call.pick()
     const outcome = await page.history(action, LOAD_MS)
+    const postRefusal = await call.admit(page.info().url)
+    if (postRefusal) return postRefusal
     const lines = [outcome.ok ? 'Done.' : `Did not finish: ${outcome.error ?? 'unknown error'}`]
     lines.push(pageLine(page))
     return { ...call.done(page, lines.join('\n')), success: outcome.ok }
