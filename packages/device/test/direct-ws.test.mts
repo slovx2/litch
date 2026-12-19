@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
-import { rmSync, statSync } from 'node:fs'
+import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 import type { TLSSocket } from 'node:tls'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { WebSocket } from 'ws'
 import {
   DIRECT_WS_EXTENSION,
@@ -20,7 +23,7 @@ import {
 } from '../src/direct-ws-auth.mjs'
 import { listenDirectWs } from '../src/direct-ws-server.mjs'
 import { FakeUpstream } from './fake-upstream.mjs'
-import { rig, tempDir } from './helpers.mjs'
+import { REPO, rig, TestClient, tempDir } from './helpers.mjs'
 
 function makeClaims(
   deviceId: string,
@@ -362,5 +365,127 @@ test('自环回 WSS 端到端集成：有效令牌走通 RPC、证书指纹核�
     await listener.close()
     await env.close()
     rmSync(home, { recursive: true, force: true })
+  }
+})
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+
+test('端到端：Go CLI device-start 透传 --direct-ws-* 拉起真实设备服务并返回 litch/directWs/info', {
+  timeout: 180_000,
+}, async (t) => {
+  if (spawnSync('go', ['version']).status !== 0) {
+    t.skip('当前环境没有 go，跳过 Go CLI 端到端测试')
+    return
+  }
+  const root = tempDir()
+  const binary = join(root, process.platform === 'win32' ? 'cha.exe' : 'cha')
+  const built = spawnSync('go', ['build', '-o', binary, '.'], {
+    cwd: join(REPO, 'cmd/codex-harness-adapter'),
+    encoding: 'utf8',
+  })
+  assert.equal(built.status, 0, `编译 codex-harness-adapter 失败：\n${built.stderr}`)
+
+  const adapterRoot = join(root, 'r')
+  const deviceEntry = join(
+    adapterRoot,
+    'packages',
+    'device',
+    'dist',
+    'packages',
+    'device',
+    'src',
+    'main.mjs',
+  )
+  mkdirSync(dirname(deviceEntry), { recursive: true })
+  writeFileSync(
+    deviceEntry,
+    `import ${JSON.stringify(pathToFileURL(join(HERE, '../src/main.mjs')).href)}\n`,
+  )
+
+  const home = join(root, 'h')
+  const userHome = join(root, 'u')
+  mkdirSync(userHome, { recursive: true })
+  const cliEnv: NodeJS.ProcessEnv = {
+    ...(process.platform === 'win32'
+      ? {
+          SystemRoot: process.env.SystemRoot ?? 'C:\\Windows',
+          ComSpec: process.env.ComSpec ?? 'C:\\Windows\\System32\\cmd.exe',
+          PATH: process.env.PATH ?? '',
+        }
+      : { PATH: '/usr/bin:/bin' }),
+    HOME: userHome,
+    USERPROFILE: userHome,
+    CODEX_HOME: join(userHome, '.codex'),
+    TMPDIR: process.env.TMPDIR ?? '/tmp',
+    CHA_LANG: 'zh-CN',
+  }
+  const runCli = (...args: string[]) => {
+    const done = spawnSync(binary, args, {
+      env: cliEnv,
+      encoding: 'utf8',
+      timeout: 120_000,
+    })
+    const last = done.stdout.trim().split('\n').pop() ?? ''
+    return { code: done.status, result: last ? JSON.parse(last) : null, stderr: done.stderr }
+  }
+
+  let client: TestClient | null = null
+  let servicePid: number | null = null
+  try {
+    const started = runCli(
+      'device-start',
+      '--home',
+      home,
+      '--root',
+      adapterRoot,
+      '--node',
+      process.execPath,
+      '--ssh=off',
+      '--direct-ws-bind',
+      '127.0.0.1',
+      '--direct-ws-port',
+      '0',
+    )
+    assert.equal(started.code, 0, `device-start 失败：\n${started.stderr}`)
+    assert.equal(started.result?.ready, true)
+    assert.equal(started.result?.started, true)
+    assert.equal(typeof started.result?.socket, 'string')
+    servicePid = typeof started.result?.pid === 'number' ? started.result.pid : null
+    const recordedOptions: string[] = started.result?.service?.options ?? []
+    const bindIdx = recordedOptions.indexOf('--direct-ws-bind')
+    assert.ok(
+      bindIdx >= 0,
+      `service.options 缺少 --direct-ws-bind: ${JSON.stringify(recordedOptions)}`,
+    )
+    assert.deepEqual(recordedOptions.slice(bindIdx, bindIdx + 4), [
+      '--direct-ws-bind',
+      '127.0.0.1',
+      '--direct-ws-port',
+      '0',
+    ])
+
+    client = await TestClient.overSocket(started.result.socket)
+    await client.initialize(['harness', DIRECT_WS_EXTENSION])
+    const info = (await client.call(DIRECT_WS_INFO, {})) as DirectWsEndpointInfo
+    assert.equal(info.enabled, true)
+    assert.equal(typeof info.device_id, 'string')
+    assert.ok(info.device_id.length > 0)
+    assert.match(info.tls_cert_sha256, /^[a-f0-9]{64}$/)
+    assert.equal(info.bind, '127.0.0.1')
+    assert.equal(typeof info.port, 'number')
+    assert.ok(info.port !== null && info.port > 0 && info.port <= 65535)
+    assert.equal(info.path, '/litch/v1/ws')
+    assert.deepEqual(info.addresses, ['127.0.0.1'])
+  } finally {
+    client?.close()
+    runCli('device-stop', '--home', home)
+    if (servicePid) {
+      try {
+        process.kill(servicePid, 'SIGKILL')
+      } catch {
+        // 已正常退出
+      }
+    }
+    rmSync(root, { recursive: true, force: true })
   }
 })

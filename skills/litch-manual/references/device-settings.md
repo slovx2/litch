@@ -126,6 +126,14 @@ scripts/litch settings set local power.keepAwakeWhilePluggedIn=on
 A service-only local install can register on that computer with
 `codex-harness-adapter device-start --local-service`; later restarts keep the choice.
 
+To expose the optional direct WSS/TLS endpoint on the device service (off by default), pass
+`--direct-ws-port <0-65535>` (required when enabling; `0` picks an ephemeral port) to
+`codex-harness-adapter start` or `device-start`, optionally with `--direct-ws-bind <host>`
+(default `127.0.0.1`), `--direct-ws-jwks-url <url>` (`https`, or `http` only on loopback),
+repeatable `--direct-ws-issuer-key [kid=]<base64url>`, and repeatable `--direct-ws-issuer <iss>`.
+The running service preserves these options across device-process restarts and reports them in
+`service.options`.
+
 ## Suggestion retention
 
 Settings → the device → **Session orchestration → Suggestion retention** controls ordinary pending
