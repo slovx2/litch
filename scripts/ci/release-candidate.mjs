@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { checkCheckpoint } from '../../apps/desktop/scripts/macos-checkpoint.mjs'
 import { mandatory, releaseDomains } from '../ci-impact.mjs'
 import { hasMacCoverage, hasReleaseCoverage } from '../full-proof.mjs'
+import { archiveName, CHECKSUMS, TARGETS } from '../package-adapter.mjs'
 import { artifactKinds } from '../release-provenance.mjs'
 import { checkBypass } from './gate-bypass.mjs'
 import { hasLinuxCoverage } from './linux-proof.mjs'
@@ -20,9 +21,10 @@ export const writeJson = (path, value) => writeFileSync(path, `${JSON.stringify(
 
 export function requiredPackages(version) {
   return {
-    adapter: ['linux-x64', 'linux-arm64', 'darwin-arm64']
-      .map((target) => `codex-harness-adapter-${version}-${target}.tar.gz`)
-      .concat(['codex-harness-adapter-SHA256SUMS.txt', 'install.sh']),
+    adapter: TARGETS.map((target) => archiveName(version, target)).concat([
+      CHECKSUMS,
+      'install.sh',
+    ]),
     cha: [`cha-v${version}.tar.gz`, 'cha-SHA256SUMS.txt'],
     'desktop-macos': [`Litch-${version}-macos-arm64.dmg`, `Litch-${version}-macos-arm64.zip`],
     'desktop-windows': [`Litch-${version}-windows-x64-setup.exe`],

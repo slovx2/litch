@@ -5,9 +5,25 @@
   "type": "module",
   "license": "MIT",
   "description": "客户端核心：通道、连接、状态、投影。纯 TypeScript，不依赖 Node、DOM、Electron",
+  "main": "./dist/pkg/packages/core/src/index.mjs",
+  "types": "./dist/pkg/packages/core/src/index.d.mts",
+  "exports": {
+    ".": {
+      "types": "./dist/pkg/packages/core/src/index.d.mts",
+      "import": "./dist/pkg/packages/core/src/index.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/pkg"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p test/tsconfig.json --noEmit",
     "build": "tsc -p test/tsconfig.json",
+    "build:package": "node ../../scripts/build-client-packages.mjs --only core",
     "test": "npm run build && node ../../scripts/ci/core-tests.mjs portable",
     "test:windows-native": "npm run build && node ../../scripts/ci/core-tests.mjs windows-native"
   }

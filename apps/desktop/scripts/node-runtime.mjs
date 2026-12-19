@@ -23,6 +23,7 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
+import { extractZipEntries } from '../../../scripts/zip-archive.mjs'
 
 /** 和本机开发用的 Node 24 是同一个版本。换版本时下面的哈希要一起换 */
 export const NODE_VERSION = '24.21.0'
@@ -115,20 +116,27 @@ export async function installNode(dest, target = {}) {
   const archive = await fetchNodeArchive({ platform, arch })
   const top = baseName(platform, arch)
   const windows = platform === 'win32'
-  const tar =
-    process.platform === 'win32'
-      ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
-      : 'tar'
   mkdirSync(join(dest, 'bin'), { recursive: true })
-  const binary = windows ? 'node.exe' : 'bin/node'
-  execFileSync(
-    tar,
-    ['-xf', archive, '-C', dest, '--strip-components=1', `${top}/${binary}`, `${top}/LICENSE`],
-    { stdio: ['ignore', 'inherit', 'inherit'] },
-  )
   const node = join(dest, 'bin', windows ? 'node.exe' : 'node')
-  if (windows) renameSync(join(dest, 'node.exe'), node)
-  return { node, license: join(dest, 'LICENSE'), version: NODE_VERSION }
+  const license = join(dest, 'LICENSE')
+  if (windows) {
+    // Windows 官方包是 .zip；用纯 Node 解压，在 Linux（GNU tar 不认 .zip）、macOS 和 Windows 上行为一致
+    extractZipEntries(archive, {
+      [`${top}/node.exe`]: node,
+      [`${top}/LICENSE`]: license,
+    })
+  } else {
+    const tar =
+      process.platform === 'win32'
+        ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
+        : 'tar'
+    execFileSync(
+      tar,
+      ['-xf', archive, '-C', dest, '--strip-components=1', `${top}/bin/node`, `${top}/LICENSE`],
+      { stdio: ['ignore', 'inherit', 'inherit'] },
+    )
+  }
+  return { node, license, version: NODE_VERSION }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

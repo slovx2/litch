@@ -82,7 +82,19 @@ plain `.mjs` / shell.
   Audits the result: no foreign-platform binaries, no harness CLIs.
 - `package-adapter.mjs` — builds the standalone release archives
   (`npm run package:adapter`), the checksum list and a copy of `install.sh`.
-  Writes the tar itself so entries are deterministic across hosts.
+  Writes `.tar.gz` (Unix) and `.zip` (`win32-x64`, via `zip-archive.mjs`)
+  deterministically across hosts.
+- `zip-archive.mjs` — pure-Node deterministic ZIP reader/writer (CRC-32 + deflate),
+  shared by `package-adapter.mjs` (`win32-x64`) and `apps/desktop/scripts/node-runtime.mjs`.
+- `adapter-launcher.cmd` — Windows `.cmd` entry point inside the `win32-x64` standalone
+  release; mirrors `adapter-launcher.sh` for `codex-harness-adapter.cmd` and `litch-machine.cmd`.
+- `check-adapter-win32.mjs` — cross-stages/packages `win32-x64` and verifies
+  `codex-harness-adapter-SHA256SUMS.txt`, ZIP layout, `.cmd` CRLF launchers, and PE x64 headers.
+- `check-adapter-home-isolation.mjs` — runs two real isolated `adapterHome` device services
+  concurrently and verifies lock/socket/SQLite/settings/stop isolation.
+- `build-client-packages.mjs`, `package-client-packages.mjs`, `check-client-packages.mjs` —
+  builds, packs (`.tgz` + SHA-256 + manifest), and verifies external consumption of
+  `@litch/protocol` and `@litch/core` (tarball, local `file:`, NodeNext/Bundler types, browser bundle).
 - `package-cha.sh` — builds `cha-v<version>.tar.gz` (Claude entry build plus
   `cha-build.json`, for an integrator) and `cha-SHA256SUMS.txt` in
   digest-pinned containers, so a commit always yields the same sha256. Run by

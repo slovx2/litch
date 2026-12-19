@@ -57,19 +57,32 @@ func (c configuration) serviceStatusPath() string {
 // 设备进程不属于任何一个 harness：带启动进程的环境和环境文件里的值，不带各入口自己的固定变量。
 // 定死的只有命令行自己的路径（属于设备的终端要用它的 pty-bridge 子命令）和设备服务的套接字（终端里的 litch-machine 用），
 // 别处给的同名变量不算数；外面带进来的会话号不往下传（machineThreadVariables）。
+const (
+	deviceRuntimeRootEnvironment = "LITCH_DEVICE_RUNTIME_ROOT"
+	deviceProxySocketEnvironment = "LITCH_DEVICE_PROXY_SOCKET"
+)
+
 func (c configuration) serviceEnvironment() []string {
 	result := []string{}
 	present := map[string]bool{adapterCLIEnvironment: true}
+	skip := func(name string) bool {
+		return name == adapterCLIEnvironment ||
+			name == deviceSocketEnvironment ||
+			name == deviceRuntimeRootEnvironment ||
+			name == deviceProxySocketEnvironment ||
+			name == logDirEnvironment ||
+			isMachineThreadVariable(name)
+	}
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
-		if name == adapterCLIEnvironment || name == deviceSocketEnvironment || name == logDirEnvironment || isMachineThreadVariable(name) {
+		if skip(name) {
 			continue
 		}
 		present[name] = true
 		result = append(result, entry)
 	}
 	for name, value := range c.userEnv {
-		if !present[name] && name != deviceSocketEnvironment && name != logDirEnvironment && !isMachineThreadVariable(name) {
+		if !present[name] && !skip(name) {
 			result = append(result, name+"="+value)
 		}
 	}

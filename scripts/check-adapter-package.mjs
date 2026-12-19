@@ -37,6 +37,7 @@ import { join } from 'node:path'
 import { Duplex } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { WebSocket } from 'ws'
+import { verifyWin32Release } from './check-adapter-win32.mjs'
 import {
   CHECKSUMS,
   relabel,
@@ -348,6 +349,17 @@ async function buildPackages(outDir, site) {
   )
   for (const file of ['install.sh', 'check-adapter-package-guest.mjs']) {
     cpSync(join(outDir, file), join(site, file))
+  }
+  if (release) {
+    const winZip = readdirSync(release).find(
+      (name) => name.startsWith(`${NAME}-`) && name.endsWith('-win32-x64.zip'),
+    )
+    if (winZip) {
+      const verified = verifyWin32Release(release, built.version)
+      pass(
+        `核对 win32-x64 发布包（${verified.file}，${(verified.bytes / 1024 / 1024).toFixed(1)} MB，${verified.entries} 项）`,
+      )
+    }
   }
   fact(`${built.real.name}  ${(built.real.bytes / 1024 / 1024).toFixed(1)} MB`)
   return built
