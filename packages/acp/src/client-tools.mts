@@ -69,6 +69,16 @@ export const MCP_SERVER_NAME = 'litch'
 export const BRIDGE_TOKEN_ENV = 'LITCH_ACP_MCP_TOKEN'
 export const AGY_MANAGER_BRIDGE = 'agyManagerBridge'
 
+/** agy 在接回会话时未在时限内读取 Litch MCP 工具清单（可由 attach 轮换新服务名原地自愈一次）。 */
+export class AgyBridgeListTimeoutError extends ProtocolError {
+  constructor() {
+    super(
+      -32603,
+      'Antigravity device tools are unavailable: Antigravity did not read the Litch MCP tool list.',
+    )
+  }
+}
+
 // 工具名只用字母数字下划线连字符（MCP 和各家模型接口都认的）；最长 40 个字，服务名拼上之后也在 64 以内。
 // 超了或者撞了就用摘要。和 OpenCode 入口一样：命名空间去掉 litch_ 前缀，再接工具名。
 const sanitize = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, '_')
@@ -368,7 +378,7 @@ export class ClientTools {
   private readonly confirmed = new Map<string, Map<number, string>>()
   /** 会话号 → 它的桥的标识：接回会话时用同一个，桥的个数不随接回的次数涨 */
   private readonly keys = new Map<string, string>()
-  private readonly listings = new Map<string, () => void>()
+  private readonly listings = new Map<string, Set<() => void>>()
   /** 等 agent 报 tool_call 的调用：有新的工具条目时叫醒它们去认领 */
   private readonly waiters = new Set<() => void>()
   private readonly sockets = new Set<Socket>()
@@ -509,7 +519,11 @@ export class ClientTools {
   }
 
   private specsFingerprint(specs: readonly DynamicToolSpec[]): string {
-    return canonical(specs)
+    // 按工具名排序后计算指纹：命名空间数组重排但工具定义未变时不误判为工具集变更。
+    const ordered = [...specs].sort((a, b) =>
+      a.mcpName < b.mcpName ? -1 : a.mcpName > b.mcpName ? 1 : 0,
+    )
+    return canonical(ordered)
   }
 
   private markConfirmed(key: string, generation: number, specs: readonly DynamicToolSpec[]): void {
@@ -584,13 +598,9 @@ export class ClientTools {
     }
     const stored =
       agyScoped && threadId ? this.host.store.getMeta(AGY_MANAGER_BRIDGE, threadId) : null
-    const key =
+    const existingKey =
       (threadId && this.keys.get(threadId)) ||
-      (typeof stored === 'string' && /^[\da-f-]{36}$/.test(stored) ? stored : randomUUID())
-    // agy 同进程的多个 litch 服务会被自动改名，主动使用会话专属名字才能准确认领审批。
-    const name = agyScoped
-      ? `${MCP_SERVER_NAME}_${key.replaceAll('-', '').slice(0, 12)}`
-      : MCP_SERVER_NAME
+      (typeof stored === 'string' && /^[\da-f-]{36}$/.test(stored) ? stored : null)
     const finalSpecs = agyScoped
       ? specs.map((spec) => ({
           ...spec,
@@ -599,7 +609,22 @@ export class ClientTools {
         }))
       : specs
     const fingerprint = this.specsFingerprint(finalSpecs)
-    const alreadyListed = agyScoped && this.confirmed.get(key)?.get(generation) === fingerprint
+    const confirmedFingerprint =
+      agyScoped && existingKey ? this.confirmed.get(existingKey)?.get(generation) : undefined
+    // 同一存活 agy 进程已以旧服务名缓存过另一份工具清单时，复用同名服务不会重发 tools/list；
+    // 主动撤销旧桥并轮换全新 key 与服务名，迫使同进程立即拉起新桥并加载最新清单。
+    const rotate =
+      agyScoped &&
+      existingKey !== null &&
+      confirmedFingerprint !== undefined &&
+      confirmedFingerprint !== fingerprint
+    if (rotate) this.invalidateBridge(existingKey)
+    const key = rotate || !existingKey ? randomUUID() : existingKey
+    // agy 同进程的多个 litch 服务会被自动改名，主动使用会话专属名字才能准确认领审批。
+    const name = agyScoped
+      ? `${MCP_SERVER_NAME}_${key.replaceAll('-', '').slice(0, 12)}`
+      : MCP_SERVER_NAME
+    const alreadyListed = !rotate && agyScoped && confirmedFingerprint === fingerprint
     const existing = this.bridges.get(key)
     // 同一代次且清单未变时沿用已建桥；切到其他存活代次时按该代次记录还原 listed，不互相覆写。
     if (
@@ -618,7 +643,8 @@ export class ClientTools {
       })
     if (threadId) {
       this.keys.set(threadId, key)
-      if (agyScoped && stored !== key) this.host.store.setMeta(AGY_MANAGER_BRIDGE, threadId, key)
+      if (agyScoped && (rotate || stored !== key))
+        this.host.store.setMeta(AGY_MANAGER_BRIDGE, threadId, key)
     }
     return {
       key,
@@ -638,29 +664,31 @@ export class ClientTools {
     const bridge = key ? this.bridges.get(key) : undefined
     if (this.host.agentId !== 'agy' || !key || !bridge?.specs.some(agyScopedTool) || bridge.listed)
       return
+    let wake: (() => void) | null = null
     try {
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(
-          () =>
-            reject(
-              new ProtocolError(
-                -32603,
-                'Antigravity device tools are unavailable: Antigravity did not read the Litch MCP tool list.',
-              ),
-            ),
-          5000,
-        )
-        this.listings.set(key, () => {
+        const timer = setTimeout(() => reject(new AgyBridgeListTimeoutError()), 5000)
+        wake = () => {
           clearTimeout(timer)
           resolve()
-        })
+        }
+        let waiters = this.listings.get(key)
+        if (!waiters) {
+          waiters = new Set()
+          this.listings.set(key, waiters)
+        }
+        waiters.add(wake)
       })
     } catch (error) {
-      // 超时失败时撤销当前桥并清掉持久 key，下次接回自动轮换全新服务名迫使 agy 重发 tools/list。
-      this.invalidateBridge(key)
+      // 超时失败时撤销当前桥并清掉持久 key，下次接回或原地重试自动轮换全新服务名迫使 agy 重发 tools/list。
+      if (this.bridges.get(key) === bridge) this.invalidateBridge(key)
       throw error
     } finally {
-      this.listings.delete(key)
+      if (wake) {
+        const waiters = this.listings.get(key)
+        waiters?.delete(wake)
+        if (waiters && !waiters.size) this.listings.delete(key)
+      }
     }
   }
 
@@ -813,7 +841,13 @@ export class ClientTools {
       case 'tools/list':
         bridge.listed = true
         this.markConfirmed(key, bridge.generation, bridge.specs)
-        if (this.bridges.get(key) === bridge) this.listings.get(key)?.()
+        if (this.bridges.get(key) === bridge) {
+          const waiters = this.listings.get(key)
+          if (waiters) {
+            this.listings.delete(key)
+            for (const wake of [...waiters]) wake()
+          }
+        }
         ok({
           tools: bridge.specs.map((spec) => ({
             name: spec.mcpName,

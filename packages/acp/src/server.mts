@@ -82,6 +82,7 @@ import {
 import { readTextFile, Terminals, writeTextFile } from './client-side.mjs'
 import {
   AGY_MANAGER_BRIDGE,
+  AgyBridgeListTimeoutError,
   ClientTools,
   dynamicToolSpecs,
   toolInstructions,
@@ -289,6 +290,8 @@ export class AcpServer {
   private closed = false
   private readonly loading = new Map<string, Promise<LiveThread>>()
   private readonly locks = new Map<string, Promise<unknown>>()
+  /** 独立于协议请求锁的接回串行队列：防止后台 drive.attach 与并发 resume/settings 交错改写同一会话的桥。 */
+  private readonly attachLocks = new Map<string, Promise<unknown>>()
   private readonly terminalLogin = new TerminalLogin(() => this.runtime.terminalLogin())
   // 正在 session/load 回放的会话：这期间的更新归到这里
   private readonly replays = new Map<string, Projection>()
@@ -653,6 +656,17 @@ export class AcpServer {
       return await next
     } finally {
       if (this.locks.get(id) === next) this.locks.delete(id)
+    }
+  }
+
+  private async serialAttach<T>(id: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.attachLocks.get(id) ?? Promise.resolve()
+    const next = previous.catch(() => {}).then(work)
+    this.attachLocks.set(id, next)
+    try {
+      return await next
+    } finally {
+      if (this.attachLocks.get(id) === next) this.attachLocks.delete(id)
     }
   }
 
@@ -1347,73 +1361,96 @@ export class AcpServer {
    * 会话要在现在这个 agent 进程里接上（发提示词、改设置之前）。进程换过的：有 session/resume 的接回去，
    * 只有 session/load 的回放一遍（历史以适配器记的为准，回放的丢掉），都没有的接不上。
    */
-  async attach(live: LiveThread): Promise<AgentHandle> {
-    let agent: AgentHandle
-    try {
-      if (this.closed) throw new Error('适配器正在关闭')
-      const id = live.projection.thread.id
-      const runtime = this.agyManaged
-        ? await this.pickAgyRuntime(id)
-        : await this.agents.pick(id, spoken(live))
-      // pick 可能在等待前一个进程退出；关闭开始后不再启动 agent。
-      if (this.closed) throw new Error('适配器正在关闭')
-      agent = await runtime.agent()
-    } catch (error) {
-      throw new ProtocolError(-32603, error instanceof Error ? error.message : String(error))
-    }
-    if (live.generation === agent.generation && live.pendingOverlayRefresh !== 'relaunch') {
-      if (live.pendingOverlayRefresh === 'overlay') {
-        await this.refreshOverlayInPlace(live, agent)
-        delete live.pendingOverlayRefresh
+  async attach(live: LiveThread, aborted?: () => boolean): Promise<AgentHandle> {
+    return this.serialAttach(live.projection.thread.id, async () => {
+      let agent: AgentHandle
+      try {
+        if (this.closed) throw new Error('适配器正在关闭')
+        const id = live.projection.thread.id
+        const runtime = this.agyManaged
+          ? await this.pickAgyRuntime(id)
+          : await this.agents.pick(id, spoken(live))
+        // pick 可能在等待前一个进程退出；关闭开始后不再启动 agent。
+        if (this.closed) throw new Error('适配器正在关闭')
+        agent = await runtime.agent()
+      } catch (error) {
+        throw new ProtocolError(-32603, error instanceof Error ? error.message : String(error))
       }
+      if (live.generation === agent.generation && live.pendingOverlayRefresh !== 'relaunch') {
+        if (live.pendingOverlayRefresh === 'overlay') {
+          await this.refreshOverlayUnlocked(live, agent)
+          delete live.pendingOverlayRefresh
+        }
+        return agent
+      }
+      if (this.store.getMeta('thread', live.projection.thread.id)?.parentThreadId)
+        throw new ProtocolError(-32004, '子会话由父 agent 管理，不能单独恢复')
+      const { thread } = live.projection
+      const toolsRevision = this.toolsRevisions.get(thread.id) ?? 0
+      // 会话的动态工具每次接上都要重新挂（新的 agent 进程里没有上一次的 MCP 服务）
+      const raw = this.clientTools.raw(thread.id)
+      const tools = this.clientTools.withAgyExternal(raw)
+      const environment = sessionOptions(this.store.getMeta('environment', thread.id), agent.caps)
+      const resumeAndConfirm = async (): Promise<any> => {
+        const { servers, key, meta } = await this.equip(agent, thread.id, tools)
+        try {
+          let result: any
+          if (agent.caps.resume)
+            result = await this.ask(agent, 'session/resume', {
+              sessionId: thread.id,
+              cwd: thread.cwd,
+              ...environment,
+              mcpServers: [...environment.mcpServers, ...servers],
+              ...meta,
+            })
+          else if (agent.caps.loadSession)
+            result = await this.replay(
+              agent,
+              this.fresh({ ...thread }).projection,
+              [...environment.mcpServers, ...servers],
+              meta,
+            )
+          else
+            throw new ProtocolError(
+              -32600,
+              `${agent.resolved.spec.displayName} 不支持接回旧会话（没有 session/resume，也没有 session/load）。它的进程重启过，这个会话不能再继续，请新建会话`,
+            )
+          await this.clientTools.confirmManagerBridge(key)
+          return result
+        } catch (error) {
+          this.clientTools.bind(key, null)
+          throw error
+        }
+      }
+      let response: any
+      try {
+        response = await resumeAndConfirm()
+      } catch (error) {
+        // agy 偶发按旧服务名缓存或丢弃首次 session/resume 的 MCP 建连；confirmManagerBridge 超时已撤销旧桥并清掉持久 key。
+        // 此时尚未发送用户 prompt，若进程仍存活且未取消，立即轮换全新服务名原地重试一次，并仍严格校验 tools/list。
+        if (
+          this.agentId === 'agy' &&
+          agent.caps.resume &&
+          !this.closed &&
+          !agent.connection.closed &&
+          !aborted?.() &&
+          error instanceof AgyBridgeListTimeoutError
+        )
+          response = await resumeAndConfirm()
+        else throw error
+      }
+      if (tools !== raw) this.clientTools.remember(thread.id, tools)
+      this.catalogFrom(live, response)
+      live.generation = agent.generation
+      if (
+        (this.toolsRevisions.get(thread.id) ?? 0) === toolsRevision &&
+        (live.pendingOverlayRefresh === 'overlay' || live.pendingOverlayRefresh === 'relaunch')
+      )
+        delete live.pendingOverlayRefresh
+      for (const update of this.early.get(thread.id) ?? []) this.apply(live, update)
+      this.early.delete(thread.id)
       return agent
-    }
-    if (this.store.getMeta('thread', live.projection.thread.id)?.parentThreadId)
-      throw new ProtocolError(-32004, '子会话由父 agent 管理，不能单独恢复')
-    const { thread } = live.projection
-    // 会话的动态工具每次接上都要重新挂（新的 agent 进程里没有上一次的 MCP 服务）
-    const raw = this.clientTools.raw(thread.id)
-    const tools = this.clientTools.withAgyExternal(raw)
-    const { servers, key, meta } = await this.equip(agent, thread.id, tools)
-    const environment = sessionOptions(this.store.getMeta('environment', thread.id), agent.caps)
-    let response: any
-    try {
-      if (agent.caps.resume)
-        response = await this.ask(agent, 'session/resume', {
-          sessionId: thread.id,
-          cwd: thread.cwd,
-          ...environment,
-          mcpServers: [...environment.mcpServers, ...servers],
-          ...meta,
-        })
-      else if (agent.caps.loadSession)
-        response = await this.replay(
-          agent,
-          this.fresh({ ...thread }).projection,
-          [...environment.mcpServers, ...servers],
-          meta,
-        )
-      else
-        throw new ProtocolError(
-          -32600,
-          `${agent.resolved.spec.displayName} 不支持接回旧会话（没有 session/resume，也没有 session/load）。它的进程重启过，这个会话不能再继续，请新建会话`,
-        )
-      await this.clientTools.confirmManagerBridge(key)
-    } catch (error) {
-      this.clientTools.bind(key, null)
-      throw error
-    }
-    if (tools !== raw) this.clientTools.remember(thread.id, tools)
-    this.catalogFrom(live, response)
-    live.generation = agent.generation
-    if (
-      live.pendingOverlayRefresh === 'overlay' ||
-      (live.pendingOverlayRefresh === 'relaunch' && this.agyRuntime(agent).isCurrentAccount(agent))
-    )
-      delete live.pendingOverlayRefresh
-    for (const update of this.early.get(thread.id) ?? []) this.apply(live, update)
-    this.early.delete(thread.id)
-    return agent
+    })
   }
 
   private async pickAgyRuntime(id: string): Promise<AcpRuntime> {
@@ -1482,19 +1519,35 @@ export class AcpServer {
     agent: AgentHandle,
     raw: unknown = this.clientTools.raw(live.projection.thread.id),
   ): Promise<void> {
+    await this.serialAttach(live.projection.thread.id, () =>
+      this.refreshOverlayUnlocked(live, agent, raw),
+    )
+  }
+
+  private async refreshOverlayUnlocked(
+    live: LiveThread,
+    agent: AgentHandle,
+    raw: unknown = this.clientTools.raw(live.projection.thread.id),
+  ): Promise<void> {
     if (!agent.caps.resume || !agent.caps.systemPromptAppend) return
     const { thread } = live.projection
     const tools = this.clientTools.withAgyExternal(raw)
-    const { servers, meta } = await this.equip(agent, thread.id, tools)
+    const { servers, key, meta } = await this.equip(agent, thread.id, tools)
     const environment = sessionOptions(this.store.getMeta('environment', thread.id), agent.caps)
-    const response = await this.ask(agent, 'session/resume', {
-      sessionId: thread.id,
-      cwd: thread.cwd,
-      ...environment,
-      mcpServers: [...environment.mcpServers, ...servers],
-      ...meta,
-    })
-    this.catalogFrom(live, response)
+    try {
+      const response = await this.ask(agent, 'session/resume', {
+        sessionId: thread.id,
+        cwd: thread.cwd,
+        ...environment,
+        mcpServers: [...environment.mcpServers, ...servers],
+        ...meta,
+      })
+      await this.clientTools.confirmManagerBridge(key)
+      this.catalogFrom(live, response)
+    } catch (error) {
+      this.clientTools.bind(key, null)
+      throw error
+    }
   }
 
   /** 广播当前会话最新动态工具与递增版本，供设备进程同步 thread_tools。 */
@@ -1547,7 +1600,12 @@ export class AcpServer {
         toolsChanged || live.pendingOverlayRefresh === 'relaunch' ? 'relaunch' : 'overlay'
       if (toolsChanged) {
         const current = this.currentAgyAgent(id)
-        if (current) this.agyRuntime(current).retire('动态工具已更新')
+        const runtime = current
+          ? this.agyRuntime(current)
+          : this.agyManaged
+            ? await this.pickAgyRuntime(id)
+            : this.runtime
+        if (runtime.current()) runtime.retire('动态工具已更新')
       }
       this.announceResumeTools(id)
       return
@@ -2440,7 +2498,7 @@ export class AcpServer {
         if (announce) await announce
         if (running.stopped || projection.active !== turn) return
         timing.mark('attach.started')
-        const agent = await this.attach(live)
+        const agent = await this.attach(live, () => running.stopped || projection.active !== turn)
         const seenVerification = this.agyVerification.get(agent.generation)
         timing.mark('attach.ended', { generation: agent.generation })
         timing.mark('flush.started')

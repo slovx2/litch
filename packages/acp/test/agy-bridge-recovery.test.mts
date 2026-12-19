@@ -187,7 +187,7 @@ test('进程往返切换且 agy 缓存同名 MCP 服务不重发 tools/list 时�
   }
 })
 
-test('confirmManagerBridge 超时后自动轮换 key 与服务名，重试 turn/start 恢复成功且审批自动认领', async () => {
+test('confirmManagerBridge 超时时在 attach 内轮换新服务名原地自愈一次，不重发用户 prompt 且审批自动认领', async () => {
   const isolated = await isolate({
     CHA_ACP_AGENT: 'agy',
     CHA_BACKGROUND_SHELL: '0',
@@ -210,7 +210,7 @@ test('confirmManagerBridge 超时后自动轮换 key 与服务名，重试 turn/
     assert.match(firstServerName, /^litch_[0-9a-f]{12}$/)
     await server.close()
 
-    // 重启后模拟首个 session/resume 时 agy 丢弃/缓存旧服务名不发 tools/list，触发超时自愈
+    // 重启后模拟首个 session/resume 时 agy 丢弃/缓存旧服务名不发 tools/list，attach 内原地轮换自愈
     server = new AcpServer(isolated.home, {
       ...baseEnv,
       FAKE_ACP_SKIP_FIRST_RESUME_MCP: '1',
@@ -225,10 +225,6 @@ test('confirmManagerBridge 超时后自动轮换 key 与服务名，重试 turn/
     })
     const scene = { ...isolated, server, desktop }
     await desktop.call('thread/resume', { threadId: thread.id })
-    const failed = await turn(scene, thread.id, text('hello'))
-    assert.equal(failed.status, 'failed')
-    assert.match(failed.error?.message ?? '', /did not read the Litch MCP tool list/)
-    // 重试 turn/start：自动生成新 UUID 与全新服务名，迫使 agy 重发 tools/list，审批自动命中新服务名
     const recovered = await turn(scene, thread.id, text('tool agy-lazy manager_summary {}'))
     assert.equal(recovered.status, 'completed')
     assert.equal(toolCalls, 1)
@@ -236,9 +232,12 @@ test('confirmManagerBridge 超时后自动轮换 key 与服务名，重试 turn/
       recovered.items.find((item: any) => item.type === 'agentMessage')?.text ?? '',
       /"recovered":true/,
     )
-    const resumes = (await isolated.received()).filter((entry) => entry.method === 'session/resume')
+    const received = await isolated.received()
+    const resumes = received.filter((entry) => entry.method === 'session/resume')
+    const prompts = received.filter((entry) => entry.method === 'session/prompt')
     // 第 1 条是建空底座会话后同进程注入 TurnOverlay；重启后 2 条依次是超时轮换前与轮换后。
     assert.equal(resumes.length, 3)
+    assert.equal(prompts.length, 1, '原地自愈发生在发送用户 prompt 之前，只发一次 session/prompt')
     assert.equal(resumes[1]?.params?.mcpServers?.[0]?.name, firstServerName)
     const rotatedServerName = resumes[2]?.params?.mcpServers?.[0]?.name
     assert.match(rotatedServerName, /^litch_[0-9a-f]{12}$/)
@@ -246,6 +245,301 @@ test('confirmManagerBridge 超时后自动轮换 key 与服务名，重试 turn/
     assert.deepEqual([...violations], [])
   } finally {
     await server.close()
+    await isolated.restore()
+  }
+})
+
+test('agy 始终不读取 tools/list 时原地重试仍严格失败，绝不跳过校验或发送用户 prompt', async () => {
+  const isolated = await isolate({
+    CHA_ACP_AGENT: 'agy',
+    CHA_BACKGROUND_SHELL: '0',
+    FAKE_ACP_CAPS: APPEND_CAPS,
+  })
+  const baseEnv: NodeJS.ProcessEnv = {
+    ...isolated.env,
+    CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
+    CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+  }
+  let server = new AcpServer(isolated.home, baseEnv)
+  try {
+    let desktop = await initDesktop(server)
+    const { thread } = await desktop.call('thread/start', {
+      cwd: isolated.cwd,
+      dynamicTools: [MANAGER_TOOLS],
+    })
+    await server.close()
+
+    server = new AcpServer(isolated.home, {
+      ...baseEnv,
+      FAKE_ACP_SKIP_MCP: '1',
+    })
+    desktop = await initDesktop(server)
+    const scene = { ...isolated, server, desktop }
+    await desktop.call('thread/resume', { threadId: thread.id })
+    const failed = await turn(scene, thread.id, text('never send prompt'))
+    assert.equal(failed.status, 'failed')
+    assert.match(failed.error?.message ?? '', /did not read the Litch MCP tool list/)
+    const received = await isolated.received()
+    const resumes = received.filter((entry) => entry.method === 'session/resume')
+    const prompts = received.filter((entry) => entry.method === 'session/prompt')
+    assert.equal(resumes.length, 3, '仅原地轮换重试一次，不无限重试')
+    assert.notEqual(
+      resumes[1]?.params?.mcpServers?.[0]?.name,
+      resumes[2]?.params?.mcpServers?.[0]?.name,
+    )
+    assert.equal(prompts.length, 0, '桥未确认通过清单校验时绝不发送用户 prompt')
+    assert.deepEqual([...violations], [])
+  } finally {
+    await server.close()
+    await isolated.restore()
+  }
+})
+
+test('同进程有活跃会话且缓存同名 MCP 服务时，unsubscribe 后工具变更接回主动轮换新服务名不超时', async () => {
+  const isolated = await isolate({
+    CHA_ACP_AGENT: 'agy',
+    CHA_BACKGROUND_SHELL: '0',
+    FAKE_ACP_CAPS: APPEND_CAPS,
+    FAKE_ACP_CACHE_MCP_BY_NAME: '1',
+  })
+  const deviceSocket = join(isolated.root, 'device.sock')
+  const scopeServer = await startScopeServer(deviceSocket, () => 'managed')
+  const server = new AcpServer(
+    isolated.home,
+    {
+      ...isolated.env,
+      CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
+      CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+      LITCH_DEVICE_SOCKET: deviceSocket,
+    },
+    null,
+    'agy:acp:',
+  )
+  try {
+    const called: string[] = []
+    const desktop = await initDesktop(server, (params) => {
+      called.push(`${params.namespace}.${params.tool}`)
+      return {
+        success: true,
+        contentItems: [{ type: 'inputText', text: `{"tool":"${params.tool}"}` }],
+      }
+    })
+    const scene = { ...isolated, server, desktop }
+    const { thread: target } = await desktop.call('thread/start', {
+      cwd: isolated.cwd,
+      [AGY_MANAGED_SHELL_FIELD]: true,
+      dynamicTools: [MANAGER_TOOLS],
+    })
+    assert.equal(
+      (await turn(scene, target.id, text('tool agy-lazy manager_summary {}'))).status,
+      'completed',
+    )
+    const initialGen = server.live.get(target.id)?.generation
+    assert.ok(initialGen && initialGen > 0)
+    const created = (await isolated.received()).find((entry) => entry.method === 'session/new')
+    const firstServerName = created?.params?.mcpServers?.[0]?.name
+    assert.match(firstServerName, /^litch_[0-9a-f]{12}$/)
+
+    // 取消订阅：发 session/close、卸载 live，但保留同进程 agy 桥缓存
+    await desktop.call('thread/unsubscribe', { threadId: target.id })
+    assert.equal(server.live.has(target.id), false)
+
+    // 同进程另一条会话占用进程，使其暂不可退休
+    const { thread: sibling } = await desktop.call('thread/start', {
+      cwd: isolated.cwd,
+      [AGY_MANAGED_SHELL_FIELD]: true,
+    })
+    const siblingTurn = turn(scene, sibling.id, text('fixture-slow-ok 450'))
+    await desktop.until('turn/started', (params) => params.threadId === sibling.id)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+
+    // 恢复 target 并升级工具清单（同进程仍忙，预约退休）
+    const upgradedTools = {
+      ...MANAGER_TOOLS,
+      instructions: '你是经理：升级 V2。',
+      tools: [
+        ...MANAGER_TOOLS.tools,
+        {
+          type: 'function',
+          name: 'board_list',
+          description: '列出看板',
+          inputSchema: { type: 'object', properties: {} },
+        },
+      ],
+    }
+    await desktop.call('thread/resume', { threadId: target.id, dynamicTools: [upgradedTools] })
+
+    // 在 sibling 仍在运行时发起下一轮：应主动轮换服务名并快速完成，不等待 5s 超时
+    const startedAt = Date.now()
+    const second = await turn(scene, target.id, text('tool agy-lazy manager_board_list {}'))
+    const elapsedMs = Date.now() - startedAt
+    assert.equal(second.status, 'completed')
+    assert.ok(elapsedMs < 3000, `主动轮换新服务名不应等待 5s 超时，实际耗时 ${elapsedMs}ms`)
+    assert.equal(server.live.get(target.id)?.generation, initialGen, '同进程仍忙时不强杀进程')
+    assert.match(
+      second.items.find((item: any) => item.type === 'agentMessage')?.text ?? '',
+      /"tool":"board_list"/,
+    )
+    assert.deepEqual(called, ['litch_manager.summary', 'litch_manager.board_list'])
+
+    const targetResumes = (await isolated.received()).filter(
+      (entry) => entry.method === 'session/resume' && entry.params?.sessionId === target.id,
+    )
+    const rotatedName = targetResumes.at(-1)?.params?.mcpServers?.[0]?.name
+    assert.match(rotatedName, /^litch_[0-9a-f]{12}$/)
+    assert.notEqual(rotatedName, firstServerName, '同代次工具变化时必须轮换全新服务名')
+
+    // sibling 正常完成不受影响
+    assert.equal((await siblingTurn).status, 'completed')
+
+    // 进程空闲后再跑一轮：已预约退休的旧进程自动换新代次
+    const third = await turn(scene, target.id, text('tool agy-lazy manager_board_list {}'))
+    assert.equal(third.status, 'completed')
+    const nextGen = server.live.get(target.id)?.generation
+    assert.ok(nextGen && nextGen > initialGen, '空闲后应自动切换到新代次进程')
+    assert.deepEqual([...violations], [])
+  } finally {
+    await server.close()
+    await scopeServer.close()
+    await isolated.restore()
+  }
+})
+
+test('仅重排 dynamicTools 命名空间顺序时不误判工具变更，不换代也不重建桥', async () => {
+  const isolated = await isolate({
+    CHA_ACP_AGENT: 'agy',
+    CHA_BACKGROUND_SHELL: '0',
+    FAKE_ACP_CAPS: APPEND_CAPS,
+    FAKE_ACP_CACHE_MCP_BY_NAME: '1',
+  })
+  const server = new AcpServer(isolated.home, {
+    ...isolated.env,
+    CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
+    CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+  })
+  const extraNamespace = {
+    type: 'namespace',
+    name: 'litch_extra',
+    description: '额外工具。',
+    tools: [
+      {
+        type: 'function',
+        name: 'ping',
+        description: '测试连通',
+        inputSchema: { type: 'object', properties: {} },
+      },
+    ],
+  }
+  try {
+    const desktop = await initDesktop(server)
+    const scene = { ...isolated, server, desktop }
+    const { thread } = await desktop.call('thread/start', {
+      cwd: isolated.cwd,
+      dynamicTools: [MANAGER_TOOLS, extraNamespace],
+    })
+    const initialGen = server.live.get(thread.id)?.generation
+    const resumesBefore = (await isolated.received()).filter(
+      (entry) => entry.method === 'session/resume',
+    ).length
+    // 调换命名空间顺序但工具定义和指令均未变化
+    await desktop.call('thread/resume', {
+      threadId: thread.id,
+      dynamicTools: [extraNamespace, MANAGER_TOOLS],
+    })
+    assert.equal(server.live.get(thread.id)?.generation, initialGen, '仅重排顺序不应换代')
+    assert.equal(
+      (await isolated.received()).filter((entry) => entry.method === 'session/resume').length,
+      resumesBefore,
+      '仅重排顺序应为 no-op，不发额外 session/resume',
+    )
+    assert.equal(
+      (await turn(scene, thread.id, text('tool agy-lazy manager_summary {}'))).status,
+      'completed',
+    )
+    assert.deepEqual([...violations], [])
+  } finally {
+    await server.close()
+    await isolated.restore()
+  }
+})
+
+test('attach 期间并发收到带变更 dynamicTools 的 thread/resume 时，不超时且工具调用正常', async () => {
+  const isolated = await isolate({
+    CHA_ACP_AGENT: 'agy',
+    CHA_BACKGROUND_SHELL: '0',
+    FAKE_ACP_CAPS: APPEND_CAPS,
+    FAKE_ACP_CACHE_MCP_BY_NAME: '1',
+  })
+  const deviceSocket = join(isolated.root, 'device.sock')
+  let delayScope = false
+  const scopeServer = createServer((socket) => {
+    socket.once('data', (data) => {
+      const request = JSON.parse(data.toString())
+      const reply = () =>
+        socket.end(
+          JSON.stringify({
+            scope: request.action === 'agy-shell-scope' ? 'managed' : null,
+          }),
+        )
+      if (delayScope) setTimeout(reply, 120)
+      else reply()
+    })
+  })
+  await new Promise<void>((resolveListen) =>
+    scopeServer.listen(deviceGithubEnvironmentSocket(deviceSocket), resolveListen),
+  )
+  const server = new AcpServer(
+    isolated.home,
+    {
+      ...isolated.env,
+      CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
+      CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+      LITCH_DEVICE_SOCKET: deviceSocket,
+    },
+    null,
+    'agy:acp:',
+  )
+  try {
+    const desktop = await initDesktop(server)
+    const scene = { ...isolated, server, desktop }
+    const { thread } = await desktop.call('thread/start', {
+      cwd: isolated.cwd,
+      [AGY_MANAGED_SHELL_FIELD]: true,
+      dynamicTools: [MANAGER_TOOLS],
+    })
+    assert.equal(
+      (await turn(scene, thread.id, text('tool agy-lazy manager_summary {}'))).status,
+      'completed',
+    )
+    await desktop.call('thread/unsubscribe', { threadId: thread.id })
+
+    // 制造 attach 期间并发 thread/resume(dynamicTools 变更) 的交错窗口
+    delayScope = true
+    const upgradedTools = {
+      ...MANAGER_TOOLS,
+      tools: [
+        ...MANAGER_TOOLS.tools,
+        {
+          type: 'function',
+          name: 'board_list',
+          description: '列出看板',
+          inputSchema: { type: 'object', properties: {} },
+        },
+      ],
+    }
+    const turnPromise = turn(scene, thread.id, text('tool agy-lazy manager_board_list {}'))
+    await desktop.until('turn/started', (params) => params.threadId === thread.id)
+    await desktop.call('thread/resume', { threadId: thread.id, dynamicTools: [upgradedTools] })
+    const result = await turnPromise
+    assert.equal(result.status, 'completed')
+    assert.match(
+      result.items.find((item: any) => item.type === 'agentMessage')?.text ?? '',
+      /"ok":true/,
+    )
+    assert.deepEqual([...violations], [])
+  } finally {
+    await server.close()
+    await new Promise<void>((resolveClose) => scopeServer.close(() => resolveClose()))
     await isolated.restore()
   }
 })
