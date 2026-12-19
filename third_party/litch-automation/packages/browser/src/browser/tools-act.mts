@@ -52,6 +52,8 @@ const clickAction: Tool = async (call) => {
     })(),
   )
   const what = 'ref' in aim ? `Clicked ${aim.ref}.` : `Clicked at ${aim.x},${aim.y}.`
+  const postRefusal = await call.admitPage(page)
+  if (postRefusal) return postRefusal
   return after(call, page, what, 'dialog' in raced)
 }
 
@@ -136,6 +138,8 @@ const typeAction: Tool = async (call) => {
       })(),
     )
     const where = ref ? ` into ${ref}` : ' into the focused element'
+    const postRefusal = await call.admitPage(page)
+    if (postRefusal) return postRefusal
     return after(
       call,
       page,
@@ -165,6 +169,8 @@ const pressAction: Tool = async (call) => {
       await page.cdp('Input.dispatchKeyEvent', key.up)
     })(),
   )
+  const postRefusal = await call.admitPage(page)
+  if (postRefusal) return postRefusal
   return after(call, page, `Pressed ${combo}.`, 'dialog' in raced)
 }
 

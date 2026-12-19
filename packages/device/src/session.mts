@@ -23,12 +23,22 @@ import {
   type HarnessUnavailable,
 } from '../../protocol/src/device.mjs'
 import { DEVICE_AUTOSTART_EXTENSION } from '../../protocol/src/device-autostart.mjs'
+import {
+  DEVICE_COMPUTER_USE_PREFIX,
+  DEVICE_COMPUTER_USE_STATUS,
+} from '../../protocol/src/device-computer-use.mjs'
 import { DEVICE_PAIR_ERROR } from '../../protocol/src/device-pairing.mjs'
 import { DEVICE_POWER_READ } from '../../protocol/src/device-power.mjs'
 import {
   DEVICE_SETTINGS_CHANGED,
   type DeviceSettingsChangedNotification,
 } from '../../protocol/src/device-settings.mjs'
+import {
+  DIRECT_WS_INFO,
+  DIRECT_WS_PREFIX,
+  type DirectWsEndpointInfo,
+  type DirectWsPrincipal,
+} from '../../protocol/src/direct-ws.mjs'
 import {
   EXTERNAL_NOTIFICATION,
   EXTERNAL_SOURCES_EXTENSION,
@@ -92,6 +102,7 @@ import type { CodexTitles } from './codex-titles.mjs'
 import type { ManagedHarness } from './control.mjs'
 import type { DeviceTrace } from './device.mjs'
 import type { DeviceAutostart, DeviceAutostartReply } from './device-autostart.mjs'
+import type { DeviceComputerUseRuntime } from './device-computer-use-runtime.mjs'
 import { DeviceCalls, type DeviceLayer } from './device-layer.mjs'
 import { type DeviceTools, declareDeviceTools } from './device-tools.mjs'
 import type { DeviceExternalRpc } from './external/device-rpc.mjs'
@@ -199,6 +210,7 @@ export interface SessionHost {
     runtime: Record<string, unknown> | null,
     native: boolean,
     chromeRouting: boolean,
+    computerRouting?: boolean,
   ): Record<string, unknown>
 
   turnNotices?: import('./turn-notices.mjs').TurnNotices
@@ -264,6 +276,8 @@ export interface SessionHost {
   /** 限时授权（timedApprovals）：按会话和类别放行审批，各连接共用 */
   timedApprovals?: import('./timed-approvals.mjs').TimedApprovals
   chrome?: DeviceChromeRuntime | null
+  computerUse?: DeviceComputerUseRuntime | null
+  directWsInfo?(): DirectWsEndpointInfo | null
   /** harness 详情设置经设备进程的翻译改了配置：告诉所有声明过 harnessConfig 的连接 */
   harnessConfigChanged(params: HarnessConfigChangedNotification): void
   /** 设备设置里 `harness.<id>.env` 填了哪些变量名。没有设置功能时是空的 */
@@ -324,7 +338,11 @@ export class ClientSession implements ClientToolPeer {
   /** 握手时声明能执行的客户端工具命名空间（clientTools 扩展） */
   remoteChrome = false
   chromeTargetRouting = false
+  deviceComputerUse = false
+  computerTargetRouting = false
   clientToolNamespaces: DeclaredClientTools = NO_CLIENT_TOOLS
+  /** 经直连 WSS EdDSA JWS 核验的连接主体；非直连 WSS 连接为 null（预留给受限会话/权限策略消费） */
+  readonly principal: DirectWsPrincipal | null
   /** 握手时报的桌面端信息（声明了 litch_machine 的 Litch 带） */
   desktop: ClientToolsDesktopInfo | null = null
   /** 每个 harness 上一次报给客户端的声明，用来判断状态是不是真的变了 */
@@ -339,10 +357,16 @@ export class ClientSession implements ClientToolPeer {
   private readonly powerAvailable = new Set<string>()
 
   private readonly deviceAdmin: boolean
-  constructor(host: SessionHost, wire: Wire, deviceAdmin = false) {
+  constructor(
+    host: SessionHost,
+    wire: Wire,
+    deviceAdmin = false,
+    principal: DirectWsPrincipal | null = null,
+  ) {
     this.host = host
     this.wire = wire
     this.deviceAdmin = deviceAdmin
+    this.principal = principal
     this.relay = new Relay({
       prepareMedia: async (link, frame, request) => {
         if (frame.id != null && typeof frame.method === 'string') return false
@@ -819,6 +843,21 @@ export class ClientSession implements ClientToolPeer {
           const chrome = this.host.chrome
           return chrome.refresh().then(() => chrome.status)
         }
+        if (method.startsWith(DIRECT_WS_PREFIX)) {
+          if (!this.declared.has(EXTENSION.directWs))
+            throw new DeviceError('extensionRequired', 'directWs must be declared')
+          const info = this.host.directWsInfo?.() ?? null
+          if (method !== DIRECT_WS_INFO || !info)
+            throw new DeviceError('unsupported', 'Direct WSS endpoint is unavailable')
+          return info
+        }
+        if (method.startsWith(DEVICE_COMPUTER_USE_PREFIX)) {
+          if (!this.deviceComputerUse)
+            throw new DeviceError('extensionRequired', 'deviceComputerUse must be declared')
+          if (method !== DEVICE_COMPUTER_USE_STATUS || !this.host.computerUse)
+            throw new DeviceError('unsupported', 'Device Computer Use is unavailable')
+          return this.host.computerUse.status
+        }
         if (method === ATTACHMENT_WATCH_METHOD) {
           if (!this.declared.has(EXTENSION.fileAttachments))
             throw new ProtocolError(-32602, 'fileAttachments 扩展未声明')
@@ -1291,6 +1330,7 @@ export class ClientSession implements ClientToolPeer {
         link.facts.runtime,
         link.dialect.clientToolsByDevice === true,
         this.remoteChrome,
+        this.deviceComputerUse,
       )
     // 应答回来之后要记的（一个请求只有一个 after）；没成时要收拾的
     const afterwards: ((result: unknown) => void)[] = []
@@ -1756,12 +1796,19 @@ export class ClientSession implements ClientToolPeer {
   /** 设备信息。会话编排开着才列 sessionTree：客户端按它决定带不带 litch_sessions、出不出派子会话的界面 */
   private deviceInfo(): DeviceInfo {
     const advertised = this.host.info
-    const info = this.remoteChrome
-      ? advertised
-      : {
-          ...advertised,
-          extensions: advertised.extensions.filter((name) => name !== EXTENSION.remoteChrome),
-        }
+    const directWsEnabled = this.host.directWsInfo?.()?.enabled === true
+    const hidden = new Set<string>()
+    if (!this.remoteChrome) hidden.add(EXTENSION.remoteChrome)
+    if (!this.deviceComputerUse) hidden.add(EXTENSION.deviceComputerUse)
+    if (!this.declared.has(EXTENSION.directWs) || !directWsEnabled) hidden.add(EXTENSION.directWs)
+    const baseExtensions = advertised.extensions.filter((name) => !hidden.has(name))
+    if (
+      directWsEnabled &&
+      this.declared.has(EXTENSION.directWs) &&
+      !baseExtensions.includes(EXTENSION.directWs)
+    )
+      baseExtensions.push(EXTENSION.directWs)
+    const info = { ...advertised, extensions: baseExtensions }
     return this.host.sessionTreeOn()
       ? {
           ...info,
@@ -2053,12 +2100,18 @@ export class ClientSession implements ClientToolPeer {
     this.declared = new Set(declared)
     this.initializeParams = params
     this.remoteChrome = this.declared.has(EXTENSION.remoteChrome)
+    this.deviceComputerUse = this.declared.has(EXTENSION.deviceComputerUse)
     this.clientToolNamespaces = clientToolNamespaces(params)
     this.chromeTargetRouting =
       this.remoteChrome &&
       this.clientToolNamespaces.has('litch_browser') &&
       isObject(capabilities.litchClientTools) &&
       capabilities.litchClientTools.chromeTargetRouting === 1
+    this.computerTargetRouting =
+      this.deviceComputerUse &&
+      this.clientToolNamespaces.has('litch_computer') &&
+      isObject(capabilities.litchClientTools) &&
+      capabilities.litchClientTools.computerTargetRouting === 1
     this.desktop = this.clientToolNamespaces.size ? desktopOf(capabilities) : null
     // 退订名单在路由层生效：被退订的通知直接不转发
     this.optOut = new Set(strings(capabilities.optOutNotificationMethods))

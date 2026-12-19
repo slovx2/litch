@@ -15,7 +15,14 @@ import {
   COMPUTER_TOOL,
 } from '../../automation-contracts/src/litch/client-tools-computer.mjs'
 import { observationSlice } from '../../automation-contracts/src/observation.mjs'
-import { runComputerActions } from './batch.mjs'
+import {
+  AppNotAllowedError,
+  assertAppAllowed,
+  type ComputerAppAllowlist,
+  type ComputerAppTarget,
+  normalizeAppIdentifier,
+} from './app-allowlist.mjs'
+import { runComputerActions, validateComputerActions } from './batch.mjs'
 import type { ClientToolContext, ClientToolExecutor, ClientToolInvocation } from './call-types.mjs'
 import {
   CLIENT_TOOL_NAMESPACE,
@@ -46,6 +53,14 @@ export interface ComputerExecutorOptions {
   helper: HelperAccess
   /** 这台桌面的平台：win32 走 Windows 那一套，别的按 macOS */
   platform?: string
+  /** 可选的应用白名单（静态或按回合动态解析）；未传时保持默认行为 */
+  appAllowlist?:
+    | ComputerAppAllowlist
+    | ((scope: {
+        deviceId: string
+        threadId: string
+        turnId: string
+      }) => ComputerAppAllowlist | undefined)
   /** 测试用的时钟 */
   now?(): number
 }
@@ -95,6 +110,62 @@ export function createComputerExecutor(options: ComputerExecutorOptions): Comput
       .replaceAll('Litch Computer Use', presentation.helperName)
       .replaceAll('Litch', presentation.productName)
       .replaceAll('litch_computer', presentation.namespace)
+
+  const allowlistsFor = (
+    invocation: ClientToolInvocation,
+    context: ClientToolContext,
+  ): readonly (ComputerAppAllowlist | undefined)[] => {
+    const configured =
+      typeof options.appAllowlist === 'function'
+        ? options.appAllowlist({
+            deviceId: invocation.device.id,
+            threadId: invocation.threadId,
+            turnId: invocation.turnId,
+          })
+        : options.appAllowlist
+    return [configured, context.appAllowlist]
+  }
+
+  const findMacApp = (apps: readonly HelperApp[], query: string): HelperApp | undefined => {
+    const normalized = normalizeAppIdentifier(query)
+    const bare = normalized.endsWith('.app') ? normalized.slice(0, -4) : normalized
+    return (
+      apps.find((one) => one.bundleId && normalizeAppIdentifier(one.bundleId) === normalized) ??
+      apps.find((one) => normalizeAppIdentifier(one.name) === normalized) ??
+      apps.find((one) => one.fileName && normalizeAppIdentifier(one.fileName) === bare)
+    )
+  }
+
+  async function enforceMacAllowlist(
+    appNames: readonly string[],
+    allowlists: readonly (ComputerAppAllowlist | undefined)[],
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (!allowlists.some((list) => list !== undefined)) return
+    let apps: HelperApp[] = []
+    try {
+      const client = await helper.client()
+      const listed = (await client.request('listApps', {}, 10_000, signal)) as {
+        apps?: HelperApp[]
+      }
+      if (Array.isArray(listed?.apps)) apps = listed.apps
+    } catch {
+      // 获取运行列表失败时退化为按原始标识校验，严禁静默放行
+    }
+    for (const raw of appNames) {
+      const app = raw.trim()
+      const matched = findMacApp(apps, app)
+      const target: ComputerAppTarget = matched
+        ? {
+            requested: app,
+            name: matched.name,
+            fileName: matched.fileName,
+            bundleId: matched.bundleId,
+          }
+        : { requested: app }
+      assertAppAllowed(app, target, allowlists)
+    }
+  }
 
   /** 查权限；缺了先重启一次助手再查（授权之后旧进程看不到新权限），30 秒内不重复重启 */
   async function permissions(signal: AbortSignal): Promise<PermissionStatus> {
@@ -150,6 +221,9 @@ export function createComputerExecutor(options: ComputerExecutorOptions): Comput
       )
     }
 
+    const allowlists = allowlistsFor(invocation, context)
+    await enforceMacAllowlist([params.app], allowlists, signal)
+
     const status = await permissions(signal)
     if (!status.accessibility || !status.screenRecording) {
       return clientToolFailure('permission', present(permissionMessage(status)))
@@ -178,6 +252,7 @@ export function createComputerExecutor(options: ComputerExecutorOptions): Comput
           helper,
           productName: presentation.productName,
           namespace: presentation.namespace,
+          allowlistsFor,
         })
       : null
 
@@ -217,10 +292,23 @@ export function createComputerExecutor(options: ComputerExecutorOptions): Comput
   return {
     namespace: CLIENT_TOOL_NAMESPACE.computer,
     async call(invocation, context) {
-      const execute = () =>
-        invocation.tool === COMPUTER_TOOL.runActions
-          ? runComputerActions(invocation, context, single)
-          : single(invocation, context)
+      const execute = async () => {
+        if (invocation.tool === COMPUTER_TOOL.runActions) {
+          const allowlists = allowlistsFor(invocation, context)
+          if (
+            allowlists.some((list) => list !== undefined) &&
+            !validateComputerActions(invocation.arguments)
+          ) {
+            const actions = (invocation.arguments as { actions: { arguments: { app: string } }[] })
+              .actions
+            const apps = actions.map((step) => step.arguments.app)
+            if (win) await win.preflightAllowlist(apps, allowlists, context.signal)
+            else await enforceMacAllowlist(apps, allowlists, context.signal)
+          }
+          return runComputerActions(invocation, context, single)
+        }
+        return single(invocation, context)
+      }
       try {
         return await (options.selfGuard
           ? options.selfGuard.run(invocation, context, options.helper, execute)
@@ -289,6 +377,9 @@ function failureOf(
 ): ClientToolCallResponse {
   const failure = (kind: string, message: string) => clientToolFailure(kind, present(message))
   if (signal.aborted) return failure('failed', 'The call was cancelled.')
+  if (error instanceof AppNotAllowedError) {
+    return clientToolFailure('blocked', error.message, { ...error.detail })
+  }
   if (error instanceof HelperError) {
     switch (error.kind) {
       case 'permission':

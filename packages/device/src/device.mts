@@ -36,9 +36,11 @@ import {
   DEVICE_AUTOSTART_CHANGED,
   DEVICE_AUTOSTART_EXTENSION,
 } from '../../protocol/src/device-autostart.mjs'
+import { DEVICE_COMPUTER_USE_CHANGED } from '../../protocol/src/device-computer-use.mjs'
 import { HARNESS_INSTALL_NOTIFICATION } from '../../protocol/src/device-harness-install.mjs'
 import { DEVICE_POWER_CHANGED } from '../../protocol/src/device-power.mjs'
 import type { DeviceSettingsSnapshot } from '../../protocol/src/device-settings.mjs'
+import type { DirectWsEndpointInfo, DirectWsPrincipal } from '../../protocol/src/direct-ws.mjs'
 import { EXTERNAL_SOURCES_EXTENSION } from '../../protocol/src/external-sources.mjs'
 import { FEISHU_EXTENSION } from '../../protocol/src/feishu.mjs'
 import { HARNESS_CONFIG_NOTIFICATION } from '../../protocol/src/harness-config.mjs'
@@ -73,8 +75,13 @@ import { DeviceBackground } from './background.mjs'
 import { ClientToolInvoker } from './client-tool-invoke.mjs'
 import { ClientToolRouter } from './client-tools.mjs'
 import { CodexTitles } from './codex-titles.mjs'
+import { ComputerUseRouter } from './computer-use-routing.mjs'
 import type { ControlChannel, ControlState } from './control.mjs'
 import { DeviceAutostart } from './device-autostart.mjs'
+import {
+  type DeviceComputerUseOptions,
+  DeviceComputerUseRuntime,
+} from './device-computer-use-runtime.mjs'
 import { DeviceLayer } from './device-layer.mjs'
 import type { ProcessLimits } from './device-processes.mjs'
 import { DeviceTools } from './device-tools.mjs'
@@ -167,6 +174,10 @@ export interface DeviceOptions {
   /** 设备进程自己的状态目录，设备库 device.sqlite 放在里面 */
   stateDir: string
   chromeBinary?: string
+  /** 可选的工作机本地 Computer Use 运行时配置；不传时保持默认关闭 */
+  computerUse?: Omit<DeviceComputerUseOptions, 'stateDir' | 'onChanged' | 'log'>
+  /** 可选的只读直连 WSS 端点信息查询钩子（默认关闭） */
+  directWsInfo?: () => DirectWsEndpointInfo | null
   /**
    * 设备级的工作区第一次启用时，要不要从各引擎现有的项目导入。
    * 默认要。只有测试会关：和导入无关的测试不想让设备进程自己另开连接去读上游。
@@ -317,11 +328,13 @@ export class DeviceServer {
     runtime: Record<string, unknown> | null,
     native: boolean,
     chromeRouting = true,
+    computerRouting = true,
   ): Record<string, unknown> {
     const values = this.control?.state?.snapshot.values ?? this.options.clientToolSettings
     return prepareSessionTools(params, harness, runtime, native, values, {
       tasks: this.tasks !== null,
       deviceChrome: chromeRouting && this.chrome?.status.enabled === true,
+      deviceComputerUse: computerRouting && this.computerUse?.status.enabled === true,
       desktopNamespaces: this.host.clientTools
         .executors(null)
         .flatMap((peer) => [...peer.clientToolNamespaces]),
@@ -393,6 +406,9 @@ export class DeviceServer {
   private readonly approvals: DeviceApprovals
   private readonly timedApprovals: TimedApprovals
   private readonly chrome: DeviceChromeRuntime | null
+  readonly computerUse: DeviceComputerUseRuntime | null
+  readonly computerUseRouter: ComputerUseRouter | null
+  private directWsInfoProvider: (() => DirectWsEndpointInfo | null) | null = null
   /** 设备层的工作树。这台机器上没有 git 时是 null */
   readonly worktrees: Worktrees | null
   readonly worktreeLife: WorktreeLife | null
@@ -539,10 +555,26 @@ export class DeviceServer {
           )
         : null
     if (this.chrome) info.extensions.push(EXTENSION.remoteChrome)
+    this.directWsInfoProvider = options.directWsInfo ?? null
+    this.computerUse = options.computerUse
+      ? new DeviceComputerUseRuntime({
+          ...options.computerUse,
+          stateDir: options.stateDir,
+          onChanged: (status) =>
+            this.announce(DEVICE_COMPUTER_USE_CHANGED, status, EXTENSION.deviceComputerUse),
+          log,
+        })
+      : null
+    this.computerUseRouter = this.computerUse ? new ComputerUseRouter(this.computerUse) : null
+    if (this.computerUse) info.extensions.push(EXTENSION.deviceComputerUse)
     const taskTiming = { ...DEFAULT_TASK_TIMING, ...options.tasks?.timing }
     this.taskTiming = taskTiming
     this.deviceTools = new DeviceTools(log)
-    registerAutomationGuide(this.deviceTools, () => this.chrome?.status.enabled === true)
+    registerAutomationGuide(
+      this.deviceTools,
+      () => this.chrome?.status.enabled === true,
+      () => this.computerUse?.status.enabled === true,
+    )
     // litch_tasks 是第一个注册者：调用从哪条连接来都由设备进程答
     registerTasksTool(this.deviceTools, {
       tasks: () => this.tasks,
@@ -974,9 +1006,11 @@ export class DeviceServer {
       log,
     })
     const chrome = this.chrome
+    const computerUseRouter = this.computerUseRouter
     const router = new ClientToolRouter({
       timedApproval: (threadId, category) =>
         this.timedApprovals.active(threadId, category) !== null,
+      ...(computerUseRouter ? { computerUse: computerUseRouter } : {}),
       ...(chrome
         ? {
             remoteChrome: new RemoteChromeRouter(chrome),
@@ -1133,8 +1167,8 @@ export class DeviceServer {
             .map((source) => source.id),
         )
       },
-      prepareSession: (params, harness, runtime, native, chromeRouting) =>
-        this.prepareSession(params, harness, runtime, native, chromeRouting),
+      prepareSession: (params, harness, runtime, native, chromeRouting, computerRouting) =>
+        this.prepareSession(params, harness, runtime, native, chromeRouting, computerRouting),
       resumeTools: this.resumeTools,
       clientTools: router,
       clientInvoke,
@@ -1153,6 +1187,8 @@ export class DeviceServer {
       approvals: this.approvals,
       timedApprovals: this.timedApprovals,
       chrome: this.chrome,
+      computerUse: this.computerUse,
+      directWsInfo: () => this.directWsInfo(),
       harnessConfigChanged: (params) =>
         this.announce(HARNESS_CONFIG_NOTIFICATION.changed, params, EXTENSION.harnessConfig),
       harnessEnvNames: (harness) => this.harnessEnvNames(harness),
@@ -1418,13 +1454,32 @@ export class DeviceServer {
     }
   }
 
+  /** 绑定或更新只读直连 WSS 端点查询源 */
+  setDirectWsInfo(provider: (() => DirectWsEndpointInfo | null) | null): void {
+    this.directWsInfoProvider = provider
+  }
+
+  /** 查询当前直连 WSS 端点只读信息（未开启时返回 null） */
+  directWsInfo(): DirectWsEndpointInfo | null {
+    return this.directWsInfoProvider?.() ?? null
+  }
+
+  /** 查询当前已接入连接绑定的直连主体列表（只读，供上层策略与测试核验） */
+  connectedPrincipals(): readonly (DirectWsPrincipal | null)[] {
+    return [...this.sessions].map((session) => session.principal)
+  }
+
   /** 聚合面上进来了一条客户端连接。返回值接在这条连接的接收端上 */
-  attach(wire: Wire, deviceAdmin = false): WireHandlers {
+  attach(
+    wire: Wire,
+    deviceAdmin = false,
+    principal: DirectWsPrincipal | null = null,
+  ): WireHandlers {
     if (this.closed) {
       wire.close()
       return { message() {}, close() {} }
     }
-    const session = new ClientSession(this.host, wire, deviceAdmin)
+    const session = new ClientSession(this.host, wire, deviceAdmin, principal)
     this.sessions.add(session)
     return {
       message: (text) => session.receive(text),
@@ -1838,6 +1893,7 @@ export class DeviceServer {
     // 经理先关（在途的重置当场取消、留着等下次起来续做），再等飞书收尾：
     // 飞书的命令行收尾要一会儿，先等它的话，重置会在这段空档里撞上“设备正在关闭”被记成失败
     await this.managers.close()
+    if (this.computerUse) await this.computerUse.close()
     await feishuClose
     this.worktreeLife?.stop()
     this.titles.close()

@@ -200,6 +200,10 @@ export const EXTENSION = {
    */
   clientApprovals: 'clientApprovals',
   remoteChrome: 'remoteChrome',
+  /** 可选去 SSH 设备端 WSS/TLS 鉴权直连端点与只读元数据查询（direct-ws.mts）。 */
+  directWs: 'directWs',
+  /** 工作机本地 Computer Use 运行时与双端路由（device-computer-use.mts）。 */
+  deviceComputerUse: 'deviceComputerUse',
   /**
    * 模型请求在重试：harness 自己重试失败的模型请求时，订阅着会话的连接收到 litch/turn/apiRetry/updated
    * （第几次、最多几次、原因；重试结束时为空），失败那次流出来的半截回答随之撤掉（api-retry.mts，

@@ -170,8 +170,28 @@ async function main(): Promise<void> {
       if (!(await control.ready(CONTROL_READY_MS)))
         log('适配器主进程还没有把各 harness 的状态送过来，先就绪，到了再补')
     }
-    listeners = await listenDeviceEndpoints(args.listen, proxySocket, (wire, admin) =>
-      device.attach(wire, admin),
+    listeners = await listenDeviceEndpoints(
+      args.listen,
+      proxySocket,
+      (wire, admin, principal) => device.attach(wire, admin, principal ?? null),
+      undefined,
+      args.directWs
+        ? {
+            adapterHome: dirname(args.stateDir),
+            bind: args.directWs.bind,
+            port: args.directWs.port,
+            auth: {
+              ...(args.directWs.jwksUrl ? { jwksUrl: args.directWs.jwksUrl } : {}),
+              issuerKeys: args.directWs.issuerKeys,
+              allowedIssuers: args.directWs.allowedIssuers,
+            },
+            log,
+            onReady: (listener) => {
+              device.setDirectWsInfo(() => listener.info())
+              log(`直连 WSS 已开启：${listener.url}（device_id=${listener.identity.device_id}）`)
+            },
+          }
+        : undefined,
     )
     void device.attachments.start()
   } catch (error) {

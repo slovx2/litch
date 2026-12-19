@@ -7,8 +7,14 @@ import { chmodSync, existsSync, readdirSync, rmSync } from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
 import { type RawData, WebSocket, WebSocketServer } from 'ws'
+import type { DirectWsPrincipal } from '../../protocol/src/direct-ws.mjs'
 import { ensureParent } from '../../shared/src/util.mjs'
 import { websocketShutdown } from '../../shared/src/websocket-shutdown.mjs'
+import {
+  type DirectWsListener,
+  type DirectWsServerOptions,
+  listenDirectWs,
+} from './direct-ws-server.mjs'
 import type { Connector, Wire, WireHandlers } from './wire.mjs'
 
 function textOf(data: RawData): string {
@@ -99,19 +105,36 @@ interface ProxyHeartbeat {
   timeoutMs: number
 }
 
-/** 代理与本机入口都经过系统权限检查。Windows 默认管道 ACL 不允许其他普通用户发起双向 RPC。 */
+export type DirectWsEndpointOptions = Omit<DirectWsServerOptions, 'attach'> & {
+  /** 可选钩子：收到启动后的直连监听器，供设备查询端点信息 */
+  onReady?: (listener: DirectWsListener) => void
+}
+
+/** 代理与本机入口都经过系统权限检查。Windows 默认管道 ACL 不允许其他普通用户发起双向 RPC。可选直连 WSS 默认关闭。 */
 export async function listenDeviceEndpoints(
   local: string,
   proxy: string | undefined,
-  attach: (wire: Wire, deviceAdmin: true) => WireHandlers,
+  attach: (wire: Wire, deviceAdmin: boolean, principal?: DirectWsPrincipal | null) => WireHandlers,
   proxyHeartbeat: ProxyHeartbeat = { everyMs: 20_000, timeoutMs: 30_000 },
+  directWs?: DirectWsEndpointOptions,
 ): Promise<Listener[]> {
   const listeners: Listener[] = []
-  const accept = (wire: Wire) => attach(wire, true)
+  const accept = (wire: Wire) => attach(wire, true, null)
   try {
     listeners.push(await listenUnix(local, accept))
     if (proxy && proxy !== local)
       listeners.push(await listenUnix(proxy, accept, proxyHeartbeat, PROXY_DEFLATE))
+    if (directWs) {
+      const { onReady, ...wsOptions } = directWs
+      const listener = await listenDirectWs({
+        ...wsOptions,
+        heartbeat: wsOptions.heartbeat ?? proxyHeartbeat,
+        // 直连 WSS 连接默认不赋予本机管理员权限，已核验的 principal 绑定到连接上下文供权限策略消费
+        attach: (wire, principal) => attach(wire, false, principal),
+      })
+      onReady?.(listener)
+      listeners.push(listener)
+    }
     return listeners
   } catch (error) {
     await Promise.allSettled(listeners.map((listener) => listener.close()))

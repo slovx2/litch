@@ -246,6 +246,8 @@ export const evaluate: Tool = async (call) => {
     ),
   )
   if ('dialog' in raced) return call.done(page, 'The expression opened a dialog.')
+  const postRefusal = await call.admitPage(page)
+  if (postRefusal) return postRefusal
   const reply = raced.value
   const secrets = [...before, ...(await passwordValues(page))]
   if (reply.exceptionDetails) {

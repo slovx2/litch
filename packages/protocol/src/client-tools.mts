@@ -37,6 +37,8 @@ export interface ClientToolsDeclaration {
   /** 明确声明可执行 litch_browser.run_actions。 */
   browserActions?: boolean
   chromeTargetRouting?: 1
+  /** 明确声明支持 Computer Use 双端路由（sessionDevice / controller）。 */
+  computerTargetRouting?: 1
   /** Litch 桌面端报的自己是哪台（声明了 litch_machine 时带）。设备进程按它列出、挑选桌面端 */
   desktop?: ClientToolsDesktopInfo
 }
