@@ -18,6 +18,14 @@ export interface DeviceArgs {
   wrapUp?: boolean
   /** --wrap-up-reminder：没有主进程在管设置时提不提醒收尾。没写就没有它（缺省提醒） */
   wrapUpReminder?: boolean
+  /** 可选直连 WSS 监听参数（默认关闭，显式开启才启用） */
+  directWs?: {
+    bind: string
+    port: number
+    jwksUrl?: string
+    issuerKeys: { kid?: string; publicKey: string }[]
+    allowedIssuers: string[]
+  }
 }
 
 export const USAGE = [
@@ -30,6 +38,12 @@ export const USAGE = [
   '没有适配器主进程管设置时（直接起设备进程）才看的，可以不写：',
   '  --wrap-up on|off           新会话的 litch_sessions 带不带 wrap_up、规则要不要求每回合收尾（默认 on）',
   '  --wrap-up-reminder on|off  模型没调 litch_sessions.wrap_up 时要不要开回合提醒（默认 on；--wrap-up off 时不提醒）',
+  '可选直连 WSS/TLS 入口（默认关闭）：',
+  '  --direct-ws-bind HOST      直连 WSS 监听地址（例如 127.0.0.1 或 0.0.0.0）',
+  '  --direct-ws-port PORT      直连 WSS 监听端口（0-65535）',
+  '  --direct-ws-jwks-url URL   可选控制面 JWKS 刷新地址',
+  '  --direct-ws-issuer-key K   可选静态 Ed25519 公钥（[kid=]base64url，可重复）',
+  '  --direct-ws-issuer ISS     可选允许签发者（可重复）',
 ].join('\n')
 
 const HARNESS_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
@@ -57,6 +71,11 @@ export function parseArgs(argv: string[]): DeviceArgs {
   const upstreams: { id: string; path: string }[] = []
   const processes: Partial<ProcessLimits> = {}
   const switches: { wrapUp?: boolean; wrapUpReminder?: boolean } = {}
+  let directWsBind: string | null = null
+  let directWsPort: number | null = null
+  let directWsJwksUrl: string | undefined
+  const directWsIssuerKeys: { kid?: string; publicKey: string }[] = []
+  const directWsIssuers: string[] = []
   for (let index = 0; index < argv.length; index++) {
     const flag = argv[index]
     const value = argv[index + 1]
@@ -73,6 +92,42 @@ export function parseArgs(argv: string[]): DeviceArgs {
       if (value !== 'on' && value !== 'off')
         throw new Error(`${flag} 要写 on 或 off，收到的是 ${value}\n${USAGE}`)
       switches[toggle] = value === 'on'
+      index++
+      continue
+    }
+    if (flag === '--direct-ws-bind') {
+      if (!value?.trim()) throw new Error(`--direct-ws-bind 后面缺少地址\n${USAGE}`)
+      directWsBind = value.trim()
+      index++
+      continue
+    }
+    if (flag === '--direct-ws-port') {
+      if (value === undefined || !/^\d+$/.test(value) || Number(value) > 65535)
+        throw new Error(`--direct-ws-port 要写 0 到 65535 之间的整数，收到的是 ${value}\n${USAGE}`)
+      directWsPort = Number(value)
+      index++
+      continue
+    }
+    if (flag === '--direct-ws-jwks-url') {
+      if (!value?.trim()) throw new Error(`--direct-ws-jwks-url 后面缺少地址\n${USAGE}`)
+      directWsJwksUrl = value.trim()
+      index++
+      continue
+    }
+    if (flag === '--direct-ws-issuer-key') {
+      if (!value?.trim()) throw new Error(`--direct-ws-issuer-key 后面缺少公钥\n${USAGE}`)
+      const eq = value.indexOf('=')
+      if (eq > 0) {
+        directWsIssuerKeys.push({ kid: value.slice(0, eq), publicKey: value.slice(eq + 1) })
+      } else {
+        directWsIssuerKeys.push({ publicKey: value.trim() })
+      }
+      index++
+      continue
+    }
+    if (flag === '--direct-ws-issuer') {
+      if (!value?.trim()) throw new Error(`--direct-ws-issuer 后面缺少签发者\n${USAGE}`)
+      directWsIssuers.push(value.trim())
       index++
       continue
     }
@@ -95,11 +150,31 @@ export function parseArgs(argv: string[]): DeviceArgs {
     }
   }
   if (listen === null || stateDir === null) throw new Error(`--listen 和 --state 都要给\n${USAGE}`)
+  const hasDirectWs =
+    directWsBind !== null ||
+    directWsPort !== null ||
+    directWsJwksUrl !== undefined ||
+    directWsIssuerKeys.length > 0 ||
+    directWsIssuers.length > 0
+  if (hasDirectWs && directWsPort === null) {
+    throw new Error(`启用直连 WSS 时必须指定 --direct-ws-port\n${USAGE}`)
+  }
   return {
     listen,
     stateDir,
     upstreams,
     ...(Object.keys(processes).length ? { processes } : {}),
     ...switches,
+    ...(hasDirectWs
+      ? {
+          directWs: {
+            bind: directWsBind ?? '127.0.0.1',
+            port: directWsPort as number,
+            ...(directWsJwksUrl ? { jwksUrl: directWsJwksUrl } : {}),
+            issuerKeys: directWsIssuerKeys,
+            allowedIssuers: directWsIssuers,
+          },
+        }
+      : {}),
   }
 }

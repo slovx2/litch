@@ -1,0 +1,21 @@
+{
+  "extension": "directWs",
+  "description": "Opt-in direct WSS/TLS authenticated endpoint on the device service (/litch/v1/ws) using short-lived EdDSA (Ed25519) JWS tokens bound to device_id and pinned TLS certificate SHA-256 fingerprint.",
+  "clientCapabilities": {
+    "litchExtensions": ["directWs"]
+  },
+  "runtimeInfo": {
+    "device.extensions": ["directWs"]
+  },
+  "clientToDevice": {
+    "litch/directWs/info": {
+      "params": {},
+      "result": "DirectWsEndpointInfo",
+      "description": "Read-only query returning local NIC candidate IPs (no LAN scan), bound port, device_id, device_public_key, and tls_cert_sha256."
+    }
+  },
+  "transport": {
+    "urlTemplate": "wss://<bind>:<port>/litch/v1/ws",
+    "auth": "Authorization: Bearer <EdDSA-JWS> on HTTP upgrade, or first WebSocket JSON auth frame within 5000ms. Required claims: iss, sub, tenant_id, aud (=== device_id), role, scopes, jti (single-use anti-replay), iat, exp (exp - iat <= 120s)."
+  }
+}

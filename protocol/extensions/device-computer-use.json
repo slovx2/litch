@@ -1,0 +1,26 @@
+{
+  "extension": "deviceComputerUse",
+  "description": "Opt-in local Computer Use runtime on the session device with explicit dual-end routing (sessionDevice | controller), deviceId/turn pinning, optional per-turn appAllowlist, and zero cross-end fallback.",
+  "clientCapabilities": {
+    "litchExtensions": ["deviceComputerUse"],
+    "litchClientTools": {
+      "computerTargetRouting": 1
+    }
+  },
+  "runtimeInfo": {
+    "device.extensions": ["deviceComputerUse"]
+  },
+  "clientToDevice": {
+    "litch/deviceComputerUse/status": {
+      "params": {},
+      "result": "DeviceComputerUseStatus"
+    }
+  },
+  "deviceToClient": {
+    "litch/deviceComputerUse/changed": "DeviceComputerUseStatus"
+  },
+  "routing": {
+    "targetLocation": ["sessionDevice", "controller"],
+    "hardGuardrails": "Each action binds to an explicit deviceId, session, turn, and optional appAllowlist. Offline, locked, permission-denied, declined, or disconnected/reconnected targets must fail explicitly and never silently fall back to the other execution end."
+  }
+}

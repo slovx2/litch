@@ -32,6 +32,7 @@ import {
   noClientToolExecutor,
   pickClientToolExecutor,
 } from '../../shared/src/client-tool-executor.mjs'
+import type { ComputerUseRouter } from './computer-use-routing.mjs'
 import { requestChromeApproval } from './remote-chrome-approval.mjs'
 import type { RemoteChromeRouter } from './remote-chrome-routing.mjs'
 import { type UnattendedRole, unattendedNotice } from './unattended.mjs'
@@ -56,6 +57,8 @@ export interface ClientToolPeer {
   readonly desktop: ClientToolsDesktopInfo | null
   readonly remoteChrome?: boolean
   readonly chromeTargetRouting?: boolean
+  readonly deviceComputerUse?: boolean
+  readonly computerTargetRouting?: boolean
   /**
    * 把一次调用转给这条连接的客户端。frame 是上游发来的原样请求；客户端的答复交给 onAnswer。
    * 返回客户端看到的请求号（和这条连接上别的待答请求撞了时会换一个）
@@ -87,6 +90,7 @@ interface Call {
 export interface ClientToolRouterOptions {
   enabled?(harness: string, namespace: string): boolean
   remoteChrome?: RemoteChromeRouter
+  computerUse?: ComputerUseRouter
   chromeHostLabel?(): string
   projectChromeApproval?(prompt: RemoteChromePrompt): () => void
   chromeFullAccess?(harness: string, threadId: string): Promise<boolean>
@@ -241,6 +245,7 @@ export class ClientToolRouter {
     }
     const executor = this.pick(call)
     if (this.routeChrome(call, executor)) return
+    if (this.routeComputerUse(call, executor)) return
     if (executor) this.deliver(call, executor)
     else if (!call.grace)
       call.grace = setTimeout(() => {
@@ -249,6 +254,7 @@ export class ClientToolRouter {
         current.grace = null
         const late = this.pick(current)
         if (this.routeChrome(current, late)) return
+        if (this.routeComputerUse(current, late)) return
         if (late) this.deliver(current, late)
         else this.finish(current, noClientToolExecutor(current.namespace), '没有能执行的连接')
       }, this.options.graceMs)
@@ -377,6 +383,79 @@ export class ClientToolRouter {
         // 审批等待期间设备或 harness 可以关闭浏览器；迟到的答复不能恢复执行权。
         return this.options.enabled?.(call.harness, call.namespace) === false ? null : decision
       },
+    })
+    if (!routed) return false
+    if (call.grace) clearTimeout(call.grace)
+    call.grace = null
+    call.remote = abort
+    void routed.then((result) => {
+      if (this.calls.get(call.key) !== call) return
+      this.send(call, { id: call.upstreamId, result })
+      this.settle(call)
+    })
+    return true
+  }
+
+  private routeComputerUse(call: Call, executor: ClientToolPeer | null): boolean {
+    const router = this.options.computerUse
+    if (!router || call.namespace !== 'litch_computer' || !isObject(call.frame.params)) return false
+    const raw = call.frame.params
+    if (
+      typeof raw.tool !== 'string' ||
+      typeof raw.callId !== 'string' ||
+      !call.threadId ||
+      !call.turnId
+    )
+      return false
+    const params: ClientToolCallParams = {
+      threadId: call.threadId,
+      turnId: call.turnId,
+      callId: raw.callId,
+      namespace: call.namespace,
+      tool: raw.tool,
+      arguments: raw.arguments,
+    }
+    const scope = { harness: call.harness, threadId: call.threadId, turnId: call.turnId }
+    const abort = new AbortController()
+    const desktop =
+      executor?.ready && executor.clientToolNamespaces.supports('litch_computer', raw.tool)
+        ? executor
+        : null
+    const routed = router.route(scope, params, {
+      negotiated: desktop?.deviceComputerUse === true || desktop?.computerTargetRouting === true,
+      signal: abort.signal,
+      controller: desktop
+        ? {
+            id: desktop.id,
+            deviceId: desktop.desktop?.hostname || desktop.id,
+            hostLabel: desktop.desktop?.name || desktop.desktop?.hostname || 'Litch desktop',
+            ready: () => desktop.ready,
+            call: async (forwarded, signal) => {
+              call.executor = desktop
+              const unattended = this.unattendedOf(call.threadId)
+              const result = await this.callDesktop(
+                desktop,
+                call.harness,
+                {
+                  id: `computer-use:${randomUUID()}`,
+                  method: 'item/tool/call',
+                  params: unattended ? { ...forwarded, litchUnattended: unattended } : forwarded,
+                },
+                signal,
+              )
+              if (
+                !isObject(result) ||
+                typeof result.success !== 'boolean' ||
+                !Array.isArray(result.contentItems)
+              )
+                return clientToolFailure(
+                  'failed',
+                  'The Computer Use controller disconnected or did not reply. It will not fall back to sessionDevice.',
+                )
+              return result as unknown as ClientToolCallResponse
+            },
+          }
+        : null,
     })
     if (!routed) return false
     if (call.grace) clearTimeout(call.grace)
@@ -559,6 +638,7 @@ export class ClientToolRouter {
   /** 会话真正离开运行时或归档、删除时释放状态；单条连接退订不代表会话卸载。 */
   threadClosed(harness: string, threadId: string): void {
     this.options.remoteChrome?.endSession(harness, threadId)
+    this.options.computerUse?.endSession(harness, threadId)
     for (const call of [...this.calls.values()])
       if (call.harness === harness && call.threadId === threadId)
         this.finish(
@@ -596,6 +676,7 @@ export class ClientToolRouter {
   /** 回合结束：撤回待答调用、清掉发起者；已了结记录仍挡住恢复会话时补发的旧调用。 */
   turnEnded(harness: string, turnId: string): void {
     this.options.remoteChrome?.endTurn(harness, turnId)
+    this.options.computerUse?.endTurn(harness, turnId)
     this.managedTurns.delete(harness + sep + turnId)
     this.chromeOrigin.delete(harness + sep + turnId)
     for (const call of [...this.calls.values()])
@@ -612,13 +693,20 @@ export class ClientToolRouter {
 
   interrupt(harness: string, threadId: string, turnId: unknown): void {
     const turn = this.running.get(threadId)
-    if (!this.options.remoteChrome || turn?.harness !== harness || turn.turnId !== turnId) return
-    this.options.remoteChrome.endTurn(harness, turn.turnId)
+    if (turn?.harness !== harness || turn.turnId !== turnId) return
+    if (!this.options.remoteChrome && !this.options.computerUse) return
+    this.options.remoteChrome?.endTurn(harness, turn.turnId)
+    this.options.computerUse?.endTurn(harness, turn.turnId)
     for (const call of [...this.calls.values()])
       if (call.remote && call.harness === harness && call.turnId === turn.turnId)
         this.finish(
           call,
-          clientToolFailure('failed', 'The user interrupted this Chrome call.'),
+          clientToolFailure(
+            'failed',
+            call.namespace === 'litch_computer'
+              ? 'The user interrupted this Computer Use call.'
+              : 'The user interrupted this Chrome call.',
+          ),
           '回合已打断',
         )
   }

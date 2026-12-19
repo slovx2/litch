@@ -10,7 +10,7 @@ import { EXTENSION } from '../../protocol/src/device.mjs'
 import { taskCardsSettingKey } from '../../protocol/src/session-tree.mjs'
 import { installSharedAutomationSkills } from '../../shared/src/automation-skills.mjs'
 import { isAutomationSpec, withAutomationGuide } from '../../shared/src/automation-tools.mjs'
-import { DEVICE_CHROME_GUIDE } from './automation-guide.mjs'
+import { DEVICE_CHROME_GUIDE, DEVICE_COMPUTER_USE_GUIDE } from './automation-guide.mjs'
 import { managerTools, ruleSettings } from './manager-rules.mjs'
 import { isObject } from './wire.mjs'
 
@@ -21,7 +21,12 @@ export function prepareSessionTools(
   runtime: Record<string, unknown> | null,
   native: boolean,
   values: Record<string, unknown> | undefined,
-  options: { tasks: boolean; desktopNamespaces?: readonly string[]; deviceChrome?: boolean },
+  options: {
+    tasks: boolean
+    desktopNamespaces?: readonly string[]
+    deviceChrome?: boolean
+    deviceComputerUse?: boolean
+  },
 ): Record<string, unknown> {
   if (params.ephemeral === true) return params
   if (!Array.isArray(runtime?.extensions) || !runtime.extensions.includes(EXTENSION.clientTools))
@@ -68,19 +73,34 @@ export function prepareSessionTools(
   if (dynamicTools.some(isAutomationSpec)) installSharedAutomationSkills()
   if (!dynamicTools.length) return rest
   const guided = withAutomationGuide(dynamicTools)
+  const needsChromeGuide =
+    options.deviceChrome &&
+    dynamicTools.some((spec) => isObject(spec) && spec.name === 'litch_browser')
+  const needsComputerGuide =
+    options.deviceComputerUse &&
+    dynamicTools.some((spec) => isObject(spec) && spec.name === 'litch_computer')
   return {
     ...rest,
     dynamicTools:
-      options.deviceChrome &&
-      dynamicTools.some((spec) => isObject(spec) && spec.name === 'litch_browser')
-        ? guided.map((spec) =>
-            isObject(spec) && spec.name === 'litch_browser'
-              ? {
-                  ...spec,
-                  instructions: [spec.instructions, DEVICE_CHROME_GUIDE].filter(Boolean).join('\n'),
-                }
-              : spec,
-          )
+      needsChromeGuide || needsComputerGuide
+        ? guided.map((spec) => {
+            if (!isObject(spec)) return spec
+            if (needsChromeGuide && spec.name === 'litch_browser') {
+              return {
+                ...spec,
+                instructions: [spec.instructions, DEVICE_CHROME_GUIDE].filter(Boolean).join('\n'),
+              }
+            }
+            if (needsComputerGuide && spec.name === 'litch_computer') {
+              return {
+                ...spec,
+                instructions: [spec.instructions, DEVICE_COMPUTER_USE_GUIDE]
+                  .filter(Boolean)
+                  .join('\n'),
+              }
+            }
+            return spec
+          })
         : guided,
   }
 }
