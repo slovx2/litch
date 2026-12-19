@@ -20,6 +20,14 @@ import {
 } from '../../../protocol/src/feishu.mjs'
 import { ProtocolError } from '../../../shared/src/protocol-contract.mjs'
 import { preparePrivateStorage } from '../external/secrets-files.mjs'
+import type { RestrictedImAttachmentRef } from '../group-turn-queue.mjs'
+import {
+  type ImBotTarget,
+  ImRoutingError,
+  type RestrictedImDispatcher,
+  resolveRestrictedRouteTarget,
+  validateBotTarget,
+} from '../im-dual-mode.mjs'
 import { type ManagerStore, managerNow } from '../manager-store.mjs'
 import type { DeviceReviews } from '../reviews.mjs'
 import {
@@ -39,7 +47,7 @@ import { FeishuCredentials } from './credentials.mjs'
 import { escapeExternal } from './format.mjs'
 import { FeishuInbox } from './inbox.mjs'
 import { FeishuIssueThreads } from './issue-threads.mjs'
-import { ImMessages, openImMessages } from './messages.mjs'
+import { ImMessages, openImMessages, type StoredMessage } from './messages.mjs'
 import { FeishuOutbox } from './outbox.mjs'
 import { REACTION_SCOPE } from './permissions.mjs'
 import { FeishuInboxReactions } from './reactions.mjs'
@@ -135,6 +143,19 @@ export class DeviceFeishuService {
   private starting?: Promise<boolean>
   /** 应用绑到（或改绑到）这位经理之后调；设备在这里给经理装上飞书工具 */
   managerBound: ((managerId: string) => void) | null = null
+  /** 受限服务独立分发器；设备进程初始化时注入。 */
+  restrictedDispatcher: RestrictedImDispatcher | null = null
+  /** 受限来信未办理（如服务不可达）时的可选回调。 */
+  onRestrictedUnhandled:
+    | ((info: {
+        appId: string
+        chatId: string
+        messageId: string
+        serviceId: string
+        code: string
+        reason: string
+      }) => Promise<void> | void)
+    | null = null
 
   constructor(options: DeviceFeishuOptions) {
     this.options = options
@@ -316,6 +337,14 @@ export class DeviceFeishuService {
       log: options.log,
     })
     this.records.onStored((message, source) => this.inbox.stored(message, source))
+    this.inbox.onRestrictedMessage = (app, message) => this.dispatchRestricted(app, message)
+    this.inbox.onManagerOthersBlocked = (app, message) => {
+      this.store.audit(app.appId, this.now(), {
+        action: 'manager_others_blocked',
+        by: 'device',
+        detail: { chatId: message.chatId, chatKind: message.chatKind, senderId: message.senderId },
+      })
+    }
     this.inbox.onQueued((entry) => {
       this.reactions.queued(entry)
       this.wake.tick()
@@ -348,6 +377,7 @@ export class DeviceFeishuService {
     const { bindings } = this
     this.records.p2p = {
       bound: (appId, openId) => bindings.bound(appId, openId) !== null,
+      acceptUnbound: (appId) => this.store.app(appId)?.binding?.targetKind === 'restricted_service',
       chat: (appId, chatId) => {
         const binding = bindings.byChat(appId, chatId)
         return binding
@@ -766,6 +796,7 @@ export class DeviceFeishuService {
           if (other && other.appId !== app.appId) fail('feishu_manager_taken')
         }
         updated.managerId = params.managerId
+        delete updated.binding
       }
       if (params.enabled !== undefined) updated.enabled = params.enabled
       if (params.ackReaction !== undefined) updated.ackReaction = params.ackReaction
@@ -785,6 +816,256 @@ export class DeviceFeishuService {
     this.changed(next.appId)
     if (params.managerId) this.managerBound?.(params.managerId)
     return this.view(next)
+  }
+
+  /**
+   * 显式设置应用的双模式绑定目标（私人助手直连 vs 受限服务）：
+   * - 连接生命周期与 managerId 解耦；切换目标时清空该应用的旧受限待发队列，不迁移上下文或重放旧消息；
+   * - 严禁在 restricted_service 或其按群覆盖中混入私人经理。
+   */
+  setTarget(appId: string, expectedRevision: number, target: ImBotTarget): FeishuApp {
+    const now = this.now()
+    let validated: ImBotTarget
+    try {
+      validated = validateBotTarget(target, {
+        managerExists: (id) => {
+          const manager = this.store.managers.manager(id)
+          return Boolean(manager && manager.status !== 'ended')
+        },
+        isManagerId: (id) => this.store.managers.manager(id) !== null,
+      })
+    } catch (error) {
+      if (error instanceof ImRoutingError) fail(error.code)
+      throw error
+    }
+    const next = this.store.transaction(() => {
+      const app = this.store.app(appId) ?? fail('feishu_app_not_found')
+      if (app.revision !== expectedRevision) fail('feishu_revision_conflict')
+      const updated: FeishuAppRecord = { ...app, revision: app.revision + 1, binding: validated }
+      if (validated.targetKind === 'manager') {
+        const other = this.store.appForManager(validated.managerId)
+        if (other && other.appId !== app.appId) fail('feishu_manager_taken')
+        updated.managerId = validated.managerId
+      } else {
+        updated.managerId = null
+      }
+      this.store.saveApp(updated)
+      this.store.audit(app.appId, now, {
+        action: 'app_target_updated',
+        by: 'admin',
+        detail:
+          validated.targetKind === 'manager'
+            ? {
+                targetKind: 'manager',
+                managerId: validated.managerId,
+                allowOthersConfirmed: validated.allowOthersConfirmed,
+              }
+            : {
+                targetKind: 'restricted_service',
+                defaultServiceId: validated.defaultServiceId,
+              },
+      })
+      return updated
+    })
+    this.restrictedDispatcher?.clearPendingByPrefix(`feishu:${appId}:`)
+    this.reconcile(next.appId)
+    this.changed(next.appId)
+    if (validated.targetKind === 'manager') this.managerBound?.(validated.managerId)
+    return this.view(next)
+  }
+
+  /** 为受限服务模式的已准入群设置或清除按群覆盖分派（仅限受限服务间，严禁混入私人经理）。 */
+  setGroupRouteOverride(
+    appId: string,
+    expectedRevision: number,
+    chatId: string,
+    serviceId: string | null,
+  ): FeishuApp {
+    const app = this.store.app(appId) ?? fail('feishu_app_not_found')
+    const binding = app.binding
+    if (!binding || binding.targetKind !== 'restricted_service') {
+      return fail('feishu_not_restricted_service')
+    }
+    if (!this.chats.active(appId, chatId)) return fail('feishu_chat_not_admitted')
+    const overrides = { ...(binding.groupRouteOverrides ?? {}) }
+    if (serviceId === null) delete overrides[chatId]
+    else overrides[chatId] = serviceId
+    return this.setTarget(appId, expectedRevision, {
+      targetKind: 'restricted_service',
+      defaultServiceId: binding.defaultServiceId,
+      ...(Object.keys(overrides).length > 0 ? { groupRouteOverrides: overrides } : {}),
+    })
+  }
+
+  /** 读取应用当前的绑定目标（含向后兼容旧版 managerId 的视图）。 */
+  targetOf(appId: string): ImBotTarget | null {
+    const app = this.store.app(appId)
+    if (!app) return null
+    if (app.binding) return app.binding
+    if (app.managerId) {
+      return { targetKind: 'manager', managerId: app.managerId, allowOthersConfirmed: true }
+    }
+    return null
+  }
+
+  private dispatchRestricted(app: FeishuAppRecord, message: StoredMessage): void {
+    const binding = app.binding
+    if (!binding || binding.targetKind !== 'restricted_service') return
+    const isManagerId = (id: string) => this.store.managers.manager(id) !== null
+    const groupAdmitted =
+      message.chatKind === 'group' ? this.chats.active(app.appId, message.chatId) : false
+    const route = resolveRestrictedRouteTarget(
+      binding,
+      message.chatKind,
+      message.chatId,
+      groupAdmitted,
+      isManagerId,
+    )
+    if (!route.ok) {
+      this.store.audit(app.appId, this.now(), {
+        action: 'restricted_rejected',
+        by: 'device',
+        detail: { chatId: message.chatId, messageId: message.messageId, code: route.code },
+      })
+      return
+    }
+    const dispatcher = this.restrictedDispatcher
+    if (!dispatcher) {
+      this.store.audit(app.appId, this.now(), {
+        action: 'restricted_rejected',
+        by: 'device',
+        detail: {
+          chatId: message.chatId,
+          messageId: message.messageId,
+          code: 'IM_SERVICE_UNREACHABLE',
+        },
+      })
+      return
+    }
+    const parent = message.parentId ? this.messages.get(app.appId, message.parentId) : null
+    const rawAttachments = [
+      ...this.messages.attachments(app.appId, message.messageId).map((att) => ({
+        messageId: message.messageId,
+        att,
+      })),
+      ...(parent
+        ? this.messages.attachments(app.appId, parent.messageId).map((att) => ({
+            messageId: parent.messageId,
+            att,
+          }))
+        : []),
+    ]
+    const attachments: RestrictedImAttachmentRef[] = rawAttachments.map(({ att }, idx) => ({
+      index: idx + 1,
+      name: att.name,
+      kind: att.kind,
+      ...(att.size !== undefined ? { size: att.size } : {}),
+      fileKey: att.fileKey,
+    }))
+    const senderName =
+      this.bindings.bound(app.appId, message.senderId)?.name ||
+      this.messages.memberName(app.appId, message.chatId, message.senderId) ||
+      undefined
+    const result = dispatcher.dispatch({
+      platform: 'feishu',
+      botId: app.appId,
+      serviceId: route.serviceId,
+      chatKind: message.chatKind,
+      chatId: message.chatId,
+      messageId: message.messageId,
+      senderId: message.senderId,
+      ...(senderName ? { senderName } : {}),
+      text: message.text ?? '',
+      ...(parent?.text ? { quote: { messageId: parent.messageId, text: parent.text } } : {}),
+      ...(attachments.length ? { attachments } : {}),
+      receivedAt: message.createTime,
+      recheckRoute: () => {
+        const latest = this.store.app(app.appId)
+        if (!latest?.enabled || latest.binding?.targetKind !== 'restricted_service') {
+          return {
+            ok: false,
+            code: 'IM_TARGET_INVALID',
+            reason: 'Feishu app is disabled or no longer bound to a restricted service.',
+          }
+        }
+        const admittedNow =
+          message.chatKind === 'group' ? this.chats.active(app.appId, message.chatId) : false
+        const rechecked = resolveRestrictedRouteTarget(
+          latest.binding,
+          message.chatKind,
+          message.chatId,
+          admittedNow,
+          isManagerId,
+        )
+        if (!rechecked.ok) return rechecked
+        if (rechecked.serviceId !== route.serviceId) {
+          return {
+            ok: false,
+            code: 'IM_TARGET_INVALID',
+            reason: `Group route changed from "${route.serviceId}" to "${rechecked.serviceId}"; old queued message aborted.`,
+          }
+        }
+        return { ok: true }
+      },
+      reply: async (text) => {
+        const api = this.api(app.appId)
+        if (!api) throw new Error('Feishu app connection is unavailable.')
+        const content = JSON.stringify({ text })
+        const response = await api.call(
+          'POST',
+          `/open-apis/im/v1/messages/${encodeURIComponent(message.messageId)}/reply`,
+          { body: { msg_type: 'text', content } },
+        )
+        const data = (response.data ?? {}) as Record<string, unknown>
+        return {
+          status: 'sent',
+          ...(typeof data.message_id === 'string' ? { receipt: data.message_id } : {}),
+        }
+      },
+      downloadAttachment: async (att) => {
+        const match = rawAttachments[att.index - 1]
+        if (!match) throw new Error('Attachment not found in current message.')
+        const saved = await this.records.download(app.appId, match.messageId, match.att.fileKey)
+        if (!saved.downloadedPath)
+          throw new Error('Attachment download did not yield a local path.')
+        return {
+          path: saved.downloadedPath,
+          ...(typeof saved.size === 'number' ? { bytes: saved.size } : {}),
+          name: saved.name,
+        }
+      },
+      onUnhandled: async (failure) => {
+        this.store.audit(app.appId, this.now(), {
+          action: 'restricted_rejected',
+          by: 'device',
+          detail: {
+            chatId: message.chatId,
+            messageId: message.messageId,
+            serviceId: route.serviceId,
+            code: failure.code,
+          },
+        })
+        await this.onRestrictedUnhandled?.({
+          appId: app.appId,
+          chatId: message.chatId,
+          messageId: message.messageId,
+          serviceId: route.serviceId,
+          code: failure.code,
+          reason: failure.reason,
+        })
+      },
+    })
+    if (result.dispatched) {
+      this.store.audit(app.appId, this.now(), {
+        action: 'restricted_dispatched',
+        by: 'device',
+        detail: {
+          chatId: message.chatId,
+          messageId: message.messageId,
+          serviceId: route.serviceId,
+        },
+      })
+    }
   }
 
   remove(appId: string, expectedRevision: number): void {

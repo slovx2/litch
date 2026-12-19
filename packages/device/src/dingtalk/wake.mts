@@ -30,7 +30,9 @@ export function requestDetails(service: DeviceDingTalkService, record: RequestRe
     ...attachments.map((item) => item.code),
     message.webhook?.url ?? '',
     trustedOriginal?.message.webhook?.url ?? '',
-    service.api?.credentials.appSecret ?? '',
+    service.apiForScope(record.scope)?.credentials.appSecret ??
+      service.api?.credentials.appSecret ??
+      '',
   ]
   const clean = (text: string) => scrub(text, protectedValues)
   const candidates = new Set<number>()
@@ -93,9 +95,25 @@ export class DingTalkWake {
   }
 
   private async attempt(): Promise<void> {
-    const { store, host, seconds: now, signal } = this.service
-    const config = store.config()
-    if (!host || !config?.enabled || signal.aborted) return
+    const { store, host, signal } = this.service
+    if (!host || signal.aborted) return
+    // 仅唤醒绑定私人经理的机器人；受限服务机器人走独立分发器，绝不参与跨人攒批。
+    const bots = store
+      .bots()
+      .filter(
+        (bot) =>
+          bot.enabled && bot.binding?.targetKind !== 'restricted_service' && Boolean(bot.managerId),
+      )
+    for (const config of bots) {
+      if (signal.aborted || this.service.stopped) return
+      await this.attemptBot(config)
+    }
+  }
+
+  private async attemptBot(config: import('./store.mjs').DingTalkBotConfig): Promise<void> {
+    const { store, host, seconds: now } = this.service
+    const signal = this.service.botSignal(config.botId)
+    if (!host || !config.enabled || signal.aborted) return
     const manager = host.manager(config.managerId)
     // 暂停的经理有可能恢复，此时不丢已经保存的请求。
     if (manager?.status !== 'active') return
@@ -128,7 +146,7 @@ export class DingTalkWake {
     if (!installed && host.installTools(manager) === 'pending') return
     const eventId = `dingtalk-${randomUUID()}`
     const prepare = () => {
-      if (signal.aborted || store.config()?.scope !== config.scope) return null
+      if (signal.aborted || store.bot(config.botId)?.scope !== config.scope) return null
       const records = list()
       if (!records.length) return null
       const entries = records.map((record) => {

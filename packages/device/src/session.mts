@@ -132,6 +132,14 @@ import type { RecoveryActions } from './recovery-actions.mjs'
 import { Relay } from './relay.mjs'
 import type { DeviceChromeRuntime } from './remote-chrome-runtime.mjs'
 import type { RestartResume } from './restart-resume.mjs'
+import {
+  assertWithinRestrictedCwd,
+  parseRestrictedSessionSpec,
+  RESTRICTED_SESSION_FIELD,
+  type RestrictedSessionRegistry,
+  type RestrictedSessionSpec,
+  TURN_PRINCIPAL_POLICY_FIELD,
+} from './restricted-session.mjs'
 import type { DeviceReviewsRpc } from './reviews.mjs'
 import { classify } from './routes.mjs'
 import { describeDevice } from './service-info.mjs'
@@ -141,10 +149,16 @@ import { sessionTreeCall } from './session-methods.mjs'
 import {
   requireSupportedPermission,
   requiresPermissionConfirmation,
+  restrictedSessionPermissions,
 } from './session-permissions.mjs'
 import type { SessionTree } from './session-tree.mjs'
 import { DEVICE_TASK_PREFIX, type DeviceTasks } from './tasks.mjs'
 import type { ThreadIndex } from './thread-index.mjs'
+import {
+  PrincipalPolicyError,
+  parseTurnPrincipalPolicy,
+  type TurnPrincipalRegistry,
+} from './turn-principal-policy.mjs'
 import type { TurnRecoveryObserver } from './turn-recovery.mjs'
 import { unattendedReply } from './unattended.mjs'
 import { type ForwardedRequest, INTERNAL_ID_PREFIX, UpstreamLink } from './upstream.mjs'
@@ -211,7 +225,10 @@ export interface SessionHost {
     native: boolean,
     chromeRouting: boolean,
     computerRouting?: boolean,
+    restricted?: boolean,
   ): Record<string, unknown>
+  restrictedSessions?: RestrictedSessionRegistry
+  turnPolicies?: TurnPrincipalRegistry
 
   turnNotices?: import('./turn-notices.mjs').TurnNotices
   readStates?: import('./thread-read-state.mjs').ThreadReadStates
@@ -1198,15 +1215,75 @@ export class ClientSession implements ClientToolPeer {
     // 要在新工作树里建会话（worktrees 扩展的 litchWorktree）：设备层先建工作树、换掉 cwd，参数本身不带给引擎；
     // 没声明这项扩展的连接带了也当不认识的参数丢掉
     const wantsWorktree = method === 'thread/start' && fields !== null && 'litchWorktree' in fields
+    const hasRestrictedField =
+      method === 'thread/start' && fields !== null && RESTRICTED_SESSION_FIELD in fields
+    const hasTurnPolicyField =
+      method === 'turn/start' && fields !== null && TURN_PRINCIPAL_POLICY_FIELD in fields
+    let restrictedSpec: RestrictedSessionSpec | null = null
+    if (hasRestrictedField) {
+      try {
+        restrictedSpec = parseRestrictedSessionSpec(fields[RESTRICTED_SESSION_FIELD])
+      } catch (error) {
+        throw new ProtocolError(-32602, error instanceof Error ? error.message : String(error))
+      }
+      if (wantsWorktree)
+        throw new ProtocolError(
+          -32602,
+          '[PRINCIPAL_POLICY_INVALID] Restricted sessions cannot create unmanaged worktrees.',
+        )
+    }
     // harness 是聚合面的扩展参数，上游没声明认识它，不能带过去
     const dropped = [
       ...(keepHarness ? [] : ['harness']),
       ...withhold,
       ...(wantsWorktree ? ['litchWorktree'] : []),
+      ...(hasRestrictedField ? [RESTRICTED_SESSION_FIELD] : []),
+      ...(hasTurnPolicyField ? [TURN_PRINCIPAL_POLICY_FIELD] : []),
     ]
     let params = fields
     if (fields && dropped.some((key) => key in fields))
       params = Object.fromEntries(Object.entries(fields).filter(([key]) => !dropped.includes(key)))
+    // 受限会话禁止通过 thread/fork 逃逸为普通会话，也禁止在运行中通过 turn/steer 插话。
+    if (
+      params &&
+      method === 'thread/fork' &&
+      typeof params.threadId === 'string' &&
+      this.host.restrictedSessions?.isRestricted(params.threadId)
+    ) {
+      throw new ProtocolError(
+        -32600,
+        '[PRINCIPAL_POLICY_TOOL_FORBIDDEN] Restricted sessions cannot be forked into standard sessions.',
+      )
+    }
+    if (
+      params &&
+      method === 'turn/steer' &&
+      typeof params.threadId === 'string' &&
+      this.host.restrictedSessions?.isRestricted(params.threadId)
+    ) {
+      throw new ProtocolError(
+        -32600,
+        '[PRINCIPAL_POLICY_IDENTITY_LOCKED] Interjecting via turn/steer into a restricted session turn is forbidden.',
+      )
+    }
+    if (restrictedSpec && params) {
+      try {
+        const safeCwd = assertWithinRestrictedCwd(
+          restrictedSpec.cwd,
+          typeof params.cwd === 'string' && params.cwd.trim() ? params.cwd : restrictedSpec.cwd,
+        )
+        const requestedPermission =
+          typeof params.permissions === 'string' ? params.permissions : undefined
+        const safePerm = restrictedSessionPermissions(requestedPermission, {
+          native: link.dialect.clientToolsByDevice === true,
+          runtime: link.facts.runtime,
+        })
+        params = { ...params, cwd: safeCwd, ...safePerm }
+      } catch (error) {
+        if (error instanceof PrincipalPolicyError) throw new ProtocolError(-32602, error.message)
+        throw error
+      }
+    }
     // 普通分叉、侧聊均为普通会话，不能继承没有身份绑定的经理工具和规则。
     if (
       params &&
@@ -1295,11 +1372,14 @@ export class ClientSession implements ClientToolPeer {
     if (params && method === 'thread/unarchive' && typeof params.threadId === 'string')
       this.host.archives.userUnarchiving(params.threadId)
     // 建会话带的 litch_sessions 换成设备进程按设置给的那份（“每回合收尾”开关、这个 harness 的“任务卡”开关，
-    // session-tree.mts 的 currentSessionTools）
+    // session-tree.mts 的 currentSessionTools）；受限会话跳过 litch_sessions 替换，交由 prepareSession 硬裁剪。
     if (params && method === 'thread/start') {
-      const tools = this.host.sessionTree.currentSessionTools(params.dynamicTools, link.harness)
-      if (tools) params = { ...params, dynamicTools: tools }
+      if (!restrictedSpec) {
+        const tools = this.host.sessionTree.currentSessionTools(params.dynamicTools, link.harness)
+        if (tools) params = { ...params, dynamicTools: tools }
+      }
       if (
+        !restrictedSpec &&
         link.dialect.clientToolsByDevice &&
         this.declared.has(EXTENSION.nativeBackgroundWake) &&
         supportsNativeBackground(link.facts.runtime?.cliBuild)
@@ -1331,10 +1411,49 @@ export class ClientSession implements ClientToolPeer {
         link.dialect.clientToolsByDevice === true,
         this.remoteChrome,
         this.deviceComputerUse,
+        restrictedSpec !== null,
       )
     // 应答回来之后要记的（一个请求只有一个 after）；没成时要收拾的
     const afterwards: ((result: unknown) => void)[] = []
     const failures: (() => void)[] = []
+    if (restrictedSpec) {
+      const registeredSpec = restrictedSpec
+      afterwards.push((result) => {
+        const thread = isObject(result) ? result.thread : null
+        if (isObject(thread) && typeof thread.id === 'string') {
+          this.host.restrictedSessions?.register(thread.id, link.harness, registeredSpec)
+        }
+      })
+    }
+    if (params && method === 'turn/start' && typeof params.threadId === 'string') {
+      const restrictedThread = this.host.restrictedSessions?.get(params.threadId)
+      if (restrictedThread) {
+        const threadId = params.threadId
+        if (!this.host.turnPolicies) {
+          throw new ProtocolError(
+            -32600,
+            '[PRINCIPAL_POLICY_MISSING] Restricted turn policy registry is unavailable.',
+          )
+        }
+        try {
+          const policy = hasTurnPolicyField
+            ? parseTurnPrincipalPolicy(fields?.[TURN_PRINCIPAL_POLICY_FIELD])
+            : this.host.turnPolicies.requireTurnPolicy(threadId)
+          this.host.turnPolicies.beginTurn(threadId, policy, undefined, restrictedThread.serviceId)
+        } catch (error) {
+          throw new ProtocolError(-32602, error instanceof Error ? error.message : String(error))
+        }
+        afterwards.push((result) => {
+          const turn = isObject(result) && isObject(result.turn) ? result.turn : null
+          if (typeof turn?.id === 'string') {
+            this.host.turnPolicies?.attachTurnId(threadId, turn.id)
+          }
+        })
+        failures.push(() => {
+          this.host.turnPolicies?.endTurn(threadId)
+        })
+      }
+    }
     if (params && link.dialect.clientToolsByDevice) {
       const given = params
       afterwards.push((result) => {

@@ -21,6 +21,7 @@ import type {
 import { assertStoreFormat, initializeStoreFormat } from '../../shared/src/store-format.mjs'
 import { ensureParent } from '../../shared/src/util.mjs'
 import type { ThreadInstructions } from './codex-instructions.mjs'
+import type { RestrictedSessionRecord, RestrictedSessionStore } from './restricted-session.mjs'
 
 /**
  * 迁移，第 n 项把 user_version 从 n 升到 n+1。只往后加，已经发出去的不改：
@@ -184,6 +185,14 @@ const MIGRATIONS: readonly string[] = [
   `CREATE TABLE cut_short_threads(thread_id TEXT PRIMARY KEY) WITHOUT ROWID;`,
   `CREATE TABLE idle_compact_turns(thread_id TEXT NOT NULL, turn_id TEXT NOT NULL,
      PRIMARY KEY(thread_id, turn_id)) WITHOUT ROWID;`,
+  // 受限会话边界持久化：重启后仍维持受限模式、工作目录边界与路由索引。
+  `CREATE TABLE restricted_sessions(
+     thread_id TEXT PRIMARY KEY,
+     service_id TEXT NOT NULL,
+     route_key TEXT,
+     body TEXT NOT NULL
+   ) WITHOUT ROWID;
+   CREATE INDEX restricted_sessions_by_route ON restricted_sessions(route_key);`,
 ]
 
 export const SESSION_SCHEMA_VERSION = MIGRATIONS.length
@@ -308,7 +317,7 @@ const TOOL_HEAD_CACHE = 4000
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-export class SessionStore {
+export class SessionStore implements RestrictedSessionStore {
   private readonly db: DatabaseSync
   private readonly lineage = new Map<string, LineageRow>()
   private readonly toolHeadCache = new Map<string, readonly ToolHead[] | null>()
@@ -1161,5 +1170,41 @@ export class SessionStore {
   setOption(harness: string, key: string, value: unknown): void {
     if (value === null || value === undefined) this.run('clearOption', harness, key)
     else this.run('setOption', harness, key, JSON.stringify(value))
+  }
+
+  // ---------- 受限会话（Restricted Session） ----------
+
+  getRestrictedSession(threadId: string): RestrictedSessionRecord | null {
+    const row = this.db
+      .prepare('SELECT body FROM restricted_sessions WHERE thread_id=?')
+      .get(threadId)
+    return row ? (JSON.parse(String(row.body)) as RestrictedSessionRecord) : null
+  }
+
+  listRestrictedSessions(): RestrictedSessionRecord[] {
+    return this.db
+      .prepare('SELECT body FROM restricted_sessions')
+      .all()
+      .map((row) => JSON.parse(String(row.body)) as RestrictedSessionRecord)
+  }
+
+  saveRestrictedSession(record: RestrictedSessionRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO restricted_sessions(thread_id, service_id, route_key, body) VALUES(?, ?, ?, ?)
+         ON CONFLICT(thread_id) DO UPDATE SET service_id=excluded.service_id, route_key=excluded.route_key, body=excluded.body`,
+      )
+      .run(record.threadId, record.serviceId, record.routeKey ?? null, JSON.stringify(record))
+  }
+
+  deleteRestrictedSession(threadId: string): void {
+    this.db.prepare('DELETE FROM restricted_sessions WHERE thread_id=?').run(threadId)
+  }
+
+  findRestrictedSessionByRoute(routeKey: string): RestrictedSessionRecord | null {
+    const row = this.db
+      .prepare('SELECT body FROM restricted_sessions WHERE route_key=? LIMIT 1')
+      .get(routeKey)
+    return row ? (JSON.parse(String(row.body)) as RestrictedSessionRecord) : null
   }
 }

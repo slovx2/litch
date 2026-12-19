@@ -196,6 +196,8 @@ const sleep = (delay: number) => new Promise((resolve) => setTimeout(resolve, de
 export interface FeishuP2pHooks {
   /** 发送人已绑定（没撤销） */
   bound(appId: string, openId: string): boolean
+  /** 受限服务模式下允许未配对私聊用户直接入库并进入受限分发，不触发私人经理配对码。 */
+  acceptUnbound?(appId: string, openId: string): boolean
   /** 私聊 chat_id 对应的绑定；active 是还绑着，since 是绑定时间（秒） */
   chat(
     appId: string,
@@ -422,6 +424,11 @@ export class FeishuRecords {
     if (incoming.chatKind === 'p2p') {
       if (incoming.senderType !== 'user') return
       if (!this.p2p.bound(appId, incoming.senderId)) {
+        if (this.p2p.acceptUnbound?.(appId, incoming.senderId)) {
+          this.store(appId, incoming, 'event')
+          this.advance(appId, incoming.chatId, incoming.createTime)
+          return
+        }
         const sender =
           isObject(data.sender) && isObject(data.sender.sender_id) ? data.sender.sender_id : {}
         this.p2p.unbound(appId, {
