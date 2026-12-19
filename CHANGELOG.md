@@ -5,6 +5,20 @@ The project is still private in `package.json`; this file tracks release notes
 for maintainers preparing the next public release and does not change package
 versioning or publishing metadata.
 
+## 0.61.1（2026-12-19）
+
+### 中文
+
+- 已保存账号的 Antigravity 进程重启时自动核对账号身份；核对通过后，有后台命令运行时也可继续原会话。
+- 修复 Antigravity 在同一进程中接回会话且工具清单变化时，沿用旧工具连接导致 Litch 设备工具加载超时的问题。
+- 修复手机经理对话中打开其他类别报告预览时可能出现的渲染错误。在对话中点击决策、建议、请你做或报告编号会直接打开条目卡，保留列表筛选条件，查看报告不会自动标记已阅。
+
+### English
+
+- Automatically verifies saved account identity when Antigravity restarts, allowing existing sessions to continue even while background commands are running.
+- Fixed Antigravity tool-list timeouts when resuming a session in the same process after its available Litch tools change.
+- Fixed a rendering error when previewing a report from another category in mobile manager chat. Tapping a decision, suggestion, request, or report number in chat now opens its card over the conversation while keeping list filters intact, and viewing a report no longer marks it as read automatically.
+
 ## 0.61.0（2026-12-16）
 
 ### 中文
