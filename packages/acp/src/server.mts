@@ -257,19 +257,27 @@ function withJitter(ms: number, jitter: boolean): number {
   return Math.max(1, Math.round(ms * factor))
 }
 
-function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> {
+function sleepWithSignal(
+  ms: number,
+  signal: AbortSignal,
+  registerClose?: (wake: () => void) => () => void,
+): Promise<void> {
   if (ms <= 0 || signal.aborted) return Promise.resolve()
   return new Promise<void>((resolve) => {
-    const onAbort = () => {
+    let settled = false
+    let unregisterClose: (() => void) | null = null
+    const done = () => {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      unregisterClose?.()
       resolve()
     }
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort)
-      resolve()
-    }, ms)
+    const timer = setTimeout(done, ms)
     timer.unref?.()
-    signal.addEventListener('abort', onAbort, { once: true })
+    signal.addEventListener('abort', done, { once: true })
+    if (registerClose) unregisterClose = registerClose(done)
   })
 }
 
@@ -402,6 +410,8 @@ export class AcpServer {
   private readonly locks = new Map<string, Promise<unknown>>()
   /** 独立于协议请求锁的接回串行队列：防止后台 drive.attach 与并发 resume/settings 交错改写同一会话的桥。 */
   private readonly attachLocks = new Map<string, Promise<unknown>>()
+  /** 按 agent 代次登记的退避唤醒回调：进程退出时立即唤醒正在该代次退避等待的重试，不继续起新进程。 */
+  private readonly generationCloseWaiters = new Map<number, Set<() => void>>()
   private readonly terminalLogin = new TerminalLogin(() => this.runtime.terminalLogin())
   // 正在 session/load 回放的会话：这期间的更新归到这里
   private readonly replays = new Map<string, Projection>()
@@ -1332,6 +1342,11 @@ export class AcpServer {
 
   // agent 进程退出了：在跑的回合按失败收尾，会话都要重新接上（下一回合时，见 attach）
   private agentClosed(error: Error, agent: AgentHandle, own: boolean): void {
+    const closeWaiters = this.generationCloseWaiters.get(agent.generation)
+    if (closeWaiters) {
+      this.generationCloseWaiters.delete(agent.generation)
+      for (const wake of [...closeWaiters]) wake()
+    }
     this.agyVerification.delete(agent.generation)
     this.clientTools.clearGeneration(agent.generation)
     if (!own) void this.terminals.closeAll()
@@ -1467,6 +1482,20 @@ export class AcpServer {
     }
   }
 
+  private watchGenerationClose(generation: number, wake: () => void): () => void {
+    let waiters = this.generationCloseWaiters.get(generation)
+    if (!waiters) {
+      waiters = new Set()
+      this.generationCloseWaiters.set(generation, waiters)
+    }
+    waiters.add(wake)
+    return () => {
+      const current = this.generationCloseWaiters.get(generation)
+      current?.delete(wake)
+      if (current && !current.size) this.generationCloseWaiters.delete(generation)
+    }
+  }
+
   /**
    * 会话要在现在这个 agent 进程里接上（发提示词、改设置之前）。进程换过的：有 session/resume 的接回去，
    * 只有 session/load 的回放一遍（历史以适配器记的为准，回放的丢掉），都没有的接不上。
@@ -1480,24 +1509,76 @@ export class AcpServer {
     const isStopped = () => this.closed || signal.aborted || options.aborted?.() === true
     const startedAt = Date.now()
     const minNextAttemptMs = Math.min(1_500, policy.confirmMs)
+    let lastFailed: {
+      agent: AgentHandle
+      error: AgyBridgeListTimeoutError
+      attempts: number
+    } | null = null
+
+    const abortRetryOnDisconnect = (failed: NonNullable<typeof lastFailed>): never => {
+      const totalMs = Date.now() - startedAt
+      options.timing?.mark('attach.failed', {
+        generation: failed.agent.generation,
+        attempts: failed.attempts,
+        maxAttempts: policy.maxAttempts,
+        totalMs,
+        outcome: 'disconnected',
+      })
+      throw new ProtocolError(-32603, 'Antigravity 进程已退出，未能确认工具清单。')
+    }
+
+    const abortRetryOnBudget = (failed: NonNullable<typeof lastFailed>): never => {
+      const totalMs = Date.now() - startedAt
+      options.timing?.mark('attach.failed', {
+        generation: failed.agent.generation,
+        attempts: failed.attempts,
+        maxAttempts: policy.maxAttempts,
+        totalMs,
+        outcome: 'timeout',
+      })
+      throw new AgyBridgeListTimeoutError(
+        formatBridgeFailure(failed.attempts, totalMs, options.unsubmittedKind),
+        failed.error.closedEarly,
+      )
+    }
 
     for (let attempt = 1; attempt <= policy.maxAttempts; attempt++) {
       if (isStopped()) throw new ProtocolError(-32603, '接回会话已取消。')
+      if (attempt > 1 && lastFailed) {
+        if (lastFailed.agent.connection.closed) abortRetryOnDisconnect(lastFailed)
+        if (policy.budgetMs - (Date.now() - startedAt) < minNextAttemptMs)
+          abortRetryOnBudget(lastFailed)
+      }
       const outcome = await this.serialAttach(id, async () => {
         if (isStopped()) throw new ProtocolError(-32603, '接回会话已取消。')
         if (attempt > 1 && this.live.get(id) !== live)
           throw new ProtocolError(-32603, '会话已卸载，停止接回。')
+        // 退避或排队等待后，发起新尝试前必须重检上次进程断连与重试预算：
+        // 断连或停止绝不因重试起新进程；预算已过期则不再开始新的 session/resume。
+        if (attempt > 1 && lastFailed) {
+          if (lastFailed.agent.connection.closed) abortRetryOnDisconnect(lastFailed)
+          if (policy.budgetMs - (Date.now() - startedAt) < minNextAttemptMs)
+            abortRetryOnBudget(lastFailed)
+        }
         let agent: AgentHandle
         try {
           if (this.closed) throw new Error('适配器正在关闭')
           const runtime = this.agyManaged
             ? await this.pickAgyRuntime(id)
             : await this.agents.pick(id, spoken(live))
-          // pick 可能在等待前一个进程退出；关闭开始后不再启动 agent。
-          if (this.closed) throw new Error('适配器正在关闭')
+          // pick 可能在等待前一个进程退出；关闭、停止或上次重试进程已断连时不再启动 agent。
+          if (this.closed || isStopped()) throw new Error('接回会话已取消')
+          if (attempt > 1 && lastFailed?.agent.connection.closed) abortRetryOnDisconnect(lastFailed)
           agent = await runtime.agent()
         } catch (error) {
+          if (error instanceof ProtocolError) throw error
           throw new ProtocolError(-32603, error instanceof Error ? error.message : String(error))
+        }
+        if (attempt > 1 && lastFailed) {
+          if (isStopped()) throw new ProtocolError(-32603, '接回会话已取消。')
+          if (lastFailed.agent.connection.closed) abortRetryOnDisconnect(lastFailed)
+          if (policy.budgetMs - (Date.now() - startedAt) < minNextAttemptMs)
+            abortRetryOnBudget(lastFailed)
         }
         if (live.generation === agent.generation && live.pendingOverlayRefresh !== 'relaunch') {
           if (live.pendingOverlayRefresh === 'overlay') {
@@ -1619,6 +1700,7 @@ export class AcpServer {
         }
       })
       if (outcome.done) return outcome.agent
+      lastFailed = { agent: outcome.agent, error: outcome.error, attempts: attempt }
       // 锁外决定是否退避重试：避免退避等待占住接回锁，并在停止/断连/卸载/超预算时立刻收口。
       const elapsedMs = Date.now() - startedAt
       const rawDelay = policy.delaysMs[attempt - 1]
@@ -1633,19 +1715,18 @@ export class AcpServer {
         this.live.get(id) === live &&
         remainingAfterDelay >= minNextAttemptMs
       if (!canRetry) {
-        const totalMs = Date.now() - startedAt
-        options.timing?.mark('attach.failed', {
-          generation: outcome.agent.generation,
-          attempts: attempt,
-          maxAttempts: policy.maxAttempts,
-          totalMs,
-          outcome: isStopped() ? 'aborted' : 'timeout',
-        })
-        if (isStopped()) throw new ProtocolError(-32603, '接回会话已取消。')
-        throw new AgyBridgeListTimeoutError(
-          formatBridgeFailure(attempt, totalMs, options.unsubmittedKind),
-          outcome.error.closedEarly,
-        )
+        if (isStopped()) {
+          options.timing?.mark('attach.failed', {
+            generation: outcome.agent.generation,
+            attempts: attempt,
+            maxAttempts: policy.maxAttempts,
+            totalMs: Date.now() - startedAt,
+            outcome: 'aborted',
+          })
+          throw new ProtocolError(-32603, '接回会话已取消。')
+        }
+        if (outcome.agent.connection.closed) abortRetryOnDisconnect(lastFailed)
+        abortRetryOnBudget(lastFailed)
       }
       options.timing?.mark('attach.retry.scheduled', {
         attempt,
@@ -1655,7 +1736,13 @@ export class AcpServer {
         elapsedMs,
         budgetMs: policy.budgetMs,
       })
-      await sleepWithSignal(delayMs, signal)
+      await sleepWithSignal(delayMs, signal, (wake) => {
+        if (outcome.agent.connection.closed) {
+          wake()
+          return () => {}
+        }
+        return this.watchGenerationClose(outcome.agent.generation, wake)
+      })
     }
     throw new AgyBridgeListTimeoutError(
       formatBridgeFailure(policy.maxAttempts, Date.now() - startedAt, options.unsubmittedKind),

@@ -254,7 +254,8 @@ Antigravity 接回会话发生 MCP 工具清单重试时，还会记录 `acp.att
 
 **MCP 工具清单接回重试**：Antigravity 订阅会话在发消息、后台唤醒或定时触发前接回会话时，
 若 agy 未在时限内读取 Litch 的 MCP 工具清单，Litch 会在发出消息前撤销旧桥并轮换新服务名，
-按有限退避策略重试（最多 4 次，总等待上限 30 秒），停止回合或进程退出会立即中止等待。
+按有限退避重试（含首次共最多 4 次，重试预算 30 秒，仅限制退避与是否发起下一次尝试，不含已在途的单次原生接回 RPC 自身超时）。
+停止回合或进程退出会中止等待中的清单确认与退避并停止后续重试，但无法打断已经发出的原生 RPC。
 仍未确认清单时，回合明确报错且不会向 Antigravity 提交该条消息，可稍后直接重发。
 
 **Fork at a turn:** Antigravity subscription sessions can fork at a completed turn with agy 1.5.30
@@ -265,9 +266,12 @@ choose another completed turn. The API key backend does not support forks.
 **MCP tool-list attach retries:** Before sending a message, background wake, or scheduled turn to
 an Antigravity subscription session, if agy does not read Litch’s MCP tool list in time, Litch
 tears down the old bridge, rotates to a new server name, and retries with bounded backoff (up to
-4 attempts within a 30-second total budget). Stopping the turn or process exit cancels the wait
-immediately. If the tool list is still not confirmed, the turn fails with a clear notice that the
-message was not sent, and can be retried later without duplicate submission.
+4 attempts total including the initial attempt, within a 30-second retry budget that governs backoff
+and whether another attempt starts, not a cap on an already in-flight native resume RPC). Stopping
+the turn or process exit cancels pending list confirmation and backoff and stops further retries,
+though it cannot interrupt an already in-flight native RPC. If the tool list is still not confirmed,
+the turn fails with a clear notice that the message was not sent, and can be retried later without
+duplicate submission.
 
 Antigravity 订阅使用你安装的官方 `agy acp`。在桌面或手机打开 **设置 → 设备 → Antigravity → 账号**。
 账号列表显示 Google 邮箱或你起的名字；手机上点一行打开操作菜单。

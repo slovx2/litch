@@ -727,7 +727,12 @@ export class ClientTools {
           if (error) reject(error)
           else resolve()
         }
-        const armTimeout = (ms: number, closedEarly: boolean) => {
+        let deadline = Number.POSITIVE_INFINITY
+        // 截止时间只允许向前缩短，防止重复 onSocketsEmpty 或接近原截止时把超时往后延。
+        const shortenTimeout = (ms: number, closedEarly: boolean) => {
+          const next = Date.now() + ms
+          if (next >= deadline) return
+          deadline = next
           clearTimeout(timer)
           timer = setTimeout(
             () => finish(new AgyBridgeListTimeoutError(undefined, closedEarly)),
@@ -735,7 +740,7 @@ export class ClientTools {
           )
         }
         const alreadyClosedEarly = bridge.everConnected && bridge.activeSockets === 0
-        armTimeout(
+        shortenTimeout(
           alreadyClosedEarly ? Math.min(limitMs, EARLY_CLOSE_GRACE_MS) : limitMs,
           alreadyClosedEarly,
         )
@@ -745,7 +750,7 @@ export class ClientTools {
           reject: (error) => finish(error),
           onSocketsEmpty: () => {
             if (!settled && bridge.everConnected && bridge.activeSockets === 0 && !bridge.listed)
-              armTimeout(Math.min(limitMs, EARLY_CLOSE_GRACE_MS), true)
+              shortenTimeout(Math.min(limitMs, EARLY_CLOSE_GRACE_MS), true)
           },
         }
         let waiters = this.listings.get(key)

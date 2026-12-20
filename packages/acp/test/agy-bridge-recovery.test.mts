@@ -848,3 +848,167 @@ test('后台唤醒 wake() 走同一有限退避重试：前两次超时第 3 次
     await isolated.restore()
   }
 })
+
+test('退避等待期间 agent 进程断连立刻中止重试，绝不因重试拉起新进程', async () => {
+  const isolated = await isolate({
+    CHA_ACP_AGENT: 'agy',
+    CHA_BACKGROUND_SHELL: '0',
+    FAKE_ACP_CAPS: APPEND_CAPS,
+  })
+  const baseEnv: NodeJS.ProcessEnv = {
+    ...isolated.env,
+    CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
+    CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+  }
+  let server = new AcpServer(isolated.home, baseEnv)
+  try {
+    let desktop = await initDesktop(server)
+    const { thread } = await desktop.call('thread/start', {
+      cwd: isolated.cwd,
+      dynamicTools: [MANAGER_TOOLS],
+    })
+    await server.close()
+
+    server = new AcpServer(isolated.home, {
+      ...baseEnv,
+      FAKE_ACP_SKIP_MCP: '1',
+      CHA_AGY_BRIDGE_TIMEOUT_MS: '150',
+      CHA_AGY_BRIDGE_RETRY_DELAYS_MS: '4000,4000,4000',
+      CHA_AGY_BRIDGE_RETRY_BUDGET_MS: '25000',
+    })
+    desktop = await initDesktop(server)
+    await desktop.call('thread/resume', { threadId: thread.id })
+    await desktop.call('turn/start', { threadId: thread.id, input: text('kill during backoff') })
+    // 等首次 150ms 超时并进入 4000ms 退避等待
+    await new Promise((resolve) => setTimeout(resolve, 260))
+    const activeAgent = server.runtime.current()
+    assert.ok(activeAgent)
+    const startedBeforeKill = (await isolated.received()).filter(
+      (entry) => entry.started === true,
+    ).length
+
+    const killAt = Date.now()
+    activeAgent.child.kill('SIGKILL')
+    const completed = await desktop.until(
+      'turn/completed',
+      (params) => params.threadId === thread.id,
+    )
+    const exitMs = Date.now() - killAt
+    assert.equal(completed.turn.status, 'failed')
+    assert.ok(exitMs < 1000, `退避期间进程断连应立刻退出，实际耗时 ${exitMs}ms`)
+    assert.equal(server.runtime.current(), null, '断连中止重试后绝不应拉起新 agent 进程')
+    const received = await isolated.received()
+    assert.equal(
+      received.filter((entry) => entry.started === true).length,
+      startedBeforeKill,
+      '绝不因重试启动新的 agent 进程',
+    )
+    assert.equal(received.filter((entry) => entry.method === 'session/resume').length, 2)
+    assert.equal(received.filter((entry) => entry.method === 'session/prompt').length, 0)
+    assert.deepEqual([...violations], [])
+  } finally {
+    await server.close()
+    await isolated.restore()
+  }
+})
+
+test('退避后排队进入 serialAttach 时若重试预算已过期，不再发起新的 session/resume', async () => {
+  const isolated = await isolate({
+    CHA_ACP_AGENT: 'agy',
+    CHA_BACKGROUND_SHELL: '0',
+    FAKE_ACP_CAPS: APPEND_CAPS,
+  })
+  const baseEnv: NodeJS.ProcessEnv = {
+    ...isolated.env,
+    CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
+    CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+  }
+  let server = new AcpServer(isolated.home, baseEnv)
+  try {
+    let desktop = await initDesktop(server)
+    const { thread } = await desktop.call('thread/start', {
+      cwd: isolated.cwd,
+      dynamicTools: [MANAGER_TOOLS],
+    })
+    await server.close()
+
+    server = new AcpServer(isolated.home, {
+      ...baseEnv,
+      FAKE_ACP_SKIP_MCP: '1',
+      CHA_AGY_BRIDGE_TIMEOUT_MS: '150',
+      CHA_AGY_BRIDGE_RETRY_DELAYS_MS: '80,80,80',
+      CHA_AGY_BRIDGE_RETRY_BUDGET_MS: '480',
+    })
+    desktop = await initDesktop(server)
+    await desktop.call('thread/resume', { threadId: thread.id })
+    await desktop.call('turn/start', { threadId: thread.id, input: text('queue expire') })
+    // 首次 150ms 超时进入 80ms 退避期间，往同会话 attachLocks 队列塞入一个 350ms 占位任务
+    await new Promise((resolve) => setTimeout(resolve, 180))
+    const locks = (server as any).attachLocks as Map<string, Promise<unknown>>
+    const blocker = new Promise<void>((resolve) => setTimeout(resolve, 350))
+    locks.set(thread.id, blocker)
+
+    const completed = await desktop.until(
+      'turn/completed',
+      (params) => params.threadId === thread.id,
+    )
+    assert.equal(completed.turn.status, 'failed')
+    assert.match(
+      completed.turn.error?.message ?? '',
+      /did not read the Litch MCP tool list after 1 attempts.*your message was not sent/,
+    )
+    const received = await isolated.received()
+    assert.equal(
+      received.filter((entry) => entry.method === 'session/resume').length,
+      2,
+      '排队后预算已过期，绝不再发起第 2 次 session/resume',
+    )
+    assert.equal(received.filter((entry) => entry.method === 'session/prompt').length, 0)
+    assert.deepEqual([...violations], [])
+  } finally {
+    await server.close()
+    await isolated.restore()
+  }
+})
+
+test('confirmManagerBridge 中 onSocketsEmpty 重复触发只能缩短、绝不延长原截止时间', async () => {
+  const isolated = await isolate({
+    CHA_ACP_AGENT: 'agy',
+    CHA_BACKGROUND_SHELL: '0',
+    FAKE_ACP_CAPS: APPEND_CAPS,
+  })
+  const server = new AcpServer(isolated.home, {
+    ...isolated.env,
+    CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
+    CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+  })
+  try {
+    const { key } = await server.clientTools.mount('t-shorten', [MANAGER_TOOLS], false, 1)
+    assert.ok(key)
+    const bridge = (server.clientTools as any).bridges.get(key)
+    assert.ok(bridge)
+    bridge.everConnected = true
+    bridge.activeSockets = 1
+
+    const startAt = Date.now()
+    // 原始截止时间仅 140ms；80ms 后（仅剩 60ms）多次触发 onSocketsEmpty，不得被延长为 300ms
+    const confirming = server.clientTools.confirmManagerBridge(key, { timeoutMs: 140 })
+    setTimeout(() => {
+      bridge.activeSockets = 0
+      const waiters = (server.clientTools as any).listings.get(key)
+      if (waiters) {
+        for (const waiter of waiters) waiter.onSocketsEmpty()
+        for (const waiter of waiters) waiter.onSocketsEmpty()
+      }
+    }, 80)
+    await assert.rejects(confirming, /did not read the Litch MCP tool list/)
+    const elapsedMs = Date.now() - startAt
+    assert.ok(
+      elapsedMs < 240,
+      `重复 onSocketsEmpty 不得把原 140ms 截止时间延后，实际耗时 ${elapsedMs}ms`,
+    )
+  } finally {
+    await server.close()
+    await isolated.restore()
+  }
+})
