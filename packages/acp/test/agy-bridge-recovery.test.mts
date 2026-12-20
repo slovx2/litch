@@ -249,7 +249,7 @@ test('confirmManagerBridge 超时时在 attach 内轮换新服务名原地自愈
   }
 })
 
-test('agy 始终不读取 tools/list 时原地重试仍严格失败，绝不跳过校验或发送用户 prompt', async () => {
+test('agy 始终不读取 tools/list 时有限退避重试后仍严格失败，明确未提交消息且绝不发送 prompt', async () => {
   const isolated = await isolate({
     CHA_ACP_AGENT: 'agy',
     CHA_BACKGROUND_SHELL: '0',
@@ -261,6 +261,7 @@ test('agy 始终不读取 tools/list 时原地重试仍严格失败，绝不跳�
     CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
   }
   let server = new AcpServer(isolated.home, baseEnv)
+  const timingEvents: Array<{ event: string; fields: Record<string, unknown> }> = []
   try {
     let desktop = await initDesktop(server)
     const { thread } = await desktop.call('thread/start', {
@@ -269,25 +270,54 @@ test('agy 始终不读取 tools/list 时原地重试仍严格失败，绝不跳�
     })
     await server.close()
 
-    server = new AcpServer(isolated.home, {
-      ...baseEnv,
-      FAKE_ACP_SKIP_MCP: '1',
-    })
+    server = new AcpServer(
+      isolated.home,
+      {
+        ...baseEnv,
+        FAKE_ACP_SKIP_MCP: '1',
+        CHA_AGY_BRIDGE_TIMEOUT_MS: '180',
+        CHA_AGY_BRIDGE_RETRY_DELAYS_MS: '40,80,120',
+        CHA_AGY_BRIDGE_RETRY_BUDGET_MS: '10000',
+      },
+      {
+        path: '',
+        write: (event, fields) => {
+          timingEvents.push({ event, fields: fields ?? {} })
+        },
+        flush: () => {},
+      },
+    )
     desktop = await initDesktop(server)
     const scene = { ...isolated, server, desktop }
     await desktop.call('thread/resume', { threadId: thread.id })
     const failed = await turn(scene, thread.id, text('never send prompt'))
     assert.equal(failed.status, 'failed')
-    assert.match(failed.error?.message ?? '', /did not read the Litch MCP tool list/)
+    assert.match(
+      failed.error?.message ?? '',
+      /did not read the Litch MCP tool list after 4 attempts/,
+    )
+    assert.match(failed.error?.message ?? '', /your message was not sent/)
+    assert.doesNotMatch(failed.error?.message ?? '', /network|proxy/i)
     const received = await isolated.received()
     const resumes = received.filter((entry) => entry.method === 'session/resume')
     const prompts = received.filter((entry) => entry.method === 'session/prompt')
-    assert.equal(resumes.length, 3, '仅原地轮换重试一次，不无限重试')
-    assert.notEqual(
-      resumes[1]?.params?.mcpServers?.[0]?.name,
-      resumes[2]?.params?.mcpServers?.[0]?.name,
-    )
+    // 第 1 条是建空底座会话后同进程注入 TurnOverlay；重启后 4 次尝试均为不同服务名。
+    assert.equal(resumes.length, 5, '默认回合接回最多尝试 4 次，不无限重试')
+    const retryNames = resumes.slice(1).map((entry) => entry.params?.mcpServers?.[0]?.name)
+    assert.equal(new Set(retryNames).size, 4, '每次退避重试必须轮换全新服务名')
     assert.equal(prompts.length, 0, '桥未确认通过清单校验时绝不发送用户 prompt')
+    const attemptEnds = timingEvents.filter((entry) => entry.event === 'acp.attach.attempt.ended')
+    const retries = timingEvents.filter((entry) => entry.event === 'acp.attach.retry.scheduled')
+    const failedEvent = timingEvents.find((entry) => entry.event === 'acp.attach.failed')
+    assert.equal(attemptEnds.length, 4)
+    assert.equal(retries.length, 3)
+    assert.deepEqual(
+      retries.map((entry) => entry.fields.delayMs),
+      [40, 80, 120],
+    )
+    assert.equal(failedEvent?.fields.attempts, 4)
+    assert.equal(failedEvent?.fields.maxAttempts, 4)
+    assert.equal(typeof failedEvent?.fields.totalMs, 'number')
     assert.deepEqual([...violations], [])
   } finally {
     await server.close()
@@ -540,6 +570,281 @@ test('attach 期间并发收到带变更 dynamicTools 的 thread/resume 时，�
   } finally {
     await server.close()
     await new Promise<void>((resolveClose) => scopeServer.close(() => resolveClose()))
+    await isolated.restore()
+  }
+})
+
+test('连续两次 MCP 清单超时后在第 3 次退避重试恢复，只发一次 prompt 并完整记录分次耗时诊断', async () => {
+  const isolated = await isolate({
+    CHA_ACP_AGENT: 'agy',
+    CHA_BACKGROUND_SHELL: '0',
+    FAKE_ACP_CAPS: APPEND_CAPS,
+  })
+  const baseEnv: NodeJS.ProcessEnv = {
+    ...isolated.env,
+    CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
+    CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+  }
+  let server = new AcpServer(isolated.home, baseEnv)
+  const timingEvents: Array<{ event: string; fields: Record<string, unknown> }> = []
+  try {
+    let desktop = await initDesktop(server)
+    const { thread } = await desktop.call('thread/start', {
+      cwd: isolated.cwd,
+      dynamicTools: [MANAGER_TOOLS],
+    })
+    await server.close()
+
+    server = new AcpServer(
+      isolated.home,
+      {
+        ...baseEnv,
+        FAKE_ACP_SKIP_RESUME_MCP_COUNT: '2',
+        CHA_AGY_BRIDGE_TIMEOUT_MS: '180',
+        CHA_AGY_BRIDGE_RETRY_DELAYS_MS: '50,100,200',
+        CHA_AGY_BRIDGE_RETRY_BUDGET_MS: '10000',
+      },
+      {
+        path: '',
+        write: (event, fields) => {
+          timingEvents.push({ event, fields: fields ?? {} })
+        },
+        flush: () => {},
+      },
+    )
+    let toolCalls = 0
+    desktop = await initDesktop(server, () => {
+      toolCalls += 1
+      return { success: true, contentItems: [{ type: 'inputText', text: '{"attempt":3}' }] }
+    })
+    const scene = { ...isolated, server, desktop }
+    await desktop.call('thread/resume', { threadId: thread.id })
+    const recovered = await turn(scene, thread.id, text('tool agy-lazy manager_summary {}'))
+    assert.equal(recovered.status, 'completed')
+    assert.equal(toolCalls, 1)
+    assert.match(
+      recovered.items.find((item: any) => item.type === 'agentMessage')?.text ?? '',
+      /"attempt":3/,
+    )
+    const received = await isolated.received()
+    const resumes = received.filter((entry) => entry.method === 'session/resume')
+    const prompts = received.filter((entry) => entry.method === 'session/prompt')
+    assert.equal(resumes.length, 4, '建会话 1 次 + 接回第 1/2/3 次')
+    assert.equal(prompts.length, 1, '退避重试期间绝不提前发送 prompt，成功后只发一次')
+    const names = resumes.slice(1).map((entry) => entry.params?.mcpServers?.[0]?.name)
+    assert.equal(new Set(names).size, 3, '三次尝试分别使用互不相同的桥服务名')
+    const ends = timingEvents.filter((entry) => entry.event === 'acp.attach.attempt.ended')
+    const retries = timingEvents.filter((entry) => entry.event === 'acp.attach.retry.scheduled')
+    assert.deepEqual(
+      ends.map((entry) => [entry.fields.attempt, entry.fields.outcome]),
+      [
+        [1, 'timeout'],
+        [2, 'timeout'],
+        [3, 'ok'],
+      ],
+    )
+    assert.deepEqual(
+      retries.map((entry) => [
+        entry.fields.attempt,
+        entry.fields.nextAttempt,
+        entry.fields.delayMs,
+      ]),
+      [
+        [1, 2, 50],
+        [2, 3, 100],
+      ],
+    )
+    assert.deepEqual([...violations], [])
+  } finally {
+    await server.close()
+    await isolated.restore()
+  }
+})
+
+test('MCP 退避重试期间不阻塞会话读取，收到 turn/interrupt 立刻中止且不发 prompt', async () => {
+  const isolated = await isolate({
+    CHA_ACP_AGENT: 'agy',
+    CHA_BACKGROUND_SHELL: '0',
+    FAKE_ACP_CAPS: APPEND_CAPS,
+  })
+  const baseEnv: NodeJS.ProcessEnv = {
+    ...isolated.env,
+    CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
+    CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+  }
+  let server = new AcpServer(isolated.home, baseEnv)
+  try {
+    let desktop = await initDesktop(server)
+    const { thread } = await desktop.call('thread/start', {
+      cwd: isolated.cwd,
+      dynamicTools: [MANAGER_TOOLS],
+    })
+    await server.close()
+
+    server = new AcpServer(isolated.home, {
+      ...baseEnv,
+      FAKE_ACP_SKIP_MCP: '1',
+      CHA_AGY_BRIDGE_TIMEOUT_MS: '150',
+      // 设一个较长退避，验证退避期间不持锁、打断立刻退出
+      CHA_AGY_BRIDGE_RETRY_DELAYS_MS: '4000,4000,4000',
+      CHA_AGY_BRIDGE_RETRY_BUDGET_MS: '25000',
+    })
+    desktop = await initDesktop(server)
+    await desktop.call('thread/resume', { threadId: thread.id })
+    await desktop.call('turn/start', { threadId: thread.id, input: text('cancel during backoff') })
+    // 等第 1 次 150ms 超时并进入 4000ms 退避等待
+    await new Promise((resolve) => setTimeout(resolve, 260))
+
+    // 退避期间会话锁与接回锁空闲，thread/read 立即返回
+    const readStart = Date.now()
+    const read = await desktop.call('thread/read', { threadId: thread.id })
+    assert.equal(read.thread.id, thread.id)
+    assert.ok(Date.now() - readStart < 500, '退避等待不得阻塞同会话读取')
+
+    const cancelStart = Date.now()
+    await desktop.call('turn/interrupt', { threadId: thread.id })
+    const completed = await desktop.until(
+      'turn/completed',
+      (params) => params.threadId === thread.id,
+    )
+    const cancelMs = Date.now() - cancelStart
+    assert.equal(completed.turn.status, 'interrupted')
+    assert.ok(cancelMs < 1000, `turn/interrupt 应立刻打断退避等待，实际耗时 ${cancelMs}ms`)
+    const received = await isolated.received()
+    assert.equal(
+      received.filter((entry) => entry.method === 'session/prompt').length,
+      0,
+      '被打断后绝不发送 prompt',
+    )
+    assert.equal(
+      received.filter((entry) => entry.method === 'session/resume').length,
+      2,
+      '被打断后不再发起后续重试',
+    )
+    assert.deepEqual([...violations], [])
+  } finally {
+    await server.close()
+    await isolated.restore()
+  }
+})
+
+test('MCP 退避重试受总预算上限封顶，剩余预算不足时提前收口退出', async () => {
+  const isolated = await isolate({
+    CHA_ACP_AGENT: 'agy',
+    CHA_BACKGROUND_SHELL: '0',
+    FAKE_ACP_CAPS: APPEND_CAPS,
+  })
+  const baseEnv: NodeJS.ProcessEnv = {
+    ...isolated.env,
+    CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
+    CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+  }
+  let server = new AcpServer(isolated.home, baseEnv)
+  try {
+    let desktop = await initDesktop(server)
+    const { thread } = await desktop.call('thread/start', {
+      cwd: isolated.cwd,
+      dynamicTools: [MANAGER_TOOLS],
+    })
+    await server.close()
+
+    server = new AcpServer(isolated.home, {
+      ...baseEnv,
+      FAKE_ACP_SKIP_MCP: '1',
+      CHA_AGY_BRIDGE_TIMEOUT_MS: '220',
+      CHA_AGY_BRIDGE_RETRY_DELAYS_MS: '100,100,100',
+      // 总预算仅够 2 次尝试，不足以发起第 3 次
+      CHA_AGY_BRIDGE_RETRY_BUDGET_MS: '620',
+    })
+    desktop = await initDesktop(server)
+    const scene = { ...isolated, server, desktop }
+    await desktop.call('thread/resume', { threadId: thread.id })
+    const failed = await turn(scene, thread.id, text('budget capped'))
+    assert.equal(failed.status, 'failed')
+    assert.match(
+      failed.error?.message ?? '',
+      /did not read the Litch MCP tool list after 2 attempts/,
+    )
+    assert.match(failed.error?.message ?? '', /your message was not sent/)
+    const resumes = (await isolated.received()).filter((entry) => entry.method === 'session/resume')
+    assert.equal(resumes.length, 3, '建会话 1 次 + 预算内最多 2 次接回尝试')
+    assert.deepEqual([...violations], [])
+  } finally {
+    await server.close()
+    await isolated.restore()
+  }
+})
+
+test('后台唤醒 wake() 走同一有限退避重试：前两次超时第 3 次恢复，持续失败时报回合未提交', async () => {
+  const isolated = await isolate({
+    CHA_ACP_AGENT: 'agy',
+    CHA_BACKGROUND_SHELL: '1',
+    FAKE_ACP_CAPS: APPEND_CAPS,
+  })
+  const baseEnv: NodeJS.ProcessEnv = {
+    ...isolated.env,
+    CHA_AGY_CLI: isolated.env.CHA_ACP_CLI,
+    CHA_AGY_ARGS: isolated.env.CHA_ACP_ARGS,
+  }
+  let server = new AcpServer(isolated.home, baseEnv)
+  try {
+    let desktop = await initDesktop(server)
+    const { thread } = await desktop.call('thread/start', {
+      cwd: isolated.cwd,
+      dynamicTools: [MANAGER_TOOLS],
+    })
+    await server.close()
+
+    // 1. 重启后真实后台命令退出触发 wake()：前 2 次丢弃 MCP，第 3 次退避恢复成功
+    server = new AcpServer(isolated.home, {
+      ...baseEnv,
+      FAKE_ACP_SKIP_RESUME_MCP_COUNT: '2',
+      CHA_AGY_BRIDGE_TIMEOUT_MS: '160',
+      CHA_AGY_BRIDGE_RETRY_DELAYS_MS: '40,80,120',
+      CHA_AGY_BRIDGE_RETRY_BUDGET_MS: '10000',
+    })
+    desktop = await initDesktop(server)
+    await desktop.call('thread/resume', { threadId: thread.id })
+    assert.ok(server.shells)
+    server.shells.start(thread.id, { command: 'printf wake-ok', wakeOnExit: true }, isolated.cwd)
+    const wakeDone = await desktop.until(
+      'turn/completed',
+      (params) => params.threadId === thread.id,
+    )
+    assert.equal(wakeDone.turn.status, 'completed')
+    await server.close()
+
+    // 2. 重启后持续丢弃 MCP：后台唤醒明确报 the turn was not sent to Antigravity，且不发 prompt
+    server = new AcpServer(isolated.home, {
+      ...baseEnv,
+      FAKE_ACP_SKIP_MCP: '1',
+      CHA_AGY_BRIDGE_TIMEOUT_MS: '150',
+      CHA_AGY_BRIDGE_RETRY_DELAYS_MS: '40,80,120',
+      CHA_AGY_BRIDGE_RETRY_BUDGET_MS: '10000',
+    })
+    desktop = await initDesktop(server)
+    await desktop.call('thread/resume', { threadId: thread.id })
+    const promptsBefore = (await isolated.received()).filter(
+      (entry) => entry.method === 'session/prompt',
+    ).length
+    assert.ok(server.shells)
+    server.shells.start(thread.id, { command: 'printf wake-fail', wakeOnExit: true }, isolated.cwd)
+    const wakeFailed = await desktop.until(
+      'turn/completed',
+      (params) => params.threadId === thread.id,
+    )
+    assert.equal(wakeFailed.turn.status, 'failed')
+    assert.match(
+      wakeFailed.turn.error?.message ?? '',
+      /did not read the Litch MCP tool list after 4 attempts.*the turn was not sent to Antigravity/,
+    )
+    const promptsAfter = (await isolated.received()).filter(
+      (entry) => entry.method === 'session/prompt',
+    ).length
+    assert.equal(promptsAfter, promptsBefore, '后台唤醒未通过工具清单校验时绝不发 prompt')
+    assert.deepEqual([...violations], [])
+  } finally {
+    await server.close()
     await isolated.restore()
   }
 })

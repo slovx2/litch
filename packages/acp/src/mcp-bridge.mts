@@ -13,7 +13,14 @@ if (!path || !key) {
 }
 
 const socket = createConnection(path)
+// agent 在建连前就关掉标准输入（例如原生预加载超时）时立刻结束，避免孤立桥进程残留。
+process.stdin.once('end', () => socket.end())
+process.stdin.once('close', () => socket.destroy())
 socket.once('connect', () => {
+  if (process.stdin.readableEnded || process.stdin.destroyed) {
+    socket.destroy()
+    return
+  }
   socket.write(`${JSON.stringify({ key, token: process.env.LITCH_ACP_MCP_TOKEN ?? '' })}\n`)
   // 标准输入在接上之前是暂停的，先到的数据留在缓冲里，接上之后一起转过去
   process.stdin.pipe(socket)

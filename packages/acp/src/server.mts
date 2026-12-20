@@ -180,6 +180,114 @@ const agyErrorGraceMs = (env: NodeJS.ProcessEnv): number => {
   return Number.isFinite(given) && given > 0 ? given : 5_000
 }
 
+/** agy 接回阶段单次确认 MCP 工具清单的超时上限（默认 5 秒，绝不放宽默认等待）。 */
+const agyBridgeConfirmMs = (env: NodeJS.ProcessEnv): number => {
+  const given = Number(env.CHA_AGY_BRIDGE_TIMEOUT_MS)
+  return Number.isFinite(given) && given > 0 ? Math.min(given, 5_000) : 5_000
+}
+
+/**
+ * agy 接回阶段（未发送 prompt 前）的有限退避重试策略：
+ * - turn：回合执行路径（不在会话锁内），覆盖普通消息、后台唤醒、定时触发与压缩，默认最多 4 次（750ms/2s/4s + ±15% 抖动），总预算 30s；
+ * - control：持有会话锁的控制请求，短退避最多 2 次（500ms），总预算 12s，避免长时间占锁；
+ * - none：后台只读回读，不重试。
+ */
+const AGY_TURN_RETRY_DELAYS_MS = [750, 2_000, 4_000]
+const AGY_CONTROL_RETRY_DELAYS_MS = [500]
+const AGY_TURN_RETRY_BUDGET_MS = 30_000
+const AGY_CONTROL_RETRY_BUDGET_MS = 12_000
+
+export interface AttachOptions {
+  signal?: AbortSignal
+  aborted?: () => boolean
+  timing?: TurnTiming
+  retry?: 'turn' | 'control' | 'none'
+  unsubmittedKind?: 'userMessage' | 'turn'
+  stats?: { attempts: number; resumeMs: number; confirmMs: number; totalMs: number }
+}
+
+interface AttachRetryPolicy {
+  maxAttempts: number
+  delaysMs: number[]
+  jitter: boolean
+  budgetMs: number
+  confirmMs: number
+}
+
+function agyRetryPolicy(
+  env: NodeJS.ProcessEnv,
+  mode: 'turn' | 'control' | 'none',
+): AttachRetryPolicy {
+  const confirmMs = agyBridgeConfirmMs(env)
+  if (mode === 'none')
+    return { maxAttempts: 1, delaysMs: [], jitter: false, budgetMs: confirmMs, confirmMs }
+  const customDelays = env.CHA_AGY_BRIDGE_RETRY_DELAYS_MS?.split(',')
+    .map((part) => Number(part.trim()))
+    .filter((value) => Number.isFinite(value) && value >= 0)
+  const customBudget = Number(env.CHA_AGY_BRIDGE_RETRY_BUDGET_MS)
+  if (mode === 'control') {
+    const delaysMs = customDelays?.length ? customDelays.slice(0, 1) : AGY_CONTROL_RETRY_DELAYS_MS
+    const budgetMs =
+      Number.isFinite(customBudget) && customBudget > 0
+        ? Math.min(customBudget, AGY_CONTROL_RETRY_BUDGET_MS)
+        : AGY_CONTROL_RETRY_BUDGET_MS
+    return {
+      maxAttempts: 1 + delaysMs.length,
+      delaysMs,
+      jitter: !customDelays?.length,
+      budgetMs,
+      confirmMs,
+    }
+  }
+  const delaysMs = customDelays?.length ? customDelays : AGY_TURN_RETRY_DELAYS_MS
+  const budgetMs =
+    Number.isFinite(customBudget) && customBudget > 0 ? customBudget : AGY_TURN_RETRY_BUDGET_MS
+  return {
+    maxAttempts: 1 + delaysMs.length,
+    delaysMs,
+    jitter: !customDelays?.length,
+    budgetMs,
+    confirmMs,
+  }
+}
+
+function withJitter(ms: number, jitter: boolean): number {
+  if (!jitter || ms <= 0) return ms
+  const factor = 0.85 + Math.random() * 0.3
+  return Math.max(1, Math.round(ms * factor))
+}
+
+function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal.aborted) return Promise.resolve()
+  return new Promise<void>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    timer.unref?.()
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function formatBridgeFailure(
+  attempts: number,
+  totalMs: number,
+  unsubmittedKind?: 'userMessage' | 'turn',
+): string {
+  const duration = totalMs >= 1000 ? `${(totalMs / 1000).toFixed(1)}s` : `${Math.round(totalMs)}ms`
+  if (unsubmittedKind === 'userMessage')
+    return `Antigravity device tools are unavailable: Antigravity did not read the Litch MCP tool list after ${attempts} attempts (${duration}); your message was not sent.`
+  if (unsubmittedKind === 'turn')
+    return `Antigravity device tools are unavailable: Antigravity did not read the Litch MCP tool list after ${attempts} attempts (${duration}); the turn was not sent to Antigravity.`
+  if (attempts > 1)
+    return `Antigravity device tools are unavailable: Antigravity did not read the Litch MCP tool list after ${attempts} attempts (${duration}).`
+  return 'Antigravity device tools are unavailable: Antigravity did not read the Litch MCP tool list.'
+}
+
 interface AgyErrorWatch {
   failed: Promise<never>
   error: Error | null
@@ -200,6 +308,7 @@ const PROGRESS_UPDATES = new Set([
 interface Running {
   timing: TurnTiming
   turn: AcpTurn
+  abort: AbortController
   sent: boolean
   stopped: boolean
   done: Promise<void>
@@ -288,6 +397,7 @@ export class AcpServer {
   private readonly toolsRevisions = new Map<string, number>()
   private readonly resumeToolsPeers = new Set<RpcPeer>()
   private closed = false
+  private readonly closing = new AbortController()
   private readonly loading = new Map<string, Promise<LiveThread>>()
   private readonly locks = new Map<string, Promise<unknown>>()
   /** 独立于协议请求锁的接回串行队列：防止后台 drive.attach 与并发 resume/settings 交错改写同一会话的桥。 */
@@ -399,7 +509,7 @@ export class AcpServer {
                   !this.agyBackground?.tasks(id).length
                 )
                   return []
-                const agent = await this.attach(live)
+                const agent = await this.attach(live, { retry: 'none' })
                 if (!agent.caps.loadSession) return null
                 const capture = { updates: [] as any[], bytes: 0, overflow: false }
                 this.backgroundReplays.set(id, capture)
@@ -1361,42 +1471,62 @@ export class AcpServer {
    * 会话要在现在这个 agent 进程里接上（发提示词、改设置之前）。进程换过的：有 session/resume 的接回去，
    * 只有 session/load 的回放一遍（历史以适配器记的为准，回放的丢掉），都没有的接不上。
    */
-  async attach(live: LiveThread, aborted?: () => boolean): Promise<AgentHandle> {
-    return this.serialAttach(live.projection.thread.id, async () => {
-      let agent: AgentHandle
-      try {
-        if (this.closed) throw new Error('适配器正在关闭')
-        const id = live.projection.thread.id
-        const runtime = this.agyManaged
-          ? await this.pickAgyRuntime(id)
-          : await this.agents.pick(id, spoken(live))
-        // pick 可能在等待前一个进程退出；关闭开始后不再启动 agent。
-        if (this.closed) throw new Error('适配器正在关闭')
-        agent = await runtime.agent()
-      } catch (error) {
-        throw new ProtocolError(-32603, error instanceof Error ? error.message : String(error))
-      }
-      if (live.generation === agent.generation && live.pendingOverlayRefresh !== 'relaunch') {
-        if (live.pendingOverlayRefresh === 'overlay') {
-          await this.refreshOverlayUnlocked(live, agent)
-          delete live.pendingOverlayRefresh
+  async attach(live: LiveThread, options: AttachOptions = {}): Promise<AgentHandle> {
+    const id = live.projection.thread.id
+    const policy = agyRetryPolicy(this.env, options.retry ?? 'control')
+    const signal = options.signal
+      ? AbortSignal.any([this.closing.signal, options.signal])
+      : this.closing.signal
+    const isStopped = () => this.closed || signal.aborted || options.aborted?.() === true
+    const startedAt = Date.now()
+    const minNextAttemptMs = Math.min(1_500, policy.confirmMs)
+
+    for (let attempt = 1; attempt <= policy.maxAttempts; attempt++) {
+      if (isStopped()) throw new ProtocolError(-32603, '接回会话已取消。')
+      const outcome = await this.serialAttach(id, async () => {
+        if (isStopped()) throw new ProtocolError(-32603, '接回会话已取消。')
+        if (attempt > 1 && this.live.get(id) !== live)
+          throw new ProtocolError(-32603, '会话已卸载，停止接回。')
+        let agent: AgentHandle
+        try {
+          if (this.closed) throw new Error('适配器正在关闭')
+          const runtime = this.agyManaged
+            ? await this.pickAgyRuntime(id)
+            : await this.agents.pick(id, spoken(live))
+          // pick 可能在等待前一个进程退出；关闭开始后不再启动 agent。
+          if (this.closed) throw new Error('适配器正在关闭')
+          agent = await runtime.agent()
+        } catch (error) {
+          throw new ProtocolError(-32603, error instanceof Error ? error.message : String(error))
         }
-        return agent
-      }
-      if (this.store.getMeta('thread', live.projection.thread.id)?.parentThreadId)
-        throw new ProtocolError(-32004, '子会话由父 agent 管理，不能单独恢复')
-      const { thread } = live.projection
-      const toolsRevision = this.toolsRevisions.get(thread.id) ?? 0
-      // 会话的动态工具每次接上都要重新挂（新的 agent 进程里没有上一次的 MCP 服务）
-      const raw = this.clientTools.raw(thread.id)
-      const tools = this.clientTools.withAgyExternal(raw)
-      const environment = sessionOptions(this.store.getMeta('environment', thread.id), agent.caps)
-      const resumeAndConfirm = async (): Promise<any> => {
+        if (live.generation === agent.generation && live.pendingOverlayRefresh !== 'relaunch') {
+          if (live.pendingOverlayRefresh === 'overlay') {
+            await this.refreshOverlayUnlocked(live, agent, undefined, signal)
+            delete live.pendingOverlayRefresh
+          }
+          if (options.stats) {
+            options.stats.attempts = attempt - 1
+            options.stats.totalMs = Date.now() - startedAt
+          }
+          return { done: true as const, agent }
+        }
+        if (this.store.getMeta('thread', id)?.parentThreadId)
+          throw new ProtocolError(-32004, '子会话由父 agent 管理，不能单独恢复')
+        const { thread } = live.projection
+        const toolsRevision = this.toolsRevisions.get(thread.id) ?? 0
+        // 会话的动态工具每次接上都要重新挂（新的 agent 进程里没有上一次的 MCP 服务）
+        const raw = this.clientTools.raw(thread.id)
+        const tools = this.clientTools.withAgyExternal(raw)
+        const environment = sessionOptions(this.store.getMeta('environment', thread.id), agent.caps)
+        const attemptStart = Date.now()
+        let resumeMs = 0
+        let confirmMs = 0
         const { servers, key, meta } = await this.equip(agent, thread.id, tools)
         try {
-          let result: any
+          const resumeStart = Date.now()
+          let response: any
           if (agent.caps.resume)
-            result = await this.ask(agent, 'session/resume', {
+            response = await this.ask(agent, 'session/resume', {
               sessionId: thread.id,
               cwd: thread.cwd,
               ...environment,
@@ -1404,7 +1534,7 @@ export class AcpServer {
               ...meta,
             })
           else if (agent.caps.loadSession)
-            result = await this.replay(
+            response = await this.replay(
               agent,
               this.fresh({ ...thread }).projection,
               [...environment.mcpServers, ...servers],
@@ -1415,42 +1545,121 @@ export class AcpServer {
               -32600,
               `${agent.resolved.spec.displayName} 不支持接回旧会话（没有 session/resume，也没有 session/load）。它的进程重启过，这个会话不能再继续，请新建会话`,
             )
-          await this.clientTools.confirmManagerBridge(key)
-          return result
+          resumeMs = Date.now() - resumeStart
+          const confirmStart = Date.now()
+          const remainingBudget = policy.budgetMs - (Date.now() - startedAt)
+          const confirmLimitMs =
+            attempt === 1
+              ? policy.confirmMs
+              : Math.min(policy.confirmMs, Math.max(1, remainingBudget))
+          await this.clientTools.confirmManagerBridge(key, {
+            signal,
+            timeoutMs: confirmLimitMs,
+          })
+          confirmMs = Date.now() - confirmStart
+          if (attempt > 1)
+            options.timing?.mark('attach.attempt.ended', {
+              attempt,
+              maxAttempts: policy.maxAttempts,
+              generation: agent.generation,
+              outcome: 'ok',
+              resumeMs,
+              confirmMs,
+              attemptMs: Date.now() - attemptStart,
+            })
+          if (options.stats) {
+            options.stats.attempts = attempt
+            options.stats.resumeMs = resumeMs
+            options.stats.confirmMs = confirmMs
+            options.stats.totalMs = Date.now() - startedAt
+          }
+          if (tools !== raw) this.clientTools.remember(thread.id, tools)
+          this.catalogFrom(live, response)
+          live.generation = agent.generation
+          if (
+            (this.toolsRevisions.get(thread.id) ?? 0) === toolsRevision &&
+            (live.pendingOverlayRefresh === 'overlay' || live.pendingOverlayRefresh === 'relaunch')
+          )
+            delete live.pendingOverlayRefresh
+          for (const update of this.early.get(thread.id) ?? []) this.apply(live, update)
+          this.early.delete(thread.id)
+          return { done: true as const, agent }
         } catch (error) {
           this.clientTools.bind(key, null)
+          const attemptMs = Date.now() - attemptStart
+          if (!resumeMs) resumeMs = attemptMs
+          else if (!confirmMs) confirmMs = Math.max(0, attemptMs - resumeMs)
+          if (error instanceof AgyBridgeListTimeoutError) {
+            options.timing?.mark('attach.attempt.ended', {
+              attempt,
+              maxAttempts: policy.maxAttempts,
+              generation: agent.generation,
+              outcome: 'timeout',
+              resumeMs,
+              confirmMs,
+              attemptMs,
+              bridgeClosedEarly: error.closedEarly,
+            })
+            return {
+              done: false as const,
+              agent,
+              error,
+            }
+          }
+          options.timing?.mark('attach.attempt.ended', {
+            attempt,
+            maxAttempts: policy.maxAttempts,
+            generation: agent.generation,
+            outcome: isStopped() ? 'aborted' : 'error',
+            resumeMs,
+            confirmMs,
+            attemptMs,
+          })
           throw error
         }
-      }
-      let response: any
-      try {
-        response = await resumeAndConfirm()
-      } catch (error) {
-        // agy 偶发按旧服务名缓存或丢弃首次 session/resume 的 MCP 建连；confirmManagerBridge 超时已撤销旧桥并清掉持久 key。
-        // 此时尚未发送用户 prompt，若进程仍存活且未取消，立即轮换全新服务名原地重试一次，并仍严格校验 tools/list。
-        if (
-          this.agentId === 'agy' &&
-          agent.caps.resume &&
-          !this.closed &&
-          !agent.connection.closed &&
-          !aborted?.() &&
-          error instanceof AgyBridgeListTimeoutError
+      })
+      if (outcome.done) return outcome.agent
+      // 锁外决定是否退避重试：避免退避等待占住接回锁，并在停止/断连/卸载/超预算时立刻收口。
+      const elapsedMs = Date.now() - startedAt
+      const rawDelay = policy.delaysMs[attempt - 1]
+      const delayMs = rawDelay === undefined ? 0 : withJitter(rawDelay, policy.jitter)
+      const remainingAfterDelay = policy.budgetMs - elapsedMs - delayMs
+      const canRetry =
+        this.agentId === 'agy' &&
+        outcome.agent.caps.resume &&
+        attempt < policy.maxAttempts &&
+        !isStopped() &&
+        !outcome.agent.connection.closed &&
+        this.live.get(id) === live &&
+        remainingAfterDelay >= minNextAttemptMs
+      if (!canRetry) {
+        const totalMs = Date.now() - startedAt
+        options.timing?.mark('attach.failed', {
+          generation: outcome.agent.generation,
+          attempts: attempt,
+          maxAttempts: policy.maxAttempts,
+          totalMs,
+          outcome: isStopped() ? 'aborted' : 'timeout',
+        })
+        if (isStopped()) throw new ProtocolError(-32603, '接回会话已取消。')
+        throw new AgyBridgeListTimeoutError(
+          formatBridgeFailure(attempt, totalMs, options.unsubmittedKind),
+          outcome.error.closedEarly,
         )
-          response = await resumeAndConfirm()
-        else throw error
       }
-      if (tools !== raw) this.clientTools.remember(thread.id, tools)
-      this.catalogFrom(live, response)
-      live.generation = agent.generation
-      if (
-        (this.toolsRevisions.get(thread.id) ?? 0) === toolsRevision &&
-        (live.pendingOverlayRefresh === 'overlay' || live.pendingOverlayRefresh === 'relaunch')
-      )
-        delete live.pendingOverlayRefresh
-      for (const update of this.early.get(thread.id) ?? []) this.apply(live, update)
-      this.early.delete(thread.id)
-      return agent
-    })
+      options.timing?.mark('attach.retry.scheduled', {
+        attempt,
+        nextAttempt: attempt + 1,
+        maxAttempts: policy.maxAttempts,
+        delayMs,
+        elapsedMs,
+        budgetMs: policy.budgetMs,
+      })
+      await sleepWithSignal(delayMs, signal)
+    }
+    throw new AgyBridgeListTimeoutError(
+      formatBridgeFailure(policy.maxAttempts, Date.now() - startedAt, options.unsubmittedKind),
+    )
   }
 
   private async pickAgyRuntime(id: string): Promise<AcpRuntime> {
@@ -1528,6 +1737,7 @@ export class AcpServer {
     live: LiveThread,
     agent: AgentHandle,
     raw: unknown = this.clientTools.raw(live.projection.thread.id),
+    signal: AbortSignal = this.closing.signal,
   ): Promise<void> {
     if (!agent.caps.resume || !agent.caps.systemPromptAppend) return
     const { thread } = live.projection
@@ -1542,7 +1752,10 @@ export class AcpServer {
         mcpServers: [...environment.mcpServers, ...servers],
         ...meta,
       })
-      await this.clientTools.confirmManagerBridge(key)
+      await this.clientTools.confirmManagerBridge(key, {
+        signal,
+        timeoutMs: agyBridgeConfirmMs(this.env),
+      })
       this.catalogFrom(live, response)
     } catch (error) {
       this.clientTools.bind(key, null)
@@ -1921,7 +2134,10 @@ export class AcpServer {
         mcpServers: [...environment.mcpServers, ...servers],
         ...meta,
       })
-      await this.clientTools.confirmManagerBridge(key)
+      await this.clientTools.confirmManagerBridge(key, {
+        signal: this.closing.signal,
+        timeoutMs: agyBridgeConfirmMs(this.env),
+      })
     } catch (error) {
       this.clientTools.bind(key, null)
       await incubated.discard()
@@ -2197,17 +2413,23 @@ export class AcpServer {
     projection.userMessage(echoContent(input), clientId, notify)
     if (clientId) live.submitted.set(clientId, turn)
     this.save(live, true)
-    this.drive(live, turn, async (agent) => {
-      const prompt = await promptContent(input, agent.caps)
-      // 上一轮之后用户停掉的后台 shell 接在这句话后面（不另开回合，只交一次）。记下的是 agent 收到的整句，
-      // 回放时照它找回客户端发来的样子，接上的那段不画出来
-      const { blocks, text } = withStopNoticeBlocks(
-        prompt,
-        this.shells?.takeStopNotice(threadId) ?? null,
-      )
-      this.remember(threadId, text, input, clientId)
-      return blocks
-    })
+    this.drive(
+      live,
+      turn,
+      async (agent) => {
+        const prompt = await promptContent(input, agent.caps)
+        // 上一轮之后用户停掉的后台 shell 接在这句话后面（不另开回合，只交一次）。记下的是 agent 收到的整句，
+        // 回放时照它找回客户端发来的样子，接上的那段不画出来
+        const { blocks, text } = withStopNoticeBlocks(
+          prompt,
+          this.shells?.takeStopNotice(threadId) ?? null,
+        )
+        this.remember(threadId, text, input, clientId)
+        return blocks
+      },
+      undefined,
+      'userMessage',
+    )
     return turn
   }
 
@@ -2465,6 +2687,7 @@ export class AcpServer {
     turn: AcpTurn,
     prompt: (agent: AgentHandle) => Promise<unknown[]>,
     announce?: Promise<void>,
+    unsubmittedKind: 'userMessage' | 'turn' = 'turn',
   ): void {
     const { projection } = live
     const grant = live.pending.grantAgyFullAccess
@@ -2479,6 +2702,7 @@ export class AcpServer {
     const running: Running = {
       turn,
       timing,
+      abort: new AbortController(),
       sent: false,
       stopped: false,
       done: Promise.resolve(),
@@ -2498,9 +2722,27 @@ export class AcpServer {
         if (announce) await announce
         if (running.stopped || projection.active !== turn) return
         timing.mark('attach.started')
-        const agent = await this.attach(live, () => running.stopped || projection.active !== turn)
+        const attachStats = { attempts: 0, resumeMs: 0, confirmMs: 0, totalMs: 0 }
+        const agent = await this.attach(live, {
+          signal: running.abort.signal,
+          aborted: () => running.stopped || projection.active !== turn,
+          timing,
+          retry: 'turn',
+          unsubmittedKind,
+          stats: attachStats,
+        })
         const seenVerification = this.agyVerification.get(agent.generation)
-        timing.mark('attach.ended', { generation: agent.generation })
+        timing.mark('attach.ended', {
+          generation: agent.generation,
+          ...(attachStats.attempts > 0
+            ? {
+                attempts: attachStats.attempts,
+                resumeMs: attachStats.resumeMs,
+                confirmMs: attachStats.confirmMs,
+                totalMs: attachStats.totalMs,
+              }
+            : {}),
+        })
         timing.mark('flush.started')
         await this.flush(live, agent)
         timing.mark('flush.ended')
@@ -3029,6 +3271,7 @@ export class AcpServer {
     const running = live?.running
     if (!live || !running || live.projection.active !== running.turn) return
     running.stopped = true
+    running.abort.abort()
     running.errorWatch?.stop()
     // 挂着的审批撤回（回 agent “取消”，见 approvals.mts）
     this.requests.reject((threadId) => threadId === id, TURN_STOPPED)
@@ -3152,6 +3395,7 @@ export class AcpServer {
   // signalled：是被结束信号要求退出的，交给 AcpRuntime.close 定怎么关 agent
   async close(signalled = false): Promise<void> {
     this.closed = true
+    this.closing.abort()
     this.agyBackground?.close()
     this.agyNativeBackground?.close()
     for (const id of this.unsolicited.keys()) this.finishUnsolicited(id, true)
@@ -3159,6 +3403,7 @@ export class AcpServer {
     this.requests.reject(() => true, '适配器正在关闭')
     await this.shells?.close()
     for (const live of this.live.values()) {
+      live.running?.abort.abort()
       live.running?.errorWatch?.stop()
       if (live.projection.active) {
         live.projection.finish({ interrupted: true }, () => {})

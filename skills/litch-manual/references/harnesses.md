@@ -230,7 +230,8 @@ OpenCode 启动或重启时重新连接当前 serve 进程，不沿用旧进程�
 
 ACP（含 agy 订阅后端）回合慢时，设备日志目录的 `<harness>/rpc.jsonl` 中可按
 `threadId`、`turnId` 筛选 `acp.*` 事件，查看 attach/flush、prompt、首次思考/正文和
-工具起止。`promptMs` 是从 prompt 发出开始的毫秒数，工具 `durationMs` 包含审批等待。
+工具起止。`promptMs` 是从 prompt 发出开始的毫秒数，工具 `durationMs` 包含审批等待；
+Antigravity 接回会话发生 MCP 工具清单重试时，还会记录 `acp.attach.attempt.*`、`acp.attach.retry.scheduled` 与 `acp.attach.failed`，区分尝试次数与各阶段耗时。
 这些日志只含标识、时间和状态；首次块是 ACP 可见时间，不能当作模型服务端首 token 时间。
 
 1. Is it installed for the user's login shell? Run its version command in a login shell on that device
@@ -251,10 +252,22 @@ ACP（含 agy 订阅后端）回合慢时，设备日志目录的 `<harness>/rpc
 可从已完成的回合分叉。新会话保留到所选回合为止的对话和步骤清单。若旧记录没有回合结束标识，
 或无法核对分叉位置，请改选其他已完成的回合。API key 后端不支持分叉。
 
+**MCP 工具清单接回重试**：Antigravity 订阅会话在发消息、后台唤醒或定时触发前接回会话时，
+若 agy 未在时限内读取 Litch 的 MCP 工具清单，Litch 会在发出消息前撤销旧桥并轮换新服务名，
+按有限退避策略重试（最多 4 次，总等待上限 30 秒），停止回合或进程退出会立即中止等待。
+仍未确认清单时，回合明确报错且不会向 Antigravity 提交该条消息，可稍后直接重发。
+
 **Fork at a turn:** Antigravity subscription sessions can fork at a completed turn with agy 1.5.30
 or later when it supports forking and history replay. The new session keeps the conversation and
 plans through that turn. If the turn has no saved end marker or the fork point cannot be verified,
 choose another completed turn. The API key backend does not support forks.
+
+**MCP tool-list attach retries:** Before sending a message, background wake, or scheduled turn to
+an Antigravity subscription session, if agy does not read Litch’s MCP tool list in time, Litch
+tears down the old bridge, rotates to a new server name, and retries with bounded backoff (up to
+4 attempts within a 30-second total budget). Stopping the turn or process exit cancels the wait
+immediately. If the tool list is still not confirmed, the turn fails with a clear notice that the
+message was not sent, and can be retried later without duplicate submission.
 
 Antigravity 订阅使用你安装的官方 `agy acp`。在桌面或手机打开 **设置 → 设备 → Antigravity → 账号**。
 账号列表显示 Google 邮箱或你起的名字；手机上点一行打开操作菜单。

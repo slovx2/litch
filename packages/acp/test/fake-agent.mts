@@ -169,8 +169,13 @@ interface McpClient {
 const mcp = new Map<string, McpClient[]>()
 /** FAKE_ACP_CACHE_MCP_BY_NAME=1 时按服务名缓存同进程内已建立的 MCP 连接，不再重发 tools/list */
 const cachedMcp = new Map<string, McpClient>()
-/** FAKE_ACP_SKIP_FIRST_RESUME_MCP=1 时记录首个在 resume 阶段卡住不发 tools/list 的服务名 */
-let stalledResumeMcpName: string | null = null
+/** FAKE_ACP_SKIP_FIRST_RESUME_MCP=1 或 FAKE_ACP_SKIP_RESUME_MCP_COUNT=N 时记录在 resume 阶段卡住不发 tools/list 的前 N 个服务名 */
+const stalledResumeMcpNames = new Set<string>()
+const skipResumeMcpCount = (() => {
+  const given = Number(process.env.FAKE_ACP_SKIP_RESUME_MCP_COUNT)
+  if (Number.isFinite(given) && given > 0) return Math.floor(given)
+  return process.env.FAKE_ACP_SKIP_FIRST_RESUME_MCP === '1' ? 1 : 0
+})()
 
 async function connectMcp(server: any): Promise<McpClient> {
   const env = { ...process.env }
@@ -231,10 +236,10 @@ async function mountMcp(sessionId: string, servers: unknown, fromResume = false)
     const name = String(server.name ?? '')
     if (
       fromResume &&
-      process.env.FAKE_ACP_SKIP_FIRST_RESUME_MCP === '1' &&
-      (stalledResumeMcpName === null || stalledResumeMcpName === name)
+      skipResumeMcpCount > 0 &&
+      (stalledResumeMcpNames.has(name) || stalledResumeMcpNames.size < skipResumeMcpCount)
     ) {
-      stalledResumeMcpName = name
+      stalledResumeMcpNames.add(name)
       continue
     }
     const existing = cacheByName ? cachedMcp.get(name) : undefined

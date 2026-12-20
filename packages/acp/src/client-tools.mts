@@ -69,14 +69,33 @@ export const MCP_SERVER_NAME = 'litch'
 export const BRIDGE_TOKEN_ENV = 'LITCH_ACP_MCP_TOKEN'
 export const AGY_MANAGER_BRIDGE = 'agyManagerBridge'
 
-/** agy 在接回会话时未在时限内读取 Litch MCP 工具清单（可由 attach 轮换新服务名原地自愈一次）。 */
+/** agy 在接回会话时未在时限内读取 Litch MCP 工具清单（可由 attach 轮换新服务名有限退避重试）。 */
 export class AgyBridgeListTimeoutError extends ProtocolError {
-  constructor() {
+  readonly closedEarly: boolean
+  constructor(message?: string, closedEarly = false) {
     super(
       -32603,
-      'Antigravity device tools are unavailable: Antigravity did not read the Litch MCP tool list.',
+      message ??
+        'Antigravity device tools are unavailable: Antigravity did not read the Litch MCP tool list.',
     )
+    this.closedEarly = closedEarly
   }
+}
+
+/** 桥已认证接入但未读清单即全部断开后的短宽限：区分原生 5s preload 主动杀桥与瞬断重连。 */
+const EARLY_CLOSE_GRACE_MS = 300
+const DEFAULT_CONFIRM_MS = 5000
+
+export interface ConfirmBridgeOptions {
+  signal?: AbortSignal
+  timeoutMs?: number
+}
+
+interface BridgeWaiter {
+  bridge: Bridge
+  resolve(): void
+  reject(error: Error): void
+  onSocketsEmpty(): void
 }
 
 // 工具名只用字母数字下划线连字符（MCP 和各家模型接口都认的）；最长 40 个字，服务名拼上之后也在 64 以内。
@@ -261,6 +280,8 @@ interface Bridge {
   specs: DynamicToolSpec[]
   instructions: string
   listed: boolean
+  everConnected: boolean
+  activeSockets: number
   generation: number
 }
 
@@ -378,11 +399,12 @@ export class ClientTools {
   private readonly confirmed = new Map<string, Map<number, string>>()
   /** 会话号 → 它的桥的标识：接回会话时用同一个，桥的个数不随接回的次数涨 */
   private readonly keys = new Map<string, string>()
-  private readonly listings = new Map<string, Set<() => void>>()
+  private readonly listings = new Map<string, Set<BridgeWaiter>>()
   /** 等 agent 报 tool_call 的调用：有新的工具条目时叫醒它们去认领 */
   private readonly waiters = new Set<() => void>()
   private readonly sockets = new Set<Socket>()
   private readonly socketKeys = new Map<Socket, string>()
+  private readonly socketBridges = new Map<Socket, Bridge>()
   private readonly secret = randomBytes(24).toString('base64url')
   private server: Server | null = null
   private listening: Promise<string> | null = null
@@ -508,14 +530,26 @@ export class ClientTools {
     return bridge.listed
   }
 
-  /** agent 进程退出后清理该代次的工具清单确认，后续新进程必须重新确认 tools/list。 */
+  /** agent 进程退出后清理该代次的工具清单确认，并立刻终止仍在等待该代次的确认。 */
   clearGeneration(generation: number): void {
     for (const [key, entries] of this.confirmed) {
       entries.delete(generation)
       if (!entries.size) this.confirmed.delete(key)
     }
-    for (const bridge of this.bridges.values())
-      if (bridge.generation === generation) bridge.listed = false
+    for (const [socket, bridge] of [...this.socketBridges]) {
+      if (bridge.generation === generation) socket.destroy()
+    }
+    for (const [key, bridge] of this.bridges) {
+      if (bridge.generation !== generation) continue
+      bridge.listed = false
+      const waiters = this.listings.get(key)
+      if (waiters) {
+        for (const waiter of [...waiters]) {
+          if (waiter.bridge === bridge)
+            waiter.reject(new ProtocolError(-32603, 'Antigravity 进程已退出，未能确认工具清单。'))
+        }
+      }
+    }
   }
 
   private specsFingerprint(specs: readonly DynamicToolSpec[]): string {
@@ -639,6 +673,8 @@ export class ClientTools {
         specs: finalSpecs,
         instructions,
         listed: alreadyListed,
+        everConnected: false,
+        activeSockets: 0,
         generation,
       })
     if (threadId) {
@@ -660,33 +696,80 @@ export class ClientTools {
   }
 
   /** agy 可以在 MCP 进程启动失败时仍返回会话号；等它实际读取工具清单才算接通。 */
-  async confirmManagerBridge(key: string | null): Promise<void> {
+  async confirmManagerBridge(
+    key: string | null,
+    options: ConfirmBridgeOptions = {},
+  ): Promise<void> {
     const bridge = key ? this.bridges.get(key) : undefined
     if (this.host.agentId !== 'agy' || !key || !bridge?.specs.some(agyScopedTool) || bridge.listed)
       return
-    let wake: (() => void) | null = null
+    const { signal } = options
+    const limitMs =
+      typeof options.timeoutMs === 'number' &&
+      Number.isFinite(options.timeoutMs) &&
+      options.timeoutMs > 0
+        ? Math.min(options.timeoutMs, DEFAULT_CONFIRM_MS)
+        : DEFAULT_CONFIRM_MS
+    if (signal?.aborted) {
+      if (this.bridges.get(key) === bridge && !bridge.listed) this.invalidateBridge(key)
+      throw new ProtocolError(-32603, '接回会话已取消，未能确认 Antigravity 工具清单。')
+    }
+    let waiter: BridgeWaiter | null = null
+    let onAbort: (() => void) | null = null
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new AgyBridgeListTimeoutError()), 5000)
-        wake = () => {
+        let settled = false
+        const finish = (error?: Error) => {
+          if (settled) return
+          settled = true
           clearTimeout(timer)
-          resolve()
+          if (error) reject(error)
+          else resolve()
+        }
+        const armTimeout = (ms: number, closedEarly: boolean) => {
+          clearTimeout(timer)
+          timer = setTimeout(
+            () => finish(new AgyBridgeListTimeoutError(undefined, closedEarly)),
+            ms,
+          )
+        }
+        const alreadyClosedEarly = bridge.everConnected && bridge.activeSockets === 0
+        armTimeout(
+          alreadyClosedEarly ? Math.min(limitMs, EARLY_CLOSE_GRACE_MS) : limitMs,
+          alreadyClosedEarly,
+        )
+        waiter = {
+          bridge,
+          resolve: () => finish(),
+          reject: (error) => finish(error),
+          onSocketsEmpty: () => {
+            if (!settled && bridge.everConnected && bridge.activeSockets === 0 && !bridge.listed)
+              armTimeout(Math.min(limitMs, EARLY_CLOSE_GRACE_MS), true)
+          },
         }
         let waiters = this.listings.get(key)
         if (!waiters) {
           waiters = new Set()
           this.listings.set(key, waiters)
         }
-        waiters.add(wake)
+        waiters.add(waiter)
+        if (signal) {
+          onAbort = () =>
+            finish(new ProtocolError(-32603, '接回会话已取消，未能确认 Antigravity 工具清单。'))
+          signal.addEventListener('abort', onAbort, { once: true })
+        }
       })
     } catch (error) {
-      // 超时失败时撤销当前桥并清掉持久 key，下次接回或原地重试自动轮换全新服务名迫使 agy 重发 tools/list。
-      if (this.bridges.get(key) === bridge) this.invalidateBridge(key)
+      // 超时或取消时撤销未确认的当前桥并清掉持久 key，确保旧桥 socket 释放且下次自动轮换全新服务名。
+      if (this.bridges.get(key) === bridge && !bridge.listed) this.invalidateBridge(key)
       throw error
     } finally {
-      if (wake) {
+      clearTimeout(timer)
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort)
+      if (waiter) {
         const waiters = this.listings.get(key)
-        waiters?.delete(wake)
+        waiters?.delete(waiter)
         if (waiters && !waiters.size) this.listings.delete(key)
       }
     }
@@ -773,10 +856,22 @@ export class ClientTools {
     const lines = createInterface({ input: socket, crlfDelay: Number.POSITIVE_INFINITY })
     socket.on('error', () => {})
     socket.on('close', () => {
+      const closedKey = this.socketKeys.get(socket)
+      const closedBridge = this.socketBridges.get(socket)
       this.sockets.delete(socket)
       this.socketKeys.delete(socket)
+      this.socketBridges.delete(socket)
       for (const controller of calls.values()) controller.abort()
       calls.clear()
+      if (closedBridge) {
+        closedBridge.activeSockets = Math.max(0, closedBridge.activeSockets - 1)
+        if (closedKey && closedBridge.activeSockets === 0) {
+          const waiters = this.listings.get(closedKey)
+          if (waiters)
+            for (const waiter of [...waiters])
+              if (waiter.bridge === closedBridge) waiter.onSocketsEmpty()
+        }
+      }
     })
     lines.on('line', (line) => {
       if (!line.trim()) return
@@ -794,7 +889,10 @@ export class ClientTools {
         if (message?.token !== this.secret || !found) socket.destroy()
         else {
           bridge = found
+          bridge.everConnected = true
+          bridge.activeSockets += 1
           this.socketKeys.set(socket, key)
+          this.socketBridges.set(socket, bridge)
         }
         return
       }
@@ -805,7 +903,11 @@ export class ClientTools {
           socket.destroy()
           return
         }
+        bridge.activeSockets = Math.max(0, bridge.activeSockets - 1)
         bridge = mounted
+        bridge.everConnected = true
+        bridge.activeSockets += 1
+        this.socketBridges.set(socket, bridge)
       }
       for (const one of Array.isArray(message) ? message : [message])
         this.handle(bridge, key, one, send, calls)
@@ -845,7 +947,7 @@ export class ClientTools {
           const waiters = this.listings.get(key)
           if (waiters) {
             this.listings.delete(key)
-            for (const wake of [...waiters]) wake()
+            for (const waiter of [...waiters]) waiter.resolve()
           }
         }
         ok({
