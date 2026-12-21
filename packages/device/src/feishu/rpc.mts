@@ -40,6 +40,46 @@ export class DeviceFeishuRpc {
     if (!(await service.available()))
       throw new ProtocolError(-32000, 'external_private_acl_unavailable')
     switch (method) {
+      case M.routeGet:
+        return { route: service.route(args(method).appId) }
+      case M.routeSet: {
+        const { appId, expectedRevision, target } = args(method)
+        if (target?.targetKind === 'restricted_service')
+          service.services.get(appId, target.defaultServiceId)
+        service.setTarget(appId, expectedRevision, target)
+        return { route: service.route(appId) }
+      }
+      case M.routeGroupSet: {
+        const { appId, expectedRevision, chatId, serviceId } = args(method)
+        if (serviceId !== null) service.services.get(appId, serviceId)
+        service.setGroupRouteOverride(appId, expectedRevision, chatId, serviceId)
+        return { route: service.route(appId) }
+      }
+      case M.serviceList:
+        return { services: service.services.list(args(method).appId) }
+      case M.serviceRegister: {
+        const input = args(method)
+        return { service: service.services.save(input.appId, input.service) }
+      }
+      case M.serviceUpdate: {
+        const input = args(method)
+        return {
+          service: service.services.save(input.appId, input.service, input.expectedRevision),
+        }
+      }
+      case M.serviceRemove: {
+        const input = args(method)
+        service.services.remove(input.appId, input.serviceId, input.expectedRevision)
+        return {}
+      }
+      case M.testSend: {
+        const { appId, operationId, openId } = args(method)
+        return { receipt: await service.probes.send(appId, operationId, openId) }
+      }
+      case M.testGet: {
+        const { appId, operationId } = args(method)
+        return { receipt: service.probes.get(appId, operationId) }
+      }
       case M.appList:
         args(method)
         return { apps: service.apps(), admin: access.admin }

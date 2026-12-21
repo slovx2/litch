@@ -29,6 +29,7 @@ const V2_TABLES = [
   'issue_v2_pending',
   'feishu_issue_threads',
   'feishu_issue_events',
+  'feishu_services',
 ]
 export const MANAGER_ISSUE_V1_SCHEMA_VERSION = 21
 

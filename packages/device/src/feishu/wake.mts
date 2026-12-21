@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import type { FeishuInboxEntry } from '../../../protocol/src/feishu.mjs'
 import type { Manager } from '../../../protocol/src/manager.mjs'
 import { formatSessionEvent } from '../../../protocol/src/session-tree.mjs'
+import { checkManagerDirectAccess } from '../im-dual-mode.mjs'
 import {
   IM_WAKE_RATE_LIMIT,
   IM_WAKE_RATE_WINDOW,
@@ -20,7 +21,7 @@ import { escapeExternal, FEISHU_DATA_NOTE, messageLine } from './format.mjs'
 import type { FeishuInbox } from './inbox.mjs'
 import type { ImMessages } from './messages.mjs'
 import type { SpeechPolicies } from './speech-policy.mjs'
-import type { FeishuStore } from './store.mjs'
+import { effectiveTarget, type FeishuStore } from './store.mjs'
 
 const PER_CHAT = 50
 const TRIGGER_TEXT = {
@@ -135,9 +136,17 @@ export class FeishuWake {
   }
 
   private queued(managerId: string, appId: string): FeishuInboxEntry[] {
+    const app = this.options.store.app(appId)
+    const target = app && effectiveTarget(app)
+    if (target?.targetKind !== 'manager' || target.managerId !== managerId) return []
     return this.options.inbox
       .list(managerId, ['queued'], 200)
-      .filter((entry) => entry.appId === appId)
+      .filter(
+        (entry) =>
+          entry.appId === appId &&
+          checkManagerDirectAccess(target, entry.senderOpenId, entry.chatKind).allowed &&
+          (entry.chatKind !== 'p2p' || this.options.inbox.bound(appId, entry.senderOpenId)),
+      )
       .reverse()
   }
 

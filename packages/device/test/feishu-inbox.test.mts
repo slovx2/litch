@@ -76,10 +76,10 @@ async function setup(t: TestContext) {
   await until(() => pi.running(threadId), '经理第一个回合')
 
   const current = (await h.admin.call(M.appGet, { appId: APP })).app
-  await h.admin.call(M.appUpdate, {
+  await h.admin.call(M.routeSet, {
     appId: APP,
     expectedRevision: current.revision,
-    managerId: manager.id,
+    target: { targetKind: 'manager', managerId: manager.id, allowOthersConfirmed: true },
   })
   const chat = (await h.admin.call(M.chatGet, { appId: APP, chatId: TEAM })).chat
   await h.admin.call(M.chatAccess, {

@@ -46,6 +46,8 @@ export interface RestrictedSessionSpec {
   readonly mountedMethods?: readonly string[]
   readonly mountedRules?: readonly string[]
   readonly routeKey?: string
+  /** 仅设备分发器可启动回合；不能注入任何通用动态工具。 */
+  readonly imOnly?: boolean
   readonly conversationKind?: 'p2p' | 'group'
 }
 
@@ -121,6 +123,7 @@ export function parseRestrictedSessionSpec(value: unknown): RestrictedSessionSpe
     ...(mountedMethods ? { mountedMethods } : {}),
     ...(mountedRules ? { mountedRules } : {}),
     ...(routeKey ? { routeKey } : {}),
+    ...(value.imOnly === true ? { imOnly: true } : {}),
     ...(conversationKind ? { conversationKind } : {}),
   })
 }
@@ -246,7 +249,10 @@ export class RestrictedSessionRegistry {
   toolRefusal(threadId: string, namespace: unknown): string | null {
     const record = this.get(threadId)
     if (!record) return null
-    if (isRestrictedForbiddenNamespace(namespace)) {
+    if (
+      (record.imOnly && namespace !== RESTRICTED_IM_TOOLS_NAMESPACE) ||
+      isRestrictedForbiddenNamespace(namespace)
+    ) {
       return `[PRINCIPAL_POLICY_TOOL_FORBIDDEN] Tool namespace "${String(namespace)}" is permanently disabled in restricted session "${threadId}" (service "${record.serviceId}").`
     }
     return null

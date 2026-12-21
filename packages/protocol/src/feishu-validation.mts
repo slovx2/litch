@@ -99,7 +99,51 @@ const openId = pattern(FEISHU_OPEN_ID)
 const pairingCode = pattern(FEISHU_PAIRING_CODE)
 const accessFields = { wakeBound: bool, wakers, retentionDays, reviewTtlHours }
 
+const routeRef = { appId, expectedRevision: revision }
+const testRef = { appId, operationId: outboxOperationId }
+const target: Check = (value) =>
+  obj(
+    { targetKind: (v) => v === 'manager', managerId: logicalId },
+    { ownerPrincipalId: openId, allowOthersConfirmed: bool },
+  )(value) ||
+  obj({ targetKind: (v) => v === 'restricted_service', defaultServiceId: logicalId })(value)
+const list =
+  (item: Check, max = 200): Check =>
+  (value) =>
+    Array.isArray(value) &&
+    value.length <= max &&
+    new Set(value).size === value.length &&
+    value.every(item)
+const label: Check = (value) =>
+  str()(value) && !/[\x00-\x1f]/.test(value as string) && (value as string).trim().length > 0
+const service = obj(
+  {
+    serviceId: logicalId,
+    harness: logicalId,
+    enabled: bool,
+    cwd: (value) => str(4096)(value) && pattern(/^(?:\/|[A-Za-z]:[\\/])[^\x00-\x1f]*$/)(value),
+    memberOpenIds: list(openId),
+  },
+  {
+    permission: (v) => v === ':read-only' || v === ':workspace',
+    model: label,
+    effort: label,
+    allowedTools: list((v) => v === 'read_message' || v === 'reply', 2),
+    allowedApps: list(label),
+    allowedDomains: list(label),
+  },
+)
+
 const checks = {
+  [FEISHU_METHOD.routeGet]: obj({ appId }),
+  [FEISHU_METHOD.routeSet]: obj({ ...routeRef, target: nullable(target) }),
+  [FEISHU_METHOD.routeGroupSet]: obj({ ...routeRef, chatId, serviceId: nullable(logicalId) }),
+  [FEISHU_METHOD.serviceList]: obj({ appId }),
+  [FEISHU_METHOD.serviceRegister]: obj({ appId, service }),
+  [FEISHU_METHOD.serviceUpdate]: obj({ ...routeRef, service }),
+  [FEISHU_METHOD.serviceRemove]: obj({ ...routeRef, serviceId: logicalId }),
+  [FEISHU_METHOD.testSend]: obj({ ...testRef, openId }),
+  [FEISHU_METHOD.testGet]: obj(testRef),
   [FEISHU_METHOD.appList]: obj(),
   [FEISHU_METHOD.appGet]: obj({ appId }),
   [FEISHU_METHOD.appRegisterBegin]: obj({ operationId, name: botName }),

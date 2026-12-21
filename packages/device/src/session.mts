@@ -1261,6 +1261,8 @@ export class ClientSession implements ClientToolPeer {
       } catch (error) {
         throw new ProtocolError(-32602, error instanceof Error ? error.message : String(error))
       }
+      if (restrictedSpec.routeKey?.startsWith('feishu:') || restrictedSpec.imOnly)
+        throw new ProtocolError(-32602, 'Feishu service routes are device-managed.')
       if (wantsWorktree)
         throw new ProtocolError(
           -32602,
@@ -1278,6 +1280,20 @@ export class ClientSession implements ClientToolPeer {
     let params = fields
     if (fields && dropped.some((key) => key in fields))
       params = Object.fromEntries(Object.entries(fields).filter(([key]) => !dropped.includes(key)))
+    if (
+      params &&
+      typeof params.threadId === 'string' &&
+      this.host.restrictedSessions?.get(params.threadId)?.imOnly &&
+      (method.startsWith('turn/') ||
+        method.startsWith('thread/queue/') ||
+        method === 'thread/resume' ||
+        method === 'thread/goal/set')
+    ) {
+      throw new ProtocolError(
+        -32600,
+        '[PRINCIPAL_POLICY_IDENTITY_LOCKED] Feishu service turns are device-managed.',
+      )
+    }
     // 受限会话禁止通过 thread/fork 逃逸为普通会话，也禁止在运行中通过 turn/steer 插话。
     if (
       params &&

@@ -168,6 +168,12 @@ export class GroupTurnQueue {
     return dropped
   }
 
+  clearPendingByPrefix(prefix: string): GroupTurnQueueItem[] {
+    return [...this.lanes.keys()]
+      .filter((key) => key.startsWith(prefix))
+      .flatMap((key) => this.clearPending(key))
+  }
+
   close(): void {
     this.closed = true
     for (const [key, lane] of this.lanes) {

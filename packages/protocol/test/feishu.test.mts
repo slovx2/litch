@@ -145,9 +145,52 @@ const outboxEntry = {
   updatedAt: 80,
 } satisfies FeishuOutboxEntry
 
+const service = {
+  serviceId: 'orders',
+  harness: 'pi',
+  cwd: '/srv/orders',
+  enabled: true,
+  memberOpenIds: ['ou_alice'],
+}
+const registered = { ...service, appId, revision: 1 }
+const route = {
+  appId,
+  revision: 2,
+  target: { targetKind: 'restricted_service' as const, defaultServiceId: service.serviceId },
+}
+const probe = { appId, operationId: 'probe-001' }
+const receipt = { ...probe, openId: 'ou_alice', messageId: 'om_probe', sentAt: 111 }
+
 const samples: {
   [M in keyof FeishuRequests]: [FeishuRequests[M]['params'], FeishuRequests[M]['result']]
 } = {
+  [FEISHU_METHOD.routeGet]: [{ appId }, { route }],
+  [FEISHU_METHOD.routeSet]: [
+    { appId, expectedRevision: 1, target: { targetKind: 'manager', managerId: 'm1' } },
+    {
+      route: {
+        appId,
+        revision: 2,
+        target: { targetKind: 'manager', managerId: 'm1', allowOthersConfirmed: false },
+      },
+    },
+  ],
+  [FEISHU_METHOD.routeGroupSet]: [
+    { appId, expectedRevision: 1, chatId, serviceId: null },
+    { route },
+  ],
+  [FEISHU_METHOD.serviceList]: [{ appId }, { services: [registered] }],
+  [FEISHU_METHOD.serviceRegister]: [{ appId, service }, { service: registered }],
+  [FEISHU_METHOD.serviceUpdate]: [
+    { appId, service, expectedRevision: 1 },
+    { service: { ...registered, revision: 2 } },
+  ],
+  [FEISHU_METHOD.serviceRemove]: [{ appId, serviceId: service.serviceId, expectedRevision: 2 }, {}],
+  [FEISHU_METHOD.testSend]: [{ ...probe, openId: receipt.openId }, { receipt }],
+  [FEISHU_METHOD.testGet]: [
+    probe,
+    { receipt: { ...receipt, reply: { messageId: 'om_reply', receivedAt: 112 } } },
+  ],
   [FEISHU_METHOD.appList]: [{}, { apps: [app], admin: true }],
   [FEISHU_METHOD.appGet]: [{ appId }, { app }],
   [FEISHU_METHOD.appRegisterBegin]: [{ operationId: 'op', name: '示例机器人' }, { registration }],
@@ -357,6 +400,31 @@ test('每个方法的样本都通过定义和入站校验', () => {
     assert.ok(wire(method, 'params', params), `${method} params`)
     assert.ok(wire(method, 'result', result), `${method} result`)
     assert.ok(isFeishuMethodParams(method, params), `${method} 入站`)
+  }
+})
+
+test('路由和受限服务的协议与入口一致拒绝越权字段、模糊授权和非法名单', () => {
+  for (const patch of [
+    { permission: ':danger-full-access' },
+    { allowedTools: ['litch_computer'] },
+    { canUseControllerDevice: true },
+    { memberOpenIds: ['*'] },
+    { memberOpenIds: ['ou_a', 'ou_a'] },
+    { cwd: '../home' },
+    { allowedApps: [' '] },
+  ]) {
+    const params = { appId, service: { ...service, ...patch } }
+    assert.equal(wire(FEISHU_METHOD.serviceRegister, 'params', params), false)
+    assert.equal(isFeishuMethodParams(FEISHU_METHOD.serviceRegister, params), false)
+  }
+  for (const target of [
+    { ...route.target, groupRouteOverrides: { oc_a: 'orders' } },
+    { targetKind: 'manager', managerId: 'm1', allowOthersConfirmed: 1 },
+    { ...route.target, managerId: 'm1' },
+  ]) {
+    const params = { appId, expectedRevision: 1, target }
+    assert.equal(wire(FEISHU_METHOD.routeSet, 'params', params), false)
+    assert.equal(isFeishuMethodParams(FEISHU_METHOD.routeSet, params), false)
   }
 })
 

@@ -288,6 +288,9 @@ export interface RestrictedServiceDefinition {
   readonly mountedMethods?: readonly string[]
   readonly mountedRules?: readonly string[]
   readonly enabled: boolean
+  /** 管理端配置每次替换都换代，避免恢复旧目录、旧工具与旧成员的上下文。 */
+  readonly generation?: string
+  readonly allowedTools?: readonly string[]
   /** 目标服务或执行工作机是否在线可达；返回 false 时明确拒收且不自动改派。 */
   readonly available?: () => boolean
   /** 按核验后的实际发起人解析本回合策略；返回 null 表示该发起人无权使用本服务。 */
@@ -360,6 +363,7 @@ interface ScopedTurnImContext {
   turnId: string | null
   readonly policy: TurnPrincipalPolicy
   readonly incoming: RestrictedIncomingMessage
+  readonly service: RestrictedServiceDefinition
 }
 
 const okTool = (data: unknown): ClientToolCallResponse => ({
@@ -448,6 +452,8 @@ export class RestrictedImDispatcher {
       senderId: message.senderId,
     }
     const dedupeKey = `${message.platform}:${message.botId}:${message.messageId}`
+    if (this.incomingByKey.has(dedupeKey))
+      return { dispatched: false, routeKey, code: 'duplicate', reason: 'duplicate' }
     this.incomingByKey.set(dedupeKey, message)
     const enqueued = this.queue.enqueue({
       groupKey: routeKey,
@@ -460,10 +466,10 @@ export class RestrictedImDispatcher {
       ...(message.quote ? { quote: message.quote } : {}),
       ...(message.attachments ? { attachments: message.attachments } : {}),
       ...(message.receivedAt !== undefined ? { receivedAt: message.receivedAt } : {}),
-      metadata: { serviceId: message.serviceId, routeKey },
+      metadata: { serviceId: message.serviceId, routeKey, generation: service.generation },
     })
     if (!enqueued.accepted) {
-      if (enqueued.reason !== 'duplicate') this.incomingByKey.delete(dedupeKey)
+      this.incomingByKey.delete(dedupeKey)
       return { dispatched: false, routeKey, code: enqueued.reason, reason: enqueued.reason }
     }
     return { dispatched: true, routeKey, position: enqueued.position }
@@ -495,6 +501,17 @@ export class RestrictedImDispatcher {
         '[PRINCIPAL_POLICY_IDENTITY_LOCKED] Turn principal policy mismatch for restricted IM tool.',
       )
     }
+    const { service, incoming } = context
+    if (
+      this.services.get(service.serviceId) !== service ||
+      (service.allowedTools && !service.allowedTools.includes(call.tool)) ||
+      service.available?.() === false ||
+      incoming.recheckRoute?.().ok === false
+    )
+      return clientToolFailure(
+        'blocked',
+        '[PRINCIPAL_POLICY_TOOL_FORBIDDEN] Service, route or tool authorization changed.',
+      )
     const args = isObject(call.arguments) ? call.arguments : {}
     switch (call.tool) {
       case RESTRICTED_IM_TOOL.readMessage: {
@@ -571,9 +588,9 @@ export class RestrictedImDispatcher {
 
   /** 停止并清空指定路由键或前缀下尚未出队的排队任务（切换绑定目标时用）。 */
   clearPendingByPrefix(prefix: string): void {
-    for (const record of this.host.restrictedSessions.list()) {
-      if (record.routeKey?.startsWith(prefix)) this.queue.clearPending(record.routeKey)
-    }
+    // 会话的持久化键含服务代次，队列按会话对端串行，直接按队列键清理。
+    for (const item of this.queue.clearPendingByPrefix(prefix))
+      this.incomingByKey.delete(item.dedupeKey)
   }
 
   close(): void {
@@ -603,6 +620,12 @@ export class RestrictedImDispatcher {
         reason: `Restricted service "${incoming.serviceId}" is unavailable or unreachable; message was not rerouted.`,
       }
     }
+    if (service.generation !== item.metadata?.generation)
+      return {
+        ok: false as const,
+        code: 'IM_TARGET_INVALID',
+        reason: 'Service configuration changed.',
+      }
     const resolved = await service.resolvePrincipalPolicy({
       serviceId: service.serviceId,
       platform: incoming.platform,
@@ -634,18 +657,39 @@ export class RestrictedImDispatcher {
     const incoming = this.incomingByKey.get(item.dedupeKey)
     if (!incoming) return
     const service = this.services.get(incoming.serviceId)
-    if (!service) return
+    const current = () => {
+      if (
+        !service ||
+        this.services.get(incoming.serviceId) !== service ||
+        service.generation !== item.metadata?.generation ||
+        service.available?.() === false ||
+        incoming.recheckRoute?.().ok === false
+      )
+        throw new ImRoutingError('IM_TARGET_INVALID', 'Service or route changed before delivery.')
+    }
+    if (!service) throw new ImRoutingError('IM_SERVICE_UNREACHABLE', 'Service removed.')
+    current()
     const routeKey = item.groupKey
     const link = await this.host.openEngineLink(service.harness)
     let threadId = ''
     let turnId = ''
     try {
-      const session = await this.ensureRestrictedThread(link, service, routeKey, incoming.chatKind)
+      current()
+      const sessionKey = service.generation
+        ? `${routeKey}:generation:${service.generation}`
+        : routeKey
+      const session = await this.ensureRestrictedThread(
+        link,
+        service,
+        sessionKey,
+        incoming.chatKind,
+      )
+      current()
       threadId = session.threadId
       this.host.turnPolicies.beginTurn(threadId, policy, undefined, service.serviceId)
-      const context: ScopedTurnImContext = { threadId, turnId: null, policy, incoming }
+      const context: ScopedTurnImContext = { threadId, turnId: null, policy, incoming, service }
       this.activeContexts.set(threadId, context)
-      const inputText = formatRestrictedIncomingPrompt(incoming, policy)
+      const inputText = formatRestrictedIncomingPrompt(incoming, policy, service.allowedTools)
       let completedTurnId: string | null = null
       let resolveDone: (() => void) | null = null
       const donePromise = new Promise<void>((resolve) => {
@@ -664,11 +708,15 @@ export class RestrictedImDispatcher {
       })
       const offClose = link.onClose(() => resolveDone?.())
       try {
-        const started = await link.request('turn/start', {
-          threadId,
-          input: [{ type: 'text', text: inputText, text_elements: [] }],
-          ...(service.effort ? { effort: service.effort } : {}),
-        })
+        const started = await link.request(
+          'turn/start',
+          {
+            threadId,
+            input: [{ type: 'text', text: inputText, text_elements: [] }],
+            ...(service.effort ? { effort: service.effort } : {}),
+          },
+          { beforeSend: current },
+        )
         const turn = isObject(started) && isObject(started.turn) ? started.turn : null
         turnId = typeof turn?.id === 'string' ? turn.id : ''
         if (turnId) {
@@ -686,12 +734,12 @@ export class RestrictedImDispatcher {
         offNotify()
         offClose()
       }
+      this.incomingByKey.delete(item.dedupeKey)
     } finally {
       if (threadId) {
         this.activeContexts.delete(threadId)
         this.host.turnPolicies.endTurn(threadId, turnId || undefined)
       }
-      this.incomingByKey.delete(item.dedupeKey)
       link.close()
     }
   }
@@ -702,19 +750,24 @@ export class RestrictedImDispatcher {
     routeKey: string,
     conversationKind: 'p2p' | 'group',
   ): Promise<RestrictedSessionRecord> {
+    const permissions = restrictedSessionPermissions(service.permission ?? ':workspace', link)
     const existing = this.host.restrictedSessions.findByRoute(routeKey)
     if (
       existing &&
       existing.harness === service.harness &&
       existing.serviceId === service.serviceId
     ) {
-      await link
-        .request('thread/resume', { threadId: existing.threadId, excludeTurns: true })
-        .catch(() => {})
+      await link.request('thread/resume', {
+        threadId: existing.threadId,
+        excludeTurns: true,
+        ...(service.generation
+          ? { ...permissions, cwd: service.cwd, approvalPolicy: 'never' }
+          : {}),
+      })
       return existing
     }
-    const permissions = restrictedSessionPermissions(service.permission ?? ':workspace', link)
     const spec = {
+      ...(service.generation ? { imOnly: true } : {}),
       sessionMode: 'restricted' as const,
       serviceId: service.serviceId,
       cwd: service.cwd,
@@ -723,20 +776,31 @@ export class RestrictedImDispatcher {
       ...(service.mountedMethods ? { mountedMethods: service.mountedMethods } : {}),
       ...(service.mountedRules ? { mountedRules: service.mountedRules } : {}),
     }
-    const prepared = this.host.prepareSession(
-      {
-        cwd: service.cwd,
-        ...(service.model ? { model: service.model } : {}),
-        ...permissions,
-        dynamicTools: pruneRestrictedDynamicTools([RESTRICTED_IM_TOOLS]),
-      },
-      service.harness,
-      link.runtime,
-      link.native,
-      false,
-      false,
-      true,
+    const tools = RESTRICTED_IM_TOOLS.tools.filter((tool) =>
+      service.allowedTools?.includes(tool.name),
     )
+    const prepared = service.generation
+      ? {
+          cwd: service.cwd,
+          ...permissions,
+          approvalPolicy: 'never',
+          ...(service.model ? { model: service.model } : {}),
+          dynamicTools: tools.length ? [{ ...RESTRICTED_IM_TOOLS, tools }] : [],
+        }
+      : this.host.prepareSession(
+          {
+            cwd: service.cwd,
+            ...(service.model ? { model: service.model } : {}),
+            ...permissions,
+            dynamicTools: pruneRestrictedDynamicTools([RESTRICTED_IM_TOOLS]),
+          },
+          service.harness,
+          link.runtime,
+          link.native,
+          false,
+          false,
+          true,
+        )
     const created = await link.request('thread/start', {
       ...prepared,
       [RESTRICTED_SESSION_FIELD]: spec,
@@ -752,15 +816,7 @@ export class RestrictedImDispatcher {
     if (Array.isArray(prepared.dynamicTools)) {
       this.host.rememberTools(thread.id, prepared.dynamicTools)
     }
-    return this.host.restrictedSessions.register(thread.id, service.harness, {
-      sessionMode: 'restricted',
-      serviceId: service.serviceId,
-      cwd: service.cwd,
-      routeKey,
-      conversationKind,
-      ...(service.mountedMethods ? { mountedMethods: service.mountedMethods } : {}),
-      ...(service.mountedRules ? { mountedRules: service.mountedRules } : {}),
-    })
+    return this.host.restrictedSessions.register(thread.id, service.harness, spec)
   }
 
   private async handleRejected(
@@ -804,6 +860,7 @@ export class RestrictedImDispatcher {
 function formatRestrictedIncomingPrompt(
   message: RestrictedIncomingMessage,
   policy: TurnPrincipalPolicy,
+  allowedTools?: readonly string[],
 ): string {
   const sender = message.senderName
     ? `${escapeExternal(message.senderName)} (${escapeExternal(message.senderId)})`
@@ -822,7 +879,11 @@ function formatRestrictedIncomingPrompt(
         ]
       : []),
     '</litch-external-data>',
-    'Use litch_restricted_im to read this message, download its attachments, or reply to this conversation only.',
+    allowedTools
+      ? allowedTools.length
+        ? `Only these litch_restricted_im actions are available: ${allowedTools.join(', ')}.`
+        : 'No messaging tools are available.'
+      : 'Use litch_restricted_im to read this message, download its attachments, or reply to this conversation only.',
   ]
   return lines.join('\n')
 }

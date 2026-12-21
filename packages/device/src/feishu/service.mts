@@ -16,6 +16,8 @@ import {
   type FeishuOutboxState,
   type FeishuPairing,
   type FeishuRegistration,
+  type FeishuRoute,
+  type FeishuRouteInput,
   type FeishuUserGrant,
 } from '../../../protocol/src/feishu.mjs'
 import { ProtocolError } from '../../../shared/src/protocol-contract.mjs'
@@ -50,12 +52,14 @@ import { FeishuIssueThreads } from './issue-threads.mjs'
 import { ImMessages, openImMessages, type StoredMessage } from './messages.mjs'
 import { FeishuOutbox } from './outbox.mjs'
 import { REACTION_SCOPE } from './permissions.mjs'
+import { FeishuProbes } from './probes.mjs'
 import { FeishuInboxReactions } from './reactions.mjs'
 import { FeishuRecords } from './records.mjs'
 import { FeishuRegistrations } from './registration.mjs'
 import { FeishuReviewCards } from './review-cards.mjs'
+import { FeishuServices } from './services.mjs'
 import { SpeechPolicies } from './speech-policy.mjs'
-import { type FeishuAppRecord, FeishuStore } from './store.mjs'
+import { effectiveTarget, type FeishuAppRecord, FeishuStore } from './store.mjs'
 import { FeishuUserGrants } from './user-grants.mjs'
 import { FEISHU_USER_SCOPES, FeishuOAuth } from './user-oauth.mjs'
 import { FeishuWake } from './wake.mjs'
@@ -107,6 +111,8 @@ interface Running {
 
 export class DeviceFeishuService {
   readonly store: FeishuStore
+  readonly services: FeishuServices
+  readonly probes = new FeishuProbes(this)
   readonly options: DeviceFeishuOptions
   readonly policies: SpeechPolicies
   readonly chats: FeishuChats
@@ -165,6 +171,7 @@ export class DeviceFeishuService {
       ? feishuEndpointsForLoopbackTest(options.fixture.origin)
       : FEISHU_PRODUCTION
     this.now = options.fixture?.now ?? managerNow
+    this.services = new FeishuServices(this.store, this.now)
     this.registrations = new FeishuRegistrations({
       endpoints: this.endpoints,
       now: this.now,
@@ -342,7 +349,13 @@ export class DeviceFeishuService {
       this.store.audit(app.appId, this.now(), {
         action: 'manager_others_blocked',
         by: 'device',
-        detail: { chatId: message.chatId, chatKind: message.chatKind, senderId: message.senderId },
+        detail: {
+          chatId: message.chatId,
+          chatKind: message.chatKind,
+          senderId: message.senderId,
+          messageId: message.messageId,
+          code: 'IM_MANAGER_OTHERS_UNCONFIRMED',
+        },
       })
     }
     this.inbox.onQueued((entry) => {
@@ -376,6 +389,8 @@ export class DeviceFeishuService {
   private wireBindings(): void {
     const { bindings } = this
     this.records.p2p = {
+      accepts: (appId, message) => this.inbox.acceptsDirect(appId, message),
+      probeReply: (...args) => this.probes.received(...args),
       bound: (appId, openId) => bindings.bound(appId, openId) !== null,
       acceptUnbound: (appId) => this.store.app(appId)?.binding?.targetKind === 'restricted_service',
       chat: (appId, chatId) => {
@@ -631,8 +646,9 @@ export class DeviceFeishuService {
       reconnects: 0,
     }
     const pendingPairings = this.bindings.pendingCount(app.appId)
+    const { binding: _privateRoute, ...visible } = app
     return {
-      ...app,
+      ...visible,
       connection,
       ...(pendingPairings > 0 ? { pendingPairings } : {}),
       ackReaction: app.ackReaction ?? FEISHU_DEFAULT_ACK_REACTION,
@@ -789,9 +805,11 @@ export class DeviceFeishuService {
       const app = this.store.app(params.appId) ?? fail('feishu_app_not_found')
       if (app.revision !== params.expectedRevision) fail('feishu_revision_conflict')
       const updated: FeishuAppRecord = { ...app, revision: app.revision + 1 }
-      if (params.managerId !== undefined) {
+      // 表单回传当前值（包括受限服务的 null）不是切换模式；显式解绑走 route/set。
+      if (params.managerId !== undefined && params.managerId !== app.managerId) {
         if (params.managerId !== null) {
-          if (!this.store.managers.manager(params.managerId)) fail('feishu_manager_not_found')
+          const manager = this.store.managers.manager(params.managerId)
+          if (!manager || manager.status === 'ended') fail('feishu_manager_not_found')
           const other = this.store.appForManager(params.managerId)
           if (other && other.appId !== app.appId) fail('feishu_manager_taken')
         }
@@ -814,7 +832,10 @@ export class DeviceFeishuService {
     })
     this.reconcile(next.appId)
     this.changed(next.appId)
-    if (params.managerId) this.managerBound?.(params.managerId)
+    if (params.managerId) {
+      this.restrictedDispatcher?.clearPendingByPrefix(`feishu:${next.appId}:`)
+      this.managerBound?.(params.managerId)
+    }
     return this.view(next)
   }
 
@@ -823,7 +844,30 @@ export class DeviceFeishuService {
    * - 连接生命周期与 managerId 解耦；切换目标时清空该应用的旧受限待发队列，不迁移上下文或重放旧消息；
    * - 严禁在 restricted_service 或其按群覆盖中混入私人经理。
    */
-  setTarget(appId: string, expectedRevision: number, target: ImBotTarget): FeishuApp {
+  setTarget(
+    appId: string,
+    expectedRevision: number,
+    target: ImBotTarget | FeishuRouteInput,
+    groupChange = false,
+  ): FeishuApp {
+    if (!target) {
+      const next = this.store.transaction(() => {
+        const app = this.store.app(appId) ?? fail('feishu_app_not_found')
+        if (app.revision !== expectedRevision) fail('feishu_revision_conflict')
+        const { binding: _target, ...rest } = app
+        const updated = { ...rest, managerId: null, revision: app.revision + 1 }
+        this.store.saveApp(updated)
+        this.store.audit(appId, this.now(), {
+          action: 'app_target_updated',
+          by: 'admin',
+          detail: { targetKind: null },
+        })
+        return updated
+      })
+      this.restrictedDispatcher?.clearPendingByPrefix(`feishu:${appId}:`)
+      this.changed(appId)
+      return this.view(next)
+    }
     const now = this.now()
     let validated: ImBotTarget
     try {
@@ -867,7 +911,8 @@ export class DeviceFeishuService {
       })
       return updated
     })
-    this.restrictedDispatcher?.clearPendingByPrefix(`feishu:${appId}:`)
+    // 修改单群覆盖不清掉其他群和私聊的排队消息；出队时逐条复核实际分派。
+    if (!groupChange) this.restrictedDispatcher?.clearPendingByPrefix(`feishu:${appId}:`)
     this.reconcile(next.appId)
     this.changed(next.appId)
     if (validated.targetKind === 'manager') this.managerBound?.(validated.managerId)
@@ -886,26 +931,32 @@ export class DeviceFeishuService {
     if (!binding || binding.targetKind !== 'restricted_service') {
       return fail('feishu_not_restricted_service')
     }
-    if (!this.chats.active(appId, chatId)) return fail('feishu_chat_not_admitted')
+    if (serviceId !== null && !this.chats.active(appId, chatId))
+      return fail('feishu_chat_not_admitted')
     const overrides = { ...(binding.groupRouteOverrides ?? {}) }
     if (serviceId === null) delete overrides[chatId]
     else overrides[chatId] = serviceId
-    return this.setTarget(appId, expectedRevision, {
-      targetKind: 'restricted_service',
-      defaultServiceId: binding.defaultServiceId,
-      ...(Object.keys(overrides).length > 0 ? { groupRouteOverrides: overrides } : {}),
-    })
+    return this.setTarget(
+      appId,
+      expectedRevision,
+      {
+        targetKind: 'restricted_service',
+        defaultServiceId: binding.defaultServiceId,
+        ...(Object.keys(overrides).length > 0 ? { groupRouteOverrides: overrides } : {}),
+      },
+      true,
+    )
   }
 
   /** 读取应用当前的绑定目标（含向后兼容旧版 managerId 的视图）。 */
   targetOf(appId: string): ImBotTarget | null {
     const app = this.store.app(appId)
-    if (!app) return null
-    if (app.binding) return app.binding
-    if (app.managerId) {
-      return { targetKind: 'manager', managerId: app.managerId, allowOthersConfirmed: true }
-    }
-    return null
+    return app ? effectiveTarget(app) : null
+  }
+
+  route(appId: string): FeishuRoute {
+    const app = this.store.app(appId) ?? fail('feishu_app_not_found')
+    return { appId, revision: app.revision, target: effectiveTarget(app) }
   }
 
   private dispatchRestricted(app: FeishuAppRecord, message: StoredMessage): void {
@@ -942,7 +993,8 @@ export class DeviceFeishuService {
       })
       return
     }
-    const parent = message.parentId ? this.messages.get(app.appId, message.parentId) : null
+    const candidate = message.parentId ? this.messages.get(app.appId, message.parentId) : null
+    const parent = candidate?.chatId === message.chatId ? candidate : null
     const rawAttachments = [
       ...this.messages.attachments(app.appId, message.messageId).map((att) => ({
         messageId: message.messageId,
@@ -1008,6 +1060,11 @@ export class DeviceFeishuService {
         return { ok: true }
       },
       reply: async (text) => {
+        if (
+          message.chatKind === 'group' &&
+          this.policies.decide(FEISHU_SPEECH_PROVIDER, `${app.appId}/${message.chatId}`) !== 'free'
+        )
+          throw new Error('feishu_speech_approval_required')
         const api = this.api(app.appId)
         if (!api) throw new Error('Feishu app connection is unavailable.')
         const content = JSON.stringify({ text })
@@ -1070,15 +1127,18 @@ export class DeviceFeishuService {
 
   remove(appId: string, expectedRevision: number): void {
     const now = this.now()
+    const services = this.services.list(appId)
     this.store.transaction(() => {
       const app = this.store.app(appId) ?? fail('feishu_app_not_found')
       if (app.revision !== expectedRevision) fail('feishu_revision_conflict')
+      this.store.managers.db.prepare('DELETE FROM feishu_services WHERE app_id=?').run(appId)
       this.store.removeApp(appId)
       this.chats.removeApp(appId)
       this.grants.removeApp(appId)
       this.bindings.removeApp(appId)
       this.store.audit(appId, now, { action: 'app_removed', by: 'admin' })
     })
+    for (const service of services) this.restrictedDispatcher?.unregisterService(service.serviceId)
     this.stop(appId)
     this.connections.delete(appId)
     this.credentials.prune(appId)

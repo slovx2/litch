@@ -11,7 +11,7 @@ import type { FeishuChats } from './chats.mjs'
 import type { FeishuIssueThreads } from './issue-threads.mjs'
 import type { ImMessages, MessageSource, StoredMessage } from './messages.mjs'
 import type { FeishuRecords } from './records.mjs'
-import type { FeishuAppRecord, FeishuStore } from './store.mjs'
+import { effectiveTarget, type FeishuAppRecord, type FeishuStore } from './store.mjs'
 
 export const FEISHU_INBOX_MIGRATION = `
 CREATE TABLE feishu_inbox(
@@ -63,7 +63,12 @@ export class FeishuInbox {
     | ((app: FeishuAppRecord, message: StoredMessage, trigger: FeishuInboxTrigger) => void)
     | null = null
   /** 直连私人助手未确认对外开放时拦截非本人来信的审计回调。 */
-  onManagerOthersBlocked: ((app: FeishuAppRecord, message: StoredMessage) => void) | null = null
+  onManagerOthersBlocked:
+    | ((
+        app: FeishuAppRecord,
+        message: Pick<StoredMessage, 'chatId' | 'chatKind' | 'senderId' | 'messageId'>,
+      ) => void)
+    | null = null
 
   constructor(options: FeishuInboxOptions) {
     this.options = options
@@ -189,6 +194,23 @@ export class FeishuInbox {
     return this.options.issueThreads.issueFor(message, managerId)
   }
 
+  /** 私聊先判再落库，防止被拒的正文经历史窗口带进以后的回合。 */
+  acceptsDirect(
+    appId: string,
+    message: Pick<StoredMessage, 'chatId' | 'chatKind' | 'senderId' | 'messageId'>,
+  ): boolean {
+    const app = this.options.store.app(appId)
+    if (!app?.enabled) return false
+    const target = effectiveTarget(app)
+    if (
+      target?.targetKind !== 'manager' ||
+      checkManagerDirectAccess(target, message.senderId, 'p2p').allowed
+    )
+      return true
+    this.onManagerOthersBlocked?.(app, message)
+    return false
+  }
+
   /** 私聊：受限服务直通受限分发器；私人助手检查非本人风险确认闸后再进收件箱。 */
   private direct(message: StoredMessage, wake: boolean): void {
     const app = this.options.store.app(message.appId)
@@ -197,14 +219,7 @@ export class FeishuInbox {
       if (wake) this.onRestrictedMessage?.(app, message, 'p2p')
       return
     }
-    if (!app.managerId) return
-    if (app.binding?.targetKind === 'manager') {
-      const access = checkManagerDirectAccess(app.binding, message.senderId, 'p2p')
-      if (!access.allowed) {
-        this.onManagerOthersBlocked?.(app, message)
-        return
-      }
-    }
+    if (!app.managerId || !this.acceptsDirect(message.appId, message)) return
     const bound = this.bound(message.appId, message.senderId)
     if (bound) {
       this.options.issueThreads.received(message, app.managerId, bound.name || message.senderId)
@@ -219,8 +234,9 @@ export class FeishuInbox {
     if (!app?.enabled || !chat?.access) return
     const restricted = app.binding?.targetKind === 'restricted_service'
     if (!restricted && !app.managerId) return
-    if (!restricted && app.binding?.targetKind === 'manager') {
-      const access = checkManagerDirectAccess(app.binding, message.senderId, 'group')
+    const target = effectiveTarget(app)
+    if (target?.targetKind === 'manager') {
+      const access = checkManagerDirectAccess(target, message.senderId, 'group')
       if (!access.allowed) {
         this.onManagerOthersBlocked?.(app, message)
         return
