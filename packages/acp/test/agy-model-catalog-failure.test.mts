@@ -3,6 +3,8 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { agyTerminalFailure } from '../src/agy-failure.mjs'
+import { models as catalogModels } from '../src/catalog.mjs'
+import { Projection } from '../src/projection.mjs'
 import { AcpServer } from '../src/server.mjs'
 import { client, dispose, isolate, text } from './client.mjs'
 
@@ -246,6 +248,164 @@ test('agy 发 prompt 前首次接回目录为空时有限重探一次即恢复�
       s.desktop.call('thread/settings/update', { threadId, model: 'gemini-4-neon' }),
       (error: any) => error.code === -32602,
     )
+  } finally {
+    await dispose(s)
+  }
+})
+
+test('非 agy 引擎保留增量目录语义；agy 收到整包 {} 不盲目清空既有目录', async () => {
+  // 1. Projection.config_option_update 移除模型项：仅 agy 清空旧 legacy availableModels，非 agy 保留。
+  for (const serverId of ['acp', 'agy'] as const) {
+    const p = new Projection({
+      id: `t-${serverId}`,
+      cwd: '/tmp',
+      name: null,
+      preview: '',
+      createdAt: 0,
+      updatedAt: 0,
+      forkedFromId: null,
+      ephemeral: false,
+    })
+    p.server = serverId
+    p.configOptions = [
+      {
+        id: 'model',
+        category: 'model',
+        type: 'select',
+        currentValue: 'gemini-4-neon',
+        options: [{ value: 'gemini-4-neon', name: 'Gemini Neon' }],
+      },
+    ]
+    p.models = {
+      currentModelId: 'gemini-4-neon-high',
+      availableModels: [{ modelId: 'gemini-4-neon-high', name: 'Gemini Neon (High)' }],
+    }
+    p.update(
+      {
+        sessionUpdate: 'config_option_update',
+        configOptions: [
+          {
+            id: 'mode',
+            category: 'mode',
+            type: 'select',
+            currentValue: 'default',
+            options: [{ value: 'default', name: 'Default' }],
+          },
+        ],
+      },
+      () => {},
+    )
+    assert.deepEqual(
+      catalogModels(p).map((entry) => entry.value),
+      serverId === 'agy' ? [] : ['gemini-4-neon-high'],
+      `${serverId}: config_option_update 增量行为符合预期`,
+    )
+  }
+
+  // 2. 非 agy ACP 引擎 session/resume 仅返回 modes 时保留原有模型与配置项。
+  const other = await isolate({
+    CHA_ACP_AGENT: 'acp',
+    FAKE_ACP_CAPS: JSON.stringify(caps),
+    FAKE_ACP_LEGACY_MODELS: '1',
+  })
+  const otherControl = join(other.root, 'other-resume.json')
+  other.env.FAKE_ACP_RESUME_CATALOG_FILE = otherControl
+  const otherServer = new AcpServer(other.home, other.env)
+  const otherDesktop = client(otherServer)
+  try {
+    await otherDesktop.call('initialize', {
+      clientInfo: { name: 'test', version: '0' },
+      capabilities: { litchExtensions: ['threadCapabilities'] },
+    })
+    await writeFile(otherControl, JSON.stringify({ mode: 'ok' }))
+    const started = await otherDesktop.call('thread/start', { cwd: other.cwd })
+    assert.deepEqual(
+      started.thread.litchCapabilities.models.map((m: any) => m.id),
+      ['fake-small', 'fake-large'],
+    )
+    await writeFile(otherControl, JSON.stringify({ mode: 'modes-only' }))
+    otherServer.runtime.retire('测试非 agy 只返 modes')
+    assert.equal(
+      (await runTurn({ desktop: otherDesktop }, started.thread.id, 'hello')).status,
+      'completed',
+    )
+    const resumed = await otherDesktop.call('thread/resume', { threadId: started.thread.id })
+    assert.deepEqual(
+      resumed.thread.litchCapabilities.models.map((m: any) => m.id),
+      ['fake-small', 'fake-large'],
+      '非 agy 只返 modes 时必须保留原模型清单',
+    )
+  } finally {
+    await dispose({ ...other, server: otherServer, desktop: otherDesktop })
+  }
+
+  // 3. agy 收到整包 {}（无任何目录字段）时不拍脑袋清空既有目录。
+  const s = await agyScene()
+  const controlFile = join(s.root, 'bare-resume.json')
+  s.env.FAKE_ACP_RESUME_CATALOG_FILE = controlFile
+  try {
+    await writeFile(controlFile, JSON.stringify({ mode: 'ok' }))
+    const started = await s.desktop.call('thread/start', {
+      cwd: s.cwd,
+      model: 'gemini-4-neon',
+      config: { model_reasoning_effort: 'high' },
+    })
+    await writeFile(controlFile, JSON.stringify({ mode: 'bare' }))
+    s.server.runtime.retire('测试 agy 整包 {}')
+    assert.equal((await runTurn(s, started.thread.id, 'hello bare')).status, 'completed')
+    const resumed = await s.desktop.call('thread/resume', { threadId: started.thread.id })
+    assert.equal(resumed.model, 'gemini-4-neon')
+    assert.equal(
+      resumed.thread.litchCapabilities.models.find((m: any) => m.id === 'gemini-4-neon')
+        ?.displayName,
+      'Gemini Neon',
+    )
+  } finally {
+    await dispose(s)
+  }
+})
+
+test('agy updateSettings 排队等锁期间新回合启动后，不中途插发 session/resume', async () => {
+  const s = await agyScene()
+  const controlFile = join(s.root, 'race-resume.json')
+  s.env.FAKE_ACP_RESUME_CATALOG_FILE = controlFile
+  try {
+    await writeFile(controlFile, JSON.stringify({ mode: 'ok' }))
+    const started = await s.desktop.call('thread/start', { cwd: s.cwd })
+    const threadId = started.thread.id
+    await writeFile(controlFile, JSON.stringify({ mode: 'empty' }))
+    s.server.runtime.retire('进入空目录')
+    assert.equal((await runTurn(s, threadId, 'fixture-construct-error')).status, 'failed')
+    const resumesBefore = (await s.received()).filter((m) => m.method === 'session/resume').length
+    const live = s.server.live.get(threadId)
+    assert.ok(live)
+    const firstTurn = live.projection.turns[0]
+    assert.ok(firstTurn)
+    // 占住接回锁，让 updateSettings 排队；排到前回合已进入 running。
+    let releaseLock = () => {}
+    const gate = new Promise<void>((resolve) => {
+      releaseLock = resolve
+    })
+    const held = (s.server as any).serialAttach(threadId, () => gate)
+    const updating = s.server.updateSettings(live, { model: 'gemini-4-neon' })
+    live.running = {
+      turn: firstTurn,
+      timing: {} as any,
+      abort: new AbortController(),
+      sent: true,
+      stopped: false,
+      done: Promise.resolve(),
+      accepted: Promise.resolve(true),
+      agent: s.server.runtime.current(),
+      prompt: null,
+      heard: false,
+    }
+    releaseLock()
+    await held
+    await assert.rejects(updating, (error: any) => error.code === -32602)
+    live.running = null
+    const resumesAfter = (await s.received()).filter((m) => m.method === 'session/resume').length
+    assert.equal(resumesAfter, resumesBefore, '回合运行中不可中途发 session/resume')
   } finally {
     await dispose(s)
   }

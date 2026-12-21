@@ -521,8 +521,8 @@ export class Projection {
           const hasModelOption = update.configOptions.some(
             (option: any) => option?.category === 'model' && option?.type === 'select',
           )
-          // 之前经 configOptions 广告模型、本次更新移除了模型项时，不能退回使用过期 legacy availableModels。
-          if (hadModelOption && !hasModelOption && this.models)
+          // 仅 agy：之前经 configOptions 广告模型、本次更新移除了模型项时，不能退回使用过期 legacy availableModels。
+          if (this.server === 'agy' && hadModelOption && !hasModelOption && this.models)
             this.models = { ...this.models, availableModels: [] }
         }
         return 'settings'

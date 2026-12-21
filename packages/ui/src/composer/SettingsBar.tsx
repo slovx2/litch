@@ -93,6 +93,7 @@ export function useComposeOptionsQuery(
   const freshAgy = harness === 'agy' && !sessionId
   const meta = useKey<SessionMeta>(sessionId ? keys.session(deviceId, sessionId) : '')
   const settings = useKey<SessionSettings>(sessionId ? keys.settings(deviceId, sessionId) : '')
+  const agySettings = harness === 'agy' ? settings : undefined
   const source = composeOptionsSource(deviceId, harness, sessionId, account)
   const key = composeOptionsKey(source, settings, meta)
   const [asked, setAsked] = useState<{ key: string; value: ComposeOptions } | null>(null)
@@ -101,8 +102,8 @@ export function useComposeOptionsQuery(
     null,
   )
   useEffect(() => {
-    // thread/settings/updated 推回同值新引用时，会话能力里的模型清单可能已变化或恢复，需重读。
-    void settings
+    // 仅 agy：thread/settings/updated 推回同值新引用时，会话能力里的模型清单可能已变化或恢复，需重读。
+    void agySettings
     if (!reachable) return
     const controller = new AbortController()
     setFailure(null)
@@ -142,7 +143,7 @@ export function useComposeOptionsQuery(
     reachable,
     freshAgy,
     attempt,
-    settings,
+    agySettings,
   ])
   // 刚换了 harness、新的那份还没问回来：不拿上一个 harness 的清单顶着
   const options =

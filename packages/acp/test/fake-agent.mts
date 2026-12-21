@@ -182,6 +182,8 @@ const resumeSettings = (session: Session) => {
       models: { currentModelId, availableModels: [] },
       modes: modes(session),
     }
+  if (state.mode === 'modes-only') return { modes: modes(session) }
+  if (state.mode === 'bare') return {}
   return settings(session)
 }
 

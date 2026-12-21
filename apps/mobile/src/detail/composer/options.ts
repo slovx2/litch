@@ -28,13 +28,14 @@ export function useComposeOptions(
   const freshAgy = harness === 'agy' && !sessionId
   const meta = useKey<SessionMeta>(sessionId ? keys.session(deviceId, sessionId) : '')
   const settings = useKey<SessionSettings>(sessionId ? keys.settings(deviceId, sessionId) : '')
+  const agySettings = harness === 'agy' ? settings : undefined
   const revision = JSON.stringify([settings, meta?.can])
   const key = `${deviceId}\n${harness ?? ''}\n${sessionId ?? ''}\n${account ?? ''}\n${revision}`
   const source = `${deviceId}\n${harness ?? ''}\n${sessionId ?? ''}\n${account ?? ''}`
   const [asked, setAsked] = useState<{ key: string; value: ComposeOptions } | null>(null)
   useEffect(() => {
-    // thread/settings/updated 推回同值新引用时，会话能力里的模型清单可能已变化或恢复，需重读。
-    void settings
+    // 仅 agy：thread/settings/updated 推回同值新引用时，会话能力里的模型清单可能已变化或恢复，需重读。
+    void agySettings
     if (!reachable) return
     let live = true
     channel
@@ -45,11 +46,13 @@ export function useComposeOptions(
         ...(account ? { litchAgyAccountId: account } : {}),
       })
       .then((value) => {
+        // 旧请求晚回时不写缓存，避免覆盖新请求已恢复的模型清单。
+        if (!live) return
         if (!freshAgy) {
           known.set(key, value)
           lastKnown.set(source, value)
         }
-        if (live) setAsked({ key, value })
+        setAsked({ key, value })
       })
       // 问不到就不显示选择器，发消息不受影响
       .catch(() => {
@@ -58,7 +61,18 @@ export function useComposeOptions(
     return () => {
       live = false
     }
-  }, [channel, deviceId, harness, sessionId, account, key, source, reachable, freshAgy, settings])
+  }, [
+    channel,
+    deviceId,
+    harness,
+    sessionId,
+    account,
+    key,
+    source,
+    reachable,
+    freshAgy,
+    agySettings,
+  ])
   // 刚换了 harness、新的那份还没问回来：不拿上一个 harness 的清单顶着
   return asked?.key === key
     ? asked.value

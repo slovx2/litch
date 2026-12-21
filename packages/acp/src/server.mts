@@ -1628,6 +1628,7 @@ export class AcpServer {
             this.agentId === 'agy' &&
             options.retry !== 'none' &&
             agent.caps.resume &&
+            !agent.connection.closed &&
             models(live.projection).length === 0 &&
             !live.running?.sent
           ) {
@@ -1724,6 +1725,7 @@ export class AcpServer {
               this.agentId === 'agy' &&
               options.retry === 'turn' &&
               agent.caps.resume &&
+              !live.running?.sent &&
               hasCatalogFields(response) &&
               models(live.projection).length === 0,
           }
@@ -1763,7 +1765,12 @@ export class AcpServer {
       })
       if (outcome.done) {
         // agy 首次接回若因瞬时断流未广告模型清单，在发 prompt 前最多短等后同进程重探一次。
-        if (outcome.retryEmptyCatalog && !isStopped() && !outcome.agent.connection.closed) {
+        if (
+          outcome.retryEmptyCatalog &&
+          !isStopped() &&
+          !outcome.agent.connection.closed &&
+          !live.running?.sent
+        ) {
           await sleepWithSignal(agyCatalogRetryDelayMs(this.env), signal, (wake) => {
             if (outcome.agent.connection.closed) {
               wake()
@@ -1771,13 +1778,16 @@ export class AcpServer {
             }
             return this.watchGenerationClose(outcome.agent.generation, wake)
           })
-          if (!isStopped() && !outcome.agent.connection.closed)
+          if (!isStopped() && !outcome.agent.connection.closed && !live.running?.sent)
             await this.serialAttach(id, async () => {
               if (
+                this.closed ||
                 isStopped() ||
                 outcome.agent.connection.closed ||
+                this.currentAgyAgent(id) !== outcome.agent ||
                 this.live.get(id) !== live ||
                 live.generation !== outcome.agent.generation ||
+                live.running?.sent ||
                 models(live.projection).length > 0
               )
                 return
@@ -1906,13 +1916,12 @@ export class AcpServer {
     )
   }
 
-  private async refreshOverlayUnlocked(
+  private async resumeInPlaceUnlocked(
     live: LiveThread,
     agent: AgentHandle,
-    raw: unknown = this.clientTools.raw(live.projection.thread.id),
-    signal: AbortSignal = this.closing.signal,
+    raw: unknown,
+    signal: AbortSignal,
   ): Promise<void> {
-    if (!agent.caps.resume || !agent.caps.systemPromptAppend) return
     const { thread } = live.projection
     const tools = this.clientTools.withAgyExternal(raw)
     const { servers, key, meta } = await this.equip(agent, thread.id, tools)
@@ -1937,6 +1946,16 @@ export class AcpServer {
     }
   }
 
+  private async refreshOverlayUnlocked(
+    live: LiveThread,
+    agent: AgentHandle,
+    raw: unknown = this.clientTools.raw(live.projection.thread.id),
+    signal: AbortSignal = this.closing.signal,
+  ): Promise<void> {
+    if (!agent.caps.resume || !agent.caps.systemPromptAppend) return
+    await this.resumeInPlaceUnlocked(live, agent, raw, signal)
+  }
+
   /** 同进程发一次 session/resume 重新拉取模型与配置清单，供空目录恢复使用。 */
   private async refreshCatalogUnlocked(
     live: LiveThread,
@@ -1944,29 +1963,12 @@ export class AcpServer {
     signal: AbortSignal = this.closing.signal,
   ): Promise<void> {
     if (!agent.caps.resume) return
-    const { thread } = live.projection
-    const raw = this.clientTools.raw(thread.id)
-    const tools = this.clientTools.withAgyExternal(raw)
-    const { servers, key, meta } = await this.equip(agent, thread.id, tools)
-    const environment = sessionOptions(this.store.getMeta('environment', thread.id), agent.caps)
-    try {
-      const response = await this.ask(agent, 'session/resume', {
-        sessionId: thread.id,
-        cwd: thread.cwd,
-        ...environment,
-        mcpServers: [...environment.mcpServers, ...servers],
-        ...meta,
-      })
-      await this.clientTools.confirmManagerBridge(key, {
-        signal,
-        timeoutMs: agyBridgeConfirmMs(this.env),
-      })
-      if (this.catalogFrom(live, response))
-        this.notify(thread.id, 'thread/settings/updated', { threadSettings: settings(this, live) })
-    } catch (error) {
-      this.clientTools.bind(key, null)
-      throw error
-    }
+    await this.resumeInPlaceUnlocked(
+      live,
+      agent,
+      this.clientTools.raw(live.projection.thread.id),
+      signal,
+    )
   }
 
   /** 广播当前会话最新动态工具与递增版本，供设备进程同步 thread_tools。 */
@@ -2124,29 +2126,38 @@ export class AcpServer {
     const { projection } = live
     const before = catalogSnapshot(projection)
     const previousModel = currentModel(projection)
-    const hasConfig = Array.isArray(response?.configOptions)
-    const hasModels = Boolean(response?.models && typeof response.models === 'object')
-    const hasModes = Boolean(response?.modes && typeof response.modes === 'object')
-    // 只要应答带了任意目录段落，就整体替换旧快照：避免省略 models/configOptions 时
-    // 沿用旧进程或上一账号留下的过期可选列表。最小化只回 {} 的 agent 仍保留既有字段。
-    if (hasConfig || hasModels || hasModes) {
-      projection.configOptions = hasConfig ? response.configOptions : null
-      projection.models = hasModels
-        ? {
-            ...response.models,
-            availableModels: Array.isArray(response.models.availableModels)
-              ? response.models.availableModels
-              : [],
-          }
-        : null
-      projection.modes = hasModes
-        ? {
-            ...response.modes,
-            availableModes: Array.isArray(response.modes.availableModes)
-              ? response.modes.availableModes
-              : [],
-          }
-        : null
+    if (this.agentId === 'agy') {
+      const hasConfig = Array.isArray(response?.configOptions)
+      const hasModels = Boolean(response?.models && typeof response.models === 'object')
+      const hasModes = Boolean(response?.modes && typeof response.modes === 'object')
+      // agy 应答携带任意目录段落时整体替换旧快照，避免省略 models/configOptions 时
+      // 沿用旧进程或上一账号的过期可选列表；整包 {}（无任何目录字段）不盲目清空既有状态。
+      if (hasConfig || hasModels || hasModes) {
+        projection.configOptions = hasConfig ? response.configOptions : null
+        projection.models = hasModels
+          ? {
+              ...response.models,
+              availableModels: Array.isArray(response.models.availableModels)
+                ? response.models.availableModels
+                : [],
+            }
+          : null
+        projection.modes = hasModes
+          ? {
+              ...response.modes,
+              availableModes: Array.isArray(response.modes.availableModes)
+                ? response.modes.availableModes
+                : [],
+            }
+          : null
+      }
+    } else {
+      // 其他 ACP 引擎保持增量覆盖：只返 modes 或部分配置时保留原模型清单。
+      if (Array.isArray(response?.configOptions)) projection.configOptions = response.configOptions
+      if (response?.models && Array.isArray(response.models.availableModels))
+        projection.models = response.models
+      if (response?.modes && Array.isArray(response.modes.availableModes))
+        projection.modes = response.modes
     }
     if (Array.isArray(response?.availableCommands)) {
       projection.commands = response.availableCommands
@@ -2181,8 +2192,8 @@ export class AcpServer {
     }
     if (!catalog.configOptions && !catalog.models && !catalog.modes) return
     this.store.setMeta('catalog', projection.thread.id, catalog)
-    // 最近一次见到的：还没有会话时 model/list、config/read 照它报；暂空的模型目录不覆盖已有全局目录
-    if (models(catalog).length > 0 || !this.store.getMeta('catalog', ''))
+    // 最近一次见到的：还没有会话时 model/list、config/read 照它报；agy 暂空的模型目录不覆盖已有全局目录
+    if (this.agentId !== 'agy' || models(catalog).length > 0 || !this.store.getMeta('catalog', ''))
       this.store.setMeta('catalog', '', catalog)
   }
 
@@ -3478,12 +3489,18 @@ export class AcpServer {
       wantsModelOrEffort &&
       models(live.projection).length === 0 &&
       agent &&
+      !agent.connection.closed &&
       live.generation === agent.generation &&
       agent.caps.resume
     ) {
       // 模型目录此前暂空时，显式改模型或强度前先在同进程重取一次清单，仍为空则照常拒绝。
+      // 进入接回锁后重新检查回合与进程状态，避免等待锁期间新回合已启动导致中途 resume。
       await this.serialAttach(id, async () => {
         if (
+          this.closed ||
+          live.running ||
+          agent.connection.closed ||
+          this.currentAgyAgent(id) !== agent ||
           this.live.get(id) !== live ||
           live.generation !== agent.generation ||
           models(live.projection).length > 0
@@ -3494,9 +3511,11 @@ export class AcpServer {
     }
     this.applySettings(live, params, false, this.agentId === 'agy')
     if (live.projection.thread.ephemeral || (live.running && this.agentId !== 'agy')) return
+    const currentAgent = this.agyManaged ? this.currentAgyAgent(id) : this.agents.host(id).current()
     const grant = live.pending.grantAgyFullAccess
     try {
-      if (agent && live.generation === agent.generation) await this.flush(live, agent)
+      if (currentAgent && live.generation === currentAgent.generation)
+        await this.flush(live, currentAgent)
       else if (grant) await this.flush(live, await this.attach(live))
     } finally {
       if (grant && live.pending.grantAgyFullAccess === grant) delete live.pending.grantAgyFullAccess
