@@ -106,12 +106,21 @@ function checkControllerAppAllowlist(
 
 export class ComputerUseRouter {
   private readonly runtime: DeviceComputerUseRuntime | null
+  private readonly grants = new Map<string, string | null>()
   private readonly pins = new Map<string, PinnedTurn>()
   private readonly policies = new Map<string, ComputerUseTargetBinding>()
   private readonly ended = new Set<string>()
 
   constructor(runtime: DeviceComputerUseRuntime | null) {
     this.runtime = runtime
+  }
+
+  authorize(scope: ComputerUseScope, localEpoch: string | null): void {
+    this.grants.set(keyOf(scope), localEpoch)
+  }
+
+  authorized(scope: ComputerUseScope): boolean {
+    return !!this.runtime && this.grants.get(keyOf(scope)) === this.runtime.epoch
   }
 
   /** 由设备/会话权限策略为指定回合预设目标位置、deviceId 与 appAllowlist */
@@ -135,6 +144,12 @@ export class ComputerUseRouter {
     } = extractRoutingArgs(params.arguments)
     const policy = context.policy ?? this.policies.get(key) ?? null
     const existingPin = this.pins.get(key)
+
+    // 只有管理员实际发起的回合可沿用控制端；无人值守唤醒和旁观连接不继承桌面权限。
+    if (!policy && !context.negotiated && !this.grants.has(key))
+      return Promise.resolve(
+        clientToolFailure('forbidden', 'Computer Use requires an authorized turn.'),
+      )
 
     const hasExplicitRouting =
       rawLocation !== undefined ||
@@ -213,6 +228,17 @@ export class ComputerUseRouter {
       }
     }
 
+    if (desiredLocation === 'sessionDevice' && !policy && !context.negotiated)
+      return Promise.resolve(
+        clientToolFailure(
+          'forbidden',
+          'This turn was not authorized for session device Computer Use.',
+        ),
+      )
+    if (appAllowlist !== undefined && params.tool === 'list_apps')
+      return Promise.resolve(
+        clientToolFailure('blocked', 'Listing all apps is not permitted under an app allowlist.'),
+      )
     return this.dispatch(
       key,
       scope,
@@ -263,7 +289,7 @@ export class ComputerUseRouter {
           )
         }
       } else {
-        if (status.enabled && status.condition === 'ready') {
+        if (status.enabled) {
           this.pins.set(key, {
             location: 'sessionDevice',
             deviceId: status.deviceId,
@@ -344,6 +370,10 @@ export class ComputerUseRouter {
   }
 
   private clear(match: (harness: string, threadId: string, turnId: string) => boolean): void {
+    for (const key of this.grants.keys()) {
+      const [h, thread, turn] = JSON.parse(key) as [string, string, string]
+      if (match(h, thread, turn)) this.grants.delete(key)
+    }
     for (const key of [...this.pins.keys()]) {
       const [h, thread, turn] = JSON.parse(key) as [string, string, string]
       if (match(h, thread, turn)) this.pins.delete(key)

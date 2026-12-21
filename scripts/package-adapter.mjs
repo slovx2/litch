@@ -1,7 +1,8 @@
 // 出适配器的独立发布包：解开就能用，机器上不用另装 Node 和 Go。给远程设备和不用 Homebrew 的人。
 //
 //   node scripts/package-adapter.mjs [--target 目标[,目标…]] [--out 目录]
-//     --target   linux-x64、linux-arm64、darwin-arm64、win32-x64，逗号隔开可以给多个；host 是本机，all 是全部都出。默认 host
+//     --with-computer-use   集成包携带工作机助手和桌面探针；缺少原生组件时失败。darwin-x64 仅显式指定。
+//     --target   linux-x64、linux-arm64、darwin-arm64、darwin-x64、win32-x64，逗号隔开可以给多个；host 是本机，all 是全部都出。默认 host
 //     --out      产物放哪，默认 .artifacts/release
 //     --go-from、--device-from   同 apps/desktop/scripts/stage-adapter.mjs：工作区里这两处正被改到一半时，
 //                指到一份已提交版本的导出副本上（做法见 scripts/client-local-fixture.mjs 开头）
@@ -44,6 +45,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import { createGzip } from 'node:zlib'
+import { stageComputerUse } from './adapter-computer-use.mjs'
 import { megabytes, stageAdapterTree } from './adapter-stage.mjs'
 import { writeZipDirectory } from './zip-archive.mjs'
 
@@ -64,8 +66,8 @@ const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'))
  * 把一个目标的包摆出来（还没压缩），返回它在哪、是哪一版。
  * work 是放它的地方，最好和仓库在同一个卷上：复制依赖时用得上写时复制。
  */
-export async function stageStandalone({ target, work, goFrom, deviceFrom }) {
-  if (!TARGETS.includes(target)) {
+export async function stageStandalone({ target, work, goFrom, deviceFrom, computerUse = false }) {
+  if (!TARGETS.includes(target) && target !== 'darwin-x64') {
     throw new Error(`不出 ${target} 的包。可以给的目标：${TARGETS.join('、')}`)
   }
   const [platform, arch] = target.split('-')
@@ -78,6 +80,7 @@ export async function stageStandalone({ target, work, goFrom, deviceFrom }) {
     deviceFrom,
     staticGo: true,
   })
+  if (computerUse) stageComputerUse(join(root, 'libexec'), target)
   const windows = platform === 'win32'
   const launcher = join(
     root,
@@ -277,6 +280,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           work,
           goFrom: option('--go-from'),
           deviceFrom: option('--device-from'),
+          computerUse: process.argv.includes('--with-computer-use'),
         })
         const archive = await writeArchive(staged, outDir)
         console.log(

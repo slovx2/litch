@@ -213,6 +213,10 @@ Preferences (Settings → Built-in browser):
   browser. **Irreversible: ask first**, then the user confirms in Litch (the user will be signed out
   of every site there). Always-allowed sites and saved passwords are kept.
 
+## 工作机本地操作（集成适配器）
+
+工作机桌面操作默认关闭，与控制端分开授权。安装支持此功能的适配器后，由设备管理员显式打开工作机开关，并确认会话使用的引擎已启用 Computer Use。Mac 请给 **Litch Device Computer Use** 辅助功能和屏幕录制权限，再重检。Windows 需要已登录的交互桌面。Linux 不支持。工作机锁屏、权限不足或助手不可用时，先在工作机处理，再开启新回合；不会自动切换到控制端。受限会话还需要本回合的应用授权。
+
 ## Computer Use (macOS and Windows)
 
 The model operates apps on this computer: screenshots, clicks, typing. While it works an on-screen

@@ -241,6 +241,10 @@
       "additionalProperties": false,
       "required": ["hostname", "os", "home", "version", "protocolVersion", "extensions"],
       "properties": {
+        "computerUse": {
+          "description": "工作机 Computer Use 快照；仅声明 deviceComputerUse 的连接可见，详见 device-computer-use.json",
+          "type": "object"
+        },
         "hostname": { "type": "string" },
         "os": { "description": "macos、linux、windows", "type": "string" },
         "home": { "description": "用户主目录", "type": "string" },

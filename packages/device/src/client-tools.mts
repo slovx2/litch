@@ -222,6 +222,15 @@ export class ClientToolRouter {
     return false
   }
 
+  authorizeComputerUse(
+    harness: string,
+    threadId: string,
+    turnId: string,
+    localEpoch: string | null,
+  ): void {
+    this.options.computerUse?.authorize({ harness, threadId, turnId }, localEpoch)
+  }
+
   /** 连接握手完成 */
   join(peer: ClientToolPeer): void {
     this.peers.add(peer)
@@ -313,6 +322,20 @@ export class ClientToolRouter {
         return
       }
       restrictedPolicy = restricted.policy
+      if (
+        call.namespace === 'litch_computer' &&
+        (!restrictedPolicy.allowedApps?.length || !this.options.computerUse?.authorized(call))
+      ) {
+        this.finish(
+          call,
+          clientToolFailure(
+            'blocked',
+            '[PRINCIPAL_POLICY_APP_FORBIDDEN] This turn has no authorized Computer Use apps.',
+          ),
+          '受限回合未授权工作机应用',
+        )
+        return
+      }
       if (call.namespace === 'litch_browser') {
         const domainBlocked = checkBrowserDomainAllowlist(
           call.frame.params,
@@ -552,10 +575,7 @@ export class ClientToolRouter {
         }
       : undefined
     const routed = router.route(scope, params, {
-      negotiated:
-        forbidController ||
-        desktop?.deviceComputerUse === true ||
-        desktop?.computerTargetRouting === true,
+      negotiated: router.authorized(scope),
       signal: abort.signal,
       ...(turnBinding ? { policy: turnBinding } : {}),
       controller: desktop

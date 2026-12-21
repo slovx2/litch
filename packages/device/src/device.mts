@@ -328,6 +328,8 @@ export class DeviceServer {
       )
     },
     () => this.tasks !== null,
+    () =>
+      this.computerUse?.status.enabled === true && this.computerUse.status.helperPresent === true,
   )
   private prepareSession(
     params: Record<string, unknown>,
@@ -342,7 +344,10 @@ export class DeviceServer {
     return prepareSessionTools(params, harness, runtime, native, values, {
       tasks: this.tasks !== null,
       deviceChrome: chromeRouting && this.chrome?.status.enabled === true,
-      deviceComputerUse: computerRouting && this.computerUse?.status.enabled === true,
+      deviceComputerUse:
+        computerRouting &&
+        this.computerUse?.status.enabled === true &&
+        this.computerUse.status.helperPresent === true,
       restricted,
       desktopNamespaces: restricted
         ? []
@@ -571,6 +576,15 @@ export class DeviceServer {
     this.computerUse = options.computerUse
       ? new DeviceComputerUseRuntime({
           ...options.computerUse,
+          toolSettings: () => {
+            const values = this.control?.state?.snapshot.values ?? options.clientToolSettings
+            return {
+              computer: deviceToolSwitches(values, null).computer,
+              harnesses: Object.fromEntries(
+                this.harnesses().map(({ id }) => [id, deviceToolSwitches(values, id).computer]),
+              ),
+            }
+          },
           stateDir: options.stateDir,
           onChanged: (status) =>
             this.announce(DEVICE_COMPUTER_USE_CHANGED, status, EXTENSION.deviceComputerUse),
@@ -585,7 +599,8 @@ export class DeviceServer {
     registerAutomationGuide(
       this.deviceTools,
       () => this.chrome?.status.enabled === true,
-      () => this.computerUse?.status.enabled === true,
+      () =>
+        this.computerUse?.status.enabled === true && this.computerUse.status.helperPresent === true,
     )
     // litch_tasks 是第一个注册者：调用从哪条连接来都由设备进程答
     registerTasksTool(this.deviceTools, {
@@ -1396,6 +1411,7 @@ export class DeviceServer {
 
   /** 主进程推来了新的状态：各条连接跟着调整上游，设置真的变了就通知声明过的客户端 */
   private controlChanged(state: ControlState): void {
+    this.computerUse?.settingsChanged()
     void this.restart?.recover()
     this.recovery.resumed(state.wake)
     this.syncPower()

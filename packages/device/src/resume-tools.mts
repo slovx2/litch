@@ -7,7 +7,8 @@ import {
 import { TASKS_TOOLS } from '../../protocol/src/client-tools-tasks.mjs'
 import { RESUME_TOOLS_CHANGED, RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
 import { installSharedAutomationSkills } from '../../shared/src/automation-skills.mjs'
-import { isAutomationSpec, withAutomationGuide } from '../../shared/src/automation-tools.mjs'
+import { isAutomationSpec } from '../../shared/src/automation-tools.mjs'
+import { attachAutomationGuides } from './session-client-tools.mjs'
 import { isObject } from './wire.mjs'
 
 const refreshed = new Set<string>([
@@ -28,15 +29,18 @@ export class ResumeTools {
     privateStore: { setTools(threadId: string, tools: unknown[]): void },
     privateRestricted: (threadId: string) => boolean,
     tasksEnabled: () => boolean = () => false,
+    computerRouting: () => boolean = () => false,
   ) {
     this.values = privateValues
     this.store = privateStore
     this.restricted = privateRestricted
     this.tasksEnabled = tasksEnabled
+    this.computerRouting = computerRouting
   }
   private readonly values: () => Record<string, unknown> | undefined
   private readonly store: { setTools(threadId: string, tools: unknown[]): void }
   private readonly restricted: (threadId: string) => boolean
+  private readonly computerRouting: () => boolean
   private readonly tasksEnabled: () => boolean
 
   supports(harness: string, native: boolean): boolean {
@@ -59,10 +63,14 @@ export class ResumeTools {
       deviceMachineEnabled(values),
     ).filter((tool) => isObject(tool) && managedNames.has(String(tool.name)))
     if (managed.some(isAutomationSpec)) installSharedAutomationSkills()
-    return withAutomationGuide([
-      ...current.filter((tool) => !isObject(tool) || !managedNames.has(String(tool.name))),
-      ...managed,
-    ])
+    return attachAutomationGuides(
+      [
+        ...current.filter((tool) => !isObject(tool) || !managedNames.has(String(tool.name))),
+        ...managed,
+      ],
+      false,
+      this.computerRouting(),
+    )
   }
 
   observe(method: string, params: unknown): void {

@@ -71,6 +71,19 @@ Litch 连远程机器只用那台机器自己的 SSH 服务（平时 `ssh 主机
 - 只有原生 codex 的机器也能连，只是只有 Codex 一个 harness。之后装上适配器，在设备详情里点“重新检查”就改连设备服务；设备服务找得到 codex 就会把它打开，原来的 Codex 会话照样看得到；找不到时在设置里填它的命令行路径。
 - 提示“适配器太旧”：重跑安装脚本或 `brew upgrade codex-harness-adapter`。提示“有一份旧版的服务正在运行”：等回合结束后把它重启一次。Litch 不会替你停服务或升级。
 
+## 工作机 Computer Use（集成包）
+
+在仓库根目录完成 `npm run build` 后运行 `node scripts/package-adapter.mjs --target darwin-arm64 --with-computer-use`，也可显式指定 `darwin-x64` 或 `win32-x64`。默认发布包不携带工作机助手；Linux 没有执行能力。集成包把以下文件放进 `libexec/computer-use/`，缺少组件或架构不符时打包失败：
+
+- macOS 14+：`Litch Device Computer Use.app` 和 `desktop-status`。在 Mac 用 Xcode/Swift、codesign 构建。开发包使用临时签名和原生助手已有的同用户启动令牌校验。正式签名分发须另行完成签名、公证，并让内置 Node 与助手同团队签名，Node 标识为 `io.github.slovx2.litch.device-node`。桌面客户端自己的助手不能代用。
+- Windows x64：`litch-computer-use.exe` 和 `desktop-status.exe`。先在 Windows 使用仓库锁定的 Rust/MSVC 工具链执行 `node apps/desktop/scripts/build-computer-use-win.mjs`，或用 `LITCH_COMPUTER_USE_WIN_HELPER` 指向同版本产物。探针由 Go 编译。
+
+跨机打包可设置 `LITCH_ADAPTER_COMPUTER_USE_ROOT`，将同版本组件按上述布局放入其下的目标子目录（例如 `darwin-arm64/`）。运行时从 Go 提供的适配器根目录定位，也可用 `LITCH_DEVICE_COMPUTER_USE_DIR` 明确指定含助手和探针的绝对目录。不要指向会话工作区。路径不通过 RPC 设置。
+
+握手声明 `capabilities.litchExtensions: ["harness","deviceComputerUse"]`。`runtime/info.device.computerUse` 是缓存，扩展表示可管理；`litch/deviceComputerUse/status {}` 在已启用时实测。管理员用同前缀的 `configure {enabled:true|false}` 写入设备状态目录的 `computer-use/enabled.json`（默认关闭），macOS 用 `openSettings {pane:"accessibility"|"screenRecording"}` 引导授权，`recheck {}` 重启助手并重检。开关、探测结果或连接变化由 `changed` 通知；不轮询时请在界面恢复前台时刷新。直连 WSS 不授予设备管理员权限。
+
+执行还需 `condition:"ready"`、`tools.harnesses[引擎名] === true`（`tools.computer` 及引擎覆盖设置），并由声明扩展的管理员开启新回合。调用 `litch_computer` 时显式指定顶层 `location:"sessionDevice"`，可附 `deviceId`。受限回合还需非空 `allowedApps`，不能列出所有应用或转交控制端。关闭、锁屏、断线后旧授权失效。完整类型见 `@litch/protocol` 的 `DeviceComputerUseStatus` 和 `protocol/extensions/device-computer-use.json`。
+
 ## 工作原理、高级使用与排障
 
 ```text

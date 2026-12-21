@@ -19,10 +19,11 @@ import { settle, TestClient, tempDir } from './helpers.mjs'
 
 function createFakeMacHelper() {
   const requests: { method: string; params: Record<string, unknown> }[] = []
+  const permissions = { accessibility: true, screenRecording: true }
   const helper: HelperRequester = {
     async request(method, params = {}) {
       requests.push({ method, params })
-      if (method === 'permissions') return { accessibility: true, screenRecording: true }
+      if (method === 'permissions') return permissions
       if (method === 'inspectTarget') return { self: false, pid: 500 }
       if (method === 'listApps') {
         return {
@@ -61,6 +62,7 @@ function createFakeMacHelper() {
   }
   return {
     requests,
+    permissions,
     access: { client: async () => helper, connected: helper, restart: async () => {} },
   }
 }
@@ -68,6 +70,7 @@ function createFakeMacHelper() {
 test('sessionDevice 无需控制端在线即可运行本地 Computer Use，支持 appAllowlist 并在异常时绝不降级到 controller', async () => {
   const stateDir = tempDir()
   const fake = createFakeMacHelper()
+  let isLocked = false
   let controllerCalls = 0
   const controllerOnline = true
   const controller: ComputerUseController = {
@@ -85,6 +88,8 @@ test('sessionDevice 无需控制端在线即可运行本地 Computer Use，支�
     deviceId: 'worker-mac-01',
     hostLabel: 'Worker Mac',
     platform: 'darwin',
+    enabled: true,
+    probeDesktop: async () => (isLocked ? 'locked' : 'interactive'),
     helper: fake.access,
   })
   const router = new ComputerUseRouter(runtime)
@@ -154,7 +159,7 @@ test('sessionDevice 无需控制端在线即可运行本地 Computer Use，支�
     assert.equal(controllerCalls, 0)
 
     // 4. 工作机锁屏 / 权限不足 / 助手断线重连 -> 明确失败，绝不静默切换到在线的 controller
-    runtime.setCondition('locked')
+    isLocked = true
     const locked = await router.route(
       scope,
       {
@@ -171,7 +176,8 @@ test('sessionDevice 无需控制端在线即可运行本地 Computer Use，支�
     assert.equal(controllerCalls, 0)
 
     // 即使随后恢复 ready，旧回合因代次（epoch）已变也拒绝继续，防断线重连静默续跑
-    runtime.setCondition('ready')
+    isLocked = false
+    await runtime.refresh()
     const afterReconnect = await router.route(
       scope,
       {
@@ -189,7 +195,7 @@ test('sessionDevice 无需控制端在线即可运行本地 Computer Use，支�
     assert.equal(controllerCalls, 0)
 
     // 新回合权限不足时返回 permission 错误，同样不切向 controller
-    runtime.setCondition('permission_denied')
+    fake.permissions.accessibility = false
     const turn2 = { harness: 'codex', threadId: 'th-1', turnId: 'turn-2' }
     const noPerm = await router.route(
       turn2,
@@ -219,6 +225,8 @@ test('location: controller 绑定具体控制端与 deviceId；断线或拒绝�
     stateDir,
     deviceId: 'worker-mac-01',
     platform: 'darwin',
+    enabled: true,
+    probeDesktop: async () => 'interactive',
     helper: fake.access,
   })
   const router = new ComputerUseRouter(runtime)
@@ -345,6 +353,8 @@ test('DeviceServer 端到端：按声明暴露 deviceComputerUse 扩展，无控
       deviceId: 'worker-e2e-01',
       hostLabel: 'Worker E2E',
       platform: 'darwin',
+      enabled: true,
+      probeDesktop: async () => 'interactive',
       helper: fake.access,
     },
   })
