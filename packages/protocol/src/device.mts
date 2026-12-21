@@ -305,6 +305,8 @@ export interface HarnessInfo {
 }
 
 export interface DeviceInfo {
+  /** 仅发给声明 deviceComputerUse 的连接，当前缓存快照。 */
+  computerUse?: import('./device-computer-use.mjs').DeviceComputerUseStatus
   hostname: string
   /** macos、linux、windows，和握手应答里的 platformOs 是同一个值 */
   os: string

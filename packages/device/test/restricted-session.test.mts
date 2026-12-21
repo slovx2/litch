@@ -34,7 +34,7 @@ import {
   toAutomationPrincipalContext,
 } from '../src/turn-principal-policy.mjs'
 import { FakeEngine, failureOf } from './fake-engine.mjs'
-import { rig } from './helpers.mjs'
+import { rig, TestClient } from './helpers.mjs'
 import { until } from './tree-kit.mjs'
 
 test('受限会话工具硬裁剪与越权调用硬拦截（含重启持久化）', async (t) => {
@@ -433,6 +433,8 @@ test('受限会话与本地 Computer Use / 严格域名白名单协同：透传 
         'tools.computer': true,
       },
       computerUse: {
+        enabled: true,
+        probeDesktop: async () => 'interactive',
         deviceId: 'worker-mac-restricted',
         hostLabel: 'Worker Mac',
         platform: 'darwin',
@@ -448,7 +450,7 @@ test('受限会话与本地 Computer Use / 严格域名白名单协同：透传 
   mkdirSync(workspaceRoot, { recursive: true })
 
   // 控制端桌面在线且声明了 litch_computer / litch_browser，验证受限回合绝不会路由到控制端
-  const controller = env.connect()
+  const controller = new TestClient((wire) => env.device.attach(wire, true))
   const controllerToolCalls = () =>
     controller.requests.filter((frame) => frame.method === 'item/tool/call').length
   await controller.initialize(
@@ -565,5 +567,34 @@ test('受限会话与本地 Computer Use / 严格域名白名单协同：透传 
   )
   assert.equal(controllerToolCalls(), 0)
 
+  // 下一回合没有应用授权，即使上一回合曾放行、控制端仍在线，也不能列举或操作桌面。
   pi.end(threadId)
+  const before = helperRequests.filter((item) => item.method === 'click').length
+  const guest = env.connect()
+  await guest.initialize(['harness', 'clientTools', DEVICE_COMPUTER_USE_EXTENSION])
+  for (const [caller, apps] of [
+    [controller, []],
+    [guest, ['com.apple.TextEdit']],
+  ] as const) {
+    await caller.call('turn/start', {
+      threadId,
+      input: [{ type: 'text', text: 'test' }],
+      [TURN_PRINCIPAL_POLICY_FIELD]: createTurnPrincipalPolicy({
+        ...policy,
+        principalId: 'bot',
+        role: 'service',
+        allowedApps: apps,
+      }),
+    })
+    const denied = await pi.callTool(threadId, CLIENT_TOOL_NAMESPACE.computer, 'click', {
+      app: 'com.apple.TextEdit',
+      location: 'sessionDevice',
+      x: 12,
+      y: 34,
+    })
+    assert.match(JSON.stringify(denied?.answer), /PRINCIPAL_POLICY_APP_FORBIDDEN/)
+    assert.equal(helperRequests.filter((item) => item.method === 'click').length, before)
+    assert.equal(controllerToolCalls(), 0)
+    pi.end(threadId)
+  }
 })

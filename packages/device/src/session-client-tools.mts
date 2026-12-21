@@ -15,7 +15,7 @@ import { managerTools, ruleSettings } from './manager-rules.mjs'
 import { pruneRestrictedDynamicTools } from './restricted-session.mjs'
 import { isObject } from './wire.mjs'
 
-function attachAutomationGuides(
+export function attachAutomationGuides(
   dynamicTools: unknown[],
   deviceChrome: boolean | undefined,
   deviceComputerUse: boolean | undefined,
@@ -38,6 +38,30 @@ function attachAutomationGuides(
     if (needsComputerGuide && spec.name === 'litch_computer') {
       return {
         ...spec,
+        // 仅顶层调用带路由字段，批处理的子动作不能切换目标。
+        ...(Array.isArray(spec.tools)
+          ? {
+              tools: spec.tools.map((tool: unknown) => {
+                if (
+                  !isObject(tool) ||
+                  !isObject(tool.inputSchema) ||
+                  !isObject(tool.inputSchema.properties)
+                )
+                  return tool
+                return {
+                  ...tool,
+                  inputSchema: {
+                    ...tool.inputSchema,
+                    properties: {
+                      ...tool.inputSchema.properties,
+                      location: { type: 'string', enum: ['sessionDevice', 'controller'] },
+                      deviceId: { type: 'string', minLength: 1 },
+                    },
+                  },
+                }
+              }),
+            }
+          : {}),
         instructions: [spec.instructions, DEVICE_COMPUTER_USE_GUIDE].filter(Boolean).join('\n'),
       }
     }

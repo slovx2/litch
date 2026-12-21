@@ -8,6 +8,10 @@ import type { TLSSocket } from 'node:tls'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { WebSocket } from 'ws'
 import {
+  DEVICE_COMPUTER_USE_EXTENSION,
+  DEVICE_COMPUTER_USE_STATUS,
+} from '../../protocol/src/device-computer-use.mjs'
+import {
   DIRECT_WS_EXTENSION,
   DIRECT_WS_INFO,
   type DirectWsEndpointInfo,
@@ -465,11 +469,16 @@ test('端到端：Go CLI device-start 透传 --direct-ws-* 拉起真实设备服
     ])
 
     client = await TestClient.overSocket(started.result.socket)
-    await client.initialize(['harness', DIRECT_WS_EXTENSION])
+    await client.initialize(['harness', DIRECT_WS_EXTENSION, DEVICE_COMPUTER_USE_EXTENSION])
+    const cu = await client.call(DEVICE_COMPUTER_USE_STATUS)
+    assert.equal(cu.enabled, false)
+    if (process.platform === 'linux') assert.equal(cu.condition, 'unsupported')
+    assert.deepEqual((await client.call('runtime/info')).device.computerUse, cu)
     const info = (await client.call(DIRECT_WS_INFO, {})) as DirectWsEndpointInfo
     assert.equal(info.enabled, true)
     assert.equal(typeof info.device_id, 'string')
     assert.ok(info.device_id.length > 0)
+    assert.equal(cu.deviceId, info.device_id)
     assert.match(info.tls_cert_sha256, /^[a-f0-9]{64}$/)
     assert.equal(info.bind, '127.0.0.1')
     assert.equal(typeof info.port, 'number')

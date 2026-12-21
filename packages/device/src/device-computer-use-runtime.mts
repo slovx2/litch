@@ -1,6 +1,6 @@
 // 工作机本地 Computer Use 运行时：在设备进程中直接调用 litch-automation 的 computer-use 原生助手，
 // 无需控制端在线，控制端退出后继续执行。参照 remote-chrome-runtime.mts 的生命周期和代次隔离模式。
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import type {
@@ -26,8 +26,14 @@ import {
 } from '../../protocol/src/client-tools.mjs'
 import type {
   DeviceComputerUseCondition,
+  DeviceComputerUseDesktop,
+  DeviceComputerUsePane,
+  DeviceComputerUsePermissions,
   DeviceComputerUseStatus,
 } from '../../protocol/src/device-computer-use.mjs'
+
+import { computerUsePreference, desktopStatus, executable } from './computer-use-host.mjs'
+import { DeviceError } from './wire.mjs'
 
 export interface ComputerUseScope {
   readonly harness: string
@@ -42,10 +48,13 @@ export interface DeviceComputerUseOptions {
   readonly hostLabel?: string
   /** 默认取 process.platform；测试可在 Linux 上显式传 darwin / win32 配合 mock helper */
   readonly platform?: string
-  /** 默认 true；关闭时拒绝所有 sessionDevice 调用且不切回控制端 */
+  /** 默认读取工作机独立开关，未配置时关闭；关闭时拒绝所有 sessionDevice 调用且不切回控制端 */
   readonly enabled?: boolean
   /** 原生助手路径（macOS .app / Windows .exe） */
   readonly helperPath?: string
+  readonly probePath?: string
+  readonly probeDesktop?: () => Promise<DeviceComputerUseDesktop>
+  readonly toolSettings?: () => DeviceComputerUseStatus['tools']
   readonly version?: string | null
   readonly lang?: string
   /** 测试或自定义宿主直接注入的助手访问层 */
@@ -127,115 +136,250 @@ export class DeviceComputerUseRuntime {
   private readonly operationTimeoutMs: number
   private readonly onChanged: ((status: DeviceComputerUseStatus) => void) | undefined
   private readonly log: (line: string) => void
-  private readonly runtime: ReturnType<typeof createComputerUse> | null
+  private readonly options: DeviceComputerUseOptions
+  private readonly preference: ReturnType<typeof computerUsePreference>
+  private runtime: ReturnType<typeof createComputerUse> | null = null
+  private access: HelperAccess | null = null
   private readonly active = new Map<AbortController, ComputerUseScope>()
   private readonly scopes = new Map<string, ComputerUseScope>()
   private statusValue: DeviceComputerUseStatus
   private epochCounter = 1
   private closed = false
+  private checking: Promise<DeviceComputerUseStatus> | null = null
+  private retiring: Promise<void> = Promise.resolve()
 
   constructor(options: DeviceComputerUseOptions) {
+    this.options = options
     this.deviceId = options.deviceId
     this.hostLabel = options.hostLabel ?? hostname()
     this.platform = options.platform ?? process.platform
     this.operationTimeoutMs = options.operationTimeoutMs ?? DEFAULT_OPERATION_TIMEOUT_MS
     this.onChanged = options.onChanged
     this.log = options.log ?? (() => {})
-
-    const enabled = options.enabled !== false
+    this.preference = computerUsePreference(join(options.stateDir, 'computer-use'))
     const supported = this.platform === 'darwin' || this.platform === 'win32'
-    const stateDir = join(options.stateDir, 'computer-use')
-    const state = createFileStateStore(stateDir)
-
-    let runtime: ReturnType<typeof createComputerUse> | null = null
-    let initialCondition: DeviceComputerUseCondition = 'disabled'
-
-    if (!enabled) {
-      initialCondition = 'disabled'
-    } else if (!supported) {
-      initialCondition = 'unsupported'
-    } else if (options.helper) {
-      runtime = createComputerUse({
-        hostId: this.deviceId,
-        namespace: 'litch_computer',
-        productName: 'Litch',
-        helperName: 'Litch Computer Use',
-        platform: this.platform as 'darwin' | 'win32',
-        batch: true,
-        helper: options.helper,
-        state,
-        disposeHelper: async () => {},
-      })
-      initialCondition = 'ready'
-    } else if (options.launcher) {
-      runtime = createNodeComputerUse({
-        hostId: this.deviceId,
-        namespace: 'litch_computer',
-        productName: 'Litch',
-        helperName: 'Litch Computer Use',
-        platform: this.platform as 'darwin' | 'win32',
-        batch: true,
-        lang: options.lang ?? 'zh-CN',
-        launcher: options.launcher,
-        state,
-        log: this.log,
-        onDisconnected: () => this.handleHelperDisconnected(),
-        onStopped: () => this.bumpEpoch(),
-      })
-      initialCondition = 'ready'
-    } else if (options.helperPath && existsSync(options.helperPath)) {
-      const launcher: HelperLauncher =
-        this.platform === 'win32'
-          ? createNativeLauncher({
-              platform: 'win32',
-              options: {
-                productName: 'Litch',
-                exePath: options.helperPath,
-                version: options.version ?? null,
-              },
-            })
-          : createNativeLauncher({
-              platform: 'darwin',
-              options: {
-                identity: {
-                  helperId: 'dev.litch.computer-use',
-                  helperName: 'Litch Computer Use',
-                  executableName: 'LitchComputerUse',
-                  directoryEnv: 'LITCH_COMPUTER_USE_DIR',
-                  tokenEnv: 'LITCH_COMPUTER_USE_TOKEN',
-                },
-                appPath: options.helperPath,
-                directory: join(stateDir, 'helper'),
-                version: options.version ?? null,
-              },
-            })
-      runtime = createNodeComputerUse({
-        hostId: this.deviceId,
-        namespace: 'litch_computer',
-        productName: 'Litch',
-        helperName: 'Litch Computer Use',
-        platform: this.platform as 'darwin' | 'win32',
-        batch: true,
-        lang: options.lang ?? 'zh-CN',
-        launcher,
-        state,
-        log: this.log,
-        onDisconnected: () => this.handleHelperDisconnected(),
-        onStopped: () => this.bumpEpoch(),
-      })
-      initialCondition = 'ready'
-    } else {
-      initialCondition = 'unavailable'
-    }
-
-    this.runtime = runtime
+    const enabled = options.enabled ?? this.preference.read()
+    const helperPresent = supported && this.present()
     this.statusValue = {
-      enabled: enabled && runtime !== null,
-      condition: initialCondition,
+      enabled,
+      supported,
+      helperPresent,
+      condition: !supported
+        ? 'unsupported'
+        : !enabled
+          ? 'disabled'
+          : !helperPresent
+            ? 'helper_missing'
+            : 'unavailable',
+      desktop: 'unknown',
+      permissions: {},
       deviceId: this.deviceId,
       hostLabel: this.hostLabel,
       platform: this.platform,
     }
+    this.settingsChanged(false)
+  }
+
+  settingsChanged(notify = true): void {
+    const tools = this.options.toolSettings?.()
+    if (!tools) return
+    if (!notify) this.statusValue = { ...this.statusValue, tools }
+    else this.setStatus({ tools })
+  }
+
+  private present(): boolean {
+    const { helper, launcher, helperPath, probePath, probeDesktop } = this.options
+    if (helper || launcher) return true
+    return (
+      !!helperPath &&
+      executable(
+        this.platform === 'win32'
+          ? helperPath
+          : join(helperPath, 'Contents/MacOS/LitchComputerUse'),
+      ) &&
+      (!!probeDesktop || (!!probePath && executable(probePath)))
+    )
+  }
+
+  private start() {
+    if (this.runtime) return this.runtime
+    const options = this.options
+    const stateDir = join(options.stateDir, 'computer-use')
+    const common = {
+      hostId: this.deviceId,
+      namespace: 'litch_computer',
+      productName: 'Litch',
+      helperName: 'Litch Device Computer Use',
+      platform: this.platform as 'darwin' | 'win32',
+      batch: true,
+      state: createFileStateStore(stateDir),
+    }
+    if (options.helper) {
+      this.access = options.helper
+      this.runtime = createComputerUse({
+        ...common,
+        helper: options.helper,
+        disposeHelper: async () => {},
+      })
+      return this.runtime
+    }
+    const version = options.version ?? null
+    if (!options.launcher && !options.helperPath) throw new Error('Missing Computer Use helper')
+    const launcher =
+      options.launcher ??
+      createNativeLauncher(
+        this.platform === 'win32'
+          ? {
+              platform: 'win32',
+              options: { productName: 'Litch', exePath: options.helperPath ?? '', version },
+            }
+          : {
+              platform: 'darwin',
+              options: {
+                identity: {
+                  helperId: 'io.github.slovx2.litch.device-computer-use',
+                  helperName: common.helperName,
+                  executableName: 'LitchComputerUse',
+                  directoryEnv: 'LITCH_COMPUTER_USE_DIR',
+                  tokenEnv: 'LITCH_COMPUTER_USE_TOKEN',
+                },
+                appPath: options.helperPath ?? '',
+                directory: join(stateDir, 'helper'),
+                version,
+              },
+            },
+      )
+    const runtime = createNodeComputerUse({
+      ...common,
+      launcher,
+      lang: options.lang ?? 'zh-CN',
+      log: this.log,
+      onDisconnected: () => {
+        if (this.runtime === runtime) this.handleHelperDisconnected()
+      },
+      onStopped: () => {
+        if (this.runtime === runtime) this.bumpEpoch()
+      },
+    })
+    this.access = runtime.supervisor
+    this.runtime = runtime
+    return runtime
+  }
+
+  private retire(): void {
+    const previous = this.runtime
+    this.runtime = null
+    this.access = null
+    this.checking = null
+    this.scopes.clear()
+    if (previous) this.retiring = previous.dispose().catch(() => {})
+  }
+
+  async configure(enabled: boolean): Promise<DeviceComputerUseStatus> {
+    if (this.closed || (enabled && !this.status.supported))
+      throw new DeviceError('unsupported', 'Computer Use is unsupported on this device.')
+    // 关闭先在内存中撤权，即使磁盘已满也要立即中止动作；开启必须先成功落盘。
+    if (enabled) this.preference.write(true)
+    if (enabled !== this.status.enabled) {
+      this.setCondition(
+        enabled ? 'unavailable' : this.status.supported ? 'disabled' : 'unsupported',
+        { enabled, permissions: {}, desktop: 'unknown' },
+      )
+      if (!enabled) this.retire()
+    }
+    if (!enabled) this.preference.write(false)
+    return this.refresh()
+  }
+
+  async openSettings(pane: DeviceComputerUsePane): Promise<{ opened: boolean }> {
+    if (this.closed || !this.status.enabled || this.platform !== 'darwin' || !this.present())
+      throw new DeviceError('unsupported', 'Enable Computer Use with a macOS helper first.')
+    await this.retiring
+    if (!this.status.enabled || this.closed) return { opened: false }
+    return { opened: await this.start().openPermissionSettings(pane) }
+  }
+
+  refresh(restart = false): Promise<DeviceComputerUseStatus> {
+    if (this.closed || !this.status.supported) return Promise.resolve(this.status)
+    const helperPresent = this.present()
+    if (!this.status.enabled || !helperPresent) {
+      this.setCondition(this.status.enabled ? 'helper_missing' : 'disabled', {
+        helperPresent,
+        permissions: {},
+        desktop: 'unknown',
+      })
+      if (this.runtime) this.retire()
+      return Promise.resolve(this.status)
+    }
+    if (restart && this.runtime) {
+      this.setCondition('unavailable', { permissions: {}, desktop: 'unknown' })
+      this.retire()
+    }
+    if (this.checking) return this.checking
+    const task = this.inspect(this.epoch).finally(() => {
+      if (this.checking === task) this.checking = null
+    })
+    this.checking = task
+    return task
+  }
+
+  private async inspect(epoch: string): Promise<DeviceComputerUseStatus> {
+    let desktop: DeviceComputerUseDesktop = 'unknown'
+    let permissions: DeviceComputerUsePermissions = {}
+    let condition: DeviceComputerUseCondition = 'unavailable'
+    const stale = () => this.closed || !this.status.enabled || epoch !== this.epoch
+    try {
+      await this.retiring
+      if (stale()) return this.status
+      desktop = this.options.probeDesktop
+        ? await this.options.probeDesktop()
+        : this.options.probePath
+          ? await desktopStatus(this.options.probePath)
+          : 'unknown'
+      if (stale()) return this.status
+      if (desktop === 'locked') condition = 'locked'
+      else if (desktop === 'interactive') {
+        const runtime = this.start()
+        if (this.platform === 'darwin') {
+          const { accessibility, screenRecording, captureStatus } = await runtime.permissions()
+          if (
+            typeof accessibility !== 'boolean' ||
+            typeof screenRecording !== 'boolean' ||
+            (captureStatus !== undefined &&
+              !['untested', 'pending', 'ready', 'denied', 'failed'].includes(captureStatus))
+          )
+            throw new Error('Invalid helper permissions')
+          permissions = {
+            accessibility,
+            screenRecording,
+            ...(captureStatus ? { captureStatus } : {}),
+          }
+          condition =
+            !accessibility || !screenRecording || captureStatus === 'denied'
+              ? 'permission_required'
+              : captureStatus === 'failed' || captureStatus === 'pending'
+                ? 'unavailable'
+                : 'ready'
+        } else {
+          const hello = (await this.access?.client())?.hello
+          if (
+            !hello ||
+            !('platform' in hello) ||
+            hello.platform !== 'win32' ||
+            typeof hello.uacEnabled !== 'boolean' ||
+            !['low', 'medium', 'high', 'system'].includes(hello.integrity)
+          )
+            throw new Error('Invalid Windows helper handshake')
+          permissions = { integrity: hello.integrity, uacEnabled: hello.uacEnabled }
+          condition = 'ready'
+        }
+      }
+    } catch {
+      condition = 'error'
+      this.log('工作机 Computer Use 桌面探测或助手握手失败')
+    }
+    if (!stale()) this.setCondition(condition, { permissions, desktop, helperPresent: true })
+    return this.status
   }
 
   get status(): DeviceComputerUseStatus {
@@ -258,27 +402,22 @@ export class DeviceComputerUseRuntime {
     this.onChanged?.(next)
   }
 
-  /** 由宿主/测试更新运行时状态（例如锁屏、权限被拒、助手断线恢复） */
-  setCondition(condition: DeviceComputerUseCondition): void {
+  private setCondition(
+    condition: DeviceComputerUseCondition,
+    changes: Partial<DeviceComputerUseStatus> = {},
+  ): void {
     if (this.closed) return
-    const unhealthy = condition !== 'ready'
-    if (unhealthy || this.statusValue.condition !== 'ready') {
-      // 任何进入异常或从异常恢复均推进代次，避免断线重连后静默继续旧回合绑定
+    if (condition !== this.status.condition && condition !== 'ready') {
       this.bumpEpoch()
-    }
-    if (unhealthy) {
       for (const abort of this.active.keys()) abort.abort(new Error(`Computer Use ${condition}`))
     }
-    this.setStatus({
-      condition,
-      enabled: condition !== 'disabled' && this.runtime !== null,
-    })
+    this.setStatus({ ...changes, condition })
   }
 
   private handleHelperDisconnected(): void {
     if (this.closed) return
     this.log('工作机本地 Computer Use 助手已断开连接')
-    this.setCondition('disconnected')
+    this.setCondition('disconnected', { permissions: {}, desktop: 'unknown' })
   }
 
   async call(
@@ -286,7 +425,9 @@ export class DeviceComputerUseRuntime {
     params: ClientToolCallParams,
     options: { signal: AbortSignal; appAllowlist?: ComputerAppAllowlist },
   ): Promise<ClientToolCallResponse> {
-    if (this.closed || !this.statusValue.enabled || !this.runtime) {
+    const epoch = this.epoch
+    await this.refresh()
+    if (this.closed || !this.statusValue.enabled) {
       return clientToolFailure(
         'disabled',
         `Session device Computer Use is ${this.statusValue.condition} on device "${this.deviceId}". It will not fall back to another device.`,
@@ -298,13 +439,13 @@ export class DeviceComputerUseRuntime {
         `Session device "${this.deviceId}" is locked or showing a secure prompt. Unlock the session device and retry; Computer Use will not switch to the controller.`,
       )
     }
-    if (this.statusValue.condition === 'permission_denied') {
+    if (this.statusValue.condition === 'permission_required') {
       return clientToolFailure(
         'permission',
         `Session device "${this.deviceId}" does not have required Computer Use permissions. Grant system permissions on the session device; Computer Use will not switch to the controller.`,
       )
     }
-    if (this.statusValue.condition !== 'ready') {
+    if (this.statusValue.condition !== 'ready' || !this.runtime || epoch !== this.epoch) {
       return clientToolFailure(
         'failed',
         `Session device "${this.deviceId}" Computer Use is unavailable (${this.statusValue.condition}). Computer Use will not switch to the controller.`,
@@ -361,6 +502,8 @@ export class DeviceComputerUseRuntime {
           ...(options.appAllowlist !== undefined ? { appAllowlist: options.appAllowlist } : {}),
         },
       )
+      if (combined.aborted)
+        return clientToolFailure('failed', 'The Computer Use call was cancelled.')
       return toClientToolResponse(result)
     } catch (error) {
       return clientToolFailure(
@@ -422,7 +565,8 @@ export class DeviceComputerUseRuntime {
     for (const abort of this.active.keys()) abort.abort()
     this.active.clear()
     this.scopes.clear()
-    await this.runtime?.dispose().catch(() => {})
+    this.retire()
+    await this.retiring
     this.setStatus({ enabled: false, condition: 'disabled' })
   }
 }

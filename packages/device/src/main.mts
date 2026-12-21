@@ -6,8 +6,10 @@ import { adapterCliPath } from '../../shared/src/adapter-cli.mjs'
 import { createJsonlLog, takeLogDir } from '../../shared/src/log-file.mjs'
 import { setSharedLogger } from '../../shared/src/util.mjs'
 import { parseArgs, USAGE } from './args.mjs'
+import { computerUseHost } from './computer-use-host.mjs'
 import { SocketControl } from './control.mjs'
 import { DeviceServer } from './device.mjs'
+import { loadOrCreateDirectWsIdentity } from './direct-ws-auth.mjs'
 import { deviceVersion } from './harness-info.mjs'
 import { watchEventLoop } from './loop-watch.mjs'
 import {
@@ -141,7 +143,21 @@ async function main(): Promise<void> {
   const proxySocket = process.env.LITCH_DEVICE_PROXY_SOCKET
   delete process.env.LITCH_DEVICE_RUNTIME_ROOT
   delete process.env.LITCH_DEVICE_PROXY_SOCKET
+  const computerUse = computerUseHost(
+    runtimeRoot,
+    args.stateDir,
+    process.platform,
+    process.env.LITCH_DEVICE_COMPUTER_USE_DIR,
+  )
+  delete process.env.LITCH_DEVICE_COMPUTER_USE_DIR
   const device = new DeviceServer({
+    computerUse: {
+      ...computerUse,
+      version: deviceVersion(),
+      ...(args.directWs
+        ? { deviceId: loadOrCreateDirectWsIdentity(dirname(args.stateDir)).device_id }
+        : {}),
+    },
     stateDir: args.stateDir,
     ...(process.platform === 'linux' ? { chromeBinary: adapterCliPath() } : {}),
     log,

@@ -24,7 +24,10 @@ import {
 } from '../../protocol/src/device.mjs'
 import { DEVICE_AUTOSTART_EXTENSION } from '../../protocol/src/device-autostart.mjs'
 import {
+  DEVICE_COMPUTER_USE_CONFIGURE,
+  DEVICE_COMPUTER_USE_OPEN_SETTINGS,
   DEVICE_COMPUTER_USE_PREFIX,
+  DEVICE_COMPUTER_USE_RECHECK,
   DEVICE_COMPUTER_USE_STATUS,
 } from '../../protocol/src/device-computer-use.mjs'
 import { DEVICE_PAIR_ERROR } from '../../protocol/src/device-pairing.mjs'
@@ -706,6 +709,17 @@ export class ClientSession implements ClientToolPeer {
     if (method === 'litch/internal/power/activity')
       throw new ProtocolError(-32601, 'Method not found')
     if (method === 'initialize') return this.initialize(id, frame.params)
+    if (
+      method === CLIENT_TOOL_METHOD.invoke &&
+      !this.deviceAdmin &&
+      this.host.computerUse &&
+      isObject(frame.params) &&
+      frame.params.namespace === 'litch_computer'
+    )
+      throw new DeviceError(
+        'deviceAdminRequired',
+        'Computer Use requires an authorized desktop turn.',
+      )
     // 命令行（litch-machine）的两个方法不用握手：握手要为它连一遍每个 harness 的运行时
     if (method === CLIENT_TOOL_METHOD.desktops && this.state !== 'closed')
       return this.host.clientInvoke.desktops()
@@ -871,9 +885,30 @@ export class ClientSession implements ClientToolPeer {
         if (method.startsWith(DEVICE_COMPUTER_USE_PREFIX)) {
           if (!this.deviceComputerUse)
             throw new DeviceError('extensionRequired', 'deviceComputerUse must be declared')
-          if (method !== DEVICE_COMPUTER_USE_STATUS || !this.host.computerUse)
-            throw new DeviceError('unsupported', 'Device Computer Use is unavailable')
-          return this.host.computerUse.status
+          const runtime = this.host.computerUse
+          if (!runtime) throw new DeviceError('unsupported', 'Device Computer Use is unavailable')
+          if (method !== DEVICE_COMPUTER_USE_STATUS && !this.deviceAdmin)
+            throw new DeviceError(
+              'deviceAdminRequired',
+              'Computer Use settings require a device administrator.',
+            )
+          const p = frame.params === undefined ? {} : frame.params
+          if (!isObject(p)) throw new ProtocolError(-32602, 'Expected an object')
+          const count = Object.keys(p).length
+          if (method === DEVICE_COMPUTER_USE_CONFIGURE) {
+            if (count !== 1 || typeof p.enabled !== 'boolean')
+              throw new ProtocolError(-32602, 'Expected {enabled: boolean}')
+            return runtime.configure(p.enabled)
+          }
+          if (method === DEVICE_COMPUTER_USE_OPEN_SETTINGS) {
+            if (count !== 1 || (p.pane !== 'accessibility' && p.pane !== 'screenRecording'))
+              throw new ProtocolError(-32602, 'Invalid permission pane')
+            return runtime.openSettings(p.pane)
+          }
+          if (method !== DEVICE_COMPUTER_USE_STATUS && method !== DEVICE_COMPUTER_USE_RECHECK)
+            throw new ProtocolError(-32601, 'Method not found')
+          if (count !== 0) throw new ProtocolError(-32602, 'Expected empty parameters')
+          return runtime.refresh(method === DEVICE_COMPUTER_USE_RECHECK)
         }
         if (method === ATTACHMENT_WATCH_METHOD) {
           if (!this.declared.has(EXTENSION.fileAttachments))
@@ -1427,6 +1462,23 @@ export class ClientSession implements ClientToolPeer {
     }
     if (params && method === 'turn/start' && typeof params.threadId === 'string') {
       const restrictedThread = this.host.restrictedSessions?.get(params.threadId)
+      // 授权只记在发起连接收到的成功应答上，订阅者、机器人唤醒和后续回合不能继承。
+      if (this.deviceAdmin && this.host.computerUse) {
+        const localEpoch =
+          this.deviceComputerUse && this.host.computerUse.status.enabled
+            ? this.host.computerUse.epoch
+            : null
+        const threadId = params.threadId
+        afterwards.push((result) => {
+          if (isObject(result) && isObject(result.turn) && typeof result.turn.id === 'string')
+            this.host.clientTools.authorizeComputerUse(
+              link.harness,
+              threadId,
+              result.turn.id,
+              localEpoch,
+            )
+        })
+      }
       if (restrictedThread) {
         const threadId = params.threadId
         if (!this.host.turnPolicies) {
@@ -1927,7 +1979,13 @@ export class ClientSession implements ClientToolPeer {
       !baseExtensions.includes(EXTENSION.directWs)
     )
       baseExtensions.push(EXTENSION.directWs)
-    const info = { ...advertised, extensions: baseExtensions }
+    const info = {
+      ...advertised,
+      extensions: baseExtensions,
+      ...(this.deviceComputerUse && this.host.computerUse
+        ? { computerUse: this.host.computerUse.status }
+        : {}),
+    }
     return this.host.sessionTreeOn()
       ? {
           ...info,
