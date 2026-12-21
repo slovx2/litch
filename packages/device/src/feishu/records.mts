@@ -194,6 +194,8 @@ const sleep = (delay: number) => new Promise((resolve) => setTimeout(resolve, de
 
 /** 私聊（私聊绑定挂进来）：只记已绑定的人的私聊，没绑定的交给配对 */
 export interface FeishuP2pHooks {
+  accepts?(appId: string, message: Incoming): boolean
+  probeReply?(appId: string, openId: string, parentId: string, messageId: string): boolean
   /** 发送人已绑定（没撤销） */
   bound(appId: string, openId: string): boolean
   /** 受限服务模式下允许未配对私聊用户直接入库并进入受限分发，不触发私人经理配对码。 */
@@ -316,6 +318,21 @@ export class FeishuRecords {
 
   /** 存一条消息：已有的按平台最新版更新（撤回、编辑）；返回新存进来的那行 */
   private store(appId: string, incoming: Incoming, source: MessageSource): StoredMessage | null {
+    if (
+      source === 'gap' &&
+      incoming.chatKind === 'p2p' &&
+      incoming.senderType === 'user' &&
+      incoming.parentId &&
+      this.p2p.probeReply?.(appId, incoming.senderId, incoming.parentId, incoming.messageId)
+    )
+      return null
+    if (
+      incoming.chatKind === 'p2p' &&
+      incoming.senderType === 'user' &&
+      !incoming.deleted &&
+      this.p2p.accepts?.(appId, incoming) === false
+    )
+      return null
     const existing = this.messages.get(appId, incoming.messageId)
     if (existing) {
       if (incoming.deleted) this.drop(this.messages.recall(appId, incoming.messageId))
@@ -423,6 +440,11 @@ export class FeishuRecords {
     if (!incoming) return
     if (incoming.chatKind === 'p2p') {
       if (incoming.senderType !== 'user') return
+      if (
+        incoming.parentId &&
+        this.p2p.probeReply?.(appId, incoming.senderId, incoming.parentId, incoming.messageId)
+      )
+        return
       if (!this.p2p.bound(appId, incoming.senderId)) {
         if (this.p2p.acceptUnbound?.(appId, incoming.senderId)) {
           this.store(appId, incoming, 'event')

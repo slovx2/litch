@@ -322,6 +322,7 @@ export class DeviceServer {
       const manager = this.managers.store.forThread(id)
       // agy 经理会话不随普通恢复悄悄替换工具以免未经确认触发前缀缓存失效；规则热更与原地 refresh 走 replaceTools=true。
       return (
+        this.restrictedSessions.isRestricted(id) ||
         manager?.status === 'ended' ||
         manager?.harness === 'agy' ||
         this.managers.resets.refusal(id) !== null
@@ -1129,6 +1130,7 @@ export class DeviceServer {
       unattended: (threadId) => this.sessionTree.unattended(threadId),
       restrictedPolicy: (threadId, turnId) => ({
         restricted: this.restrictedSessions.isRestricted(threadId),
+        imOnly: this.restrictedSessions.get(threadId)?.imOnly === true,
         policy: this.turnPolicies.getTurnPolicy(threadId, turnId),
       }),
       graceMs: options.timing?.clientToolGraceMs ?? DEFAULT_TIMING.clientToolGraceMs,
@@ -1601,6 +1603,7 @@ export class DeviceServer {
     const managers = this.managers
     managers.feishu = feishu
     feishu.restrictedDispatcher = this.restrictedIm
+    feishu.services.restore(this.restrictedIm)
     // lark-cli 的租约经设备的命令入口（和 gh、git 同一个）发出
     const agent = this.external?.agent
     if (agent) {
@@ -1867,15 +1870,20 @@ export class DeviceServer {
                 Object.entries(params).filter(([key]) => key !== RESTRICTED_SESSION_FIELD),
               )
             : params
-        params = this.prepareSession(
-          cleaned,
-          link.harness,
-          link.runtime,
-          link.native,
-          true,
-          true,
-          isRestrictedStart,
-        )
+        // 受管飞书服务的工具清单已按服务白名单生成，不能再合入设备常驻工具。
+        const spec = params[RESTRICTED_SESSION_FIELD]
+        params =
+          isObject(spec) && spec.imOnly === true
+            ? cleaned
+            : this.prepareSession(
+                cleaned,
+                link.harness,
+                link.runtime,
+                link.native,
+                true,
+                true,
+                isRestrictedStart,
+              )
       }
       if (
         !restarting &&

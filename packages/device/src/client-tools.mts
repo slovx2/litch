@@ -109,7 +109,7 @@ export interface ClientToolRouterOptions {
   restrictedPolicy?(
     threadId: string,
     turnId?: string,
-  ): { restricted: boolean; policy: TurnPrincipalPolicy | null }
+  ): { restricted: boolean; imOnly?: boolean; policy: TurnPrincipalPolicy | null }
 
   /**
    * 按已知的发起者和订阅者挑不出执行方时，等其余几份到齐的工夫（毫秒）。几份是 codex 一口气发给
@@ -299,7 +299,7 @@ export class ClientToolRouter {
     const restricted = this.options.restrictedPolicy?.(call.threadId, call.turnId || undefined)
     let restrictedPolicy: TurnPrincipalPolicy | null = null
     if (restricted?.restricted) {
-      if (isRestrictedForbiddenNamespace(call.namespace)) {
+      if (restricted.imOnly || isRestrictedForbiddenNamespace(call.namespace)) {
         this.finish(
           call,
           clientToolFailure(

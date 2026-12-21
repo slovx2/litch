@@ -4,6 +4,15 @@
 export const FEISHU_EXTENSION = 'litchFeishu'
 
 export const FEISHU_METHOD = {
+  routeGet: 'litch/feishu/route/get',
+  routeSet: 'litch/feishu/route/set',
+  routeGroupSet: 'litch/feishu/route/group/set',
+  serviceList: 'litch/feishu/service/list',
+  serviceRegister: 'litch/feishu/service/register',
+  serviceUpdate: 'litch/feishu/service/update',
+  serviceRemove: 'litch/feishu/service/remove',
+  testSend: 'litch/feishu/test/send',
+  testGet: 'litch/feishu/test/get',
   appList: 'litch/feishu/app/list',
   appGet: 'litch/feishu/app/get',
   appRegisterBegin: 'litch/feishu/app/register/begin',
@@ -434,7 +443,86 @@ export interface FeishuAppUpdateParams {
   ackReaction?: FeishuAckReaction
 }
 
+export type FeishuRouteTarget =
+  | {
+      targetKind: 'manager'
+      managerId: string
+      ownerPrincipalId?: string
+      allowOthersConfirmed: boolean
+    }
+  | {
+      targetKind: 'restricted_service'
+      defaultServiceId: string
+      groupRouteOverrides?: Record<string, string>
+    }
+
+export interface FeishuRoute {
+  appId: string
+  revision: number
+  target: FeishuRouteTarget | null
+}
+
+/** 写入替换整个目标。按群增删请用 route/group/set。 */
+export type FeishuRouteInput =
+  | {
+      targetKind: 'manager'
+      managerId: string
+      ownerPrincipalId?: string
+      allowOthersConfirmed?: boolean
+    }
+  | { targetKind: 'restricted_service'; defaultServiceId: string }
+  | null
+
+export interface FeishuServiceConfig {
+  serviceId: string
+  harness: string
+  cwd: string
+  enabled: boolean
+  memberOpenIds: string[]
+  permission?: ':read-only' | ':workspace'
+  model?: string
+  effort?: string
+  allowedTools?: ('read_message' | 'reply')[]
+  allowedApps?: string[]
+  allowedDomains?: string[]
+}
+
+export interface FeishuService extends FeishuServiceConfig {
+  appId: string
+  revision: number
+}
+
+export interface FeishuTestReceipt {
+  appId: string
+  operationId: string
+  openId: string
+  messageId: string
+  sentAt: number
+  reply?: { messageId: string; receivedAt: number }
+}
+
+type RouteRef = { appId: string; expectedRevision: number }
+type TestRef = { appId: string; operationId: string }
+
 export interface FeishuRequests {
+  [FEISHU_METHOD.routeGet]: Request<{ appId: string }, { route: FeishuRoute }>
+  [FEISHU_METHOD.routeSet]: Request<RouteRef & { target: FeishuRouteInput }, { route: FeishuRoute }>
+  [FEISHU_METHOD.routeGroupSet]: Request<
+    RouteRef & { chatId: string; serviceId: string | null },
+    { route: FeishuRoute }
+  >
+  [FEISHU_METHOD.serviceList]: Request<{ appId: string }, { services: FeishuService[] }>
+  [FEISHU_METHOD.serviceRegister]: Request<
+    { appId: string; service: FeishuServiceConfig },
+    { service: FeishuService }
+  >
+  [FEISHU_METHOD.serviceUpdate]: Request<
+    RouteRef & { service: FeishuServiceConfig },
+    { service: FeishuService }
+  >
+  [FEISHU_METHOD.serviceRemove]: Request<RouteRef & { serviceId: string }, Empty>
+  [FEISHU_METHOD.testSend]: Request<TestRef & { openId: string }, { receipt: FeishuTestReceipt }>
+  [FEISHU_METHOD.testGet]: Request<TestRef, { receipt: FeishuTestReceipt }>
   /** admin：这条连接能不能做写操作 */
   [FEISHU_METHOD.appList]: Request<Empty, { apps: FeishuApp[]; admin?: boolean }>
   [FEISHU_METHOD.appGet]: Request<{ appId: string }, { app: FeishuApp }>
