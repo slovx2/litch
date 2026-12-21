@@ -134,10 +134,56 @@ const modes = (session: Session) => ({
         { id: 'plan', name: 'Plan', description: '只出计划' },
       ],
 })
+const legacyModels = (session: Session) => {
+  const base = process.env.FAKE_ACP_MODELS
+    ? JSON.parse(process.env.FAKE_ACP_MODELS)
+    : [
+        { value: 'fake-small', name: '小模型' },
+        { value: 'fake-large', name: '大模型', description: '慢一些' },
+      ]
+  const availableModels = base.flatMap((entry: { value: string; name: string }) => [
+    { modelId: `${entry.value}-low`, name: `${entry.name} (Low)` },
+    { modelId: `${entry.value}-high`, name: `${entry.name} (High)` },
+  ])
+  return { currentModelId: `${session.model}-${session.effort}`, availableModels }
+}
 const settings = (session: Session) => ({
   configOptions: configOptions(session),
+  ...(process.env.FAKE_ACP_LEGACY_MODELS === '1' ? { models: legacyModels(session) } : {}),
   modes: modes(session),
 })
+const resumeSettings = (session: Session) => {
+  const controlPath = process.env.FAKE_ACP_RESUME_CATALOG_FILE
+  if (!controlPath || !existsSync(controlPath)) return settings(session)
+  const state = JSON.parse(readFileSync(controlPath, 'utf8'))
+  const remaining = typeof state.remaining === 'number' ? state.remaining : null
+  if (state.mode === 'ok' || (remaining !== null && remaining <= 0)) return settings(session)
+  if (remaining !== null) {
+    state.remaining = remaining - 1
+    writeFileSync(controlPath, JSON.stringify(state))
+  }
+  const modeOnly = configOptions(session).filter(
+    (entry: { category?: string }) =>
+      entry.category !== 'model' && entry.category !== 'thought_level',
+  )
+  const currentModelId =
+    typeof state.currentModelId === 'string'
+      ? state.currentModelId
+      : `${session.model}-${session.effort}`
+  if (state.mode === 'omit') return { configOptions: modeOnly, modes: modes(session) }
+  if (state.mode === 'empty')
+    return {
+      configOptions: modeOnly,
+      models: { currentModelId, availableModels: [] },
+      modes: modes(session),
+    }
+  if (state.mode === 'no-config')
+    return {
+      models: { currentModelId, availableModels: [] },
+      modes: modes(session),
+    }
+  return settings(session)
+}
 
 // ---------- 线路 ----------
 
@@ -400,6 +446,33 @@ async function prompt(params: any): Promise<object> {
       // Google 账号走的服务报错：fixture-service-error <STATUS> <码> <说明…>
       const [status, code, ...message] = rest
       say(`\n⚠ ${status} (code ${code}): ${message.join(' ')}\n`)
+      break
+    }
+    case 'fixture-construct-error': {
+      const detail =
+        rest.length > 0
+          ? rest.join(' ')
+          : 'unknown model key MODEL_PLACEHOLDER_M532: model not found'
+      say(`\n⚠ failed to construct executor: ${detail}\n`)
+      break
+    }
+    case 'fixture-quote-construct-error': {
+      say('日志原文：')
+      say(
+        '\n⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found\n',
+      )
+      break
+    }
+    case 'fixture-multiline-construct-error': {
+      say(
+        '\n⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found\n这是后续说明',
+      )
+      break
+    }
+    case 'fixture-inline-construct-error': {
+      say(
+        '报错为 ⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found',
+      )
       break
     }
     case 'fixture-error-hang': {
@@ -1068,7 +1141,7 @@ async function handle(method: string, params: any): Promise<unknown> {
       if (signedOutAtStart) throw AUTH_REQUIRED
       const found = session(params)
       await mountMcp(found.sessionId, params?.mcpServers, true)
-      return settings(found)
+      return resumeSettings(found)
     }
     case 'session/list':
       if (probeDir) writeFileSync(join(probeDir, 'conversation_summaries.db'), 'fake summaries')
@@ -1106,6 +1179,7 @@ async function handle(method: string, params: any): Promise<unknown> {
       else if (params.configId === 'effort') found.effort = params.value
       else if (params.configId === 'enabled') found.enabled = params.value
       else throw { code: -32602, message: `unknown config ${params.configId}` }
+      persist()
       return { configOptions: configOptions(found) }
     }
     case 'session/set_mode': {

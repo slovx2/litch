@@ -513,7 +513,18 @@ export class Projection {
           this.modes.currentModeId = update.currentModeId
         return 'settings'
       case 'config_option_update':
-        if (Array.isArray(update.configOptions)) this.configOptions = update.configOptions
+        if (Array.isArray(update.configOptions)) {
+          const hadModelOption = (this.configOptions ?? []).some(
+            (option) => option?.category === 'model' && option?.type === 'select',
+          )
+          this.configOptions = update.configOptions
+          const hasModelOption = update.configOptions.some(
+            (option: any) => option?.category === 'model' && option?.type === 'select',
+          )
+          // 之前经 configOptions 广告模型、本次更新移除了模型项时，不能退回使用过期 legacy availableModels。
+          if (hadModelOption && !hasModelOption && this.models)
+            this.models = { ...this.models, availableModels: [] }
+        }
         return 'settings'
       case 'session_info_update': {
         const updatedAt = Date.parse(String(update.updatedAt ?? ''))

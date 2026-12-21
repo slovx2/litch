@@ -33,6 +33,8 @@ export function useComposeOptions(
   const source = `${deviceId}\n${harness ?? ''}\n${sessionId ?? ''}\n${account ?? ''}`
   const [asked, setAsked] = useState<{ key: string; value: ComposeOptions } | null>(null)
   useEffect(() => {
+    // thread/settings/updated 推回同值新引用时，会话能力里的模型清单可能已变化或恢复，需重读。
+    void settings
     if (!reachable) return
     let live = true
     channel
@@ -56,7 +58,7 @@ export function useComposeOptions(
     return () => {
       live = false
     }
-  }, [channel, deviceId, harness, sessionId, account, key, source, reachable, freshAgy])
+  }, [channel, deviceId, harness, sessionId, account, key, source, reachable, freshAgy, settings])
   // 刚换了 harness、新的那份还没问回来：不拿上一个 harness 的清单顶着
   return asked?.key === key
     ? asked.value

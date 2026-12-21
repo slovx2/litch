@@ -101,6 +101,8 @@ export function useComposeOptionsQuery(
     null,
   )
   useEffect(() => {
+    // thread/settings/updated 推回同值新引用时，会话能力里的模型清单可能已变化或恢复，需重读。
+    void settings
     if (!reachable) return
     const controller = new AbortController()
     setFailure(null)
@@ -129,7 +131,19 @@ export function useComposeOptionsQuery(
         setFailure({ key, cause, attempt })
       })
     return () => controller.abort()
-  }, [channel, deviceId, harness, sessionId, account, key, source, reachable, freshAgy, attempt])
+  }, [
+    channel,
+    deviceId,
+    harness,
+    sessionId,
+    account,
+    key,
+    source,
+    reachable,
+    freshAgy,
+    attempt,
+    settings,
+  ])
   // 刚换了 harness、新的那份还没问回来：不拿上一个 harness 的清单顶着
   const options =
     asked?.key === key

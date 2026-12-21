@@ -122,3 +122,137 @@ test('新会话切页前准备自己的选择器：第一帧保留计划模式�
     delete globalThis.__composeOptionsFixture
   }
 })
+
+test('会话设置通知刷新同值新引用时重新查询 composeOptions，恢复空模型清单的名称', async () => {
+  const values = new Map()
+  const calls = []
+  const responses = [
+    { models: [], permissions: [], plan: true },
+    {
+      models: [
+        {
+          id: 'gemini-4-neon',
+          title: 'Gemini Neon',
+          efforts: [{ id: 'high', note: 'High' }],
+          defaultEffort: 'high',
+          speeds: [],
+          defaultSpeed: null,
+          isDefault: true,
+          acceptsImages: true,
+        },
+      ],
+      permissions: [],
+      plan: true,
+    },
+  ]
+  const services = {
+    replica: { store: { get: (key) => values.get(key) } },
+    channel: {
+      command: (name, params) => {
+        calls.push({ name, params })
+        return Promise.resolve(responses.shift())
+      },
+    },
+  }
+  const hookState = {
+    states: [],
+    effects: [],
+    cursor: 0,
+    effectCursor: 0,
+  }
+  globalThis.__composeOptionsFixture = { services, values, hookState }
+  const out = await build({
+    stdin: {
+      contents: "export { useComposeOptions } from './SettingsBar.tsx'",
+      resolveDir: new URL('../src/composer/', import.meta.url).pathname,
+    },
+    bundle: true,
+    write: false,
+    format: 'esm',
+    plugins: [
+      {
+        name: 'compose-options-effect',
+        setup(api) {
+          const sources = {
+            react: `
+              export const useState = (init) => {
+                const h = globalThis.__composeOptionsFixture.hookState;
+                const i = h.cursor++;
+                if (!(i in h.states)) h.states[i] = typeof init === 'function' ? init() : init;
+                return [h.states[i], (next) => { h.states[i] = typeof next === 'function' ? next(h.states[i]) : next; }];
+              };
+              export const useEffect = (fn, deps) => {
+                const h = globalThis.__composeOptionsFixture.hookState;
+                const i = h.effectCursor++;
+                const prev = h.effects[i];
+                const changed = !prev || !deps || deps.length !== prev.deps.length || deps.some((d, j) => !Object.is(d, prev.deps[j]));
+                if (changed) {
+                  prev?.cleanup?.();
+                  h.effects[i] = { deps, cleanup: fn() };
+                }
+              };
+            `,
+            '@litch/core': `export const keys={
+              device:d=>'device:'+d,
+              session:(d,s)=>'session:'+d+':'+s,
+              settings:(d,s)=>'settings:'+d+':'+s
+            }; export const STANDARD_SPEED='standard'; export const shownEffort=()=>{}; export const shownSpeed=()=>{};`,
+            '../app/services.tsx': `export const useServices=()=>globalThis.__composeOptionsFixture.services;
+              export const useKey=k=>globalThis.__composeOptionsFixture.values.get(k);`,
+            '../app/appearance.ts': 'export const useT=()=>{};',
+            '../app/device.ts': 'export const downHarness=()=>null;',
+            './Picker.tsx': 'export const Picker=()=>{};',
+            './project-permission.ts': 'export const useProjectPermission=()=>{};',
+          }
+          api.onResolve({ filter: /.*/ }, ({ path }) =>
+            path in sources ? { path, namespace: 'fixture' } : undefined,
+          )
+          api.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({
+            contents: sources[path],
+          }))
+        },
+      },
+    ],
+  })
+  try {
+    const { useComposeOptions } = await import(
+      `data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`
+    )
+    const render = () => {
+      hookState.cursor = 0
+      hookState.effectCursor = 0
+      // biome-ignore lint/correctness/useHookAtTopLevel: 隔离测试 hook effect 依赖刷新。
+      return useComposeOptions('local', 'agy', 't-recover')
+    }
+    values.set('device:local', { connection: 'online' })
+    values.set('session:local:t-recover', { harness: 'agy', can: { images: true } })
+    values.set('settings:local:t-recover', {
+      model: 'gemini-4-neon',
+      effort: 'high',
+      speed: null,
+      permission: 'acp:mode:default',
+      mode: 'default',
+    })
+    render()
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.deepEqual(render()?.models, [])
+    assert.equal(calls.length, 1)
+
+    // 模拟 thread/settings/updated 推回同值新引用，而核心里 litchCapabilities.models 已恢复。
+    values.set('settings:local:t-recover', {
+      model: 'gemini-4-neon',
+      effort: 'high',
+      speed: null,
+      permission: 'acp:mode:default',
+      mode: 'default',
+    })
+    render()
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.equal(calls.length, 2, '同值新引用应重查 composeOptions')
+    assert.equal(render()?.models[0]?.title, 'Gemini Neon')
+  } finally {
+    delete globalThis.__composeOptionsFixture
+  }
+})

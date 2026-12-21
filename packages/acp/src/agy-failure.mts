@@ -1,7 +1,7 @@
 import type { AcpError } from './connection.mjs'
 
 type Kind = 'verification' | 'authentication' | 'quota' | 'other'
-export type AgyFailure = { kind: Kind; text: string }
+export type AgyFailure = { kind: Kind; text: string; beforeOutput?: true }
 
 const VERIFICATION_HELP = 'https://support.google.com/accounts?p=al_alert'
 const WEB_URL = /https?:\/\/[^\s<>"'\x60()[\]，。；！？]+/gi
@@ -142,15 +142,19 @@ export function agyRpcFailure(error: AcpError): AgyFailure {
   return failure(error.message, [error.data, error.meta], error.code)
 }
 
-// agy 报模型服务错误的两种独立帧：API key 走的接口报 Error <码>、Message、Status、Details；
-// Google 账号走的服务报 `<STATUS> (code <码>): <说明>`。
+// agy 报模型服务错误的独立帧：API key 走的接口报 Error <码>、Message、Status、Details；
+// Google 账号走的服务报 `<STATUS> (code <码>): <说明>`；
+// 构造执行器阶段失败（例如模型目录缺失导致 unknown model key）报 `failed to construct executor: <说明>`。
 const EXECUTOR_ERROR =
   /^⚠ agent executor error: generating and executing: Error ([45]\d\d), Message: (.*), Status: ([A-Z][A-Z_]*), Details: (\[[\s\S]*\])$/
 const SERVICE_ERROR = /^⚠ ([A-Z][A-Z_]*) \(code ([45]\d\d)\): (.+)$/
+const CONSTRUCT_ERROR = /^\r?\n⚠ (failed to construct executor: [^\r\n]+)\r?\n$/
 
 /** 原生模型服务可能发一整条错误正文，然后以 end_turn 结束。只认 agy 的独立错误帧。 */
 export function agyTerminalFailure(text: string, ...payloads: unknown[]): AgyFailure | undefined {
   if (!/^\r?\n⚠ /.test(text)) return undefined
+  const construct = CONSTRUCT_ERROR.exec(text)
+  if (construct?.[1]) return { ...failure(construct[1], payloads), beforeOutput: true }
   const warning = text.trim()
   const verification =
     /^⚠\s+((?:Verification Required|Verify your account to continue)\b[\s\S]*)$/i.exec(warning)

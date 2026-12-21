@@ -186,6 +186,35 @@ const agyBridgeConfirmMs = (env: NodeJS.ProcessEnv): number => {
   return Number.isFinite(given) && given > 0 ? Math.min(given, 5_000) : 5_000
 }
 
+/** agy 首次接回未广告模型目录时，发 prompt 前原地重探一次的短等待（毫秒）。 */
+const agyCatalogRetryDelayMs = (env: NodeJS.ProcessEnv): number => {
+  const given = Number(env.CHA_AGY_CATALOG_RETRY_DELAY_MS)
+  return Number.isFinite(given) && given >= 0 ? Math.min(given, 2_000) : 300
+}
+
+/** 当前回合在最近一次用户输入或压缩起始条目之后，是否已经产生助手输出或工具条目。 */
+function hasTurnOutputSincePrompt(turn: AcpTurn): boolean {
+  const last = turn.items.at(-1)?.type
+  return last !== undefined && last !== 'userMessage' && last !== 'contextCompaction'
+}
+
+/** 会话对外暴露的模型、强度、模式与可选清单摘要，用来判断接回是否改变了客户端可见设置。 */
+function catalogSnapshot(catalog: Catalog): string {
+  return JSON.stringify([
+    currentModel(catalog),
+    currentEffort(catalog),
+    currentMode(catalog),
+    models(catalog),
+    efforts(catalog),
+    modes(catalog),
+  ])
+}
+
+const hasCatalogFields = (response: any): boolean =>
+  Array.isArray(response?.configOptions) ||
+  Boolean(response?.models && typeof response.models === 'object') ||
+  Boolean(response?.modes && typeof response.modes === 'object')
+
 /**
  * agy 接回阶段（未发送 prompt 前）的有限退避重试策略：
  * - turn：回合执行路径（不在会话锁内），覆盖普通消息、后台唤醒、定时触发与压缩，默认最多 4 次（750ms/2s/4s + ±15% 抖动），总预算 30s；
@@ -973,7 +1002,18 @@ export class AcpServer {
     if (!sessionId) return
     if (PROGRESS_UPDATES.has(params.update?.sessionUpdate)) this.heardFrom(sessionId, agent)
     const patch = params.update
-    const issue = this.agyFailureUpdate(patch)
+    const rawIssue = this.agyFailureUpdate(patch)
+    const live = this.live.get(sessionId)
+    // 构造执行器阶段的独立警告只可能出现在本次 prompt 产出正文/思考/工具之前；
+    // 助手回复中途引用的同名独立行仍按普通正文保留。
+    const issue =
+      rawIssue?.beforeOutput &&
+      live &&
+      live.generation === agent.generation &&
+      live.running?.sent &&
+      hasTurnOutputSincePrompt(live.running.turn)
+        ? undefined
+        : rawIssue
     // 历史回放没有实时 prompt 应答；保留说明，但仍不能把原始诊断带进正文。
     const safeUpdate = issue
       ? { sessionUpdate: patch.sessionUpdate, content: { type: 'text', text: issue.text } }
@@ -993,7 +1033,6 @@ export class AcpServer {
       scratch.update(safeUpdate, () => {})
       return
     }
-    const live = this.live.get(sessionId)
     if (!live || live.generation !== agent.generation) {
       const queued = this.early.get(sessionId) ?? []
       if (queued.length < 50) queued.push(safeUpdate)
@@ -1293,6 +1332,7 @@ export class AcpServer {
   accountChanged(): void {
     this.agyVerification.clear()
     this.agyCatalog?.invalidate()
+    this.store.deleteMeta('catalog', '')
     this.runtime.retire()
     this.agyManaged?.retire()
   }
@@ -1584,12 +1624,21 @@ export class AcpServer {
           if (live.pendingOverlayRefresh === 'overlay') {
             await this.refreshOverlayUnlocked(live, agent, undefined, signal)
             delete live.pendingOverlayRefresh
+          } else if (
+            this.agentId === 'agy' &&
+            options.retry !== 'none' &&
+            agent.caps.resume &&
+            models(live.projection).length === 0 &&
+            !live.running?.sent
+          ) {
+            // 上一次同进程接回未拿到模型清单时，下一次回合发 prompt 前原地重探一次目录。
+            await this.refreshCatalogUnlocked(live, agent, signal)
           }
           if (options.stats) {
             options.stats.attempts = attempt - 1
             options.stats.totalMs = Date.now() - startedAt
           }
-          return { done: true as const, agent }
+          return { done: true as const, agent, retryEmptyCatalog: false }
         }
         if (this.store.getMeta('thread', id)?.parentThreadId)
           throw new ProtocolError(-32004, '子会话由父 agent 管理，不能单独恢复')
@@ -1655,7 +1704,7 @@ export class AcpServer {
             options.stats.totalMs = Date.now() - startedAt
           }
           if (tools !== raw) this.clientTools.remember(thread.id, tools)
-          this.catalogFrom(live, response)
+          const catalogChanged = this.catalogFrom(live, response)
           live.generation = agent.generation
           if (
             (this.toolsRevisions.get(thread.id) ?? 0) === toolsRevision &&
@@ -1664,7 +1713,20 @@ export class AcpServer {
             delete live.pendingOverlayRefresh
           for (const update of this.early.get(thread.id) ?? []) this.apply(live, update)
           this.early.delete(thread.id)
-          return { done: true as const, agent }
+          if (catalogChanged)
+            this.notify(thread.id, 'thread/settings/updated', {
+              threadSettings: settings(this, live),
+            })
+          return {
+            done: true as const,
+            agent,
+            retryEmptyCatalog:
+              this.agentId === 'agy' &&
+              options.retry === 'turn' &&
+              agent.caps.resume &&
+              hasCatalogFields(response) &&
+              models(live.projection).length === 0,
+          }
         } catch (error) {
           this.clientTools.bind(key, null)
           const attemptMs = Date.now() - attemptStart
@@ -1699,7 +1761,31 @@ export class AcpServer {
           throw error
         }
       })
-      if (outcome.done) return outcome.agent
+      if (outcome.done) {
+        // agy 首次接回若因瞬时断流未广告模型清单，在发 prompt 前最多短等后同进程重探一次。
+        if (outcome.retryEmptyCatalog && !isStopped() && !outcome.agent.connection.closed) {
+          await sleepWithSignal(agyCatalogRetryDelayMs(this.env), signal, (wake) => {
+            if (outcome.agent.connection.closed) {
+              wake()
+              return () => {}
+            }
+            return this.watchGenerationClose(outcome.agent.generation, wake)
+          })
+          if (!isStopped() && !outcome.agent.connection.closed)
+            await this.serialAttach(id, async () => {
+              if (
+                isStopped() ||
+                outcome.agent.connection.closed ||
+                this.live.get(id) !== live ||
+                live.generation !== outcome.agent.generation ||
+                models(live.projection).length > 0
+              )
+                return
+              await this.refreshCatalogUnlocked(live, outcome.agent, signal)
+            })
+        }
+        return outcome.agent
+      }
       lastFailed = { agent: outcome.agent, error: outcome.error, attempts: attempt }
       // 锁外决定是否退避重试：避免退避等待占住接回锁，并在停止/断连/卸载/超预算时立刻收口。
       const elapsedMs = Date.now() - startedAt
@@ -1843,7 +1929,40 @@ export class AcpServer {
         signal,
         timeoutMs: agyBridgeConfirmMs(this.env),
       })
-      this.catalogFrom(live, response)
+      if (this.catalogFrom(live, response))
+        this.notify(thread.id, 'thread/settings/updated', { threadSettings: settings(this, live) })
+    } catch (error) {
+      this.clientTools.bind(key, null)
+      throw error
+    }
+  }
+
+  /** 同进程发一次 session/resume 重新拉取模型与配置清单，供空目录恢复使用。 */
+  private async refreshCatalogUnlocked(
+    live: LiveThread,
+    agent: AgentHandle,
+    signal: AbortSignal = this.closing.signal,
+  ): Promise<void> {
+    if (!agent.caps.resume) return
+    const { thread } = live.projection
+    const raw = this.clientTools.raw(thread.id)
+    const tools = this.clientTools.withAgyExternal(raw)
+    const { servers, key, meta } = await this.equip(agent, thread.id, tools)
+    const environment = sessionOptions(this.store.getMeta('environment', thread.id), agent.caps)
+    try {
+      const response = await this.ask(agent, 'session/resume', {
+        sessionId: thread.id,
+        cwd: thread.cwd,
+        ...environment,
+        mcpServers: [...environment.mcpServers, ...servers],
+        ...meta,
+      })
+      await this.clientTools.confirmManagerBridge(key, {
+        signal,
+        timeoutMs: agyBridgeConfirmMs(this.env),
+      })
+      if (this.catalogFrom(live, response))
+        this.notify(thread.id, 'thread/settings/updated', { threadSettings: settings(this, live) })
     } catch (error) {
       this.clientTools.bind(key, null)
       throw error
@@ -2001,20 +2120,41 @@ export class AcpServer {
   }
 
   /** session/new、load、resume、fork 的应答里带的模型、模式、配置项 */
-  private catalogFrom(live: LiveThread, response: any): void {
+  private catalogFrom(live: LiveThread, response: any): boolean {
     const { projection } = live
+    const before = catalogSnapshot(projection)
     const previousModel = currentModel(projection)
-    if (Array.isArray(response?.configOptions)) projection.configOptions = response.configOptions
-    if (response?.models && Array.isArray(response.models.availableModels))
-      projection.models = response.models
-    if (response?.modes && Array.isArray(response.modes.availableModes))
-      projection.modes = response.modes
+    const hasConfig = Array.isArray(response?.configOptions)
+    const hasModels = Boolean(response?.models && typeof response.models === 'object')
+    const hasModes = Boolean(response?.modes && typeof response.modes === 'object')
+    // 只要应答带了任意目录段落，就整体替换旧快照：避免省略 models/configOptions 时
+    // 沿用旧进程或上一账号留下的过期可选列表。最小化只回 {} 的 agent 仍保留既有字段。
+    if (hasConfig || hasModels || hasModes) {
+      projection.configOptions = hasConfig ? response.configOptions : null
+      projection.models = hasModels
+        ? {
+            ...response.models,
+            availableModels: Array.isArray(response.models.availableModels)
+              ? response.models.availableModels
+              : [],
+          }
+        : null
+      projection.modes = hasModes
+        ? {
+            ...response.modes,
+            availableModes: Array.isArray(response.modes.availableModes)
+              ? response.modes.availableModes
+              : [],
+          }
+        : null
+    }
     if (Array.isArray(response?.availableCommands)) {
       projection.commands = response.availableCommands
       this.saveAgyCommands(live)
     }
     this.checkAgyContextModel(live, previousModel)
     this.saveCatalog(live)
+    return catalogSnapshot(projection) !== before
   }
 
   private checkAgyContextModel(live: LiveThread, previousModel: string | null): void {
@@ -2041,8 +2181,9 @@ export class AcpServer {
     }
     if (!catalog.configOptions && !catalog.models && !catalog.modes) return
     this.store.setMeta('catalog', projection.thread.id, catalog)
-    // 最近一次见到的：还没有会话时 model/list、config/read 照它报
-    this.store.setMeta('catalog', '', catalog)
+    // 最近一次见到的：还没有会话时 model/list、config/read 照它报；暂空的模型目录不覆盖已有全局目录
+    if (models(catalog).length > 0 || !this.store.getMeta('catalog', ''))
+      this.store.setMeta('catalog', '', catalog)
   }
 
   persistCatalog(live: LiveThread): void {
@@ -3181,7 +3322,7 @@ export class AcpServer {
    * agent 报了清单的，不在清单里的值拒绝（-32602）；agent 根本没报模型或强度的，客户端带来的值不管
    *（桌面端每个回合都带着它记得的模型、强度）。lenient：新建会话允许回退时，不认识的值也不管。
    */
-  applySettings(live: LiveThread, params: any, lenient: boolean): void {
+  applySettings(live: LiveThread, params: any, lenient: boolean, requireCatalog = false): void {
     const catalog: Catalog = live.projection
     if (typeof params.permissions === 'string' && params.permissions.startsWith('acp:mode:')) {
       const value = params.permissions.slice('acp:mode:'.length)
@@ -3204,12 +3345,12 @@ export class AcpServer {
       if (!lenient) throw new ProtocolError(-32602, message)
     }
     const choices = models(catalog)
-    if (model && choices.length) {
+    if (model && (choices.length || requireCatalog)) {
       if (choices.some((choice) => choice.value === model)) live.pending.model = model
       else reject(`${this.agentName()} 没有模型 ${model}`)
     }
     const levels = efforts(catalog)
-    if (effort && levels.length) {
+    if (effort && (levels.length || requireCatalog)) {
       if (levels.some((choice) => choice.value === effort)) live.pending.effort = effort
       else reject(`${this.agentName()} 没有强度 ${effort}`)
     }
@@ -3322,9 +3463,36 @@ export class AcpServer {
 
   /** 改设置：新授权要等原生设置成功；其他设置还没接上的等下一回合。 */
   async updateSettings(live: LiveThread, params: any): Promise<void> {
-    this.applySettings(live, params, false)
     const id = live.projection.thread.id
     const agent = this.agyManaged ? this.currentAgyAgent(id) : this.agents.host(id).current()
+    const wantsModelOrEffort = Boolean(
+      nonEmpty(params.model) ??
+        nonEmpty(params.collaborationMode?.settings?.model) ??
+        nonEmpty(params.effort) ??
+        nonEmpty(params.collaborationMode?.settings?.reasoning_effort),
+    )
+    if (
+      this.agentId === 'agy' &&
+      !live.projection.thread.ephemeral &&
+      !live.running &&
+      wantsModelOrEffort &&
+      models(live.projection).length === 0 &&
+      agent &&
+      live.generation === agent.generation &&
+      agent.caps.resume
+    ) {
+      // 模型目录此前暂空时，显式改模型或强度前先在同进程重取一次清单，仍为空则照常拒绝。
+      await this.serialAttach(id, async () => {
+        if (
+          this.live.get(id) !== live ||
+          live.generation !== agent.generation ||
+          models(live.projection).length > 0
+        )
+          return
+        await this.refreshCatalogUnlocked(live, agent, this.closing.signal)
+      })
+    }
+    this.applySettings(live, params, false, this.agentId === 'agy')
     if (live.projection.thread.ephemeral || (live.running && this.agentId !== 'agy')) return
     const grant = live.pending.grantAgyFullAccess
     try {
