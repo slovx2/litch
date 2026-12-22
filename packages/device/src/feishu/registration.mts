@@ -10,6 +10,7 @@ const REGISTRATION_PATH = '/oauth/v1/app/registration'
 const MAX_WINDOW = 600
 
 export interface FeishuRegistrationResult {
+  hostBrand?: string
   appId: string
   appSecret: string
   name: string
@@ -29,6 +30,7 @@ export interface FeishuRegistrationHost {
 }
 
 interface Pending {
+  hostBrand?: string
   registration: FeishuRegistration
   deviceCode: string | null
   intervalSeconds: number
@@ -49,7 +51,7 @@ export class FeishuRegistrations {
     return item ? this.view(item) : null
   }
 
-  async begin(name: string, operationId: string): Promise<FeishuRegistration> {
+  async begin(name: string, operationId: string, hostBrand?: string): Promise<FeishuRegistration> {
     const existing = this.operations.get(operationId)
     const known = existing ? this.items.get(existing) : undefined
     if (known) return this.view(known)
@@ -77,6 +79,7 @@ export class FeishuRegistrations {
     }
     const item: Pending = {
       registration,
+      ...(hostBrand ? { hostBrand } : {}),
       deviceCode,
       intervalSeconds: Math.max(1, Math.min(60, Number(body.interval) || 5)),
       timer: null,
@@ -149,6 +152,7 @@ export class FeishuRegistrations {
           appId,
           appSecret,
           name: item.registration.name,
+          ...(item.hostBrand ? { hostBrand: item.hostBrand } : {}),
           ...(creator ? { creatorOpenId: creator } : {}),
         })
         return this.finish(item, { state: 'succeeded', appId: saved.appId })

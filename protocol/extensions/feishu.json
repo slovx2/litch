@@ -13,6 +13,7 @@
   "undeclared": "不提供飞书方法及通知。",
   "rules": [
     "写操作及 route、service、test 下的所有读写只给设备管理员连接；其他读方法给声明了扩展的连接。",
+    "app/list 返回 supportsPairingCopy=true 时，创建向导、手动配置和 route/set 可按应用保存 hostBrand；binding/approve 可为此次确认指定品牌。指定品牌后按当前用户可访问的私聊目标显示经理名或受限服务的 assistantLabel；未指定品牌沿用默认文案。",
     "route/set 完整替换目标（null 解绑），私人经理默认仅允许本人配对后私聊；只有管理员确认 allowOthersConfirmed=true 才按绑定和群叫醒名单放开。route/group/set 仅对已接入群设置受限服务覆盖，null 清除。app/update 回传同一 managerId 不切换路由。",
     "service/update 完整替换服务，更新与删除使用服务 revision；路由写入使用应用 revision。受限服务只接本应用名单内成员，私聊免经理配对，不使用个人会话和桌面。",
     "test/send 向已绑定用户或默认服务授权成员发固定私聊探针；test/get 用相同 appId 和 operationId 查平台消息 ID 及原用户引用回复的回执。",
@@ -59,6 +60,7 @@
           "expectedRevision": {
             "$ref": "#/definitions/Revision"
           },
+          "hostBrand": { "$ref": "#/definitions/DisplayName" },
           "target": {
             "oneOf": [
               {
@@ -285,7 +287,8 @@
         "required": ["apps"],
         "properties": {
           "apps": { "type": "array", "items": { "$ref": "#/definitions/App" } },
-          "admin": { "type": "boolean" }
+          "admin": { "type": "boolean" },
+          "supportsPairingCopy": { "type": "boolean" }
         }
       }
     },
@@ -309,6 +312,7 @@
         "required": ["operationId", "name"],
         "properties": {
           "operationId": { "$ref": "#/definitions/OperationId" },
+          "hostBrand": { "$ref": "#/definitions/DisplayName" },
           "name": { "type": "string", "minLength": 1, "maxLength": 30 }
         }
       },
@@ -336,6 +340,7 @@
         "properties": {
           "operationId": { "$ref": "#/definitions/OperationId" },
           "appId": { "$ref": "#/definitions/AppId" },
+          "hostBrand": { "$ref": "#/definitions/DisplayName" },
           "appSecret": { "type": "string", "minLength": 1, "maxLength": 256 }
         }
       },
@@ -735,7 +740,16 @@
     {
       "kind": "Method",
       "name": "litch/feishu/binding/approve",
-      "params": { "$ref": "#/definitions/PairingCodeParams" },
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["appId", "code"],
+        "properties": {
+          "appId": { "$ref": "#/definitions/AppId" },
+          "code": { "$ref": "#/definitions/PairingCodeParams/properties/code" },
+          "hostBrand": { "$ref": "#/definitions/DisplayName" }
+        }
+      },
       "result": { "$ref": "#/definitions/BindingResult" }
     },
     {
@@ -938,6 +952,7 @@
         "serviceId": {
           "$ref": "#/definitions/LogicalId"
         },
+        "assistantLabel": { "$ref": "#/definitions/DisplayName" },
         "harness": {
           "$ref": "#/definitions/LogicalId"
         },
@@ -1014,6 +1029,7 @@
         "serviceId": {
           "$ref": "#/definitions/LogicalId"
         },
+        "assistantLabel": { "$ref": "#/definitions/DisplayName" },
         "harness": {
           "$ref": "#/definitions/LogicalId"
         },
@@ -1320,6 +1336,12 @@
       }
     },
     "AppId": { "type": "string", "pattern": "^cli_[0-9a-f]{16}$" },
+    "DisplayName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^(?=.*\\S)[^\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]+$"
+    },
     "LogicalId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
     "OperationId": { "type": "string", "minLength": 1, "maxLength": 128 },
     "Revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },

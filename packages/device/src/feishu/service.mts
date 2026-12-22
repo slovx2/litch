@@ -24,6 +24,7 @@ import { ProtocolError } from '../../../shared/src/protocol-contract.mjs'
 import { preparePrivateStorage } from '../external/secrets-files.mjs'
 import type { RestrictedImAttachmentRef } from '../group-turn-queue.mjs'
 import {
+  checkManagerDirectAccess,
   type ImBotTarget,
   ImRoutingError,
   type RestrictedImDispatcher,
@@ -182,6 +183,7 @@ export class DeviceFeishuService {
         }),
       complete: async (result) => {
         const app = await this.add(result.appId, result.appSecret, {
+          ...(result.hostBrand ? { hostBrand: result.hostBrand } : {}),
           ...(result.creatorOpenId ? { creatorOpenId: result.creatorOpenId } : {}),
         })
         return { appId: app.appId }
@@ -291,6 +293,22 @@ export class DeviceFeishuService {
       mark: (operationIds, reported) => this.outbox.markReported(operationIds, reported),
     }
     this.bindings = new FeishuBindings({
+      // 确认时按当前私聊路由核对权限；不能向未获准的人透露目标名。
+      assistantLabel: (appId, openId) => {
+        const target = this.targetOf(appId)
+        if (!target) return null
+        if (target.targetKind === 'manager') {
+          if (!checkManagerDirectAccess(target, openId, 'p2p').allowed) return null
+          const manager = this.store.managers.manager(target.managerId)
+          return manager?.status === 'active' ? manager.name : null
+        }
+        const service = this.services
+          .list(appId)
+          .find((s) => s.serviceId === target.defaultServiceId)
+        return service?.enabled && service.memberOpenIds.includes(openId)
+          ? (service.assistantLabel ?? null)
+          : null
+      },
       store: this.store,
       messages: this.messages,
       api: (appId) => this.api(appId),
@@ -437,8 +455,8 @@ export class DeviceFeishuService {
     return this.bindings.lookup(appId, code)
   }
 
-  async bindingApprove(appId: string, code: string): Promise<FeishuBinding> {
-    return await this.bindings.approve(appId, code)
+  async bindingApprove(appId: string, code: string, hostBrand?: string): Promise<FeishuBinding> {
+    return await this.bindings.approve(appId, code, hostBrand)
   }
 
   bindingRevoke(appId: string, openId: string, expectedRevision: number): FeishuBinding {
@@ -646,7 +664,7 @@ export class DeviceFeishuService {
       reconnects: 0,
     }
     const pendingPairings = this.bindings.pendingCount(app.appId)
-    const { binding: _privateRoute, ...visible } = app
+    const { binding: _privateRoute, hostBrand: _brand, ...visible } = app
     return {
       ...visible,
       connection,
@@ -661,9 +679,13 @@ export class DeviceFeishuService {
 
   // —— 创建向导 ——
 
-  async registerBegin(name: string, operationId: string): Promise<FeishuRegistration> {
+  async registerBegin(
+    name: string,
+    operationId: string,
+    hostBrand?: string,
+  ): Promise<FeishuRegistration> {
     try {
-      return await this.registrations.begin(name, operationId)
+      return await this.registrations.begin(name, operationId, hostBrand)
     } catch {
       return fail('feishu_registration_unavailable')
     }
@@ -706,7 +728,7 @@ export class DeviceFeishuService {
   private async add(
     appId: string,
     appSecret: string,
-    extra: { creatorOpenId?: string } = {},
+    extra: { creatorOpenId?: string; hostBrand?: string } = {},
   ): Promise<FeishuApp> {
     if (!FEISHU_APP_ID.test(appId)) fail('feishu_app_id_invalid')
     if (this.store.app(appId)) throw new Error('feishu_app_exists')
@@ -751,11 +773,16 @@ export class DeviceFeishuService {
     await this.check(appId)
   }
 
-  async configure(appId: string, appSecret: string, operationId: string): Promise<FeishuApp> {
+  async configure(
+    appId: string,
+    appSecret: string,
+    operationId: string,
+    hostBrand?: string,
+  ): Promise<FeishuApp> {
     const done = this.store.operation<{ appId: string }>('configure', operationId)
     if (done) return this.app(done.appId)
     try {
-      const app = await this.add(appId, appSecret)
+      const app = await this.add(appId, appSecret, hostBrand ? { hostBrand } : {})
       this.store.saveOperation('configure', operationId, { appId })
       return app
     } catch (error) {
@@ -849,13 +876,19 @@ export class DeviceFeishuService {
     expectedRevision: number,
     target: ImBotTarget | FeishuRouteInput,
     groupChange = false,
+    hostBrand?: string,
   ): FeishuApp {
     if (!target) {
       const next = this.store.transaction(() => {
         const app = this.store.app(appId) ?? fail('feishu_app_not_found')
         if (app.revision !== expectedRevision) fail('feishu_revision_conflict')
         const { binding: _target, ...rest } = app
-        const updated = { ...rest, managerId: null, revision: app.revision + 1 }
+        const updated = {
+          ...rest,
+          ...(hostBrand ? { hostBrand } : {}),
+          managerId: null,
+          revision: app.revision + 1,
+        }
         this.store.saveApp(updated)
         this.store.audit(appId, this.now(), {
           action: 'app_target_updated',
@@ -885,7 +918,12 @@ export class DeviceFeishuService {
     const next = this.store.transaction(() => {
       const app = this.store.app(appId) ?? fail('feishu_app_not_found')
       if (app.revision !== expectedRevision) fail('feishu_revision_conflict')
-      const updated: FeishuAppRecord = { ...app, revision: app.revision + 1, binding: validated }
+      const updated: FeishuAppRecord = {
+        ...app,
+        ...(hostBrand ? { hostBrand } : {}),
+        revision: app.revision + 1,
+        binding: validated,
+      }
       if (validated.targetKind === 'manager') {
         const other = this.store.appForManager(validated.managerId)
         if (other && other.appId !== app.appId) fail('feishu_manager_taken')
