@@ -243,16 +243,29 @@ export function backgroundEntries(
 /** 后台任务页上能停的种类：命令和监视，经协议的后台终端停（session.stopBackground） */
 const STOPPABLE_KINDS: readonly BackgroundTaskKind[] = ['shell', 'monitor']
 
+/** Antigravity 结果回读看护在集合里的标识前缀：只能停止 Litch 侧看护，不终止原生子任务。 */
+export const AGY_RESULT_WATCH_PREFIX = 'agy-result-watch:'
+
+/** 是否为 Litch 侧的 Antigravity 后台结果回读看护。 */
+export function isAgyResultWatch(entry: Pick<BackgroundEntryView, 'source' | 'id'>): boolean {
+  return entry.source === 'task' && entry.id.startsWith(AGY_RESULT_WATCH_PREFIX)
+}
+
+/** 是否为只读展示的 Antigravity 原生后台任务（ACP 无按任务单独终止的句柄）。 */
+export function isAgyNativeBackground(entry: Pick<BackgroundEntryView, 'source' | 'id'>): boolean {
+  return entry.source === 'task' && entry.id.startsWith(AGY_NATIVE_BACKGROUND_PREFIX)
+}
+
 /**
  * 这一行有没有“停止”（桌面、手机一样）：在跑的命令和监视要 harness 报了停得掉（stopBackground），
- * 在跑的子代理要它报了会单独停（stopAgent）
+ * 在跑的子代理要它报了会单独停（stopAgent）；Antigravity 原生只读任务始终不可单独停止。
  */
 export function backgroundStoppable(
   entry: BackgroundEntryView,
   abilities: HarnessAbilities | null | undefined,
 ): boolean {
   if (entry.status !== 'running') return false
-  if (entry.source === 'task' && entry.id.startsWith(AGY_NATIVE_BACKGROUND_PREFIX)) return false
+  if (isAgyNativeBackground(entry)) return false
   if (
     entry.source === 'task' &&
     entry.kind === 'remote' &&

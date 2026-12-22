@@ -90,3 +90,11 @@ export const elapsedOf = (
   task: { startedAt: number | null; endedAt: number | null },
   now: number,
 ): number | null => (task.startedAt === null ? null : (task.endedAt ?? now) - task.startedAt)
+
+/** 是否为 Litch 侧的 Antigravity 后台结果回读看护（仅停止看护，不终止原生子任务）。 */
+export const isAgyResultWatch = (entry: { source: string; id: string }): boolean =>
+  entry.source === 'task' && entry.id.startsWith('agy-result-watch:')
+
+/** 是否为只读展示的 Antigravity 原生后台任务（ACP 无按任务单独终止的句柄）。 */
+export const isAgyNativeTask = (entry: { source: string; id: string }): boolean =>
+  entry.source === 'task' && entry.id.startsWith('agy-native:')

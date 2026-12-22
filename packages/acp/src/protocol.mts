@@ -549,24 +549,31 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
     case 'thread/queue/list':
     case 'thread/attachment/list':
       return { data: [], nextCursor: null, backwardsCursor: null }
-    // 后台终端就是注入的后台 shell（没打开时一直是空的）；用户在这里停的不唤醒模型
-    case 'thread/backgroundTerminals/list':
-      return backgroundTerminalsPage(
-        s.shells?.terminals(requiredString(p.threadId, 'threadId')) ?? [],
-        p,
-      )
-    case 'thread/backgroundTerminals/terminate':
-      return {
-        terminated:
-          s.shells?.stop(
-            requiredString(p.threadId, 'threadId'),
-            requiredString(p.processId, 'processId'),
-            'user',
-          ) === true,
-      }
-    case 'thread/backgroundTerminals/clean':
-      s.shells?.stopThread(requiredString(p.threadId, 'threadId'), 'user')
+    // 后台终端含注入的后台 shell，以及给声明了 backgroundTasks 的连接列出的 agy 结果看护（只停看护，不伪造可杀原生子任务）。
+    case 'thread/backgroundTerminals/list': {
+      const threadId = requiredString(p.threadId, 'threadId')
+      const cwd = s.live.get(threadId)?.projection.thread.cwd ?? s.record(threadId)?.cwd ?? ''
+      const watches = s.report.declared(peer.id)
+        ? (s.agyBackground?.terminals(threadId, cwd) ?? [])
+        : []
+      return backgroundTerminalsPage([...(s.shells?.terminals(threadId) ?? []), ...watches], p)
+    }
+    case 'thread/backgroundTerminals/terminate': {
+      const threadId = requiredString(p.threadId, 'threadId')
+      const processId = requiredString(p.processId, 'processId')
+      const stoppedShell = s.shells?.stop(threadId, processId, 'user') === true
+      const stoppedWatch =
+        !stoppedShell &&
+        s.report.declared(peer.id) &&
+        s.agyBackground?.stopTask(threadId, processId) === true
+      return { terminated: stoppedShell || stoppedWatch }
+    }
+    case 'thread/backgroundTerminals/clean': {
+      const threadId = requiredString(p.threadId, 'threadId')
+      s.shells?.stopThread(threadId, 'user')
+      if (s.report.declared(peer.id)) s.agyBackground?.stop(threadId)
       return {}
+    }
     case 'thread/increment_elicitation':
     case 'thread/decrement_elicitation':
       return {}

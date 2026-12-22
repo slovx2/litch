@@ -111,6 +111,8 @@ interface WatchHost {
   expired(threadId: string): void
 }
 export const AGY_BACKGROUND_LIMIT_MS = 10 * 60_000
+export const AGY_RESULT_WATCH_PREFIX = 'agy-result-watch:'
+export const AGY_RESULT_WATCH_TITLE = '子智能体可能仍在运行'
 const DELAYS = [3_000, 5_000, 10_000, 20_000, 30_000]
 const MAX_REPLAY_BYTES = 8 * 1024 * 1024
 
@@ -227,6 +229,51 @@ export class AgyBackgroundWatch {
     }
   }
 
+  private taskId(turnId: string): string {
+    return `${AGY_RESULT_WATCH_PREFIX}${turnId}`
+  }
+
+  /** 精确停止指定会话的指定回读看护；不匹配或已失效时返回 false，不误停其他回合或会话的看护。 */
+  stopTask(threadId: string, taskId: string): boolean {
+    const state = this.watching.get(threadId)
+    if (!state || this.taskId(state.turnId) !== taskId) return false
+    clearTimeout(state.timer)
+    clearTimeout(state.deadline)
+    this.watching.delete(threadId)
+    if (this.candidates.get(threadId)?.anchor === state.anchor) this.candidates.delete(threadId)
+    this.host.changed(threadId)
+    return true
+  }
+
+  /** thread/backgroundTerminals/list 的看护条目：只给声明了 backgroundTasks 的连接列出。 */
+  terminals(
+    threadId: string,
+    cwd = '',
+  ): Array<{
+    itemId: string
+    processId: string
+    command: string
+    cwd: string
+    osPid: null
+    cpuPercent: null
+    rssKb: null
+  }> {
+    const state = this.watching.get(threadId)
+    return state
+      ? [
+          {
+            itemId: state.anchor,
+            processId: this.taskId(state.turnId),
+            command: AGY_RESULT_WATCH_TITLE,
+            cwd,
+            osPid: null,
+            cpuPercent: null,
+            rssKb: null,
+          },
+        ]
+      : []
+  }
+
   stop(threadId: string): void {
     this.candidates.delete(threadId)
     const state = this.watching.get(threadId)
@@ -243,9 +290,9 @@ export class AgyBackgroundWatch {
     return state
       ? [
           {
-            id: `agy-result-watch:${state.turnId}`,
+            id: this.taskId(state.turnId),
             kind: 'monitor',
-            title: '子智能体可能仍在运行',
+            title: AGY_RESULT_WATCH_TITLE,
             status: 'running',
             turnId: state.turnId,
             startedAt: state.startedAt,

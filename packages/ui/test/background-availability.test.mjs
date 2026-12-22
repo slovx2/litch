@@ -28,7 +28,7 @@ async function component(path, name) {
     useT: '()=>((key)=>key)',
     useTheme: '()=>({c:{}})',
     StyleSheet: '{create:x=>x}',
-    keys: '{device:()=>"d",summary:()=>"s"}',
+    keys: '{device:()=>"d",summary:()=>"s",session:()=>"m"}',
     Text: '"Text"',
     View: '"View"',
     ScrollView: '"ScrollView"',

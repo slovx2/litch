@@ -15,10 +15,11 @@ import {
   type HarnessAbilities,
   keys,
   nativeBackgroundHint,
+  type SessionMeta,
   type SessionSummary,
   type TurnView,
 } from '@litch/core'
-import { type MouseEvent, memo, useMemo, useState } from 'react'
+import { type MouseEvent, memo, useEffect, useMemo, useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { useElapsed } from '../app/clock.ts'
 import { abilitiesForSession } from '../app/device.ts'
@@ -31,7 +32,7 @@ import type { SideTabProps } from '../side/tabs.ts'
 import { OutputWell } from '../transcript/activity.tsx'
 import { AgentDetail, useReported } from '../tree/AgentDetail.tsx'
 import { useAgentList } from '../tree/useAgentList.ts'
-import { elapsedOf, useBackgroundEntries } from './state.ts'
+import { elapsedOf, isAgyNativeTask, isAgyResultWatch, useBackgroundEntries } from './state.ts'
 import { pickBackground, usePickedBackground } from './tab.ts'
 
 const ICON: Record<BackgroundTaskKind, IconName> = {
@@ -137,7 +138,8 @@ const agentOf = (key: string | null): string | null =>
 function useAbilities(deviceId: string, sessionId: string | null): HarnessAbilities | null {
   const device = useKey<DeviceView>(keys.device(deviceId))
   const summary = useKey<SessionSummary>(sessionId ? keys.summary(deviceId, sessionId) : '')
-  return abilitiesForSession(device, summary)
+  const meta = useKey<SessionMeta>(sessionId ? keys.session(deviceId, sessionId) : '')
+  return abilitiesForSession(device, summary ?? (meta ? { harness: meta.harness } : undefined))
 }
 
 const EntryRow = memo(function EntryRow({
@@ -156,13 +158,31 @@ const EntryRow = memo(function EntryRow({
   const t = useT()
   const { channel } = useServices()
   const [stopping, setStopping] = useState(false)
+  useEffect(() => {
+    if (!stopping) return
+    if (entry.status !== 'running') {
+      setStopping(false)
+      return
+    }
+    const timer = setTimeout(() => setStopping(false), 5000)
+    return () => clearTimeout(timer)
+  }, [stopping, entry.status])
   // 在跑的一秒一秒地走；结束了的是定数
   const ticking = useElapsed(entry.status === 'running' ? entry.startedAt : null)
   const elapsed = entry.status === 'running' ? ticking : elapsedOf(entry, Date.now())
   const label = t(`background.kind.${entry.kind}`)
+  const watch = isAgyResultWatch(entry)
+  const nativeReadOnly = isAgyNativeTask(entry)
+  const stopLabel = t(watch ? 'background.stopWatch' : 'background.stop')
+  const stopTitle = t(watch ? 'background.stopWatch.title' : 'background.stop.title')
+  const rowTitle =
+    nativeReadOnly && entry.status === 'running'
+      ? `${entry.title || label} · ${t('background.native.readOnly')}`
+      : entry.title
   const open = () => pickBackground(deviceId, sessionId, selected ? null : entry.key)
   const stop = (event: MouseEvent) => {
     event.stopPropagation()
+    if (stopping) return
     setStopping(true)
     const done =
       entry.source === 'task'
@@ -170,19 +190,18 @@ const EntryRow = memo(function EntryRow({
             deviceId,
             sessionId,
             taskId: entry.id,
-            itemId: entry.task?.itemId ?? null,
+            itemId: watch ? null : (entry.task?.itemId ?? null),
           })
         : channel.command('session.interrupt', { deviceId, sessionId: entry.id })
-    done
-      .catch((error: unknown) =>
-        showToast({
-          id: 'background-stop-failed',
-          tone: 'err',
-          lifeMs: 8000,
-          text: (say) => whyNot(error, say),
-        }),
-      )
-      .finally(() => setStopping(false))
+    done.catch((error: unknown) => {
+      setStopping(false)
+      showToast({
+        id: 'background-stop-failed',
+        tone: 'err',
+        lifeMs: 8000,
+        text: (say) => whyNot(error, say),
+      })
+    })
   }
   return (
     <div
@@ -193,7 +212,7 @@ const EntryRow = memo(function EntryRow({
       data-entry={entry.key}
       data-source={entry.source}
       data-status={entry.status}
-      title={entry.title}
+      title={rowTitle}
       onClick={open}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -216,12 +235,13 @@ const EntryRow = memo(function EntryRow({
           <button
             type="button"
             className="bg-stop"
-            title={t('background.stop.title')}
-            aria-label={t('background.stop.title')}
+            data-stop={entry.id}
+            title={stopTitle}
+            aria-label={stopTitle}
             disabled={stopping}
             onClick={stop}
           >
-            {t('background.stop')}
+            {stopLabel}
           </button>
         ) : null}
       </span>
@@ -268,6 +288,13 @@ function TaskPage({
   const t = useT()
   const item = useTaskItem(deviceId, sessionId, entry.task?.itemId ?? null)
   const shown = item !== null && (item.output !== '' || item.elided !== null)
+  const emptyKey = isAgyResultWatch(entry)
+    ? 'background.watch.detail'
+    : isAgyNativeTask(entry)
+      ? 'background.native.readOnly'
+      : item
+        ? 'background.output.none'
+        : 'background.output.unknown'
   return (
     <div className="bg-task" data-task={entry.id} data-status={entry.status}>
       <div className="bg-task-head">
@@ -282,9 +309,7 @@ function TaskPage({
           <OutputWell item={item} />
         </div>
       ) : (
-        <div className="bg-task-none dim">
-          {t(item ? 'background.output.none' : 'background.output.unknown')}
-        </div>
+        <div className="bg-task-none dim">{t(emptyKey)}</div>
       )}
     </div>
   )

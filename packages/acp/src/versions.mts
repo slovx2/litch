@@ -4,6 +4,7 @@ import { AGY_MANAGER_TAKEOVER } from '../../protocol/src/resume-tools.mjs'
 import { CODEX_PROTOCOL_VERSION } from '../../shared/src/runtime-version.mjs'
 import pkg from '../package.json' with { type: 'json' }
 import type { AcpAgentId } from './agent.mjs'
+import { agyNeedsReadback } from './agy-background.mjs'
 import type { Catalog } from './catalog.mjs'
 import { type AgentCapabilities, declarationFor } from './declaration.mjs'
 
@@ -17,11 +18,20 @@ export const versions = {
   adapter: pkg.version,
 } as const
 
+/** 注入的 shell 可用，或旧版 agy 会启动可手动停止的结果看护时声明 stopBackground。 */
+export function canStopBackground(
+  id: AcpAgentId,
+  caps: AgentCapabilities | null,
+  backgroundShell: boolean,
+): boolean {
+  return backgroundShell || (id === 'agy' && agyNeedsReadback(caps?.agentInfo?.version))
+}
+
 /**
  * runtime/info 的应答（也是 --runtime-info 打出来的那一行）。engine 就是扮演的标识，命令行按它核对。
  * caps 是握手拿到的能力，拿不到（agent 起不来）时按什么都没有报。
  */
-/** backgroundShell：只有注入的 shell 可用时才声明 stopBackground；所有 ACP 都保留自发回合来历。 */
+/** backgroundShell：注入的 shell 可用，或旧版 agy 会启动可手动停止的结果看护时声明 stopBackground；所有 ACP 都保留自发回合来历。 */
 export function runtimeInfo(
   id: AcpAgentId,
   caps: AgentCapabilities | null,
@@ -29,6 +39,7 @@ export function runtimeInfo(
   catalog?: Catalog | null,
 ) {
   const declaration = declarationFor(id, caps, catalog)
+  const stopBackground = canStopBackground(id, caps, backgroundShell)
   return {
     engine: id,
     protocolVersion: versions.protocol,
@@ -47,6 +58,6 @@ export function runtimeInfo(
     ...(id === 'agy'
       ? { extensions: [...(declaration.extensions ?? []), MANAGER_IDLE_COMPACT_EXTENSION] }
       : {}),
-    ...(backgroundShell ? { features: { ...declaration.features, stopBackground: true } } : {}),
+    ...(stopBackground ? { features: { ...declaration.features, stopBackground: true } } : {}),
   }
 }

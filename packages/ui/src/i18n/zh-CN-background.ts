@@ -48,7 +48,12 @@ export const zhBackground = {
   // 后台任务和子代理合成一页（子代理、子会话也算后台任务），能停的给“停止”，命令看输出
   'background.stop': '停止',
   'background.stop.title': '停止此后台任务',
+  'background.stopWatch': '停止看护',
+  'background.stopWatch.title': '仅停止后台结果看护，不再唤醒，不会终止 Antigravity 原生子任务',
   'background.stopping': '正在停止',
+  'background.watch.detail':
+    '仅在 Litch 侧轮询历史等待后台结果；停止看护不会终止 Antigravity 原生子任务。',
+  'background.native.readOnly': '此项为 Antigravity 原生后台任务，Litch 无法单独停止。',
   'background.output.none': '暂无输出',
   'background.output.unknown': '找不到此命令的输出',
   'fault.backgroundStop': '无法停止此后台任务：它可能已结束，或当前 harness 不支持单独停止',

@@ -964,3 +964,140 @@ test('BG-CORE-010 收到不含后台集合的 thread/settings/updated 时保留�
   await settle()
   assert.equal(world.side.sessions.get('agy:acp:s1')?.background, null)
 })
+
+test('BG-CORE-011 停止后台看护/命令：未打开会话与重开无前台回合也可停；精确匹配 processId、分页查找、拒停原生只读项且失效不误杀', async () => {
+  const requests: Array<{ method: string; params: Record<string, unknown> }> = []
+  let pages: Record<string, { data: any[]; nextCursor: string | null }> = {
+    '': {
+      data: [{ itemId: 'item-shared', processId: 'shell-keep', command: 'sleep 60', cwd: '/w' }],
+      nextCursor: 'p2',
+    },
+    p2: {
+      data: [
+        {
+          itemId: 'anchor-1',
+          processId: 'agy-result-watch:turn-1',
+          command: '子智能体可能仍在运行',
+          cwd: '/w',
+        },
+        { itemId: 'item-target', processId: 'shell-target', command: 'sleep 30', cwd: '/w' },
+      ],
+      nextCursor: null,
+    },
+  }
+  const terminated: Array<{ threadId: string; processId: string }> = []
+  let terminateResult = true
+  const agy = harness('agy', {
+    declaration: { features: features({ backgroundTasks: true, stopBackground: true }) },
+    threads: [
+      thread({
+        id: 'agy:acp:s1',
+        updatedAt: 1_700_000_300,
+        turns: [turn('turn-1', [userText('u1', '开看护')])],
+        litchBackground: {
+          tasks: [
+            {
+              id: 'agy-result-watch:turn-1',
+              kind: 'monitor',
+              title: '子智能体可能仍在运行',
+              status: 'running',
+              turnId: 'turn-1',
+              startedAt: 1,
+            },
+            {
+              id: 'shell-target',
+              kind: 'shell',
+              title: 'sleep 30',
+              status: 'running',
+              itemId: 'item-target',
+              startedAt: 2,
+            },
+            {
+              id: 'agy-native:call-1',
+              kind: 'shell',
+              title: 'native cmd',
+              status: 'running',
+              itemId: 'item-shared',
+              startedAt: 3,
+            },
+          ],
+          wakesOnFinish: true,
+        },
+      } as never),
+    ],
+  })
+  const world = deviceWorld([agy], {
+    extra: {
+      'thread/backgroundTerminals/list': (params) => {
+        const p = (params ?? {}) as Record<string, unknown>
+        requests.push({ method: 'thread/backgroundTerminals/list', params: p })
+        const key = typeof p.cursor === 'string' ? p.cursor : ''
+        return pages[key] ?? { data: [], nextCursor: null }
+      },
+      'thread/backgroundTerminals/terminate': (params) => {
+        const p = (params ?? {}) as Record<string, unknown>
+        requests.push({ method: 'thread/backgroundTerminals/terminate', params: p })
+        terminated.push({ threadId: String(p.threadId), processId: String(p.processId) })
+        return { terminated: terminateResult }
+      },
+    },
+  })
+  world.core.start()
+  for (let i = 0; i < 4; i++) await settle()
+  // 会话尚未打开（无 live.view，无前台回合），直接经后台页停止第二页上的看护
+  await world.command('session.stopBackground', {
+    deviceId: 'local',
+    sessionId: 'agy:acp:s1',
+    taskId: 'agy-result-watch:turn-1',
+    itemId: null,
+  })
+  assert.deepEqual(terminated, [{ threadId: 'agy:acp:s1', processId: 'agy-result-watch:turn-1' }])
+
+  // agy-native: 即使带了与运行中 shell 相同的 itemId 也必须当场拒绝，不能发 list/terminate 误杀
+  const beforeNative = requests.length
+  await assert.rejects(
+    world.command('session.stopBackground', {
+      deviceId: 'local',
+      sessionId: 'agy:acp:s1',
+      taskId: 'agy-native:call-1',
+      itemId: 'item-shared',
+    }),
+    /原生后台任务不支持单独停止/,
+  )
+  assert.equal(requests.length, beforeNative)
+
+  // 已失效的看护 ID 即使带了 itemId 也绝不借 itemId 误杀其他任务
+  const beforeStale = terminated.length
+  await assert.rejects(
+    world.command('session.stopBackground', {
+      deviceId: 'local',
+      sessionId: 'agy:acp:s1',
+      taskId: 'agy-result-watch:turn-old',
+      itemId: 'item-shared',
+    }),
+    /找不到这个后台任务/,
+  )
+  assert.equal(terminated.length, beforeStale)
+
+  // 精确停止第二页的 shell-target
+  await world.command('session.stopBackground', {
+    deviceId: 'local',
+    sessionId: 'agy:acp:s1',
+    taskId: 'shell-target',
+    itemId: 'item-target',
+  })
+  assert.deepEqual(terminated.at(-1), { threadId: 'agy:acp:s1', processId: 'shell-target' })
+
+  // 并发竞态：list 时还在，terminate 返回 false 时明确拒绝
+  terminateResult = false
+  await assert.rejects(
+    world.command('session.stopBackground', {
+      deviceId: 'local',
+      sessionId: 'agy:acp:s1',
+      taskId: 'shell-target',
+      itemId: 'item-target',
+    }),
+    /没能停掉这个后台任务/,
+  )
+  pages = { '': { data: [], nextCursor: null } }
+})

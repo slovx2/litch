@@ -4,6 +4,7 @@ import { declarationFor } from './declaration.mjs'
 import type { AcpThread, AcpTurn } from './projection.mjs'
 import { models } from './protocol.mjs'
 import type { AcpServer, LiveThread } from './server.mjs'
+import { canStopBackground } from './versions.mjs'
 
 /** 唯一的权限档（declaration.mts）：适配器不加沙箱，什么时候问由 agent 自己定 */
 export const PROFILE = ':danger-full-access'
@@ -20,6 +21,13 @@ export function envelope(s: AcpServer, thread: AcpThread, turns: AcpTurn[] = [])
   const metadata = s.store.getMeta('thread', thread.id) ?? {}
   const live = s.live.get(thread.id) ?? s.ephemeral.get(thread.id)
   const declaration = declarationFor(s.agentId, s.runtime.known, live?.projection)
+  if (
+    !metadata.parentThreadId &&
+    declaration.features &&
+    canStopBackground(s.agentId, s.runtime.known, s.shells !== null)
+  ) {
+    declaration.features = { ...declaration.features, stopBackground: true }
+  }
   if (metadata.parentThreadId && declaration.features) {
     declaration.features = {
       ...declaration.features,

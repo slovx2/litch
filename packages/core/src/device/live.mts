@@ -15,6 +15,7 @@ import { restorePendingView, withdrawnInputOps } from './pending-projection.mjs'
 // - 完整模式下一台设备上有多个 harness，其中一个可以单独不可用：它上面的会话和断线时一样对待
 //   （不去载入、不去发），等它恢复之后重新订阅。别的 harness 的会话不受影响。
 
+import { AGY_NATIVE_BACKGROUND_PREFIX } from '../../../protocol/src/background-tasks.mjs'
 import { prepareSpeed, type SpeedStore } from '../../../protocol/src/codex-speeds.mjs'
 import {
   type ClientRequests,
@@ -50,6 +51,7 @@ import type { ToolAnswer } from '../model-client-tools.mjs'
 import type { GoalChange, SessionGoalView } from '../model-goal.mjs'
 import type { AgentThreadView, SessionProposalView } from '../model-tree.mjs'
 import { phrase } from '../phrase.mjs'
+import { AGY_RESULT_WATCH_PREFIX } from '../projection/background.mjs'
 import { looksLikeGoalTurn, projectGoal } from '../projection/goal.mjs'
 import { projectFileChange, projectItem, settledItem } from '../projection/items.mjs'
 import { bodyOf, localUserMessage, outgoing, toInput } from '../projection/outgoing.mjs'
@@ -3182,16 +3184,43 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
     },
 
     async stopBackground(sessionId, taskId, itemId) {
-      need(sessionId)
+      if (taskId.startsWith(AGY_NATIVE_BACKGROUND_PREFIX))
+        throw new ChannelError(
+          'rejected',
+          '原生后台任务不支持单独停止',
+          phrase('fault.backgroundStop'),
+        )
+      // 重开会话或直接从后台任务页停止时，不强求会话正文视图已载入完毕，只检查设备和所属 harness 可达。
+      if (!host.online()) throw new ChannelError('offline', '设备未连接')
+      const owner = sessions.get(sessionId)?.view?.harness ?? host.owner(sessionId)
+      if (owner !== null && !host.ready(owner)) throw harnessDownError(host.harnessName(owner))
       let processId: string | null = null
       try {
-        const listed = await host.request('thread/backgroundTerminals/list', {
-          threadId: sessionId,
-        })
-        const found = listed.data.find(
-          (terminal) => terminal.processId === taskId || (itemId && terminal.itemId === itemId),
-        )
-        processId = found?.processId ?? null
+        // 先精确匹配 processId，只有未命中且非 agy 结果看护时才按 itemId 兜底，避免并发或失效时误杀同项其他任务。
+        const allowItemFallback = Boolean(itemId) && !taskId.startsWith(AGY_RESULT_WATCH_PREFIX)
+        let cursor: string | null = null
+        let fallbackProcessId: string | null = null
+        const seenCursors = new Set<string>()
+        for (let page = 0; page < 50; page++) {
+          const listed: ClientRequests['thread/backgroundTerminals/list']['result'] =
+            await host.request('thread/backgroundTerminals/list', {
+              threadId: sessionId,
+              ...(cursor ? { cursor } : {}),
+            })
+          const exact = listed.data.find((terminal) => terminal.processId === taskId)
+          if (exact) {
+            processId = exact.processId
+            break
+          }
+          if (allowItemFallback && fallbackProcessId === null) {
+            const byItem = listed.data.find((terminal) => terminal.itemId === itemId)
+            if (byItem) fallbackProcessId = byItem.processId
+          }
+          cursor = listed.nextCursor ?? null
+          if (!cursor || seenCursors.has(cursor)) break
+          seenCursors.add(cursor)
+        }
+        processId ??= fallbackProcessId
       } catch (error) {
         throw failure(error)
       }

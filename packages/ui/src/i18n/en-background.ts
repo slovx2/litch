@@ -53,7 +53,14 @@ export const enBackground: Record<keyof typeof zhBackground, Entry> = {
   // Background tasks and subagents share one tab (subagents and sub-sessions count as background tasks)
   'background.stop': 'Stop',
   'background.stop.title': 'Stop this background task',
+  'background.stopWatch': 'Stop watch',
+  'background.stopWatch.title':
+    'Stop watching for background results without waking or terminating the native Antigravity subagent',
   'background.stopping': 'Stopping',
+  'background.watch.detail':
+    'Polls history on Litch for background results. Stopping the watch does not terminate the native Antigravity subagent.',
+  'background.native.readOnly':
+    'This native Antigravity background task is managed by the engine and cannot be stopped individually from Litch.',
   'background.output.none': 'No output yet',
   'background.output.unknown': 'Output for this command isn’t available',
   'fault.backgroundStop':

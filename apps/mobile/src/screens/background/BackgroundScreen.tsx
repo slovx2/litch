@@ -43,9 +43,9 @@ export function BackgroundScreen({ route, navigation }: Props) {
   const running = entries.filter((entry) => entry.status === 'running')
   const ended = entries.filter((entry) => entry.status !== 'running')
   // 停不停得掉看 harness 报的能力（stopBackground、stopAgent），桌面同一个判断
+  const harnessId = summary?.harness ?? store?.getMeta?.()?.harness
   const abilities =
-    summary?.abilities ??
-    device?.harnesses.find((entry) => entry.id === summary?.harness)?.abilities
+    summary?.abilities ?? device?.harnesses.find((entry) => entry.id === harnessId)?.abilities
   // 在跑的用时一秒一秒地走：有在跑的才走
   const [now, setNow] = useState(Date.now())
   const ticking = running.length > 0
@@ -157,6 +157,15 @@ function EntryRow({
   const { c } = theme
   const channel = useChannel()
   const [stopping, setStopping] = useState(false)
+  useEffect(() => {
+    if (!stopping) return
+    if (entry.status !== 'running') {
+      setStopping(false)
+      return
+    }
+    const timer = setTimeout(() => setStopping(false), 5000)
+    return () => clearTimeout(timer)
+  }, [stopping, entry.status])
   const elapsed = entry.startedAt === null ? null : (entry.endedAt ?? now) - entry.startedAt
   const color =
     entry.status === 'running'
@@ -167,7 +176,10 @@ function EntryRow({
           ? c.ok
           : c.ink3
   const kind = entry.kind
+  const watch = entry.source === 'task' && entry.id.startsWith('agy-result-watch:')
+  const nativeReadOnly = entry.source === 'task' && entry.id.startsWith('agy-native:')
   const stop = () => {
+    if (stopping) return
     setStopping(true)
     onFail(null)
     const done =
@@ -176,14 +188,20 @@ function EntryRow({
             deviceId,
             sessionId,
             taskId: entry.id,
-            itemId: entry.task?.itemId ?? null,
+            itemId: watch ? null : (entry.task?.itemId ?? null),
           })
         : channel.command('session.interrupt', { deviceId, sessionId: entry.id })
-    done.catch((error: unknown) => onFail(whyNot(error, t))).finally(() => setStopping(false))
+    done.catch((error: unknown) => {
+      setStopping(false)
+      onFail(whyNot(error, t))
+    })
   }
   return (
     <Pressable
       accessibilityRole={onOpen ? 'button' : undefined}
+      accessibilityHint={
+        nativeReadOnly && entry.status === 'running' ? t('background.native.readOnly') : undefined
+      }
       disabled={!onOpen}
       onPress={onOpen ?? undefined}
       style={({ pressed }) => [
@@ -211,7 +229,7 @@ function EntryRow({
       {canStop ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={t('background.stop.title')}
+          accessibilityLabel={t(watch ? 'background.stopWatch.title' : 'background.stop.title')}
           disabled={stopping}
           onPress={stop}
           hitSlop={6}
@@ -219,7 +237,9 @@ function EntryRow({
           testID={`background:stop:${entry.source}`}
         >
           <Text style={[styles.stopText, { color: stopping ? c.ink3 : c.err }]}>
-            {t(stopping ? 'background.stopping' : 'background.stop')}
+            {t(
+              stopping ? 'background.stopping' : watch ? 'background.stopWatch' : 'background.stop',
+            )}
           </Text>
         </Pressable>
       ) : null}
