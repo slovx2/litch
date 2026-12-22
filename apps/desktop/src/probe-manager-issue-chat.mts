@@ -1,5 +1,5 @@
 // issue 对话归纳（71 号第十二章）的 Electron 冒烟，接在第二版冒烟之后、对着同一个模拟经理 m1。只操作正式界面：
-// 列表底部的“外部”组与来源“外部”、时间线里的讨论折叠与就地展开（含已作答条目）、经理归纳的发言、
+// 列表底部的“外部”组与来源多选“飞书”“GitHub”、时间线里的讨论折叠与就地展开（含已作答条目）、经理归纳的发言、
 // “原文 ↗”跳到对话并闪一下、原消息不在当前对话时读原文、对话里“→ X-n”标记打开 issue。
 export async function managerIssueChatProbe() {
   const passed: string[] = []
@@ -53,13 +53,44 @@ export async function managerIssueChatProbe() {
   await click('[data-act="iv2-external"]')
   passed.push('外部组的位置、收起与按需加载')
 
-  // ---------- 来源选“外部”：命中的进上面的状态分组，外部组不出现；清除后复原 ----------
+  // ---------- 来源多选“飞书”与“GitHub”：单选与多选分别命中真实条目、外部组隐藏；清除后复原 ----------
   await click('[data-act="iv2-filter-source"]')
-  await click('.iv2-filter-pop [data-choice="external"]')
-  await until('来源外部生效', () => !one('[data-iv2-state-group="external"]'))
+  await until('来源多选菜单打开', () => one('[data-origin-menu]'))
+  // 单选飞书：菜单保持打开，外部组隐藏，命中飞书条目（含原外部组 X-29），不含 GitHub（X-12）与用户自建（X-16）
+  await click('[data-origin-menu] [data-act="iv2-origin-toggle"][data-origin="feishu"]')
+  assert(one('[data-origin-menu]'), '单选来源后菜单不应关闭')
+  await until('单选飞书生效且隐藏外部组', () => {
+    if (one('[data-iv2-state-group="external"]')) return false
+    return (
+      Boolean(one('[data-iv2-issue="X-15"]')) &&
+      Boolean(one('[data-iv2-issue="X-29"]')) &&
+      !one('[data-iv2-issue="X-12"]') &&
+      !one('[data-iv2-issue="X-16"]')
+    )
+  })
+  // 再勾选 GitHub（多选飞书 + GitHub）：菜单仍保持打开，两类真实条目均命中（含原外部组 X-31），非选中来源 X-16 不出现
+  await click('[data-origin-menu] [data-act="iv2-origin-toggle"][data-origin="github"]')
+  assert(one('[data-origin-menu]'), '多选来源后菜单不应关闭')
+  await until('多选飞书与 GitHub 生效', () => {
+    if (one('[data-iv2-state-group="external"]')) return false
+    return (
+      Boolean(one('[data-iv2-issue="X-15"]')) &&
+      Boolean(one('[data-iv2-issue="X-29"]')) &&
+      Boolean(one('[data-iv2-issue="X-12"]')) &&
+      Boolean(one('[data-iv2-issue="X-31"]')) &&
+      !one('[data-iv2-issue="X-16"]')
+    )
+  })
+  assert(
+    all('[data-iv2-chips] [data-filter^="origin:"]').length === 2,
+    '应显示飞书与 GitHub 两枚来源筛选标签',
+  )
+  await click('[data-act="iv2-filter-source"]')
+  await until('来源多选菜单关闭', () => !one('[data-origin-menu]'))
   await click('[data-act="iv2-filter-clear"]')
   await until('清除后外部组回来', () => one('[data-iv2-state-group="external"]'))
-  passed.push('来源“外部”筛选')
+  await until('清除后列表复原（X-16 回来）', () => one('[data-iv2-issue="X-16"]'))
+  passed.push('来源多选“飞书”“GitHub”筛选与清除复原')
 
   // ---------- 时间线：D-40 的连续讨论折成一行，就地展开，本段高亮、更早的收起 ----------
   await click('[data-iv2-issue="X-12"]')
