@@ -27,6 +27,7 @@ import type { IssueV2Commands } from './data'
 import { issueBodySection } from './discussion'
 import { IssueTimeline } from './IssueTimeline'
 import { eventLine, shortAgo, whyText } from './labels'
+import { OriginEditor } from './OriginPicker'
 import { StateChip } from './parts'
 
 export interface IssueLinks {
@@ -58,6 +59,10 @@ export function IssueBlocks({
 }) {
   const t = useT()
   const { c, font } = useTheme()
+  const device = useKey<{ connection?: string }>(keys.device(manager.deviceId))
+  const offline = device?.connection !== 'online'
+  const readOnly = offline || manager.status !== 'active'
+  const disabledReason = t(offline ? 'issue.offline' : 'issue.readOnly')
   const { issue, contents } = detail
   const id = issue.id as ManagerIssueNumber
   const state = issue.state ?? 'active'
@@ -93,6 +98,15 @@ export function IssueBlocks({
         >
           {issue.title}
         </Text>
+        <OriginEditor
+          issue={issue}
+          listFilter={v2.list.filter}
+          commands={commands}
+          readOnly={readOnly}
+          disabledReason={disabledReason}
+          writing={v2.writing.includes(id)}
+          compact={compact}
+        />
         {/* 现状一段话，末尾跟着小字“经理 · 时间”；过时时再跟“之后有 n 条更新”，点开列出 */}
         {issue.summary ? (
           <Text style={{ color: c.ink2, fontSize: 14 }}>

@@ -16,7 +16,8 @@ import {
 import { useT } from '../../../ui/i18n'
 import { Caret } from '../../../ui/kit/Icon'
 import { useTheme } from '../../../ui/theme'
-import { badgeText, noteText, shortAgo, stateTint } from './labels'
+import { badgeText, noteText, originText, shortAgo, stateTint } from './labels'
+import { issueOriginOf } from './origin'
 
 /** 状态记号：形状区分四态，色盲也认得出 */
 export function StateMark({
@@ -81,12 +82,23 @@ const shapeOf = (
           ? { width: 8, height: 0, borderTopWidth: 1.5, borderColor: tint }
           : { width: 6, height: 6, borderRadius: 3, backgroundColor: tint }
 
-/** 小标签：外部来源、迁移遗留等；tone 给了就文字和框都用它（ink3 这种淡字仍用普通框） */
-export function Tag({ text, dashed, tone }: { text: string; dashed?: boolean; tone?: string }) {
+/** 小标签：来源、迁移遗留等；tone 给了就文字和框都用它（ink3 这种淡字仍用普通框） */
+export function Tag({
+  text,
+  dashed,
+  tone,
+  testID,
+}: {
+  text: string
+  dashed?: boolean
+  tone?: string
+  testID?: string
+}) {
   const { c, radius, font } = useTheme()
   return (
     <Text
       numberOfLines={1}
+      testID={testID}
       style={[
         styles.tag,
         {
@@ -123,7 +135,8 @@ export function IssueRow({
   const tags = managerIssueRowTags(head)
   const tint = stateTint(head.state, c)
   const tone = badge.tone === 'wait' ? c.wait : badge.tone === 'tint' ? tint : c.ink3
-  const hasTags = tags.sources.length > 0 || tags.replyOwed
+  const origin = issueOriginOf(head)
+  const hasTags = Boolean(origin) || tags.sources.length > 0 || tags.replyOwed
   return (
     <Pressable
       accessibilityRole="button"
@@ -178,9 +191,15 @@ export function IssueRow({
       ) : null}
       {hasTags ? (
         <View style={styles.tags}>
-          {tags.sources.map((source) => (
-            <Tag key={source} text={t(`mgr.x.source.${source}`)} />
-          ))}
+          {origin ? (
+            <Tag
+              text={originText(origin, t)}
+              tone={origin === 'other' ? c.ink3 : undefined}
+              testID={`iv2-issue-origin:${head.id}`}
+            />
+          ) : (
+            tags.sources.map((source) => <Tag key={source} text={t(`mgr.x.source.${source}`)} />)
+          )}
           {tags.replyOwed ? <Tag text={t('mgr.x.replyOwed')} dashed tone={c.wait} /> : null}
         </View>
       ) : null}

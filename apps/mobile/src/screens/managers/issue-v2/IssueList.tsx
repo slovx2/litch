@@ -1,7 +1,8 @@
-// issue 列表（71 号 8.6）：顶上固定一块搜索框和三个状态数量按钮（等你 n / 卡住 n / 进行中 n，单选，再点回到全部），
+// issue 列表（71 号 8.6 / X-37）：顶上固定一块搜索框、三个状态数量按钮（等你 n / 卡住 n / 进行中 n，单选）
+// 与来源多选按钮（底部弹层五类复选 + 全部来源；已选来源在下方排成可逐个移除的标签），
 // 下面是等你、卡住、进行中三组（各自“加载更多 · 已显示/共 n”），然后“不属于任何 issue”（默认收起，可归到 issue），
-// 设备有对话归纳时再接“外部 n”（外部来的、你没参与过、也不在等你的，默认收起），最后“已结束 n”（点开才读，按结束时间倒序）。
-// 状态筛选只作用于三个未结束分组和外部组；搜索对已结束组同样生效，搜索时没有外部组。
+// 设备有对话归纳且未按来源/搜索过滤时再接“外部 n”（默认收起），最后“已结束 n”（点开才读，按结束时间倒序）。
+// 状态筛选只作用于三个未结束分组和外部组；搜索与来源筛选对已结束组同样生效。
 // 列表与计数都来自核心缓存（managers.issues.query / more），筛选由核心按设备 + 经理记住。
 import type { ManagerView } from '@litch/core'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
@@ -9,17 +10,27 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import type {
   ManagerIssueFilter,
   ManagerIssueOpenState,
+  ManagerIssueOrigin,
   ManagerIssueUnassignedEntry,
   ManagerIssueV2View,
 } from '../../../../../../packages/core/src/model-manager-issue-v2.mts'
 import { visibleOpenGroups } from '../../../../../../packages/core/src/projection/manager-issue-v2-list.mts'
 import type { ManagerIssueMemberId } from '../../../../../../packages/protocol/src/manager-issue-v2.mts'
 import { useT } from '../../../ui/i18n'
-import { Icon } from '../../../ui/kit/Icon'
+import { Caret, Icon } from '../../../ui/kit/Icon'
 import { useTheme } from '../../../ui/theme'
 import { BoardError } from '../BoardError'
 import { type IssueV2Commands, useNow } from './data'
-import { stateTint } from './labels'
+import { originText, stateTint } from './labels'
+import { OriginFilterSheet } from './OriginPicker'
+import {
+  hasActiveIssueListFilter,
+  hasLegacyIssueFilters,
+  patchIssueListFilter,
+  readFilterOrigins,
+  readOriginCounts,
+  sanitizeIssueListFilter,
+} from './origin'
 import { PickerSheet } from './PickerSheet'
 import { FoldTitle, GroupTitle, IssueRow, MoreButton, Tag } from './parts'
 
@@ -59,40 +70,89 @@ export function useIssueList({
   const [endedOpen, setEndedOpen] = useState(false)
   const [noneOpen, setNoneOpen] = useState(false)
   const [externalOpen, setExternalOpen] = useState(false)
+  const [originOpen, setOriginOpen] = useState(false)
+  const [pendingOrigins, setPendingOrigins] = useState<ManagerIssueOrigin[] | null>(null)
   const [tip, setTip] = useState<'none' | 'external' | null>(null)
   const [moving, setMoving] = useState<{ object: string; line: boolean } | null>(null)
   const filterRef = useRef(filter)
   filterRef.current = filter
-  const apply = (next: ManagerIssueFilter, manual = false) =>
-    commands.query(next, manual).then(
+  const originReqRef = useRef(0)
+  const apply = (next: ManagerIssueFilter, manual = false) => {
+    const clean = sanitizeIssueListFilter(next)
+    filterRef.current = clean
+    return commands.query(clean, manual).then(
       () => setError(null),
       (cause) => setError(cause),
     )
+  }
   const managerKey = `${manager.deviceId}:${manager.id}`
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 换经理或回到页签时读一次，筛选用核心记住的
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 换经理或回到页签时读一次，清理已移除的旧筛选记忆
   useEffect(() => {
     if (!active) return
     setEndedOpen(false)
-    void commands.query().then(
+    setOriginOpen(false)
+    setPendingOrigins(null)
+    const clean = hasLegacyIssueFilters(filterRef.current)
+      ? sanitizeIssueListFilter(filterRef.current)
+      : undefined
+    void (clean ? apply(clean) : commands.query()).then(
       () => setError(null),
       (cause) => setError(cause),
     )
   }, [active, managerKey, commands])
+  // 若核心记忆恢复后仍残留旧筛选字段（needs/sources/relatedTo/untriaged），主动清理避免暗中过滤
+  const legacyRemembered = hasLegacyIssueFilters(list?.filter)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 仅在残留旧筛选出现时清理一次
+  useEffect(() => {
+    if (!active || !legacyRemembered) return
+    void apply(sanitizeIssueListFilter(filterRef.current))
+  }, [active, legacyRemembered])
   // 搜索：输入停 300 毫秒再查
   // biome-ignore lint/correctness/useExhaustiveDependencies: 只跟输入走，筛选从 ref 读最新的
   useEffect(() => {
     if ((filterRef.current.text ?? '') === text.trim()) return
     const timer = setTimeout(() => {
-      const { text: _old, ...rest } = filterRef.current
-      void apply(text.trim() ? { ...rest, text: text.trim() } : rest)
+      void apply(patchIssueListFilter(filterRef.current, { text: text.trim() || undefined }))
     }, 300)
     return () => clearTimeout(timer)
   }, [text])
   const counts = list?.counts ?? null
+  const originCounts = readOriginCounts(counts)
+  const selectedOrigins = pendingOrigins ?? readFilterOrigins(filter)
   const only = filter.states?.length === 1 ? filter.states[0] : null
   const pickState = (state: ManagerIssueOpenState) => {
-    const { states: _states, ...rest } = filter
-    void apply(only === state ? rest : { ...rest, states: [state] })
+    void apply(
+      patchIssueListFilter(filterRef.current, {
+        states: only === state ? undefined : [state],
+      }),
+    )
+  }
+  const applyOrigins = (next: ManagerIssueOrigin[]) => {
+    const token = ++originReqRef.current
+    setPendingOrigins(next)
+    setEndedOpen(false)
+    void apply(
+      patchIssueListFilter(filterRef.current, {
+        origins: next.length ? next : undefined,
+      }),
+    ).finally(() => {
+      if (originReqRef.current === token) setPendingOrigins(null)
+    })
+  }
+  const clearFilters = (includeSearch: boolean) => {
+    const token = ++originReqRef.current
+    setPendingOrigins([])
+    setEndedOpen(false)
+    if (includeSearch) setText('')
+    void apply(
+      patchIssueListFilter(filterRef.current, {
+        states: undefined,
+        origins: undefined,
+        ...(includeSearch ? { text: undefined } : {}),
+      }),
+    ).finally(() => {
+      if (originReqRef.current === token) setPendingOrigins(null)
+    })
   }
   const loading = (key: string) => v2?.loading.includes(key) ?? false
 
@@ -169,7 +229,93 @@ export function useIssueList({
             </Pressable>
           )
         })}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('mgr.x.origin.filterLabel')}
+          accessibilityState={{ expanded: originOpen }}
+          testID="iv2-origin-filter"
+          hitSlop={{ top: 6, bottom: 6 }}
+          onPress={() => setOriginOpen(true)}
+          style={[
+            styles.originButton,
+            {
+              borderRadius: radius.m,
+              borderColor: selectedOrigins.length ? c.accent : c.line2,
+              backgroundColor: selectedOrigins.length ? `${c.accent}1f` : 'transparent',
+            },
+          ]}
+        >
+          <Text
+            style={{
+              color: selectedOrigins.length ? c.accent : c.ink2,
+              fontSize: font.size.meta,
+              fontWeight: selectedOrigins.length ? '600' : '400',
+            }}
+          >
+            {t('mgr.x.origin.label')}
+          </Text>
+          {selectedOrigins.length ? (
+            <View
+              testID="iv2-origin-filter-count"
+              style={[
+                styles.originCount,
+                { borderRadius: radius.s, backgroundColor: `${c.accent}28` },
+              ]}
+            >
+              <Text style={{ color: c.accent, fontSize: font.size.small, fontWeight: '600' }}>
+                {selectedOrigins.length}
+              </Text>
+            </View>
+          ) : null}
+          <Caret open color={selectedOrigins.length ? c.accent : c.ink3} />
+        </Pressable>
       </View>
+      {selectedOrigins.length ? (
+        <View style={styles.chips} testID="iv2-origin-chips">
+          {selectedOrigins.map((origin) => {
+            const label = t('mgr.x.origin.chip', { label: originText(origin, t) })
+            return (
+              <View
+                key={origin}
+                testID={`iv2-origin-chip:${origin}`}
+                style={[
+                  styles.chip,
+                  {
+                    borderRadius: radius.s,
+                    borderColor: `${c.accent}70`,
+                    backgroundColor: `${c.accent}14`,
+                  },
+                ]}
+              >
+                <Text numberOfLines={1} style={{ color: c.accent, fontSize: font.size.small }}>
+                  {label}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t('mgr.x.pick.clear', { label })}
+                  hitSlop={6}
+                  testID={`iv2-origin-chip-remove:${origin}`}
+                  onPress={() => applyOrigins(selectedOrigins.filter((item) => item !== origin))}
+                  style={styles.chipRemove}
+                >
+                  <Text style={{ color: c.accent, fontSize: font.size.meta }}>×</Text>
+                </Pressable>
+              </View>
+            )
+          })}
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={6}
+            testID="iv2-origin-clear"
+            onPress={() => clearFilters(false)}
+            style={styles.clearLink}
+          >
+            <Text style={{ color: c.ink3, fontSize: font.size.small }}>
+              {t('mgr.x.origin.clearFilters')}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   )
 
@@ -194,7 +340,15 @@ export function useIssueList({
           )}
         </View>
       ),
-      overlays: null,
+      overlays: (
+        <OriginFilterSheet
+          visible={originOpen}
+          selected={selectedOrigins}
+          counts={originCounts}
+          onChange={applyOrigins}
+          onClose={() => setOriginOpen(false)}
+        />
+      ),
     }
   }
 
@@ -227,7 +381,8 @@ export function useIssueList({
       )
     })
   const openTotal = visibleOpenGroups(filter).reduce((sum, state) => sum + counts[state], 0)
-  const searching = Boolean(filter.text)
+  const hasFilter =
+    hasActiveIssueListFilter(filter, { includeSearch: true }) || selectedOrigins.length > 0
   const empty =
     openTotal === 0 && !groups.length ? (
       <View
@@ -235,8 +390,21 @@ export function useIssueList({
         style={[styles.empty, { borderColor: c.line2, borderRadius: radius.m }]}
       >
         <Text style={{ color: c.ink3, fontSize: font.size.body - 1, textAlign: 'center' }}>
-          {t(searching || only ? 'mgr.x.emptyFiltered' : 'mgr.x.empty')}
+          {t(hasFilter ? 'mgr.x.emptyFiltered' : 'mgr.x.empty')}
         </Text>
+        {hasFilter ? (
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={8}
+            testID="iv2-empty-clear"
+            onPress={() => clearFilters(true)}
+            style={styles.emptyClear}
+          >
+            <Text style={{ color: c.accent, fontSize: font.size.meta }}>
+              {t('mgr.x.origin.clearFilters')}
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
     ) : null
 
@@ -396,20 +564,31 @@ export function useIssueList({
       <View style={{ height: hit }} />
     </View>
   )
-  const overlays = moving ? (
-    <PickerSheet
-      commands={commands}
-      title={t('mgr.x.move')}
-      fixed={moving.line ? 'line' : 'none'}
-      onClose={() => setMoving(null)}
-      onPick={(to) => {
-        if (!to) return
-        void commands
-          .move(moving.object as Exclude<ManagerIssueMemberId, `X-${number}`>, to)
-          .catch((cause) => setError(cause))
-      }}
-    />
-  ) : null
+  const overlays = (
+    <>
+      <OriginFilterSheet
+        visible={originOpen}
+        selected={selectedOrigins}
+        counts={originCounts}
+        onChange={applyOrigins}
+        onClose={() => setOriginOpen(false)}
+      />
+      {moving ? (
+        <PickerSheet
+          commands={commands}
+          title={t('mgr.x.move')}
+          fixed={moving.line ? 'line' : 'none'}
+          onClose={() => setMoving(null)}
+          onPick={(to) => {
+            if (!to) return
+            void commands
+              .move(moving.object as Exclude<ManagerIssueMemberId, `X-${number}`>, to)
+              .catch((cause) => setError(cause))
+          }}
+        />
+      ) : null}
+    </>
+  )
   return { header, body, overlays }
 }
 
@@ -569,17 +748,41 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   searchInput: { flex: 1, minHeight: 40, paddingVertical: 6 },
-  states: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  states: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   stateButton: { minHeight: 30, justifyContent: 'center', paddingHorizontal: 10, borderWidth: 1 },
+  originButton: {
+    minHeight: 30,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    borderWidth: 1,
+  },
+  originCount: { paddingHorizontal: 5, paddingVertical: 1 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    maxWidth: '100%',
+    paddingLeft: 7,
+    paddingRight: 2,
+    paddingVertical: 2,
+    borderWidth: 1,
+  },
+  chipRemove: { paddingHorizontal: 4, paddingVertical: 1 },
+  clearLink: { paddingHorizontal: 4, paddingVertical: 2 },
   body: { padding: 12, gap: 8 },
   group: { gap: 8 },
   empty: {
     alignItems: 'center',
+    gap: 8,
     paddingVertical: 24,
     paddingHorizontal: 12,
     borderWidth: 1,
     borderStyle: 'dashed',
   },
+  emptyClear: { paddingHorizontal: 8, paddingVertical: 4 },
   tip: {
     width: 18,
     height: 18,

@@ -15,9 +15,26 @@ import {
   feishuLink,
   foldText,
   noteText,
+  originText,
   stateTint,
   whyText,
 } from '../src/screens/managers/issue-v2/labels.ts'
+import {
+  hasActiveIssueListFilter,
+  hasLegacyIssueFilters,
+  isExcludedByListFilter,
+  isManagerProxyOrigin,
+  issueOriginOf,
+  isUnsupportedOriginError,
+  MANAGER_ISSUE_ORIGINS,
+  normalizeOrigins,
+  patchIssueListFilter,
+  readFilterOrigins,
+  readOriginCounts,
+  sanitizeIssueListFilter,
+  toggleOriginSelection,
+  verifyOriginUpdateResult,
+} from '../src/screens/managers/issue-v2/origin.ts'
 import { issueLinks } from '../src/screens/managers/relations.ts'
 import { en, zhCN } from '../src/ui/messages/manager-issues.ts'
 import { PALETTES } from '../src/ui/palettes.ts'
@@ -450,5 +467,205 @@ test('issue 第二版正文折叠块：无正文无不同原话时不显示，�
       capture: { raw: '标题\n补充原话', from: 'quick', at: 0, triaged: false },
     }),
     { body: null, raw: '标题\n补充原话' },
+  )
+})
+
+test('issue 来源多选规范化：五类固定排序、去重，未选或全选归一为空数组', () => {
+  assert.deepEqual(MANAGER_ISSUE_ORIGINS, ['feishu', 'github', 'user', 'manager', 'other'])
+  assert.deepEqual(normalizeOrigins(undefined), [])
+  assert.deepEqual(normalizeOrigins([]), [])
+  assert.deepEqual(normalizeOrigins(['other', 'feishu', 'other', 'bad']), ['feishu', 'other'])
+  assert.deepEqual(normalizeOrigins(['other', 'manager', 'user', 'github', 'feishu']), [])
+  // 连续切换：勾选单项、多选、满五项自动回全部、取消末项自动回全部
+  assert.deepEqual(toggleOriginSelection([], 'github'), ['github'])
+  assert.deepEqual(toggleOriginSelection(['github'], 'feishu'), ['feishu', 'github'])
+  assert.deepEqual(toggleOriginSelection(['feishu', 'github', 'user', 'manager'], 'other'), [])
+  assert.deepEqual(toggleOriginSelection(['github'], 'github'), [])
+})
+
+test('issue 单一来源与经理代建：绝不从外部绑定 sources 推断，原 author 为 manager 且 origin 为 user 判代建', () => {
+  assert.equal(issueOriginOf({ origin: 'feishu', sources: ['github'] }), 'feishu')
+  assert.equal(issueOriginOf({ sources: ['github'] }), null)
+  assert.equal(issueOriginOf({ origin: 'unknown', sources: ['feishu'] }), null)
+  assert.equal(issueOriginOf(null), null)
+
+  assert.equal(isManagerProxyOrigin({ author: 'manager', origin: 'user' }), true)
+  assert.equal(isManagerProxyOrigin({ author: { kind: 'manager' }, origin: 'user' }), true)
+  assert.equal(isManagerProxyOrigin({ author: 'manager', origin: 'manager' }), false)
+  assert.equal(isManagerProxyOrigin({ author: 'user', origin: 'user' }), false)
+  assert.equal(isManagerProxyOrigin({ author: 'manager' }), false)
+})
+
+test('issue 来源聚合计数：完整五类返回合计，旧设备缺失或残缺时返回 null 不伪造数字', () => {
+  const baseCounts = {
+    waiting: 2,
+    stuck: 1,
+    active: 3,
+    ended: 4,
+    none: 0,
+    noneNeeds: 0,
+    untriaged: 0,
+    needsYou: 2,
+  }
+  assert.deepEqual(
+    readOriginCounts({
+      ...baseCounts,
+      byOrigin: { feishu: 2, github: 1, user: 3, manager: 0, other: 1 },
+    }),
+    {
+      byOrigin: { feishu: 2, github: 1, user: 3, manager: 0, other: 1 },
+      all: 7,
+    },
+  )
+  assert.equal(readOriginCounts(baseCounts), null)
+  assert.equal(readOriginCounts(null), null)
+  assert.equal(
+    readOriginCounts({
+      ...baseCounts,
+      byOrigin: { feishu: 2, github: 1, user: 3, manager: 0 },
+    }),
+    null,
+  )
+  assert.equal(
+    readOriginCounts({
+      ...baseCounts,
+      byOrigin: { feishu: -1, github: 1, user: 3, manager: 0, other: 0 },
+    }),
+    null,
+  )
+})
+
+test('issue 列表筛选清理：移除旧界面隐藏条件，只保留 text / states / origins / order', () => {
+  const legacy = {
+    states: ['waiting'],
+    origins: ['other', 'feishu'],
+    text: '回调',
+    order: 'updated',
+    needs: 'owned',
+    sources: ['github'],
+    externalSources: true,
+    relatedTo: 'X-12',
+    untriaged: true,
+  }
+  assert.equal(hasLegacyIssueFilters(legacy), true)
+  assert.deepEqual(sanitizeIssueListFilter(legacy), {
+    states: ['waiting'],
+    origins: ['feishu', 'other'],
+    text: '回调',
+    order: 'updated',
+  })
+  assert.equal(hasLegacyIssueFilters(sanitizeIssueListFilter(legacy)), false)
+  assert.deepEqual(readFilterOrigins(legacy), ['feishu', 'other'])
+  assert.deepEqual(patchIssueListFilter(legacy, { origins: undefined }), {
+    states: ['waiting'],
+    text: '回调',
+    order: 'updated',
+  })
+  assert.deepEqual(
+    patchIssueListFilter(legacy, {
+      origins: ['feishu', 'github', 'user', 'manager', 'other'],
+      states: undefined,
+    }),
+    { text: '回调', order: 'updated' },
+  )
+  assert.equal(hasActiveIssueListFilter({ origins: ['feishu'] }), true)
+  assert.equal(hasActiveIssueListFilter({ text: 'a' }, { includeSearch: true }), false)
+  assert.equal(hasActiveIssueListFilter({ text: '回调' }, { includeSearch: true }), true)
+})
+
+test('issue 详情来源编辑：列表排除联动判断、旧设备静默忽略检测与不支持错误识别', () => {
+  assert.equal(
+    isExcludedByListFilter({ state: 'waiting', origin: 'github' }, { origins: ['feishu'] }),
+    true,
+  )
+  assert.equal(
+    isExcludedByListFilter({ state: 'waiting', origin: 'feishu' }, { origins: ['feishu'] }),
+    false,
+  )
+  assert.equal(isExcludedByListFilter({ state: 'waiting' }, { origins: ['feishu'] }), false)
+  assert.equal(
+    isExcludedByListFilter({ state: 'active', origin: 'feishu' }, { states: ['waiting'] }),
+    true,
+  )
+  assert.equal(
+    isExcludedByListFilter({ state: 'ended', origin: 'feishu' }, { states: ['waiting'] }),
+    false,
+  )
+
+  assert.equal(verifyOriginUpdateResult({ issue: { origin: 'github' } }, 'github'), true)
+  assert.equal(verifyOriginUpdateResult({ issue: { origin: 'other' } }, 'github'), false)
+  assert.equal(verifyOriginUpdateResult({ issue: {} }, 'github'), false)
+  assert.equal(verifyOriginUpdateResult(null, 'github'), false)
+
+  assert.equal(isUnsupportedOriginError({ code: 'unsupported' }), true)
+  assert.equal(isUnsupportedOriginError({ code: 'extensionRequired' }), true)
+  assert.equal(isUnsupportedOriginError(new Error('network error')), false)
+})
+
+test('issue 来源时间线与中英文文案：代建、单改来源 from→to 及多字段编辑', () => {
+  const tEn = translator(en, 'en')
+  assert.equal(originText('user', t), '由我创建')
+  assert.equal(originText('user', tEn), 'Created by me')
+
+  const base = { seq: 1, issueId: 'X-37', objectId: null, at: 0 }
+  assert.equal(
+    eventLine(
+      {
+        ...base,
+        actor: { kind: 'manager' },
+        kind: 'created',
+        body: { title: '代建条目', via: 'manager', origin: 'user' },
+      },
+      t,
+    ).text,
+    '代你新建了这条 issue',
+  )
+  assert.equal(
+    eventLine(
+      {
+        ...base,
+        actor: { kind: 'manager' },
+        kind: 'created',
+        body: { title: '代建条目', via: 'manager', origin: 'user' },
+      },
+      tEn,
+    ).text,
+    'created this issue on your behalf',
+  )
+  assert.equal(
+    eventLine(
+      {
+        ...base,
+        actor: { kind: 'user' },
+        kind: 'edited',
+        body: { fields: ['origin'], origin: { from: 'other', to: 'feishu' } },
+      },
+      t,
+    ).text,
+    '修改了来源：其他 → 飞书',
+  )
+  assert.equal(
+    eventLine(
+      {
+        ...base,
+        actor: { kind: 'user' },
+        kind: 'edited',
+        body: { fields: ['origin'], origin: { from: 'other', to: 'feishu' } },
+      },
+      tEn,
+    ).text,
+    'changed source: Other → Feishu',
+  )
+  assert.equal(
+    eventLine(
+      {
+        ...base,
+        actor: { kind: 'user' },
+        kind: 'edited',
+        body: { fields: ['title', 'origin'] },
+      },
+      t,
+    ).text,
+    '修改了标题、来源',
   )
 })

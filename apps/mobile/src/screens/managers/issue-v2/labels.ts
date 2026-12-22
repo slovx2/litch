@@ -15,8 +15,13 @@ import {
   managerIssueExternalPhrase,
 } from '../../../../../../packages/core/src/projection/manager-issue-v2-rows.mts'
 import { ago } from '../../../../../../packages/ui/src/app/format.ts'
-import type { Translator } from '../../../ui/i18n'
+import type { Key, Translator } from '../../../ui/i18n'
 import type { Palette } from '../../../ui/palettes'
+import { isManagerIssueOrigin, type ManagerIssueOrigin } from './origin'
+
+/** 单一来源显示名（五类固定文案） */
+export const originText = (origin: ManagerIssueOrigin, t: Translator): string =>
+  t(`mgr.x.origin.${origin}`)
 
 /** 四态的颜色一律取皮肤：等你用等待色，进行中蓝、卡住黄取线色里的蓝和黄，已结束灰 */
 export function stateTint(state: ManagerIssueState, c: Palette): string {
@@ -106,11 +111,24 @@ export function eventLine(
 function eventText(event: ManagerIssueEvent, t: Translator): string {
   switch (event.kind) {
     case 'created':
+      if (event.actor.kind === 'manager' && event.body.origin === 'user')
+        return t('mgr.x.ev.createdProxy')
       return t(event.body.via === 'capture' ? 'mgr.x.ev.captured' : 'mgr.x.ev.created')
     case 'edited':
+      if (
+        event.body.fields.length === 1 &&
+        event.body.fields[0] === 'origin' &&
+        isManagerIssueOrigin(event.body.origin?.from) &&
+        isManagerIssueOrigin(event.body.origin?.to)
+      ) {
+        return t('mgr.x.ev.originChanged', {
+          from: originText(event.body.origin.from, t),
+          to: originText(event.body.origin.to, t),
+        })
+      }
       return t('mgr.x.ev.edited', {
         fields: event.body.fields
-          .map((field) => t(`mgr.x.ev.field.${field}`))
+          .map((field) => t(`mgr.x.ev.field.${field}` as Key))
           .join(t.lang === 'en' ? ', ' : '、'),
       })
     case 'summary':

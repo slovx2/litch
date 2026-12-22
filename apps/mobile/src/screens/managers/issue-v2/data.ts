@@ -16,9 +16,11 @@ import type {
   ManagerIssueMemberId,
   ManagerIssueWriteResult,
 } from '../../../../../../packages/protocol/src/manager-issue-v2.mts'
+import type { ManagerIssueDetail } from '../../../../../../packages/protocol/src/manager-issues.mts'
 import type { ManagerPostId } from '../../../../../../packages/protocol/src/manager-posts.mts'
 import { diagnostics } from '../../../diagnostics'
 import { useChannel } from '../../../shell/services'
+import type { ManagerIssueOrigin } from './origin'
 
 /** 设备声明了 issue 第二版：经理页换成 issue 列表与条目页分组；没有时照旧显示第一版 */
 export const issueV2On = (view: ManagerBoardTopicView | null | undefined): boolean =>
@@ -57,6 +59,13 @@ export interface IssueV2Commands {
     to: ManagerIssueNumber | 'none',
   ): Promise<ManagerIssueWriteResult>
   comment(id: ManagerIssueNumber, revision: number, body: string): Promise<unknown>
+  /** 修改单条 issue 来源，走已有 managers.issue.update */
+  updateOrigin(
+    id: ManagerIssueNumber,
+    revision: number,
+    origin: ManagerIssueOrigin,
+    why: string,
+  ): Promise<ManagerIssueDetail>
   /** 读一个条目的完整讨论，结果在 issuesV2.discussions[id] */
   discussion(id: ManagerPostId): Promise<void>
   /** 对话里定位不到时读设备保存的原文；保留期外是 null */
@@ -134,6 +143,14 @@ export function useIssueV2Commands(manager: Pick<ManagerView, 'deviceId' | 'id'>
           revision,
           body,
           idempotencyKey: once(),
+        }),
+      updateOrigin: (id, revision, origin, why) =>
+        channel.command('managers.issue.update', {
+          ...base,
+          id,
+          revision,
+          patch: { origin },
+          why,
         }),
       discussion: async (id) => {
         await channel.command('managers.issue.discussion', { ...base, id })
