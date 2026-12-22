@@ -1,3 +1,4 @@
+import type { ImServiceConfig } from './restricted-rules.mjs'
 // 飞书来源（litchFeishu 扩展）：设备接的飞书应用、群、私聊绑定、收件箱与发件。
 // 时间用 UTC epoch 秒；飞书的 ID（cli_…、oc_…、ou_…、om_…）原样用字符串。秘密只进不出。
 
@@ -473,23 +474,10 @@ export type FeishuRouteInput =
   | { targetKind: 'restricted_service'; defaultServiceId: string }
   | null
 
-export interface FeishuServiceConfig {
+export interface FeishuServiceConfig extends ImServiceConfig {
   /** 已授权成员配对时显示的服务名称，不用于路由。 */
   assistantLabel?: string
-  serviceId: string
-  harness: string
-  cwd: string
-  enabled: boolean
   memberOpenIds: string[]
-  rules?: string
-  skillDirs?: readonly string[]
-  isolateUserSkills?: boolean
-  permission?: ':read-only' | ':workspace'
-  model?: string
-  effort?: string
-  allowedTools?: ('read_message' | 'reply')[]
-  allowedApps?: string[]
-  allowedDomains?: string[]
 }
 
 export interface FeishuService extends FeishuServiceConfig {

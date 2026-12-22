@@ -9,14 +9,13 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   DINGTALK_CHANGED,
-  DINGTALK_EXTENSION,
-  DINGTALK_STATE,
-  DINGTALK_UPDATE,
+  type DingTalkBotConfigureInput,
+  type DingTalkBotState,
   type DingTalkConnection,
+  type DingTalkRouteInput,
   type DingTalkSpeech,
   type DingTalkState,
   type DingTalkUpdate,
-  isDingTalkUpdate,
 } from '../../../protocol/src/dingtalk.mjs'
 import { ProtocolError } from '../../../shared/src/protocol-contract.mjs'
 import { ExternalPrivateFiles } from '../external/secrets-files.mjs'
@@ -25,6 +24,7 @@ import type { RestrictedImAttachmentRef } from '../group-turn-queue.mjs'
 import {
   checkManagerDirectAccess,
   type ImBotTarget,
+  type ImRestrictedServiceTarget,
   ImRoutingError,
   type RestrictedImDispatcher,
   resolveRestrictedRouteTarget,
@@ -33,10 +33,12 @@ import {
 import { IM_WAKE_RATE_LIMIT, IM_WAKE_RATE_WINDOW, type ImWakeHost } from '../im-wake-policy.mjs'
 import type { ManagerStore } from '../manager-store.mjs'
 import type { DeviceReviews } from '../reviews.mjs'
-import { DeviceError } from '../wire.mjs'
 import { DingTalkApi, type DingTalkCredentials, type DingTalkFixture } from './api.mjs'
 import { type DingTalkMessage, normalizeMessage } from './content.mjs'
 import { DingTalkOutbox } from './outbox.mjs'
+import { DingTalkProbes } from './probes.mjs'
+import { dingTalkRpc } from './rpc.mjs'
+import { DingTalkServices } from './services.mjs'
 import {
   DEFAULT_DINGTALK_BOT_ID,
   type DingTalkBotConfig,
@@ -54,6 +56,21 @@ export const dingTalkProblem = (code: string): never => {
   throw new ProtocolError(-32602, code)
 }
 
+function groupRoute(
+  target: ImRestrictedServiceTarget,
+  groupId: string,
+  serviceId: string | null,
+): ImRestrictedServiceTarget {
+  const overrides = { ...target.groupRouteOverrides }
+  if (serviceId === null) delete overrides[groupId]
+  else Object.defineProperty(overrides, groupId, { value: serviceId, enumerable: true })
+  return {
+    targetKind: 'restricted_service',
+    defaultServiceId: target.defaultServiceId,
+    ...(Object.keys(overrides).length ? { groupRouteOverrides: overrides } : {}),
+  }
+}
+
 export interface DingTalkOptions {
   stateDirectory: string
   managers: ManagerStore
@@ -63,22 +80,10 @@ export interface DingTalkOptions {
   fixture?: DingTalkFixture
 }
 
-export interface DingTalkBotConfigureInput {
-  botId: string
-  name?: string
-  appKey: string
-  appSecret: string
-  robotCode: string
-  corpId: string
-  target: ImBotTarget
-  enabled?: boolean
-}
-
-export interface DingTalkBotState extends DingTalkState {
-  botId: string
-  name?: string
-  target: ImBotTarget | null
-}
+export type {
+  DingTalkBotConfigureInput,
+  DingTalkBotState,
+} from '../../../protocol/src/dingtalk.mjs'
 
 interface BotRuntime {
   readonly botId: string
@@ -92,6 +97,8 @@ interface BotRuntime {
 
 export class DeviceDingTalkService {
   readonly store: DingTalkStore
+  readonly services: DingTalkServices
+  readonly probes: DingTalkProbes
   readonly files: ExternalPrivateFiles
   readonly speech: SpeechPolicies
   readonly outbox: DingTalkOutbox
@@ -146,6 +153,8 @@ export class DeviceDingTalkService {
   constructor(options: DingTalkOptions) {
     this.options = options
     this.store = new DingTalkStore(options.managers)
+    this.services = new DingTalkServices(this.store)
+    this.probes = new DingTalkProbes(this)
     this.files = new ExternalPrivateFiles(join(options.stateDirectory, 'dingtalk-private'))
     this.speech = new SpeechPolicies(options.managers)
     this.wake = new DingTalkWake(this, options.fixture?.batchSeconds)
@@ -299,6 +308,7 @@ export class DeviceDingTalkService {
         this.options.log?.('dingtalk.coverage.failed')
       }
     }
+    if (state !== 'online') runtime.connectedAt = null
     if (state !== runtime.connection) {
       runtime.connection = state
       this.changed()
@@ -332,13 +342,14 @@ export class DeviceDingTalkService {
     const target: ImBotTarget | null = config
       ? (config.binding ??
         (config.managerId
-          ? { targetKind: 'manager', managerId: config.managerId, allowOthersConfirmed: true }
+          ? { targetKind: 'manager', managerId: config.managerId, allowOthersConfirmed: false }
           : null))
       : null
     return {
       botId,
+      revision: this.store.revision(botId),
       ...(config?.name ? { name: config.name } : {}),
-      target,
+      target: admin ? target : null,
       admin,
       configured: config !== null,
       enabled: config?.enabled ?? false,
@@ -374,7 +385,7 @@ export class DeviceDingTalkService {
   state(admin: boolean): DingTalkState {
     const config = this.store.config()
     const full = this.buildBotState(config, config?.botId ?? DEFAULT_DINGTALK_BOT_ID, admin)
-    const { botId: _botId, name: _name, target: _target, ...legacy } = full
+    const { botId: _botId, name: _name, target: _target, revision: _revision, ...legacy } = full
     return legacy
   }
 
@@ -400,49 +411,47 @@ export class DeviceDingTalkService {
     method: string,
     params: unknown,
     access: { declared: boolean; admin: boolean },
-  ): Promise<DingTalkState> {
-    if (!access.declared)
-      throw new DeviceError('extensionRequired', `This method requires ${DINGTALK_EXTENSION}`)
-    if (method === DINGTALK_STATE) {
-      if (
-        params !== undefined &&
-        (typeof params !== 'object' ||
-          params === null ||
-          Array.isArray(params) ||
-          Object.keys(params).length)
-      )
-        return dingTalkProblem('dingtalk_invalid_input')
-      return this.state(access.admin)
-    }
-    if (method !== DINGTALK_UPDATE) throw new ProtocolError(-32601, 'Unknown DingTalk method')
-    if (!access.admin)
-      throw new DeviceError('deviceAdminRequired', 'This operation requires a device administrator')
-    if (!isDingTalkUpdate(params)) return dingTalkProblem('dingtalk_invalid_input')
-    try {
-      await this.update(params)
-    } catch (error) {
-      if (error instanceof ProtocolError) throw error
-      throw new ProtocolError(-32000, 'dingtalk_configuration_failed')
-    }
-    return this.state(access.admin)
+  ): Promise<unknown> {
+    return dingTalkRpc(this, method, params, access)
   }
 
-  /** 配置或更新一个具名钉钉机器人（支持多机器人并存与双模式目标）。 */
-  async configureBot(input: DingTalkBotConfigureInput): Promise<DingTalkBotState> {
+  checkRevision(botId: string, expectedRevision: number): void {
+    if (!this.store.bot(botId)) dingTalkProblem('dingtalk_not_configured')
+    if (this.store.revision(botId) !== expectedRevision)
+      dingTalkProblem('dingtalk_revision_conflict')
+  }
+
+  /** 宿主可直接绑定进程内注册的服务；公开 RPC 仅接受所属机器人的持久化服务。 */
+  async configureBot(
+    input: DingTalkBotConfigureInput,
+    source: 'host' | 'rpc' | 'legacy' = 'host',
+    legacyManager?: string,
+  ): Promise<DingTalkBotState> {
     const botId = input.botId.trim()
     if (!botId) return dingTalkProblem('dingtalk_invalid_input')
     await this.files.prepare()
     if (this.closed) return dingTalkProblem('dingtalk_device_stopping')
-    const validated = this.validateTarget(input.target)
+    // 所有异步准备完成后才核对版本；直到落库之间不让出执行权。
     const existing = this.store.bot(botId)
+    if (source === 'rpc') {
+      if (input.expectedRevision !== undefined) this.checkRevision(botId, input.expectedRevision)
+      else if (existing) return dingTalkProblem('dingtalk_revision_conflict')
+      if (input.target?.targetKind === 'restricted_service')
+        this.services.get(botId, input.target.defaultServiceId)
+    }
+    const validated = input.target === null ? null : this.validateTarget(input.target)
+    const managerId =
+      validated?.targetKind === 'manager' ? validated.managerId : (legacyManager ?? '')
+    if (managerId) this.checkManager(botId, managerId)
     const app = digest(input.appKey)
-    const targetIdentity =
-      validated.targetKind === 'manager'
-        ? `manager:${validated.managerId}`
-        : `restricted:${validated.defaultServiceId}`
-    const identity = digest(botId, app, input.robotCode, input.corpId, targetIdentity)
-    const same = existing?.scope.startsWith(`${identity}-`) === true
-    const scope = same && existing ? existing.scope : `${identity}-${randomUUID()}`
+    const identity = digest(app, input.robotCode, input.corpId)
+    if (this.store.bots().some((b) => b.botId !== botId && b.app === app))
+      return dingTalkProblem('dingtalk_app_taken')
+    const same = existing?.identity === identity
+    if (existing && !same && this.services.list(botId).length)
+      return dingTalkProblem('dingtalk_service_in_use')
+    const scope =
+      same && existing && existing.managerId === managerId ? existing.scope : randomUUID()
     const credential = `credentials-${randomUUID()}`
     this.files.write(
       credential,
@@ -459,11 +468,12 @@ export class DeviceDingTalkService {
       ...(input.name?.trim() ? { name: input.name.trim() } : {}),
       app,
       corpId: input.corpId,
-      managerId: validated.targetKind === 'manager' ? validated.managerId : '',
+      managerId,
+      identity,
       scope,
       credential,
       enabled,
-      binding: validated,
+      ...(validated ? { binding: validated } : {}),
     }
     try {
       this.store.saveBot(record)
@@ -476,7 +486,7 @@ export class DeviceDingTalkService {
     this.restrictedDispatcher?.clearPendingByPrefix(`dingtalk:${botId}:`)
     if (this.started) this.activateBot(botId)
     if (existing) this.removeCredential(existing.credential)
-    if (validated.targetKind === 'manager') this.managerBound(validated.managerId)
+    if (validated?.targetKind === 'manager') this.managerBound(validated.managerId)
     this.changed()
     return this.botState(botId, true)
   }
@@ -484,7 +494,10 @@ export class DeviceDingTalkService {
   setBotEnabled(botId: string, enabled: boolean): DingTalkBotState {
     const config = this.store.bot(botId) ?? dingTalkProblem('dingtalk_not_configured')
     if (enabled !== config.enabled) {
-      if (!enabled) this.setConnection(botId, 'offline')
+      if (!enabled) {
+        this.setConnection(botId, 'offline')
+        this.restrictedDispatcher?.clearPendingByPrefix(`dingtalk:${botId}:`)
+      }
       this.store.saveBot({ ...config, enabled })
       if (this.started) this.activateBot(botId)
       this.changed()
@@ -493,17 +506,19 @@ export class DeviceDingTalkService {
   }
 
   /** 变更机器人绑定目标：停止旧受限待发队列，不迁移上下文或重放旧消息。 */
-  setBotTarget(botId: string, target: ImBotTarget): DingTalkBotState {
+  setBotTarget(botId: string, target: ImBotTarget | DingTalkRouteInput): DingTalkBotState {
     const config = this.store.bot(botId) ?? dingTalkProblem('dingtalk_not_configured')
-    const validated = this.validateTarget(target)
-    const updated: DingTalkBotConfig = {
-      ...config,
-      managerId: validated.targetKind === 'manager' ? validated.managerId : '',
-      binding: validated,
-    }
+    const validated = target === null ? null : this.validateTarget(target)
+    const managerId = validated?.targetKind === 'manager' ? validated.managerId : ''
+    if (managerId) this.checkManager(botId, managerId)
+    const updated: DingTalkBotConfig = { ...config, managerId }
+    if (validated) updated.binding = validated
+    else delete updated.binding
+    // 经理变更时隔离旧请求、工作线授权和待发回复。
+    if (config.managerId !== managerId) updated.scope = randomUUID()
     this.store.saveBot(updated)
     this.restrictedDispatcher?.clearPendingByPrefix(`dingtalk:${botId}:`)
-    if (validated.targetKind === 'manager') this.managerBound(validated.managerId)
+    if (validated?.targetKind === 'manager') this.managerBound(validated.managerId)
     this.changed()
     return this.botState(botId, true)
   }
@@ -519,14 +534,11 @@ export class DeviceDingTalkService {
       return dingTalkProblem('dingtalk_not_restricted_service')
     if (!this.store.group(config.scope, groupId))
       return dingTalkProblem('dingtalk_group_not_admitted')
-    const overrides = { ...(config.binding.groupRouteOverrides ?? {}) }
-    if (serviceId === null) delete overrides[groupId]
-    else overrides[groupId] = serviceId
-    return this.setBotTarget(botId, {
-      targetKind: 'restricted_service',
-      defaultServiceId: config.binding.defaultServiceId,
-      ...(Object.keys(overrides).length > 0 ? { groupRouteOverrides: overrides } : {}),
-    })
+    // 单群改派不清空同机器人其他群或私聊的队列；出队时复核实际分派。
+    const binding = this.validateTarget(groupRoute(config.binding, groupId, serviceId))
+    this.store.saveBot({ ...config, binding })
+    this.changed()
+    return this.botState(botId, true)
   }
 
   upsertBotMember(
@@ -534,22 +546,25 @@ export class DeviceDingTalkService {
     input: { userId: string; name: string; remove?: boolean },
   ): DingTalkBotState {
     const config = this.store.bot(botId) ?? dingTalkProblem('dingtalk_not_configured')
-    if (input.remove) {
-      this.store.db
-        .prepare('DELETE FROM dt_members WHERE scope=? AND id=?')
-        .run(config.scope, input.userId)
-    } else {
-      const member = this.store.member(config.scope, input.userId)
-      this.store.db.prepare('INSERT OR REPLACE INTO dt_members VALUES(?,?,?)').run(
-        config.scope,
-        input.userId,
-        JSON.stringify({
-          userId: input.userId,
-          name: input.name.trim(),
-          grant: member?.grant ?? randomUUID(),
-        }),
-      )
-    }
+    this.store.managers.transaction(() => {
+      if (input.remove) {
+        this.store.db
+          .prepare('DELETE FROM dt_members WHERE scope=? AND id=?')
+          .run(config.scope, input.userId)
+      } else {
+        const member = this.store.member(config.scope, input.userId)
+        this.store.db.prepare('INSERT OR REPLACE INTO dt_members VALUES(?,?,?)').run(
+          config.scope,
+          input.userId,
+          JSON.stringify({
+            userId: input.userId,
+            name: input.name.trim(),
+            grant: member?.grant ?? randomUUID(),
+          }),
+        )
+      }
+      this.store.advance('bot', botId)
+    })
     this.changed()
     return this.botState(botId, true)
   }
@@ -566,6 +581,14 @@ export class DeviceDingTalkService {
           .prepare('DELETE FROM dt_groups WHERE scope=? AND id=?')
           .run(config.scope, input.id)
         this.speech.remove(DINGTALK_PROVIDER, speechScope)
+        const target = config.binding
+        if (
+          target?.targetKind === 'restricted_service' &&
+          Object.hasOwn(target.groupRouteOverrides ?? {}, input.id)
+        ) {
+          this.store.saveBot({ ...config, binding: groupRoute(target, input.id, null) })
+          return
+        }
       } else {
         const group = this.store.group(config.scope, input.id)
         if (!group && this.store.groups(config.scope).length >= 10)
@@ -585,6 +608,7 @@ export class DeviceDingTalkService {
           updatedAt: this.seconds,
         })
       }
+      this.store.advance('bot', botId)
     })
     this.changed()
     return this.botState(botId, true)
@@ -593,6 +617,7 @@ export class DeviceDingTalkService {
   removeBot(botId: string): void {
     const existing = this.store.bot(botId)
     if (!existing) return
+    if (this.services.list(botId).length) dingTalkProblem('dingtalk_service_in_use')
     const runtime = this.runtimes.get(botId)
     if (runtime) {
       if (existing.enabled) this.setConnection(botId, 'offline')
@@ -601,12 +626,24 @@ export class DeviceDingTalkService {
       this.runtimes.delete(botId)
     }
     this.restrictedDispatcher?.clearPendingByPrefix(`dingtalk:${botId}:`)
-    this.store.removeBot(botId)
+    this.store.managers.transaction(() => {
+      this.store.removeBot(botId)
+      this.speech.removePrefix(DINGTALK_PROVIDER, `${existing.scope}/`)
+    })
     this.removeCredential(existing.credential)
     this.changed()
   }
 
-  private validateTarget(target: ImBotTarget): ImBotTarget {
+  private checkManager(botId: string, id: string): void {
+    const manager = this.store.managers.manager(id)
+    if (!manager || manager.status === 'ended') dingTalkProblem('dingtalk_manager_unavailable')
+    if (this.store.bots().some((bot) => bot.botId !== botId && bot.managerId === id))
+      dingTalkProblem('dingtalk_manager_taken')
+  }
+
+  private validateTarget(target: ImBotTarget | DingTalkRouteInput): ImBotTarget {
+    if (target?.targetKind === 'manager' && !target.ownerPrincipalId)
+      return dingTalkProblem('dingtalk_owner_required')
     try {
       return validateBotTarget(target, {
         managerExists: (id) => {
@@ -622,43 +659,20 @@ export class DeviceDingTalkService {
   }
 
   /** 向后兼容旧版单机器人更新 RPC（操作 default 机器人）。 */
-  private async update(input: DingTalkUpdate): Promise<void> {
+  async update(input: DingTalkUpdate): Promise<void> {
     if (input.action === 'configure') {
-      const { appKey, appSecret, robotCode, managerId, corpId } = input
-      await this.files.prepare()
-      if (this.closed) return dingTalkProblem('dingtalk_device_stopping')
-      const manager = this.store.managers.manager(managerId)
-      if (!manager || manager.status === 'ended')
-        return dingTalkProblem('dingtalk_manager_unavailable')
-      const config = this.store.bot(DEFAULT_DINGTALK_BOT_ID)
-      const app = digest(appKey)
-      const identity = digest(app, robotCode, corpId, managerId)
-      // 只有本次应用身份没变时才保留成员和群授权；改回旧身份也须重新批准。
-      const same = config?.scope.startsWith(`${identity}-`) === true
-      const scope = same && config ? config.scope : `${identity}-${randomUUID()}`
-      const credential = `credentials-${randomUUID()}`
-      this.files.write(credential, JSON.stringify({ appKey, appSecret, robotCode }))
-      if (config?.enabled) this.setConnection(DEFAULT_DINGTALK_BOT_ID, 'offline')
-      try {
-        this.store.saveBot({
+      const { managerId, ownerPrincipalId, allowOthersConfirmed = false } = input
+      await this.configureBot(
+        {
+          ...input,
           botId: DEFAULT_DINGTALK_BOT_ID,
-          app,
-          corpId,
-          managerId,
-          scope,
-          credential,
-          enabled: true,
-        })
-      } catch (error) {
-        this.removeCredential(credential)
-        throw error
-      }
-      const runtime = this.ensureRuntime(DEFAULT_DINGTALK_BOT_ID)
-      runtime.connectedAt = null
-      if (this.started) this.activateBot(DEFAULT_DINGTALK_BOT_ID)
-      if (config) this.removeCredential(config.credential)
-      this.managerBound(managerId)
-      this.changed()
+          target: ownerPrincipalId
+            ? { targetKind: 'manager', managerId, ownerPrincipalId, allowOthersConfirmed }
+            : null,
+        },
+        'legacy',
+        managerId,
+      )
     } else if (input.action === 'enable') {
       this.setBotEnabled(DEFAULT_DINGTALK_BOT_ID, input.enabled)
     } else if (input.action === 'member') {
@@ -681,7 +695,13 @@ export class DeviceDingTalkService {
     if (
       !config?.enabled ||
       config.scope !== record.scope ||
-      config.binding?.targetKind === 'restricted_service' ||
+      config.binding?.targetKind !== 'manager' ||
+      !config.binding.ownerPrincipalId ||
+      !checkManagerDirectAccess(
+        config.binding,
+        record.message.userId,
+        record.message.group ? 'group' : 'p2p',
+      ).allowed ||
       this.store.managers.manager(config.managerId)?.status !== 'active'
     )
       return false
@@ -699,7 +719,8 @@ export class DeviceDingTalkService {
     const api = this.botApi(botId)
     if (this.closed || !config?.enabled || !api) return
     const message = normalizeMessage(raw, config.corpId, api.credentials.robotCode)
-    if (!message) return
+    if (!message || this.probes.received(config.scope, message)) return
+    if (!config.binding) return
     if (config.binding?.targetKind === 'restricted_service') {
       this.ingestRestricted(config, message)
       return
@@ -710,7 +731,7 @@ export class DeviceDingTalkService {
         message.userId,
         message.group ? 'group' : 'p2p',
       )
-      if (!access.allowed) {
+      if (!config.binding.ownerPrincipalId || !access.allowed) {
         this.onManagerOthersBlocked?.({
           botId: config.botId,
           conversationId: message.conversation,
@@ -759,6 +780,29 @@ export class DeviceDingTalkService {
       ...(typeof att.size === 'number' ? { size: att.size } : {}),
       downloadCode: att.code,
     }))
+    const service = dispatcher.getService(route.serviceId)
+    const lifetime = this.botSignal(config.botId)
+    const current = () => {
+      const latest = this.store.bot(config.botId)
+      if (
+        lifetime.aborted ||
+        !latest?.enabled ||
+        latest.scope !== config.scope ||
+        latest.binding?.targetKind !== 'restricted_service' ||
+        dispatcher.getService(route.serviceId) !== service
+      )
+        return false
+      if (group && this.store.group(latest.scope, message.conversation)?.grant !== group.grant)
+        return false
+      const result = resolveRestrictedRouteTarget(
+        latest.binding,
+        message.group ? 'group' : 'p2p',
+        message.conversation,
+        !!group,
+        isManagerId,
+      )
+      return result.ok && result.serviceId === route.serviceId
+    }
     dispatcher.dispatch({
       platform: 'dingtalk',
       botId: config.botId,
@@ -782,35 +826,10 @@ export class DeviceDingTalkService {
         : {}),
       ...(attachments.length ? { attachments } : {}),
       receivedAt: this.now,
-      recheckRoute: () => {
-        const latest = this.store.bot(config.botId)
-        if (!latest?.enabled || latest.binding?.targetKind !== 'restricted_service') {
-          return {
-            ok: false,
-            code: 'IM_TARGET_INVALID',
-            reason: 'DingTalk bot is disabled or no longer bound to a restricted service.',
-          }
-        }
-        const admittedNow = message.group
-          ? this.store.group(latest.scope, message.conversation) !== null
-          : false
-        const rechecked = resolveRestrictedRouteTarget(
-          latest.binding,
-          message.group ? 'group' : 'p2p',
-          message.conversation,
-          admittedNow,
-          isManagerId,
-        )
-        if (!rechecked.ok) return rechecked
-        if (rechecked.serviceId !== route.serviceId) {
-          return {
-            ok: false,
-            code: 'IM_TARGET_INVALID',
-            reason: `Group route changed from "${route.serviceId}" to "${rechecked.serviceId}"; old queued message aborted.`,
-          }
-        }
-        return { ok: true }
-      },
+      recheckRoute: () =>
+        current()
+          ? { ok: true }
+          : { ok: false, code: 'IM_TARGET_INVALID', reason: 'DingTalk service or route changed.' },
       reply: async (text) => {
         const api = this.botApi(config.botId)
         if (!api) throw new Error('DingTalk bot connection is unavailable.')
@@ -819,16 +838,20 @@ export class DeviceDingTalkService {
           message,
           { body: text, title: 'Reply', mention: false, format: 'text' },
           signal,
-          () => !signal.aborted && this.store.bot(config.botId)?.enabled === true,
+          () => !signal.aborted && current(),
         )
         return { status: 'sent', ...(result.receipt ? { receipt: result.receipt } : {}) }
       },
       downloadAttachment: async (att, signal) => {
         const api = this.botApi(config.botId)
         const match = rawAttachments[att.index - 1]
-        if (!api || !match) throw new Error('Attachment is unavailable.')
+        if (!api || !match || !current()) throw new Error('Attachment is unavailable.')
         const combined = AbortSignal.any([signal, this.botSignal(config.botId)])
-        const bytes = await api.attachment(match.code, combined, () => !combined.aborted)
+        const bytes = await api.attachment(
+          match.code,
+          combined,
+          () => !combined.aborted && current(),
+        )
         const path = this.files.path(`download-${randomUUID()}`)
         await writeFile(path, bytes, { mode: 0o600, flag: 'wx', signal: combined })
         return { path, bytes: bytes.length, name: match.name }

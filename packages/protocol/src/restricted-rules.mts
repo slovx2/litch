@@ -9,3 +9,19 @@ export function isolatedSkills(tools: unknown): boolean {
     tools.some((tool) => tool?.type === 'namespace' && tool.name === ISOLATED_SKILLS)
   )
 }
+
+export interface ImServiceConfig {
+  serviceId: string
+  harness: string
+  cwd: string
+  enabled: boolean
+  rules?: string
+  skillDirs?: readonly string[]
+  isolateUserSkills?: boolean
+  permission?: ':read-only' | ':workspace'
+  model?: string
+  effort?: string
+  allowedTools?: ('read_message' | 'reply')[]
+  allowedApps?: string[]
+  allowedDomains?: string[]
+}

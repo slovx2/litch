@@ -8,6 +8,9 @@ export const enDingTalk: Record<keyof typeof zhCNDingTalk, string> = {
   'dingtalk.field.appSecret': 'AppSecret',
   'dingtalk.field.robotCode': 'RobotCode',
   'dingtalk.field.corpId': 'Organization ID',
+  'dingtalk.field.ownerPrincipalId': 'Your employee userId',
+  'dingtalk.allowOthers':
+    'Allow other bound members and approved groups to use my personal assistant',
   'dingtalk.manager': 'Receiving manager',
   'dingtalk.credentialsNote':
     'Changing the app, organization, or manager requires binding members and approving groups again.',

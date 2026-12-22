@@ -1,31 +1,18 @@
 // 一个 open_id 只在对应应用内有意义。分发器与钉钉共享，所以服务 ID 全设备唯一，身份仍须核对平台和应用。
 import { randomUUID } from 'node:crypto'
-import { realpathSync, statSync } from 'node:fs'
-import { isAbsolute, parse, resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import type { FeishuService, FeishuServiceConfig } from '../../../protocol/src/feishu.mjs'
 import { FEISHU_METHOD } from '../../../protocol/src/feishu.mjs'
 import { isFeishuMethodParams } from '../../../protocol/src/feishu-validation.mjs'
 import { ProtocolError } from '../../../shared/src/protocol-contract.mjs'
 import type { RestrictedImDispatcher } from '../im-dual-mode.mjs'
+import { imService, validRoot } from '../im-service.mjs'
 import { parseRestrictedRules } from '../restricted-session.mjs'
-import { createTurnPrincipalPolicy, PrincipalPolicyError } from '../turn-principal-policy.mjs'
+import { PrincipalPolicyError } from '../turn-principal-policy.mjs'
 import type { FeishuStore } from './store.mjs'
 
 function fail(code: string): never {
   throw new ProtocolError(-32602, code)
-}
-
-function validRoot(cwd: string): boolean {
-  try {
-    return (
-      isAbsolute(cwd) &&
-      cwd !== parse(cwd).root &&
-      realpathSync(cwd) === cwd &&
-      statSync(cwd).isDirectory()
-    )
-  } catch {
-    return false
-  }
 }
 
 export class FeishuServices {
@@ -67,33 +54,9 @@ export class FeishuServices {
   }
 
   private install(record: FeishuService, generation: string): void {
-    const { appId, serviceId, cwd, harness, enabled, model, effort } = record
-    const members = new Set(record.memberOpenIds)
-    this.dispatcher?.registerService({
-      serviceId,
-      cwd,
-      harness,
-      enabled,
-      generation,
-      ...parseRestrictedRules({ ...record, revision: undefined }),
-      permission: record.permission ?? ':read-only',
-      allowedTools: record.allowedTools ?? [],
-      ...(model ? { model } : {}),
-      ...(effort ? { effort } : {}),
-      available: () => validRoot(cwd),
-      resolvePrincipalPolicy: ({ platform, botId, senderId }) =>
-        platform === 'feishu' && botId === appId && members.has(senderId)
-          ? createTurnPrincipalPolicy({
-              serviceId,
-              principalId: senderId,
-              role: 'member',
-              workspaceRoot: cwd,
-              allowedApps: record.allowedApps ?? [],
-              allowedDomains: record.allowedDomains ?? [],
-              canUseControllerDevice: false,
-            })
-          : null,
-    })
+    this.dispatcher?.registerService(
+      imService('feishu', record.appId, record.memberOpenIds, record, generation),
+    )
   }
 
   list(appId: string): FeishuService[] {
@@ -125,6 +88,7 @@ export class FeishuServices {
       if (expectedRevision === undefined) {
         if (
           this.dispatcher?.getService(serviceId) ||
+          this.db.prepare('SELECT 1 FROM dt_services WHERE service_id=?').get(serviceId) ||
           this.db.prepare('SELECT 1 FROM feishu_services WHERE service_id=?').get(serviceId)
         )
           fail('feishu_service_taken')
