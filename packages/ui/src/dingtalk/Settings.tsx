@@ -98,6 +98,19 @@ export function DingTalkSettings({ device }: { device: DeviceView }) {
                     />
                   </Field>
                 ))}
+                <label className="dt-row">
+                  <input
+                    type="checkbox"
+                    checked={credentials.allowOthersConfirmed}
+                    onChange={(event) =>
+                      setCredentials({
+                        ...credentials,
+                        allowOthersConfirmed: event.currentTarget.checked,
+                      })
+                    }
+                  />
+                  {t('dingtalk.allowOthers')}
+                </label>
                 <Field label={t('dingtalk.manager')}>
                   <select
                     className="req-input"

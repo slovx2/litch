@@ -35,6 +35,14 @@ INSERT OR IGNORE INTO dt_bots(bot_id, position, body)
 SELECT 'default', 0, body FROM dt_config WHERE singleton=1;
 `
 
+export const DINGTALK_MANAGEMENT_MIGRATION = `
+CREATE TABLE dt_revisions(kind TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(kind,id));
+INSERT INTO dt_revisions SELECT 'bot',bot_id,1 FROM dt_bots;
+CREATE TABLE dt_services(service_id TEXT PRIMARY KEY NOT NULL, bot_id TEXT NOT NULL, generation TEXT NOT NULL, body TEXT NOT NULL);
+CREATE INDEX dt_services_bot ON dt_services(bot_id);
+CREATE TABLE dt_probes(scope TEXT NOT NULL, operation TEXT NOT NULL, code TEXT UNIQUE NOT NULL, body TEXT NOT NULL, PRIMARY KEY(scope,operation));
+`
+
 export const DEFAULT_DINGTALK_BOT_ID = 'default'
 
 export interface DingTalkConfig {
@@ -47,7 +55,9 @@ export interface DingTalkConfig {
   scope: string
   credential: string
   enabled: boolean
-  /** 双模式绑定目标；省略时按 managerId 保持旧版经理兼容模式。 */
+  /** 应用、企业和机器人身份摘要，换密钥时不重置准入。 */
+  identity?: string
+  /** 无绑定的历史经理配置不投递，待管理员指定本人。 */
   binding?: ImBotTarget
 }
 
@@ -135,7 +145,30 @@ export class DingTalkStore {
     )
   }
 
+  revision(botId: string): number {
+    return Number(
+      this.db.prepare("SELECT revision FROM dt_revisions WHERE kind='bot' AND id=?").get(botId)
+        ?.revision ?? 0,
+    )
+  }
+
+  // 删除后仍保留版本序列，防止旧窗口覆盖同名重建的机器人或服务。
+  advance(kind: 'bot' | 'service', id: string): number {
+    const row = this.db
+      .prepare(`INSERT INTO dt_revisions VALUES(?,?,1)
+      ON CONFLICT(kind,id) DO UPDATE SET revision=revision+1 RETURNING revision`)
+      .get(kind, id)
+    return Number(row?.revision)
+  }
+
   saveBot(bot: DingTalkBotConfig): void {
+    this.managers.atomic(() => {
+      this.writeBot(bot)
+      this.advance('bot', bot.botId)
+    })
+  }
+
+  private writeBot(bot: DingTalkBotConfig): void {
     const record: DingTalkBotConfig = { ...bot, botId: bot.botId.trim() || DEFAULT_DINGTALK_BOT_ID }
     const existing = this.db
       .prepare('SELECT position FROM dt_bots WHERE bot_id=?')
@@ -279,6 +312,11 @@ export class DingTalkStore {
 
   recover(): void {
     this.managers.transaction(() => {
+      this.db
+        .prepare(
+          "UPDATE dt_probes SET body=json_set(body,'$.status','unknown') WHERE json_extract(body,'$.status')='sending'",
+        )
+        .run()
       this.db.prepare("UPDATE dt_deliveries SET state='unknown' WHERE state='sending'").run()
       for (const row of this.db
         .prepare("SELECT body FROM dt_outbox WHERE status='sending'")

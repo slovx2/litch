@@ -1656,6 +1656,7 @@ export class DeviceServer {
     const managers = this.managers
     managers.dingtalk = service
     service.restrictedDispatcher = this.restrictedIm
+    service.services.restore(this.restrictedIm)
     const { bound, host } = this.imWakeHost(DINGTALK_TOOLS_NAMESPACE)
     service.host = host
     service.managerBound = bound

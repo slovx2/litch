@@ -149,7 +149,7 @@ export function validateBotTarget(
     if (!isObject(input.groupRouteOverrides)) {
       throw new ImRoutingError('IM_TARGET_INVALID', 'groupRouteOverrides must be an object map.')
     }
-    overrides = {}
+    overrides = Object.create(null) as Record<string, string>
     for (const [chatId, rawService] of Object.entries(input.groupRouteOverrides)) {
       if (!chatId.trim() || typeof rawService !== 'string' || !rawService.trim()) {
         throw new ImRoutingError(
@@ -221,7 +221,8 @@ export function resolveRestrictedRouteTarget(
       reason: `Group "${chatId}" is not admitted for restricted service routing.`,
     }
   }
-  const override = target.groupRouteOverrides?.[chatId]
+  const routes = target.groupRouteOverrides
+  const override = routes && Object.hasOwn(routes, chatId) ? routes[chatId] : undefined
   const serviceId = override ?? target.defaultServiceId
   if (MANAGER_PREFIX.test(serviceId) || isManagerId(serviceId)) {
     return {

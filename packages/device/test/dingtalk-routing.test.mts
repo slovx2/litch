@@ -51,6 +51,8 @@ test('持久化失败发送失败 ACK；原生引用与编号有歧义时完整�
       robotCode: ROBOT,
       corpId: CORP,
       managerId: manager.id,
+      ownerPrincipalId: EMPLOYEE,
+      allowOthersConfirmed: true,
     })
   await configure('invalid-test-secret')
   await until(

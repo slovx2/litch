@@ -41,5 +41,18 @@ export function useDingTalk(channel: CoreChannel, deviceId: string, enabled: boo
   return { view, run, busy, failed, editable: !!view?.online && view.value?.admin === true }
 }
 
-export const dingTalkFields = ['appKey', 'appSecret', 'robotCode', 'corpId'] as const
-export const emptyDingTalkCredentials = { appKey: '', appSecret: '', robotCode: '', corpId: '' }
+export const dingTalkFields = [
+  'appKey',
+  'appSecret',
+  'robotCode',
+  'corpId',
+  'ownerPrincipalId',
+] as const
+export const emptyDingTalkCredentials = {
+  appKey: '',
+  appSecret: '',
+  robotCode: '',
+  corpId: '',
+  ownerPrincipalId: '',
+  allowOthersConfirmed: false,
+}

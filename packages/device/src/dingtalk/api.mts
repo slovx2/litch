@@ -194,7 +194,7 @@ export class DingTalkApi {
   }
 
   async send(
-    message: DingTalkMessage,
+    message: Pick<DingTalkMessage, 'group' | 'conversation' | 'userId' | 'webhook'>,
     reply: { body: string; title: string; format: DingTalkReplyFormat; mention: boolean },
     signal: AbortSignal,
     allowed: () => boolean,

@@ -1,6 +1,6 @@
 import type { DeviceView } from '@litch/core'
 import { useState } from 'react'
-import { StyleSheet, Text, TextInput, View } from 'react-native'
+import { StyleSheet, Switch, Text, TextInput, View } from 'react-native'
 import { isDingTalkUpdate } from '../../../../../../packages/protocol/src/dingtalk.mts'
 import {
   dingTalkFields,
@@ -128,6 +128,17 @@ export function DingTalkSettings({ device }: { device: DeviceView }) {
                   onChange={(text) => setCredentials({ ...credentials, [field]: text })}
                 />
               ))}
+              <View style={styles.field}>
+                <SectionLabel>{t('dingtalk.allowOthers')}</SectionLabel>
+                <Switch
+                  accessibilityLabel={t('dingtalk.allowOthers')}
+                  value={credentials.allowOthersConfirmed}
+                  disabled={locked}
+                  onValueChange={(allowOthersConfirmed) =>
+                    setCredentials({ ...credentials, allowOthersConfirmed })
+                  }
+                />
+              </View>
               <SectionLabel>{t('dingtalk.manager')}</SectionLabel>
               {(state?.managers ?? []).map(({ id, name }) => (
                 <Button
