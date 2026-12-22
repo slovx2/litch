@@ -58,3 +58,8 @@ CREATE TABLE manager_chat_pending_items(
   manager_id TEXT NOT NULL, object_id TEXT NOT NULL, PRIMARY KEY(manager_id,object_id)
 );
 `
+
+export const MANAGER_ISSUE_ORIGIN_TABLES = `
+ALTER TABLE issue_state ADD COLUMN origin TEXT NOT NULL DEFAULT 'other';
+CREATE INDEX issue_state_origin ON issue_state(manager_id, base, origin);
+`

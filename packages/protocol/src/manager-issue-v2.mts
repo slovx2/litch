@@ -163,12 +163,20 @@ export interface ManagerIssueCaptureMark {
   triaged: boolean
 }
 
+/** X-n 的单一来源分类：飞书、GitHub、由用户创建（含经理代建）、由经理自主创建、其他（无法识别或历史无依据）。 */
+export const MANAGER_ISSUE_ORIGINS = ['feishu', 'github', 'user', 'manager', 'other'] as const
+export type ManagerIssueOrigin = (typeof MANAGER_ISSUE_ORIGINS)[number]
+export const isManagerIssueOrigin = (value: unknown): value is ManagerIssueOrigin =>
+  typeof value === 'string' && (MANAGER_ISSUE_ORIGINS as readonly string[]).includes(value)
+
 /** X-n 上的第二版字段（ManagerIssue 与列表头都带；只发给声明 V2 的连接）。 */
 export interface ManagerIssueV2Fields {
   state: ManagerIssueState
   stateWhy: ManagerIssueStateWhy
   /** 判定所依据的那次事实的时间 */
   stateSince: number
+  /** 来源分类；新设备对 X-n 总是给出，旧设备可能省略。不替代 source 证据或 sources 外部关联。 */
+  origin?: ManagerIssueOrigin
   summary: ManagerIssueSummaryLine | null
   /** 最近一条时间线；现状缺失或过时时列表行显示它 */
   latest: ManagerIssueEventHead | null
@@ -316,8 +324,12 @@ export interface ManagerIssueEventBodies {
     title: string
     via: 'user' | 'manager' | 'capture' | 'external'
     from?: 'quick' | 'composer'
+    origin?: ManagerIssueOrigin
   }
-  edited: { fields: ('title' | 'body' | 'status')[] }
+  edited: {
+    fields: ('title' | 'body' | 'status' | 'origin')[]
+    origin?: { from: ManagerIssueOrigin; to: ManagerIssueOrigin }
+  }
   summary: { text: string }
   comment: { commentId: string; preview: string }
   question: { questionId: string; preview: string }
@@ -463,6 +475,8 @@ export interface ManagerIssueListParams {
   needs?: 'any' | 'owned' | 'relatedOnly'
   /** none 表示没有外部来源 */
   sources?: (ManagerIssueSource | 'none')[]
+  /** 按来源多选（OR）；去重按五类排序，空数组、省略或全选五类均视为不限，生效时不拆外部组。 */
+  origins?: ManagerIssueOrigin[]
   /** 与它相关的 issue（双向） */
   relatedTo?: ManagerIssueNumber
   /** 只看待整理 */
@@ -495,6 +509,8 @@ export interface ManagerIssueListCounts {
   needsYou: number
   /** 只发给声明 litchManagerIssueChat 的连接；外部块总数，不受 states、audience 影响。 */
   external?: number
+  /** 未结束 issue 按来源的计数（含外部，不受 states、origins、audience、分页影响，应用其余搜索条件）；旧设备可能省略。 */
+  byOrigin?: Record<ManagerIssueOrigin, number>
 }
 export interface ManagerIssueListResult {
   entries: ManagerIssueHeadV2[]
@@ -847,6 +863,7 @@ export const managerIssueErrorText = {
   summaryTooLong: (length: number) =>
     `summary is one plain-text line of at most ${MANAGER_ISSUE_SUMMARY_LIMIT} characters without line breaks or Markdown; got ${length}.`,
   waitIncomplete: 'wait needs on (github, feishu or other), what and checkAt (Unix seconds).',
+  invalidOrigin: 'origin must be one of feishu, github, user, manager or other.',
 } as const
 
 /** 结果里的附注（不报错）。 */
@@ -867,8 +884,14 @@ export function managerIssueEventBrief(event: ManagerIssueEvent): string {
   switch (event.kind) {
     case 'created':
       return 'created'
-    case 'edited':
-      return `${event.body.fields.join(', ')} edited`
+    case 'edited': {
+      const fields = event.body.fields.map((field) =>
+        field === 'origin' && event.body.origin
+          ? `origin (${event.body.origin.from} -> ${event.body.origin.to})`
+          : field,
+      )
+      return `${fields.join(', ')} edited`
+    }
     case 'summary':
       return 'summary updated'
     case 'comment':

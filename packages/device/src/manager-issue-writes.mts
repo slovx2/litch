@@ -4,6 +4,7 @@ import { LITCH_TOOL_REASON } from '../../protocol/src/client-tools.mjs'
 import { type ExternalIssueId, externalSubjectKey } from '../../protocol/src/external-sources.mjs'
 import {
   isManagerIssueNumber,
+  isManagerIssueOrigin,
   MANAGER_ISSUE_CAPTURE_TITLE_LIMIT,
   MANAGER_ISSUE_RECENT_CANDIDATES,
   MANAGER_ISSUE_SUMMARY_LIMIT,
@@ -13,6 +14,7 @@ import {
   type ManagerIssueEventBodies,
   type ManagerIssueMemberId,
   type ManagerIssueNumber,
+  type ManagerIssueOrigin,
   type ManagerIssuePlace,
   type ManagerIssueWait,
   type ManagerTodoId,
@@ -44,17 +46,31 @@ const actorOf = (actor: IssueActor): ManagerIssueEventActor => ({ kind: actor })
 /** 归属参数的校验结果；不写库。 */
 export type OwnershipPlan =
   | { kind: 'issue'; issue: ManagerIssueNumber; note?: string; related: ManagerIssueNumber[] }
-  | { kind: 'new'; title: string; summary?: string; related: ManagerIssueNumber[] }
+  | {
+      kind: 'new'
+      title: string
+      summary?: string
+      origin?: ManagerIssueOrigin
+      related: ManagerIssueNumber[]
+    }
   | { kind: 'none'; related: ManagerIssueNumber[] }
 
 export interface NewIssueInput {
   title: string
   body?: string
+  origin?: ManagerIssueOrigin
   summary?: string
   relatedIssues?: ManagerIssueNumber[]
   wait?: ManagerIssueWait
   via: 'user' | 'manager' | 'capture' | 'external'
   capture?: { raw: string; from: 'quick' | 'composer' }
+}
+
+/** 来源分类：严格限制为五类枚举。 */
+export function validOrigin(value: unknown): ManagerIssueOrigin {
+  if (!isManagerIssueOrigin(value))
+    return issueFail(ERR.invalidIssueField, managerIssueErrorText.invalidOrigin)
+  return value
 }
 
 /** 现状：一行纯文本。 */
@@ -201,11 +217,13 @@ export class ManagerIssueWrites {
     if (has('newIssue')) {
       const fresh = fields(given.newIssue)
       for (const key of Object.keys(fresh))
-        if (key !== 'title' && key !== 'summary') invalid(`Unknown field: newIssue.${key}.`)
+        if (key !== 'title' && key !== 'summary' && key !== 'origin')
+          invalid(`Unknown field: newIssue.${key}.`)
       return {
         kind: 'new',
         title: text(fresh.title, 'newIssue.title').trim(),
         ...(fresh.summary !== undefined ? { summary: validSummary(fresh.summary) } : {}),
+        ...(fresh.origin !== undefined ? { origin: validOrigin(fresh.origin) } : {}),
         related,
       }
     }
@@ -234,6 +252,7 @@ export class ManagerIssueWrites {
               {
                 title: plan.title,
                 ...(plan.summary !== undefined ? { summary: plan.summary } : {}),
+                ...(plan.origin !== undefined ? { origin: plan.origin } : {}),
                 via: 'manager',
               },
               actor,
@@ -251,12 +270,15 @@ export class ManagerIssueWrites {
   create(managerId: string, input: NewIssueInput, actor: IssueActor): ManagerIssueNumber {
     const at = managerNow()
     const id = this.store.nextIssueId(managerId)
+    const origin: ManagerIssueOrigin =
+      input.origin ?? (input.via === 'capture' || actor === 'user' ? 'user' : 'manager')
     const body: IssueBodyV2 & Record<string, unknown> = {
       id,
       kind: 'ordinary',
       title: input.title,
       body: input.body ?? '',
       author: { kind: actor },
+      origin,
       revision: 1,
       createdAt: at,
       updatedAt: at,
@@ -274,6 +296,7 @@ export class ManagerIssueWrites {
     this.events.append(managerId, id, null, 'created', actorOf(actor), {
       title: input.title,
       via: input.via,
+      origin,
       ...(input.capture ? { from: input.capture.from } : {}),
     })
     if (input.summary !== undefined) this.setSummary(managerId, id, input.summary, actor, false)
@@ -327,6 +350,7 @@ export class ManagerIssueWrites {
           ? `${chars.slice(0, MANAGER_ISSUE_CAPTURE_TITLE_LIMIT - 1).join('')}…`
           : first,
         body,
+        origin: 'user',
         via: 'capture',
         capture: { raw, from },
       },
@@ -468,6 +492,7 @@ export class ManagerIssueWrites {
         managerIssueErrorText.notAnIssue(id, this.candidates(managerId)),
       )
     if (!body.outcome) invalid(`${body.id} is not ended.`)
+    const previousMergedInto = body.mergedInto
     delete body.outcome
     delete body.endedAt
     delete body.endedBy
@@ -490,6 +515,7 @@ export class ManagerIssueWrites {
     replies.reopen(managerId, body.id)
     this.owner.issueIndex.touch(managerId, [
       body.id,
+      previousMergedInto,
       ...this.members.relatedIssues(managerId, body.id),
     ])
   }

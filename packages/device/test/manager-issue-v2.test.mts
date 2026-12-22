@@ -361,7 +361,7 @@ test('性质：随机操作序列下，增量维护的 issue_state 与全量重�
   const snapshot = () =>
     managers.store.db
       .prepare(
-        'SELECT issue_id,base,why,since,rank,ended_at,outcome,needs_owned,needs_related,sources,untriaged,summary_stale,latest_seq,search_text FROM issue_state WHERE manager_id=? ORDER BY num',
+        'SELECT issue_id,base,why,since,rank,ended_at,outcome,needs_owned,needs_related,sources,origin,untriaged,summary_stale,latest_seq,search_text FROM issue_state WHERE manager_id=? ORDER BY num',
       )
       .all(managerId)
       .map((row) => JSON.stringify(row))
@@ -388,12 +388,16 @@ test('性质：随机操作序列下，增量维护的 issue_state 与全量重�
           'comment',
           'capture',
           'summary',
+          'origin',
         ])
       : 'create'
     const target = known.length ? pick(known) : 'X-1'
     switch (op) {
       case 'create':
-        await ok('issue_create', { title: `事项 ${step}` })
+        await ok('issue_create', {
+          title: `事项 ${step}`,
+          ...(step % 3 === 0 ? { origin: 'user' } : {}),
+        })
         break
       case 'decide': {
         const result = await tool('add', { ...decision(`决策 ${step}`), issue: target })
@@ -459,6 +463,16 @@ test('性质：随机操作序列下，增量维护的 issue_state 与全量重�
           revision,
           patch: { summary: `现状 ${step}` },
           why: '更新现状',
+        })
+        break
+      }
+      case 'origin': {
+        const read = await ok('issue_get', { id: target })
+        await tool('issue_update', {
+          id: target,
+          revision: read.issue.revision,
+          patch: { origin: pick(['feishu', 'github', 'user', 'manager', 'other']) },
+          why: '修改来源',
         })
         break
       }

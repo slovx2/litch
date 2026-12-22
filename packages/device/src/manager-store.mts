@@ -47,7 +47,11 @@ import { SPEECH_POLICIES_MIGRATION } from './feishu/speech-policy.mjs'
 import { FEISHU_APPS_MIGRATION, FEISHU_SERVICES_MIGRATION } from './feishu/store.mjs'
 import { FEISHU_GRANTS_MIGRATION } from './feishu/user-grants.mjs'
 import { MANAGER_BOARD_TRANSFER_MIGRATION } from './manager-board-transfer.mjs'
-import { migrateManagerIssueChat, migrateManagerIssueV2 } from './manager-issue-migrate.mjs'
+import {
+  migrateManagerIssueChat,
+  migrateManagerIssueOrigin,
+  migrateManagerIssueV2,
+} from './manager-issue-migrate.mjs'
 import { REVIEWS_MIGRATION } from './reviews.mjs'
 
 const MIGRATIONS = [
@@ -99,6 +103,7 @@ const MIGRATIONS = [
   DINGTALK_MULTIBOT_MIGRATION,
   FEISHU_SERVICES_MIGRATION,
   DINGTALK_MANAGEMENT_MIGRATION,
+  migrateManagerIssueOrigin,
 ] as const satisfies readonly (string | ((db: DatabaseSync) => void))[]
 const runMigration = (db: DatabaseSync, step: (typeof MIGRATIONS)[number]) =>
   typeof step === 'string' ? db.exec(step) : step(db)

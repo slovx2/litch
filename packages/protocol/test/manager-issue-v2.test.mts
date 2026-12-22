@@ -4,11 +4,13 @@ import test from 'node:test'
 import {
   ISSUE_IDLE_SECONDS,
   isManagerIssueNumber,
+  isManagerIssueOrigin,
   legacyClientIssueStatus,
   legacyIssueStatus,
   legacyIssueWaitingOn,
   legacyItemStatus,
   legacyToolIssueStatus,
+  MANAGER_ISSUE_ORIGINS,
   MANAGER_ISSUE_V2_METHOD,
   type ManagerIssueEvent,
   managerIssueCapturedText,
@@ -150,6 +152,21 @@ test('提示：过时现状最多 5 个，未整理快速记录最多 10 条，�
     /^The user captured X-17:\n\n手机通知太吵\n\n/,
   )
   assert.match(managerIssueEventBrief(line('line_failed', 'L')), /failed/)
+  assert.deepEqual(MANAGER_ISSUE_ORIGINS, ['feishu', 'github', 'user', 'manager', 'other'])
+  for (const origin of MANAGER_ISSUE_ORIGINS) assert.equal(isManagerIssueOrigin(origin), true)
+  for (const bad of ['', 'slack', 'bot', null, 1]) assert.equal(isManagerIssueOrigin(bad), false)
+  assert.equal(
+    managerIssueEventBrief({
+      seq: 3,
+      issueId: 'X-12',
+      objectId: null,
+      at: 3,
+      actor: { kind: 'user' },
+      kind: 'edited',
+      body: { fields: ['origin'], origin: { from: 'feishu', to: 'user' } },
+    }),
+    'origin (feishu -> user) edited',
+  )
 })
 
 test('迁移事件：讲新规则，按类型列未归类（每类至多 30 个），空的段落不出现', () => {

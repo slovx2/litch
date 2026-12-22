@@ -12,7 +12,12 @@ import type {
   ManagerIssueNumber,
   ManagerTodo,
 } from '../../protocol/src/manager-issue-v2.mjs'
-import { MANAGER_ISSUE_CHAT_TABLES, MANAGER_ISSUE_V2_TABLES } from './manager-issue-schema.mjs'
+import { resolveIssueOrigin } from './manager-issue-facts.mjs'
+import {
+  MANAGER_ISSUE_CHAT_TABLES,
+  MANAGER_ISSUE_ORIGIN_TABLES,
+  MANAGER_ISSUE_V2_TABLES,
+} from './manager-issue-schema.mjs'
 
 type Row = Record<string, unknown>
 type Json = Record<string, unknown>
@@ -503,5 +508,44 @@ export function backfillManagerItemDiscussions(
     const comment = parse(row)
     const kind = (comment.author as Json | undefined)?.kind
     add(row, comment.id, comment.createdAt, 'comment', kind === 'user' ? 'user' : 'manager')
+  }
+}
+
+/** 给 issue_state 补 origin 列并按历史事实回填索引与 head；不篡改历史 issues.body。 */
+export function migrateManagerIssueOrigin(db: DatabaseSync): void {
+  db.exec(MANAGER_ISSUE_ORIGIN_TABLES)
+  const githubAtStmt = db.prepare(
+    `SELECT min(coalesce(json_extract(body,'$.createdAt'), ${Number.MAX_SAFE_INTEGER})) AS at
+     FROM external_refs WHERE manager_id=? AND issue_id=? AND provider='github'`,
+  )
+  const feishuAtStmt = db.prepare(
+    'SELECT min(at) AS at FROM feishu_issue_threads WHERE manager_id=? AND issue_id=?',
+  )
+  const update = db.prepare(
+    'UPDATE issue_state SET origin=?, head=? WHERE manager_id=? AND issue_id=?',
+  )
+  const rows = db
+    .prepare(
+      `SELECT s.manager_id, s.issue_id, s.head, i.body
+       FROM issue_state s
+       LEFT JOIN issues i ON i.manager_id=s.manager_id AND i.id=s.issue_id`,
+    )
+    .all()
+  for (const row of rows) {
+    const managerId = String(row.manager_id)
+    const issueId = String(row.issue_id)
+    const body = row.body ? (JSON.parse(String(row.body)) as Json) : {}
+    const head = JSON.parse(String(row.head)) as Json
+    const githubRow = githubAtStmt.get(managerId, issueId)
+    const feishuRow = feishuAtStmt.get(managerId, issueId)
+    const origin = resolveIssueOrigin({
+      storedOrigin: body.origin,
+      authorKind: String((body.author as Json | undefined)?.kind ?? head.author ?? ''),
+      hasCapture: Boolean(body.capture ?? head.capture),
+      githubAt: githubRow?.at == null ? null : Number(githubRow.at),
+      feishuAt: feishuRow?.at == null ? null : Number(feishuRow.at),
+    })
+    head.origin = origin
+    update.run(origin, JSON.stringify(head), managerId, issueId)
   }
 }

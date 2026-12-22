@@ -2,9 +2,11 @@
 // 一批 touch 共用一个 IssueFactContext，线列表和提案只取一次。
 import type { ManagerLine } from '../../protocol/src/manager.mjs'
 import {
+  isManagerIssueOrigin,
   type ManagerIssueCaptureMark,
   type ManagerIssueLine,
   type ManagerIssueNumber,
+  type ManagerIssueOrigin,
   type ManagerIssueOutcome,
   type ManagerIssueWait,
   managerThreadMemberId,
@@ -21,6 +23,7 @@ export interface IssueBodyV2 {
   title: string
   body: string
   author: { kind: 'user' | 'manager' }
+  origin?: ManagerIssueOrigin
   revision: number
   createdAt: number
   updatedAt: number
@@ -34,6 +37,28 @@ export interface IssueBodyV2 {
   wait?: ManagerIssueWait
   capture?: { raw: string; from: 'quick' | 'composer'; at: number; triagedAt: number | null }
   noReply?: { ref: string; reason: string }[]
+}
+
+/**
+ * 推导一条 X-n 的单一来源分类：
+ * 1) 已显式保存（新建写入或人工改过）的合法 origin 始终优先；
+ * 2) 历史无 origin 旧行：用户直接创建或快记归 user；有外部关联归对应平台（双平台取最早绑定）；
+ * 3) 历史无依据（尤其无法区分经理自主还是代建的旧经理记录）归 other。
+ */
+export function resolveIssueOrigin(input: {
+  storedOrigin?: unknown
+  authorKind?: string | undefined
+  hasCapture: boolean
+  githubAt: number | null
+  feishuAt: number | null
+}): ManagerIssueOrigin {
+  if (isManagerIssueOrigin(input.storedOrigin)) return input.storedOrigin
+  if (input.authorKind === 'user' || input.hasCapture) return 'user'
+  if (input.githubAt !== null && input.feishuAt !== null)
+    return input.feishuAt < input.githubAt ? 'feishu' : 'github'
+  if (input.githubAt !== null) return 'github'
+  if (input.feishuAt !== null) return 'feishu'
+  return 'other'
 }
 
 export const captureMark = (body: IssueBodyV2): ManagerIssueCaptureMark | undefined =>

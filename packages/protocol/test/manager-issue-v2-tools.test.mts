@@ -76,21 +76,36 @@ test('add、report、todo_add 带归属参数；add 只剩决策和请你做，�
   ])
 })
 
-test('issue_update 的 patch 只剩标题、正文、现状、等待、确认失败；issue_create 去掉跟进', () => {
+test('issue_update 的 patch 只剩标题、正文、来源、现状、等待、确认失败；issue_create 去掉跟进并支持 origin', () => {
   const patch = tool('issue_update').inputSchema.properties.patch
   assert.deepEqual(Object.keys(patch.properties).sort(), [
     'ackFailure',
     'body',
+    'origin',
     'summary',
     'title',
     'wait',
   ])
+  assert.deepEqual(patch.properties.origin.enum, ['feishu', 'github', 'user', 'manager', 'other'])
   assert.deepEqual(patch.properties.wait.type, ['object', 'null'])
   assert.deepEqual(patch.properties.wait.required, ['on', 'what', 'checkAt'])
   const create = tool('issue_create').inputSchema
   assert.equal(create.properties.followUp, undefined)
   assert.deepEqual(create.required, ['title'])
-  assert.ok(create.properties.summary && create.properties.wait && create.properties.relatedIssues)
+  assert.ok(
+    create.properties.summary &&
+      create.properties.wait &&
+      create.properties.relatedIssues &&
+      create.properties.origin,
+  )
+  assert.deepEqual(create.properties.origin.enum, ['feishu', 'github', 'user', 'manager', 'other'])
+  assert.deepEqual(tool('add').inputSchema.properties.newIssue.properties.origin.enum, [
+    'feishu',
+    'github',
+    'user',
+    'manager',
+    'other',
+  ])
   assert.deepEqual(tool('issue_close').inputSchema.properties.outcome.enum, ['done', 'dropped'])
   assert.deepEqual(tool('issue_close').inputSchema.required, ['id', 'outcome', 'reason'])
   assert.ok(tool('issue_close').inputSchema.properties.noReply)

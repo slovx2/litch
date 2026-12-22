@@ -6,7 +6,7 @@ import { isExternalMethodParams } from '../../../protocol/src/external-validatio
 import { isManagerIssueNumber } from '../../../protocol/src/manager-issue-v2.mjs'
 import type { ExternalStore } from '../external-store.mjs'
 import type { ManagerBoardWriter } from '../manager-board.mjs'
-import { validSummary } from '../manager-issue-writes.mjs'
+import { validOrigin, validSummary } from '../manager-issue-writes.mjs'
 import { fields, invalid, keys } from '../manager-validate.mjs'
 import type { ExternalManagerTurn, ExternalMandateService } from './mandate.mjs'
 import type { ExternalLinkRequest, ExternalLinkService } from './mandate-link.mjs'
@@ -233,7 +233,7 @@ export class ExternalManagerTools {
         return this.mandates.decide(turn, target)
       }
       const fresh = fields(newIssue)
-      keys(fresh, ['title', 'body', 'summary'])
+      keys(fresh, ['title', 'body', 'summary', 'origin'])
       const request = { ...other, action: 'accept', title: fresh.title, body: fresh.body ?? '' }
       if (
         !isExternalMethodParams(EXTERNAL_METHOD.inboxTriage, request) ||
@@ -243,6 +243,7 @@ export class ExternalManagerTools {
       return this.mandates.decide(turn, {
         ...request,
         ...(fresh.summary !== undefined ? { summary: validSummary(fresh.summary) } : {}),
+        ...(fresh.origin !== undefined ? { origin: validOrigin(fresh.origin) } : {}),
       })
     }
     if (tool !== 'external_merge' && tool !== 'external_ignore')

@@ -7,6 +7,7 @@ import type {
   ManagerIssueHeadV2,
   ManagerIssueMembership,
   ManagerIssueNumber,
+  ManagerIssueOrigin,
   ManagerIssueV2Fields,
   ManagerIssueWaitInput,
 } from './manager-issue-v2.mjs'
@@ -238,10 +239,11 @@ export interface ManagerIssueCreateParams {
   managerId: string
   title: string
   body: string
-  /** 第二版：一行现状、相关 issue、外部等待（需 litchManagerIssueV2） */
+  /** 第二版：一行现状、相关 issue、外部等待、来源分类（需 litchManagerIssueV2） */
   summary?: string
   relatedIssues?: ManagerIssueNumber[]
   wait?: ManagerIssueWaitInput
+  origin?: ManagerIssueOrigin
   source?: import('./manager-posts.mjs').ManagerRelationTarget[]
   related?: import('./manager-posts.mjs').ManagerRelationTarget[]
   followUp?: ManagerIssueFollowUp
@@ -261,6 +263,8 @@ export interface ManagerIssueUpdateParams {
     status?: ManagerOrdinaryStatus
     /** 第二版没有跟进开关：接受但不起作用 */
     followUp?: ManagerIssueFollowUp
+    /** 第二版（需 litchManagerIssueV2）：修改来源分类（不改变外部绑定、回帖义务、作者或结束状态） */
+    origin?: ManagerIssueOrigin
     /** 第二版（需 litchManagerIssueV2）：一行现状，至多 MANAGER_ISSUE_SUMMARY_LIMIT 字符 */
     summary?: string
     /** 第二版：外部等待；null 清除 */

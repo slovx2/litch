@@ -3,13 +3,16 @@
 import {
   ISSUE_IDLE_SECONDS,
   isManagerIssueNumber,
+  isManagerIssueOrigin,
   MANAGER_ISSUE_IDS_MAX,
+  MANAGER_ISSUE_ORIGINS,
   MANAGER_ISSUE_SEARCH_MAX,
   MANAGER_ISSUE_SEARCH_MIN,
   type ManagerIssueListParams,
   type ManagerIssueListResult,
   type ManagerIssueNumber,
   type ManagerIssueOpenState,
+  type ManagerIssueOrigin,
 } from '../../protocol/src/manager-issue-v2.mjs'
 import { MANAGER_PAGE_SIZE } from '../../protocol/src/manager-paging.mjs'
 import type { ManagerIssueIndex } from './manager-issue-index.mjs'
@@ -46,6 +49,7 @@ function validate(given: unknown, chat: boolean): ManagerIssueListParams {
     'states',
     'needs',
     'sources',
+    'origins',
     'relatedTo',
     'untriaged',
     'text',
@@ -60,13 +64,17 @@ function validate(given: unknown, chat: boolean): ManagerIssueListParams {
     invalid('scope must be open, ended or none.')
   if (!['attention', 'updated', 'newest'].includes(String(p.order ?? 'attention')))
     invalid('order must be attention, updated or newest.')
-  const list = (value: unknown, allowed: string[], field: string) => {
+  const list = (value: unknown, allowed: readonly string[], field: string) => {
     if (value === undefined) return
-    if (!Array.isArray(value) || !value.every((one) => allowed.includes(String(one))))
+    if (
+      !Array.isArray(value) ||
+      !value.every((one) => typeof one === 'string' && allowed.includes(one))
+    )
       invalid(`Invalid ${field}.`, field)
   }
   list(p.states, ['waiting', 'stuck', 'active'], 'states')
   list(p.sources, ['github', 'feishu', 'none'], 'sources')
+  list(p.origins, MANAGER_ISSUE_ORIGINS, 'origins')
   if (p.needs !== undefined && !['any', 'owned', 'relatedOnly'].includes(String(p.needs)))
     invalid('Invalid needs.', 'needs')
   if (p.relatedTo !== undefined && !isManagerIssueNumber(p.relatedTo))
@@ -90,14 +98,24 @@ function validate(given: unknown, chat: boolean): ManagerIssueListParams {
   const limit = p.limit ?? MANAGER_PAGE_SIZE
   if (!Number.isInteger(limit) || Number(limit) < 1 || Number(limit) > 100)
     invalid('Page limit must be between 1 and 100.')
-  const { audience, ...rest } = p
+  const { audience, origins: rawOrigins, ...rest } = p
+  // 来源多选去重并按五类顺序排列；空选或全选五类均视为不限，省略不进筛选和游标指纹。
+  const normalizedOrigins = Array.isArray(rawOrigins)
+    ? MANAGER_ISSUE_ORIGINS.filter((origin) => rawOrigins.includes(origin))
+    : []
+  const origins =
+    normalizedOrigins.length > 0 && normalizedOrigins.length < MANAGER_ISSUE_ORIGINS.length
+      ? normalizedOrigins
+      : undefined
   return {
     ...(rest as unknown as ManagerIssueListParams),
+    ...(origins ? { origins } : {}),
     ...(chat &&
     p.scope === 'open' &&
     !p.text &&
     !p.relatedTo &&
     !(p.sources as unknown[] | undefined)?.length &&
+    !origins &&
     audience
       ? { audience: audience as 'mine' | 'external' }
       : {}),
@@ -125,8 +143,12 @@ function decode(value: string | undefined, scope: string): Cursor | null {
   }
 }
 
-/** 除 states 外的筛选（计数也用它）。 */
-function filters(index: ManagerIssueIndex, params: ManagerIssueListParams, bind: Bind): string[] {
+/** 除 states、origins 外的筛选（byOrigin 计数也用它）。 */
+function baseFilters(
+  index: ManagerIssueIndex,
+  params: ManagerIssueListParams,
+  bind: Bind,
+): string[] {
   const where: string[] = []
   if (params.needs === 'any') where.push('needs_owned+needs_related>0')
   else if (params.needs === 'owned') where.push('needs_owned>0')
@@ -154,6 +176,12 @@ function filters(index: ManagerIssueIndex, params: ManagerIssueListParams, bind:
   return where
 }
 
+function originFilter(params: ManagerIssueListParams, bind: Bind): string[] {
+  if (!params.origins?.length) return []
+  bind.origins = JSON.stringify(params.origins)
+  return ['origin IN (SELECT value FROM json_each(:origins))']
+}
+
 const stateCondition = (state: ManagerIssueOpenState) =>
   state === 'waiting'
     ? "base='waiting'"
@@ -178,12 +206,26 @@ export function issueQuery(
   const cutoff = now - ISSUE_IDLE_SECONDS
   const limit = params.limit ?? MANAGER_PAGE_SIZE
   const bind: Bind = { manager: managerId, cutoff }
-  const common = filters(index, params, bind)
+  const nonOrigin = baseFilters(index, params, bind)
+  const common = [...nonOrigin, ...originFilter(params, bind)]
   const count = (sql: string) => Number(db.prepare(sql).get(used(sql, bind))?.n ?? 0)
   const counted = (extra: string) =>
     count(
       `SELECT count(*) AS n FROM issue_state WHERE manager_id=:manager AND ${[extra, ...common].join(' AND ')}`,
     )
+  const byOriginSql = `SELECT origin, count(*) AS n FROM issue_state
+    WHERE manager_id=:manager AND ${["base<>'ended'", ...nonOrigin].join(' AND ')} GROUP BY origin`
+  const byOrigin: Record<ManagerIssueOrigin, number> = {
+    feishu: 0,
+    github: 0,
+    user: 0,
+    manager: 0,
+    other: 0,
+  }
+  for (const row of db.prepare(byOriginSql).all(used(byOriginSql, bind))) {
+    const key = isManagerIssueOrigin(row.origin) ? row.origin : 'other'
+    byOrigin[key] += Number(row.n ?? 0)
+  }
   const audience =
     params.audience === 'external'
       ? EXTERNAL
@@ -203,6 +245,7 @@ export function issueQuery(
     noneNeeds: none.needs,
     untriaged: counted("base<>'ended' AND untriaged=1"),
     needsYou: hooks.needsYou(managerId),
+    byOrigin,
   }
   // 按编号批量取：存在的按给出的顺序返回，不分页
   if (params.ids) {

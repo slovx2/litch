@@ -109,6 +109,7 @@ export class FeishuIssueThreads {
               {
                 title: plan.title,
                 ...(plan.summary !== undefined ? { summary: plan.summary } : {}),
+                origin: plan.origin ?? 'feishu',
                 via: 'external',
               },
               'manager',

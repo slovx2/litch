@@ -1212,7 +1212,7 @@ export class ExternalStore {
         if (input.action === 'accept') {
           if (ref) return conflict('binding')
           issueId = this.manager.nextIssueId(input.managerId)
-          this.createIssue(issueId, input)
+          this.createIssue(issueId, input, before.subject.provider)
           hooks.onCreate?.(
             this.manager.issue(input.managerId, issueId) as ManagerIssue,
             input.summary,
@@ -1351,15 +1351,18 @@ export class ExternalStore {
   private createIssue(
     id: ExternalIssueId,
     creation: Extract<ExternalTriageCommit, { action: 'accept' }>,
+    provider: ExternalSubject['provider'],
   ): void {
     const { managerId, title, body, at } = creation
     if (!title.trim()) throw new Error('受理须提供本地议题标题')
+    const origin = creation.origin ?? (provider === 'github' ? 'github' : 'other')
     const issue = {
       id,
       kind: 'ordinary',
       title,
       body,
       author: { kind: 'manager' },
+      origin,
       revision: 1,
       createdAt: at,
       updatedAt: at,

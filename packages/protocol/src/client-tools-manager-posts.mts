@@ -34,12 +34,20 @@ export const SUMMARY = {
   type: 'string',
   description: 'One plain-text line, at most 140 characters, no Markdown.',
 }
+/** issue 来源分类；不替代 source 证据或外部绑定。 */
+export const ISSUE_ORIGIN = {
+  type: 'string',
+  enum: ['feishu', 'github', 'user', 'manager', 'other'],
+  description:
+    'Issue origin classification: feishu, github, user (user-created or manager creating on the user’s behalf), manager (manager-initiated), or other.',
+}
 /** 归属参数：决策、请你做、报告、待办、经理提的建议卡都要 issue 或 newIssue 之一（设备校验互斥）。 */
 export const ISSUE_OWNER_INPUTS = {
   issue: { ...ISSUE_NUMBER, description: 'The open issue this belongs to (X-n, such as X-12).' },
   newIssue: {
-    ...object({ title: text, summary: SUMMARY }, ['title']),
-    description: 'Create the owning issue in the same call instead of passing issue.',
+    ...object({ title: text, summary: SUMMARY, origin: ISSUE_ORIGIN }, ['title']),
+    description:
+      'Create the owning issue in the same call instead of passing issue. Pass origin: "user" when creating on the user’s behalf.',
   },
   relatedIssues: {
     type: 'array',

@@ -12,7 +12,10 @@ import type {
 } from '../../../protocol/src/external-sources.mjs'
 import { isExternalEvent } from '../../../protocol/src/external-validation.mjs'
 import type { Manager } from '../../../protocol/src/manager.mjs'
-import { managerIssueNoteText } from '../../../protocol/src/manager-issue-v2.mjs'
+import {
+  type ManagerIssueOrigin,
+  managerIssueNoteText,
+} from '../../../protocol/src/manager-issue-v2.mjs'
 import type {
   ExternalStore,
   ExternalTriageCommit,
@@ -51,7 +54,10 @@ export interface ExternalManagerTurn {
 }
 type MergeDisposition = Extract<ExternalTriageParams, { action: 'merge' }>
 type Disposition =
-  | (Extract<ExternalTriageParams, { action: 'accept' }> & { summary?: string })
+  | (Extract<ExternalTriageParams, { action: 'accept' }> & {
+      summary?: string
+      origin?: ManagerIssueOrigin
+    })
   | (Omit<MergeDisposition, 'expectedIssueRevision'> & { expectedIssueRevision?: number })
   | Extract<ExternalTriageParams, { action: 'ignore' }>
 

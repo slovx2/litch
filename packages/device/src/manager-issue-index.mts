@@ -1,12 +1,14 @@
 // issue_state：每个 X-n 一行推导结果，写事实的同一事务里 touch 重算（只读它自己的对象集），
 // 列表首屏和翻页只查这张窄表。闲置是唯一随时间变的部分，读时按 last_activity 当场判。
 import {
+  isManagerIssueOrigin,
   MANAGER_ISSUE_SEARCH_BODY_CHARS,
   MANAGER_ISSUE_STALE_EVENT_KINDS,
   MANAGER_ISSUE_STATE_RANK,
   type ManagerIssueEvent,
   type ManagerIssueHeadV2,
   type ManagerIssueNumber,
+  type ManagerIssueOrigin,
   type ManagerIssueOutcome,
   type ManagerIssueOverview,
   type ManagerIssueSource,
@@ -17,7 +19,12 @@ import {
 } from '../../protocol/src/manager-issue-v2.mjs'
 import type { DeviceManagers } from './manager.mjs'
 import type { IssueEventScope } from './manager-issue-events.mjs'
-import { captureMark, type IssueBodyV2, IssueFactContext } from './manager-issue-facts.mjs'
+import {
+  captureMark,
+  type IssueBodyV2,
+  IssueFactContext,
+  resolveIssueOrigin,
+} from './manager-issue-facts.mjs'
 import { backfillManagerItemDiscussions } from './manager-issue-migrate.mjs'
 import {
   type IssueMemberFact,
@@ -34,6 +41,7 @@ import { managerNow } from './manager-store.mjs'
 interface StoredHead {
   title: string
   author: 'user' | 'manager'
+  origin: ManagerIssueOrigin
   revision: number
   createdAt: number
   summary: { text: string; at: number; stale: boolean } | null
@@ -64,6 +72,7 @@ export interface IssueIndexRow {
   needsOwned: number
   needsRelated: number
   sources: string
+  origin: ManagerIssueOrigin
   untriaged: number
   summaryStale: number
   latestSeq: number | null
@@ -87,6 +96,7 @@ const rowFromDb = (row: Record<string, unknown>): IssueIndexRow => ({
   needsOwned: Number(row.needs_owned),
   needsRelated: Number(row.needs_related),
   sources: String(row.sources),
+  origin: isManagerIssueOrigin(row.origin) ? row.origin : 'other',
   untriaged: Number(row.untriaged),
   summaryStale: Number(row.summary_stale),
   latestSeq: row.latest_seq === null ? null : Number(row.latest_seq),
@@ -160,6 +170,30 @@ export class ManagerIssueIndex {
       )
       .all(managerId, issueId)
       .map((row) => String(row.id) as ManagerIssueNumber)
+  }
+  /** 计算一条 X-n 当前生效的来源分类（与索引落盘严格同源）。 */
+  originOf(
+    managerId: string,
+    issueId: ManagerIssueNumber,
+    body = this.store.issue(managerId, issueId) as IssueBodyV2 | null,
+  ): ManagerIssueOrigin {
+    if (isManagerIssueOrigin(body?.origin)) return body.origin
+    const githubRow = this.db
+      .prepare(
+        `SELECT min(coalesce(json_extract(body,'$.createdAt'), ${Number.MAX_SAFE_INTEGER})) AS at
+         FROM external_refs WHERE manager_id=? AND issue_id=? AND provider='github'`,
+      )
+      .get(managerId, issueId)
+    const feishuRow = this.db
+      .prepare('SELECT min(at) AS at FROM feishu_issue_threads WHERE manager_id=? AND issue_id=?')
+      .get(managerId, issueId)
+    return resolveIssueOrigin({
+      storedOrigin: body?.origin,
+      authorKind: body?.author?.kind,
+      hasCapture: Boolean(body?.capture),
+      githubAt: githubRow?.at == null ? null : Number(githubRow.at),
+      feishuAt: feishuRow?.at == null ? null : Number(feishuRow.at),
+    })
   }
   /** 重算一个 X-n 的索引行（不写库）。 */
   compute(
@@ -317,12 +351,27 @@ export class ManagerIssueIndex {
         null,
       )
     const sources: ManagerIssueSource[] = refs.length ? ['github'] : []
-    if (
-      this.db
-        .prepare('SELECT 1 FROM feishu_issue_threads WHERE manager_id=? AND issue_id=? LIMIT 1')
-        .get(managerId, issueId)
-    )
-      sources.push('feishu')
+    let githubAt: number | null = null
+    for (const row of refs) {
+      const ref = JSON.parse(String(row.body)) as { createdAt?: unknown }
+      const at =
+        typeof ref.createdAt === 'number' && Number.isFinite(ref.createdAt)
+          ? ref.createdAt
+          : Number.MAX_SAFE_INTEGER
+      githubAt = githubAt === null ? at : Math.min(githubAt, at)
+    }
+    const feishuRow = this.db
+      .prepare('SELECT min(at) AS at FROM feishu_issue_threads WHERE manager_id=? AND issue_id=?')
+      .get(managerId, issueId)
+    const feishuAt = feishuRow?.at == null ? null : Number(feishuRow.at)
+    if (feishuAt !== null) sources.push('feishu')
+    const origin = resolveIssueOrigin({
+      storedOrigin: body.origin,
+      authorKind: body.author?.kind,
+      hasCapture: Boolean(body.capture),
+      githubAt,
+      feishuAt,
+    })
     // 与 issue_close 的拒绝条件同源：列表、详情、结束三处说法一致
     const replyOwed =
       refs.length > 0 &&
@@ -337,6 +386,7 @@ export class ManagerIssueIndex {
     const head: StoredHead = {
       title: body.title,
       author: body.author?.kind === 'user' ? 'user' : 'manager',
+      origin,
       revision: body.revision + Number(meta?.revision ?? 0),
       createdAt: body.createdAt,
       summary: body.summary ? { text: body.summary.text, at: body.summary.at, stale } : null,
@@ -376,6 +426,7 @@ export class ManagerIssueIndex {
       needsOwned: needs.count - needs.related,
       needsRelated: needs.related,
       sources: sources.join(','),
+      origin,
       untriaged: body.capture && body.capture.triagedAt === null && !body.outcome ? 1 : 0,
       summaryStale: stale ? 1 : 0,
       latestSeq: latest?.seq ?? null,
@@ -401,12 +452,12 @@ export class ManagerIssueIndex {
   private save(managerId: string, row: IssueIndexRow): void {
     this.db
       .prepare(`INSERT INTO issue_state(manager_id,issue_id,num,base,why,since,rank,last_activity,created_at,
-        ended_at,outcome,needs_owned,needs_related,sources,untriaged,summary_stale,latest_seq,search_text,head,user_involved,user_involved_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ended_at,outcome,needs_owned,needs_related,sources,origin,untriaged,summary_stale,latest_seq,search_text,head,user_involved,user_involved_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(manager_id,issue_id) DO UPDATE SET num=excluded.num,base=excluded.base,why=excluded.why,
         since=excluded.since,rank=excluded.rank,last_activity=excluded.last_activity,created_at=excluded.created_at,
         ended_at=excluded.ended_at,outcome=excluded.outcome,needs_owned=excluded.needs_owned,
-        needs_related=excluded.needs_related,sources=excluded.sources,untriaged=excluded.untriaged,
+        needs_related=excluded.needs_related,sources=excluded.sources,origin=excluded.origin,untriaged=excluded.untriaged,
         summary_stale=excluded.summary_stale,latest_seq=excluded.latest_seq,search_text=excluded.search_text,
         head=excluded.head,user_involved=excluded.user_involved,user_involved_at=excluded.user_involved_at`)
       .run(
@@ -424,6 +475,7 @@ export class ManagerIssueIndex {
         row.needsOwned,
         row.needsRelated,
         row.sources,
+        row.origin,
         row.untriaged,
         row.summaryStale,
         row.latestSeq,
@@ -558,6 +610,7 @@ export class ManagerIssueIndex {
       id: row.issueId,
       title: head.title,
       author: head.author,
+      origin: isManagerIssueOrigin(head.origin) ? head.origin : row.origin,
       revision: head.revision,
       createdAt: head.createdAt,
       updatedAt: row.endedAt ?? row.lastActivity,

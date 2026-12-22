@@ -3,6 +3,7 @@
 import type { ClientToolNamespaceSpec } from './client-tools.mjs'
 import {
   ISSUE_NUMBER,
+  ISSUE_ORIGIN,
   ISSUE_OWNER_INPUTS,
   RELATION_INPUTS,
   SUMMARY,
@@ -61,11 +62,12 @@ export const MANAGER_ISSUE_TOOLS: ClientToolNamespaceSpec['tools'] = [
     type: 'function',
     name: 'issue_create',
     description:
-      'Create an issue (X-n) for one thing the user cares about. Check summary for an existing issue first. Optionally give a one-line summary, related issues and an external wait. Returns the issue; then create its decisions, requests, reports and todos with issue.',
+      'Create an issue (X-n) for one thing the user cares about. Check summary for an existing issue first. Pass origin: "user" when creating an issue on the user’s behalf (defaults to manager). Optionally give a one-line summary, related issues and an external wait. Returns the issue; then create its decisions, requests, reports and todos with issue.',
     inputSchema: object(
       {
         title: string,
         body: markdown,
+        origin: ISSUE_ORIGIN,
         summary: SUMMARY,
         relatedIssues: ISSUE_OWNER_INPUTS.relatedIssues,
         wait: WAIT,
@@ -105,7 +107,7 @@ export const MANAGER_ISSUE_TOOLS: ClientToolNamespaceSpec['tools'] = [
     type: 'function',
     name: 'issue_update',
     description:
-      'Update an issue with the current revision and a reason: title, body, the one-line summary, an external wait (null clears it), or ackFailure to record that a failed line of this issue was handled. State is derived by Litch; end issues with issue_close.',
+      'Update an issue with the current revision and a reason: title, body, origin, the one-line summary, an external wait (null clears it), or ackFailure to record that a failed line of this issue was handled. State is derived by Litch; end issues with issue_close.',
     inputSchema: object(
       {
         id,
@@ -115,6 +117,7 @@ export const MANAGER_ISSUE_TOOLS: ClientToolNamespaceSpec['tools'] = [
           {
             title: string,
             body: markdown,
+            origin: ISSUE_ORIGIN,
             summary: SUMMARY,
             wait: {
               ...WAIT,

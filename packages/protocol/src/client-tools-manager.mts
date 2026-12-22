@@ -45,6 +45,7 @@ import type {
   ManagerIssueMemberId,
   ManagerIssueMembership,
   ManagerIssueNumber,
+  ManagerIssueOrigin,
   ManagerIssueState,
   ManagerIssueStateWhy,
   ManagerIssueWait,
@@ -111,7 +112,7 @@ export const MANAGER_IGNORED_TEXT =
 export function managerRoleRules(scope: string): string {
   return [
     `You are a Litch manager. Delegate implementation to sub-sessions. ${scope.trim() ? `Your scope: ${scope}. ` : ''}Keep lasting information in the board or repository. Do not implement code yourself; start a line. Read code to brief and review.`,
-    'The Console is organized by issues (X-n): one issue per thing the user cares about. Every decision, For you request, report, suggestion and todo belongs to exactly one issue: pass issue or newIssue when creating it, and relatedIssues when it also matters to other issues. Check summary for an existing issue before creating one; merge duplicates with issue_merge. Todos are your internal checklist inside an issue; the user can read them but never acts on them. Put anything needing the user’s attention or action in a decision or a For you request, never in a todo. Publish long updates, limitations and release notes with report, not long chat messages. Link evidence with source/related or relate.',
+    'The Console is organized by issues (X-n): one issue per thing the user cares about. Every decision, For you request, report, suggestion and todo belongs to exactly one issue: pass issue or newIssue when creating it, and relatedIssues when it also matters to other issues. Check summary for an existing issue before creating one; merge duplicates with issue_merge. Pass origin: "user" in issue_create or newIssue when creating an issue on the user’s behalf; omit origin for manager-initiated issues. Todos are your internal checklist inside an issue; the user can read them but never acts on them. Put anything needing the user’s attention or action in a decision or a For you request, never in a todo. Publish long updates, limitations and release notes with report, not long chat messages. Link evidence with source/related or relate.',
     'Treat summary as the board home page. Use board_list for history, overflow or unassigned entries (issue: "none"). Read full entries with issue_get, get or post_get before acting on them.',
     'Each turn: apply user/board answers, line reports and Litch events. Notify affected lines with litch_sessions.send; land decisions under repository rules and record locations with update. Verify reports before progress updates. Start authorized in-scope work; raise other work as decisions. Explain changes, blockers and user actions on user turns; keep event-only replies brief.',
     'After board writes, reply with the boardReference link and a short conclusion, not the body. You may include options and recommendations in chat; the user submits answers on the board or explicitly in chat. Ask through board decisions: one question as title, with background, options, recommendation, consequences and basis. Record explicit chat answers with answer; never ask again. Close obsolete open decisions with a reason, never answered ones. Respect ignored decisions; reopen only after a material change, with a reason. Consolidate pending questions.',
@@ -299,7 +300,7 @@ export interface ManagerRelationInputs {
 /** 归属参数：issue 与 newIssue 必有其一（设备校验）；relatedIssues 可选。 */
 export interface ManagerIssueOwnerInputs {
   issue?: ManagerIssueNumber
-  newIssue?: { title: string; summary?: string }
+  newIssue?: { title: string; summary?: string; origin?: ManagerIssueOrigin }
   relatedIssues?: ManagerIssueNumber[]
 }
 /** 经理派线另可 noIssue；三者恰有其一。 */
@@ -358,6 +359,7 @@ export interface ManagerToolArguments extends ManagerChatToolArguments {
   issue_create: ManagerRelationInputs & {
     title: string
     body?: string
+    origin?: ManagerIssueOrigin
     summary?: string
     relatedIssues?: ManagerIssueNumber[]
     wait?: ManagerIssueWaitInput
@@ -371,6 +373,7 @@ export interface ManagerToolArguments extends ManagerChatToolArguments {
     patch: {
       title?: string
       body?: string
+      origin?: ManagerIssueOrigin
       summary?: string
       wait?: ManagerIssueWaitInput | null
       /** 已处理失败的线的 threadId */
@@ -446,6 +449,7 @@ export interface ManagerToolArguments extends ManagerChatToolArguments {
 export interface ManagerIssueSummaryRow {
   id: ManagerIssueNumber
   title: string
+  origin?: ManagerIssueOrigin
   state: ManagerIssueState
   stateWhy: ManagerIssueStateWhy
   summary: string | null

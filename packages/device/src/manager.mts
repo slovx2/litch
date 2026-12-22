@@ -556,8 +556,10 @@ export class DeviceManagers {
       const v2Patch = method === MANAGER_ISSUE_METHOD.update ? fields(v2Params.patch ?? {}) : {}
       if (
         !issueV2Declared &&
-        (['issue', 'groupBy', 'summary', 'relatedIssues', 'wait'].some((key) => key in v2Params) ||
-          ['summary', 'wait', 'ackFailure'].some((key) => key in v2Patch))
+        (['issue', 'groupBy', 'summary', 'relatedIssues', 'wait', 'origin'].some(
+          (key) => key in v2Params,
+        ) ||
+          ['summary', 'wait', 'ackFailure', 'origin'].some((key) => key in v2Patch))
       )
         throw v2Required()
       if (!issuesDeclared)

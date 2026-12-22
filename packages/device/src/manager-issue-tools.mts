@@ -161,6 +161,7 @@ export function issueSummary(owner: DeviceManagers, managerId: string) {
       return {
         id: head.id,
         title: head.title,
+        ...(head.origin ? { origin: head.origin } : {}),
         state: head.state,
         stateWhy: head.stateWhy,
         summary: head.summary?.text ?? null,

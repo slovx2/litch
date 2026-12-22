@@ -407,6 +407,7 @@ const headV2 = (
   id,
   title,
   author: 'manager',
+  origin: 'other',
   revision: 2,
   createdAt: T0,
   unread: false,
@@ -553,6 +554,7 @@ const heads = {
     updatedAt: T0 + 3 * DAY,
     createdAt: T0 + 2 * HOUR,
     latest: e.x3Status,
+    origin: 'github',
     sources: ['github'],
     replyOwed: true,
     todos: { open: 1, total: 1 },
@@ -565,6 +567,7 @@ const heads = {
     updatedAt: T0 + 7 * HOUR,
     createdAt: T0 + 6 * HOUR,
     author: 'user',
+    origin: 'user',
     latest: e.x8Comment,
   }),
   x6: headV2('X-6', '设备离线重连', {
@@ -612,6 +615,7 @@ const counts = {
   noneNeeds: 2,
   untriaged: 0,
   needsYou: 5,
+  byOrigin: { feishu: 0, github: 1, user: 1, manager: 0, other: 3 },
 }
 const byId = (id: string) => {
   const found = objects.find((one) => one.id === id)
@@ -675,6 +679,7 @@ const after = {
       state: heads.x1.state,
       stateWhy: heads.x1.stateWhy,
       stateSince: heads.x1.stateSince,
+      ...(heads.x1.origin ? { origin: heads.x1.origin } : {}),
       summary: null,
       latest: heads.x1.latest,
       needs: heads.x1.needs,

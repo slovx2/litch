@@ -10,6 +10,7 @@ import type {
   ExternalTriageResult,
   ExternalWriteReceipt,
 } from '../../protocol/src/external-sources.mjs'
+import type { ManagerIssueOrigin } from '../../protocol/src/manager-issue-v2.mjs'
 import type { ManagerIssue } from '../../protocol/src/manager-issues.mjs'
 
 /** 平台当前对象状态，时间单位为秒；不保存正文。 */
@@ -152,6 +153,7 @@ export type ExternalTriageCommit = {
       body: string
       evidence: ExternalTriageEvidence
       summary?: string
+      origin?: ManagerIssueOrigin
     }
   | {
       action: 'merge'

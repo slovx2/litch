@@ -14,7 +14,7 @@
       }
     }
   },
-  "undeclared": "新方法返回 extensionRequired；第二版字段（state、summary、needs、issue、relatedIssues、todos、contents、issueOverview、head）不发给未声明的连接，issue/changed 的 change=state、membership 也不发（改发 change=updated）。未声明的连接按旧形状投影：X-n 的 status 由四态映射（进行中 in_progress、卡住 blocked、等你 open、已完成和已并入 resolved、放弃 closed），waiting 由四态映射（等你 user，其余未结束 agent）；跟进开关接受但不起作用，回读总是 on；改 status 时 resolved/closed 按结束处理，已结束时改回 open 按重开处理，其余接受但不改变任何东西；board.items 按旧事项形状投影待办（open 且负责者是线 running，其余 open backlog，done done，dropped deferred）。快速记录、归属、时间线对它们不可见。",
+  "undeclared": "新方法返回 extensionRequired；第二版字段（state、summary、needs、origin、issue、relatedIssues、todos、contents、issueOverview、head）不发给未声明的连接，issue/changed 的 change=state、membership 也不发（改发 change=updated）。未声明的连接按旧形状投影：X-n 的 status 由四态映射（进行中 in_progress、卡住 blocked、等你 open、已完成和已并入 resolved、放弃 closed），waiting 由四态映射（等你 user，其余未结束 agent）；跟进开关接受但不起作用，回读总是 on；改 status 时 resolved/closed 按结束处理，已结束时改回 open 按重开处理，其余接受但不改变任何东西；board.items 按旧事项形状投影待办（open 且负责者是线 running，其余 open backlog，done done，dropped deferred）。快速记录、归属、时间线对它们不可见。",
   "rules": [
     "归属唯一、相关随意：D-n、R-n、P-n、S-提案、I-n 待办和线（thread:<threadId>）各至多一个归属 X-n（issue），条目和线可相关到其他 X-n（relatedIssues），X-n 之间只能相关。相关到自己的归属 issue 时忽略。待办只有归属，不能相关。",
     "新建决策、请你做、报告、待办和经理提的建议卡必须给 issue 或 newIssue；经理派线（start 的 user_asked、hand_off）必须给 issue、newIssue 或 noIssue:true 之一。缺省时拒绝并列出最近活跃的 10 个未结束 X-n。设备永不自动新建 issue。",
@@ -35,7 +35,8 @@
     "快速记录 capture：标题取首行（超过 120 字符截断、整行进正文），其余行进正文，capture.raw 存原文；作者用户；同一 idempotencyKey 返回同一个 X-n。经理之后对它做了 issue_update、issue_merge、issue_close 或挂了条目，设备置 capture.triaged=true。",
     "未结束 X-n 上的用户评论、改标题或正文总是排进投递并叫醒经理；已结束 X-n 上的不叫醒，重开会叫醒。",
     "升级迁移后每个未结束的经理收到一次 issue-v2-migrated 事件（正文见 managerIssueMigratedText）。",
-    "模型工具 litch_manager.summary 是看板首页：保留全部未结束 X-n；待答决策、待处理请求、未读报告、待开始建议、活跃线、孤立待办和未整理记录每类最多 20 条并给出余量，历史条目只计数。新增只读工具 board_list {kind, issue?, status?, cursor?, limit?} 复用 issues/query 和 objects/list 的分页查询，返回 entries（id、title、status、issue、revision）、total 和 nextCursor；issue=none 查未归类条目或待办。此行为不改客户端 RPC。"
+    "模型工具 litch_manager.summary 是看板首页：保留全部未结束 X-n；待答决策、待处理请求、未读报告、待开始建议、活跃线、孤立待办和未整理记录每类最多 20 条并给出余量，历史条目只计数。新增只读工具 board_list {kind, issue?, status?, cursor?, limit?} 复用 issues/query 和 objects/list 的分页查询，返回 entries（id、title、status、issue、revision）、total 和 nextCursor；issue=none 查未归类条目或待办。此行为不改客户端 RPC。",
+    "单一来源分类 origin（feishu、github、user、manager、other）随 X-n 详情与列表头返回，不替代 source 证据或 sources 外部关联，也不影响外部绑定、回帖义务、作者或历史参与关系。默认用户快记/直接创建为 user、经理自发为 manager、飞书与 GitHub 外部入站分别为 feishu 与 github；经理在 issue_create 或各类 newIssue 中指定 origin=user 表示代建（author=manager 且 origin=user）。无 origin 的历史记录按明确证据归类：用户直接创建或快记归 user，有外部绑定归对应平台，无依据（尤其无法区分是否代建的旧经理记录）归 other；人工经 issue/update patch.origin 修改后的来源优先，已结束 X-n 也可修改且不改状态，修改写入 edited 时间线（fields 含 origin，并带 origin:{from,to}）。issues/query 新增 origins 多选 OR 筛选（去重按五类排序，空或全选视为不限，生效时不拆外部组），counts 新增 byOrigin 统计全部未结束 X-n 各来源数量（含外部，不受 states、origins、audience 与分页影响，应用其余筛选）。"
   ],
   "parts": [
     {
@@ -64,7 +65,7 @@
         "litch/manager/board/read",
         "litch/manager/lines/read"
       ],
-      "description": "仅新增可选字段：issue/read 的 contents 与第二版 X-n 字段；issue/create 的 summary、relatedIssues、wait；issue/update 的 patch.summary、wait、ackFailure；objects/list 与 issues/list 的 issue、groupBy 与列表头的归属；issues/query counts 的 noneNeeds；X-n 详情的 replyOwed；issues/query 的 ids（按编号批量取列表头，最多 50 个，不分页）；board/summary 的 issueOverview；board/read 的 todos；条目、线上的 issue、relatedIssues。"
+      "description": "仅新增可选字段：issue/read 的 contents 与第二版 X-n 字段（含 origin）；issue/create 的 summary、relatedIssues、wait、origin；issue/update 的 patch.summary、wait、ackFailure、origin；objects/list 与 issues/list 的 issue、groupBy 与列表头的归属；issues/query 的 origins 与 counts 的 noneNeeds、byOrigin；X-n 详情的 replyOwed；issues/query 的 ids（按编号批量取列表头，最多 50 个，不分页）；board/summary 的 issueOverview；board/read 的 todos；条目、线上的 issue、relatedIssues。"
     },
     {
       "kind": "ServerNotification",

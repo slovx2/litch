@@ -13,6 +13,7 @@ import {
   type ManagerIssueHeadV2,
   type ManagerIssueMembership,
   type ManagerIssueNumber,
+  type ManagerIssueOrigin,
   type ManagerTodoId,
   managerIssueCapturedText,
   managerIssueMemberKind,
@@ -42,7 +43,7 @@ import { ManagerChat } from './manager-chat.mjs'
 import type { IssueBodyV2 } from './manager-issue-facts.mjs'
 import type { ManagerIssueV2PendingInput } from './manager-issue-migrate.mjs'
 import { issueQuery } from './manager-issue-query.mjs'
-import { validSummary, validWait } from './manager-issue-writes.mjs'
+import { validOrigin, validSummary, validWait } from './manager-issue-writes.mjs'
 import { addRelations, projectedRelations } from './manager-relations.mjs'
 import { isRequest } from './manager-requests.mjs'
 import { managerNow } from './manager-store.mjs'
@@ -117,6 +118,7 @@ export class ManagerIssues {
   }
   /** 已处在接单事务内；沿用现有关系和用户未读索引。 */
   onExternalCreated(managerId: string, issueId: ExternalIssueId, summary?: string): void {
+    const body = this.writes.body(managerId, issueId) as IssueBodyV2
     this.owner.issueEvents.append(
       managerId,
       issueId,
@@ -124,8 +126,9 @@ export class ManagerIssues {
       'created',
       { kind: 'manager' },
       {
-        title: (this.writes.body(managerId, issueId) as IssueBodyV2).title,
+        title: body.title,
         via: 'external',
+        origin: body.origin ?? 'github',
       },
     )
     if (summary !== undefined) this.writes.setSummary(managerId, issueId, summary, 'manager', false)
@@ -300,6 +303,7 @@ export class ManagerIssues {
       noReply: _n,
       blockedReason: _br,
       status: _status,
+      origin: _origin,
       ...rest
     } = raw
     const issue: ManagerIssue = {
@@ -309,6 +313,7 @@ export class ManagerIssues {
       state: head.state,
       stateWhy: head.stateWhy,
       stateSince: head.stateSince,
+      ...(head.origin ? { origin: head.origin } : {}),
       summary: head.summary,
       latest: head.latest,
       needs: head.needs,
@@ -963,6 +968,7 @@ export class ManagerIssues {
       'managerId',
       'title',
       'body',
+      'origin',
       'summary',
       'relatedIssues',
       'wait',
@@ -976,6 +982,7 @@ export class ManagerIssues {
     // 第二版没有跟进开关：旧连接传了照收，不起作用
     if (p.followUp !== undefined && p.followUp !== 'on' && p.followUp !== 'off')
       invalid('Invalid followUp.')
+    const origin = p.origin === undefined ? undefined : validOrigin(p.origin)
     const summary = p.summary === undefined ? undefined : validSummary(p.summary)
     const wait = p.wait === undefined ? undefined : validWait(p.wait, managerNow())
     const relatedIssues = this.writes.issueList(managerId, p.relatedIssues, 'relatedIssues')
@@ -986,6 +993,7 @@ export class ManagerIssues {
         {
           title,
           body,
+          ...(origin !== undefined ? { origin } : {}),
           ...(summary !== undefined ? { summary } : {}),
           ...(wait ? { wait } : {}),
           ...(relatedIssues ? { relatedIssues: relatedIssues as ManagerIssueNumber[] } : {}),
@@ -1296,6 +1304,7 @@ export class ManagerIssues {
         keys(patch, [
           'title',
           'body',
+          'origin',
           'status',
           'followUp',
           'waitingOn',
@@ -1349,7 +1358,8 @@ export class ManagerIssues {
         if (before.kind === 'ordinary') {
           const id = before.id as ManagerIssueNumber
           const body = this.writes.body(managerId, id) as IssueBodyV2
-          const fieldsChanged: ('title' | 'body')[] = []
+          const fieldsChanged: ('title' | 'body' | 'origin')[] = []
+          let originChanged: { from: ManagerIssueOrigin; to: ManagerIssueOrigin } | undefined
           if (patch.title !== undefined && patch.title !== body.title) {
             body.title = text(patch.title, 'title')
             fieldsChanged.push('title')
@@ -1357,6 +1367,15 @@ export class ManagerIssues {
           if (patch.body !== undefined && patch.body !== body.body) {
             body.body = text(patch.body, 'body', false)
             fieldsChanged.push('body')
+          }
+          if (patch.origin !== undefined) {
+            const nextOrigin = validOrigin(patch.origin)
+            const prevOrigin = this.owner.issueIndex.originOf(managerId, id, body)
+            if (body.origin !== nextOrigin) body.origin = nextOrigin
+            if (nextOrigin !== prevOrigin) {
+              fieldsChanged.push('origin')
+              originChanged = { from: prevOrigin, to: nextOrigin }
+            }
           }
           if (patch.wait !== undefined) {
             if (patch.wait === null) delete body.wait
@@ -1397,14 +1416,20 @@ export class ManagerIssues {
               null,
               'edited',
               { kind: who },
-              { fields: fieldsChanged },
+              {
+                fields: fieldsChanged,
+                ...(originChanged ? { origin: originChanged } : {}),
+              },
             )
           if (patch.summary !== undefined)
             this.writes.setSummary(managerId, id, validSummary(patch.summary), who, false)
           if (actor === 'manager' && Object.keys(patch).length)
             this.writes.triaged(managerId, id, 'manager')
           this.links(managerId, id, patch, actor)
-          if (actor === 'user' && fieldsChanged.length) {
+          if (
+            actor === 'user' &&
+            fieldsChanged.some((field) => field === 'title' || field === 'body')
+          ) {
             event = this.event(managerId, this.get(managerId, id, false), actor, 'issue-updated')
           }
         }
