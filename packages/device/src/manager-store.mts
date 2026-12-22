@@ -27,7 +27,11 @@ import type { ManagerIdleCompactRecord } from '../../protocol/src/manager-idle-c
 import type { ManagerTodo } from '../../protocol/src/manager-issue-v2.mjs'
 import { assertStoreFormat, initializeStoreFormat } from '../../shared/src/store-format.mjs'
 import { ensureParent } from '../../shared/src/util.mjs'
-import { DINGTALK_MIGRATION } from './dingtalk/store.mjs'
+import {
+  DINGTALK_MANAGEMENT_MIGRATION,
+  DINGTALK_MIGRATION,
+  DINGTALK_MULTIBOT_MIGRATION,
+} from './dingtalk/store.mjs'
 import {
   EXTERNAL_ISSUE_STATUS_MIGRATION,
   EXTERNAL_RESULT_REPLY_MIGRATION,
@@ -40,7 +44,7 @@ import { FEISHU_INBOX_MIGRATION, FEISHU_REACTION_MIGRATION } from './feishu/inbo
 import { FEISHU_ISSUE_THREADS_MIGRATION } from './feishu/issue-threads.mjs'
 import { FEISHU_OUTBOX_MIGRATION } from './feishu/outbox.mjs'
 import { SPEECH_POLICIES_MIGRATION } from './feishu/speech-policy.mjs'
-import { FEISHU_APPS_MIGRATION } from './feishu/store.mjs'
+import { FEISHU_APPS_MIGRATION, FEISHU_SERVICES_MIGRATION } from './feishu/store.mjs'
 import { FEISHU_GRANTS_MIGRATION } from './feishu/user-grants.mjs'
 import { MANAGER_BOARD_TRANSFER_MIGRATION } from './manager-board-transfer.mjs'
 import { migrateManagerIssueChat, migrateManagerIssueV2 } from './manager-issue-migrate.mjs'
@@ -92,6 +96,9 @@ const MIGRATIONS = [
   FEISHU_ISSUE_THREADS_MIGRATION + EXTERNAL_THREAD_REPLIES_MIGRATION,
   migrateManagerIssueChat,
   DINGTALK_MIGRATION,
+  DINGTALK_MULTIBOT_MIGRATION,
+  FEISHU_SERVICES_MIGRATION,
+  DINGTALK_MANAGEMENT_MIGRATION,
 ] as const satisfies readonly (string | ((db: DatabaseSync) => void))[]
 const runMigration = (db: DatabaseSync, step: (typeof MIGRATIONS)[number]) =>
   typeof step === 'string' ? db.exec(step) : step(db)

@@ -1,4 +1,5 @@
 import { MANAGER_IDLE_COMPACT_EXTENSION } from '../../protocol/src/manager-idle-compact.mjs'
+import { SKILL_ISOLATION_CAPABILITY } from '../../protocol/src/restricted-rules.mjs'
 import { AGY_MANAGER_TAKEOVER } from '../../protocol/src/resume-tools.mjs'
 import { CODEX_PROTOCOL_VERSION } from '../../shared/src/runtime-version.mjs'
 import pkg from '../package.json' with { type: 'json' }
@@ -37,7 +38,9 @@ export function runtimeInfo(
     // 同一个 clientUserMessageId 再发一遍回的是同一个回合（AcpServer.start）
     capabilities: [
       'submission.idempotency',
-      ...(id === 'agy' && caps?.systemPromptAppend && caps.resume ? [AGY_MANAGER_TAKEOVER] : []),
+      ...(id === 'agy' && caps?.systemPromptAppend && caps.resume
+        ? [AGY_MANAGER_TAKEOVER, SKILL_ISOLATION_CAPABILITY]
+        : []),
     ],
     releaseReady: false,
     ...declaration,

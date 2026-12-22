@@ -66,10 +66,10 @@ async function setup(t: TestContext) {
   })
   await until(() => pi.running(threadId), '经理第一个回合')
   const current = (await h.admin.call(M.appGet, { appId: APP })).app
-  await h.admin.call(M.appUpdate, {
+  await h.admin.call(M.routeSet, {
     appId: APP,
     expectedRevision: current.revision,
-    managerId: manager.id,
+    target: { targetKind: 'manager', managerId: manager.id, allowOthersConfirmed: true },
   })
   const chat = (await h.admin.call(M.chatGet, { appId: APP, chatId: GATED })).chat
   await h.admin.call(M.chatAccess, {
@@ -136,6 +136,7 @@ test('配对：没绑定的私聊只回配对码、不落库，限流；按码�
   const replies = botSaid(CAROL)
   assert.equal(replies.length, 1)
   const text = JSON.parse(replies[0]?.content ?? '{}').text as string
+  assert.match(text, /^【Litch】.*\n.*in Litch\./)
   const code = codeIn(text)
   assert.ok(code)
   assert.doesNotMatch(`${code[1]}${code[2]}`, /[01ILO]/)
@@ -171,7 +172,10 @@ test('配对：没绑定的私聊只回配对码、不落库，限流；按码�
   assert.equal(binding.approver, true, '第一个绑定的人默认是审批人')
   assert.equal(binding.name, '示例用户丙')
   await feishu.bindings.idle()
-  assert.match(JSON.parse(botSaid(CAROL).at(-1)?.content ?? '{}').text, /已绑定/)
+  assert.match(
+    JSON.parse(botSaid(CAROL).at(-1)?.content ?? '{}').text,
+    /^【Litch】已绑定，之后的私聊消息会交给经理处理。\nYou are now paired. Your direct messages will go to the manager\.$/,
+  )
   assert.equal((await h.admin.call(M.appGet, { appId: APP })).app.pendingPairings, undefined)
   const again = await h.admin.fails(M.bindingApprove, { appId: APP, code: code[0] })
   assert.equal(again.message, 'feishu_pairing_not_found', '码用过就失效')

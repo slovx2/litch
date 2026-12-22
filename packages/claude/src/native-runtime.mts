@@ -42,6 +42,7 @@ applyPromptCacheTtl()
 // CLI 来自宿主安装；Worker 仍通过独立 CLAUDE_CONFIG_DIR 提供配置和认证。
 
 import type { OnElicitation, Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import { isolatedSkills } from '../../protocol/src/restricted-rules.mjs'
 import { resolveAutomationTools } from '../../shared/src/automation-tools.mjs'
 import { apiRetryOf } from './api-retry.mjs'
 import { type ApprovalPolicy, allowsApproval, toolApprovalFlow } from './approval-policy.mjs'
@@ -1862,7 +1863,8 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
       },
       context.sessionThreadId ?? context.threadId,
     )
-    const inbox = context.claudeBackend !== 'tui' && claudeCrossSessionInbox()
+    const isolated = isolatedSkills(context.dynamicTools)
+    const inbox = !isolated && context.claudeBackend !== 'tui' && claudeCrossSessionInbox()
     const opts: Record<string, unknown> = {
       abortController: abort,
       pathToClaudeCodeExecutable: cli,
@@ -1871,7 +1873,8 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
       // 子代理的正文与思考也带父工具调用 ID 转发，用于投影到子线程。
       forwardSubagentText: true,
       cwd: context.cwd,
-      settingSources: claudeSettingSources(),
+      settingSources: isolated ? [] : claudeSettingSources(),
+      ...(isolated ? { skills: [] } : {}),
       // 模型请求失败时用 CLI 自己的重试（默认最多 10 次，harness 环境里配了 CLAUDE_CODE_MAX_RETRIES 以它为准）：
       // 它只在这次请求还没出过助手消息时重试，工具不会重跑；重试的进度和作废的半截回答见 apiRetry
       env: {
@@ -1906,7 +1909,7 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
         // Skill 的内联 shell 不经过 Bash hook；受限会话只能通过常规工具执行命令。
         ...(needsStrictSkillShell(context) ? { disableSkillShellExecution: true } : {}),
         ...(context.skillOverrides ? { skillOverrides: context.skillOverrides } : {}),
-        ...(context.disableBundledSkills ? { disableBundledSkills: true } : {}),
+        ...(isolated || context.disableBundledSkills ? { disableBundledSkills: true } : {}),
         ...(threadHeader.ANTHROPIC_CUSTOM_HEADERS ? { env: threadHeader } : {}),
         // 别的会话发来的消息一律直接投递：不设时 CLI 按权限档位扣住不一致的，SDK 起的会话批不了，过期就丢了
         ...(inbox ? { crossSessionInbound: 'accept' } : {}),
@@ -1915,9 +1918,16 @@ export class NativeClaudeRuntime implements ClaudeRuntime {
       // 收件箱用会话的固定地址（peer-inbox-socket.mts）：换了进程，别处记下的地址照样发得到
       extraArgs: {
         'replay-user-messages': null,
+        ...(isolated ? { 'disable-slash-commands': null } : {}),
         ...(inbox && inboxSocket ? { 'messaging-socket-path': inboxSocket } : {}),
       },
-      disallowedTools: ['CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup'],
+      disallowedTools: [
+        'CronCreate',
+        'CronDelete',
+        'CronList',
+        'ScheduleWakeup',
+        ...(isolated ? ['Skill', 'Agent'] : []),
+      ],
       stderr: (data: string) => process.stderr.write(data),
       onElicitation: (async (request, { signal }) => {
         const pending = await current()

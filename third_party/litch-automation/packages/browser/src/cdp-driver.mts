@@ -10,6 +10,7 @@ import type {
 } from '../../automation-contracts/src/browser.mjs'
 import type { JsonValue, SessionScope } from '../../automation-contracts/src/runtime.mjs'
 import { newRefBook } from './browser/ax.mjs'
+import { isUrlAllowedByStrictDomainAllowlist } from './browser/domain-allowlist.mjs'
 import type { Call, TabState } from './browser/executor.mjs'
 import { guardedPage } from './browser/guarded-page.mjs'
 import type { BrowserPage } from './browser/model.mjs'
@@ -48,14 +49,26 @@ export function createCdpDriver(options: CdpDriverOptions): BrowserDriverRuntime
       throw new Error('Browser host is unavailable or belongs to another host.')
   }
   const permitted = (page: BrowserPage, url: string, turn: string) => {
+    const owner = page.info().owner
+    const session = sessionKey(owner.deviceId, owner.threadId)
+    const configured =
+      typeof options.strictDomainAllowlist === 'function'
+        ? options.strictDomainAllowlist({
+            deviceId: owner.deviceId,
+            threadId: owner.threadId,
+            turnId: turn,
+          })
+        : options.strictDomainAllowlist
+    if (configured !== undefined && !isUrlAllowedByStrictDomainAllowlist(url, configured)) {
+      return false
+    }
+    for (const allowlist of sites.strictAllowlists?.(session, turn) ?? []) {
+      if (!isUrlAllowedByStrictDomainAllowlist(url, allowlist)) return false
+    }
     const approve = options.requiresApproval ?? needsApproval
     if (!approve(url)) return true
-    const origin = originOf(url),
-      owner = page.info().owner
-    return (
-      !!origin &&
-      sites.verdict(sessionKey(owner.deviceId, owner.threadId), turn, origin) === 'allow'
-    )
+    const origin = originOf(url)
+    return !!origin && sites.verdict(session, turn, origin) === 'allow'
   }
   let extraGate: (page: BrowserPageInfo, url: string) => boolean = () => true
   host.setNavigationGate((page, url) => {
@@ -305,6 +318,8 @@ export function createCdpDriver(options: CdpDriverOptions): BrowserDriverRuntime
       page.setAgentActive(true)
       const loaded = await abortable(page.load(url, timeout), op.signal)
       pageFor(id, op)
+      if (!permitted(page, page.info().url, op.scope.turnId))
+        throw new Error('Navigation redirected outside the approved domain allowlist.')
       records.delete(id)
       return loaded.ok ? { ok: true } : { ok: false, reason: loaded.error ?? 'Navigation failed.' }
     },
@@ -315,6 +330,8 @@ export function createCdpDriver(options: CdpDriverOptions): BrowserDriverRuntime
       page.setAgentActive(true)
       const loaded = await abortable(page.history(action, timeout), op.signal)
       pageFor(id, op)
+      if (!permitted(page, page.info().url, op.scope.turnId))
+        throw new Error('Navigation moved outside the approved domain allowlist.')
       records.delete(id)
       return loaded.ok ? { ok: true } : { ok: false, reason: loaded.error ?? 'Navigation failed.' }
     },

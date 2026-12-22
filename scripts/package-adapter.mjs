@@ -1,22 +1,24 @@
 // 出适配器的独立发布包：解开就能用，机器上不用另装 Node 和 Go。给远程设备和不用 Homebrew 的人。
 //
 //   node scripts/package-adapter.mjs [--target 目标[,目标…]] [--out 目录]
-//     --target   linux-x64、linux-arm64、darwin-arm64，逗号隔开可以给多个；host 是本机，all 是三个都出。默认 host
+//     --with-computer-use   集成包携带工作机助手和桌面探针；缺少原生组件时失败。darwin-x64 仅显式指定。
+//     --target   linux-x64、linux-arm64、darwin-arm64、darwin-x64、win32-x64，逗号隔开可以给多个；host 是本机，all 是全部都出。默认 host
 //     --out      产物放哪，默认 .artifacts/release
 //     --go-from、--device-from   同 apps/desktop/scripts/stage-adapter.mjs：工作区里这两处正被改到一半时，
 //                指到一份已提交版本的导出副本上（做法见 scripts/client-local-fixture.mjs 开头）
 //   先在仓库根目录 npm run build。
 //
 // 产物：
-//   codex-harness-adapter-<版本>-<系统>-<架构>.tar.gz
+//   codex-harness-adapter-<版本>-<系统>-<架构>.tar.gz   （linux-x64、linux-arm64、darwin-arm64）
+//   codex-harness-adapter-<版本>-win32-x64.zip          （Windows）
 //   codex-harness-adapter-SHA256SUMS.txt   这次出的每个压缩包一行，sha256sum 认的格式
-//   install.sh                              安装脚本的副本，发布时和压缩包一起挂到发布页
+//   install.sh                              安装脚本的副本（有 Unix 目标时附带，发布时和压缩包一起挂到发布页）
 //
 // 压缩包里（最外面一层目录和压缩包同名）：
-//   bin/codex-harness-adapter   入口（scripts/adapter-launcher.sh）：找到真实的位置，把参数原样交给 libexec 里的命令行
-//   bin/litch-machine           同一个入口脚本，按这个名字调用时是 machine 子命令（短名）
-//   libexec/                    暂存出来的适配器，和桌面应用自带的那份是同一份实现（scripts/adapter-stage.mjs）
-//   install.sh                  安装脚本，装好之后升级、卸载还用得着
+//   bin/codex-harness-adapter[.cmd]   入口（scripts/adapter-launcher.sh / .cmd）：找到真实的位置，把参数原样交给 libexec 里的命令行
+//   bin/litch-machine[.cmd]           同一个入口脚本，按这个名字调用时是 machine 子命令（短名）
+//   libexec/                          暂存出来的适配器，和桌面应用自带的那份是同一份实现（scripts/adapter-stage.mjs）
+//   install.sh                        安装脚本（仅 Unix 目标），装好之后升级、卸载还用得着
 //   LICENSE、THIRD_PARTY_NOTICES.md
 //
 // 可以在一台机器上出别的系统和架构的包：命令行是 Go 交叉编译的，Node 取对应的官方包，
@@ -43,15 +45,20 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import { createGzip } from 'node:zlib'
+import { stageComputerUse } from './adapter-computer-use.mjs'
 import { megabytes, stageAdapterTree } from './adapter-stage.mjs'
+import { writeZipDirectory } from './zip-archive.mjs'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
 
 /** 出哪些系统和架构的包 */
-export const TARGETS = ['linux-x64', 'linux-arm64', 'darwin-arm64']
+export const TARGETS = ['linux-x64', 'linux-arm64', 'darwin-arm64', 'win32-x64']
 /** 校验和清单的名字。不带版本号：安装脚本先取它，从里面的文件名知道最新是哪一版 */
 export const CHECKSUMS = 'codex-harness-adapter-SHA256SUMS.txt'
 export const packageName = (version, target) => `codex-harness-adapter-${version}-${target}`
+export const archiveExtension = (target) => (target.startsWith('win32-') ? 'zip' : 'tar.gz')
+export const archiveName = (version, target) =>
+  `${packageName(version, target)}.${archiveExtension(target)}`
 
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'))
 
@@ -59,8 +66,8 @@ const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'))
  * 把一个目标的包摆出来（还没压缩），返回它在哪、是哪一版。
  * work 是放它的地方，最好和仓库在同一个卷上：复制依赖时用得上写时复制。
  */
-export async function stageStandalone({ target, work, goFrom, deviceFrom }) {
-  if (!TARGETS.includes(target)) {
+export async function stageStandalone({ target, work, goFrom, deviceFrom, computerUse = false }) {
+  if (!TARGETS.includes(target) && target !== 'darwin-x64') {
     throw new Error(`不出 ${target} 的包。可以给的目标：${TARGETS.join('、')}`)
   }
   const [platform, arch] = target.split('-')
@@ -73,13 +80,29 @@ export async function stageStandalone({ target, work, goFrom, deviceFrom }) {
     deviceFrom,
     staticGo: true,
   })
-  const launcher = join(root, 'bin', 'codex-harness-adapter')
-  const short = join(root, 'bin', 'litch-machine')
-  cpSync(join(repo, 'scripts', 'adapter-launcher.sh'), launcher)
-  // 拷一份而不是链接：压缩包里不放链接，装的时候 ~/.local/bin 里的链接指向它
-  cpSync(join(repo, 'scripts', 'adapter-launcher.sh'), short)
-  cpSync(join(repo, 'scripts', 'install.sh'), join(root, 'install.sh'))
-  for (const file of [launcher, short, join(root, 'install.sh')]) chmodSync(file, 0o755)
+  if (computerUse) stageComputerUse(join(root, 'libexec'), target)
+  const windows = platform === 'win32'
+  const launcher = join(
+    root,
+    'bin',
+    windows ? 'codex-harness-adapter.cmd' : 'codex-harness-adapter',
+  )
+  const short = join(root, 'bin', windows ? 'litch-machine.cmd' : 'litch-machine')
+  if (windows) {
+    // 仓库里用 LF 存 .cmd（避免 git 换行符抖动），打进 Windows 包时转为 CRLF
+    const body = readFileSync(join(repo, 'scripts', 'adapter-launcher.cmd'), 'utf8').replaceAll(
+      '\n',
+      '\r\n',
+    )
+    writeFileSync(launcher, body)
+    writeFileSync(short, body)
+  } else {
+    cpSync(join(repo, 'scripts', 'adapter-launcher.sh'), launcher)
+    // 拷一份而不是链接：压缩包里不放链接，装的时候 ~/.local/bin 里的链接指向它
+    cpSync(join(repo, 'scripts', 'adapter-launcher.sh'), short)
+    cpSync(join(repo, 'scripts', 'install.sh'), join(root, 'install.sh'))
+    for (const file of [launcher, short, join(root, 'install.sh')]) chmodSync(file, 0o755)
+  }
   for (const file of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
     cpSync(join(repo, file), join(root, file))
   }
@@ -92,21 +115,27 @@ export async function stageStandalone({ target, work, goFrom, deviceFrom }) {
   }
   // 是本机的系统和架构就经入口试运行一下：入口找得到随包带的命令行
   if (platform === process.platform && arch === process.arch) {
-    const reported = execFileSync(launcher, ['version'], { encoding: 'utf8' }).trim()
+    const reported = windows
+      ? execFileSync(join(root, 'libexec', 'bin', 'codex-harness-adapter.exe'), ['version'], {
+          encoding: 'utf8',
+        }).trim()
+      : execFileSync(launcher, ['version'], { encoding: 'utf8' }).trim()
     if (reported !== `codex-harness-adapter ${version}`) {
       throw new Error(`入口报的版本是“${reported}”，应为 codex-harness-adapter ${version}`)
     }
-    // 短名就是 machine 子命令。套接字指到不存在的地方：说明照样给，不去碰这台机器上在跑的设备服务
-    const help = execFileSync(short, ['--help'], {
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        CHA_LANG: 'en',
-        LITCH_DEVICE_SOCKET: join(root, 'no-such-device.sock'),
-      },
-    })
-    if (!help.startsWith('litch-machine: ')) {
-      throw new Error(`短名 litch-machine 的说明不对：${help.slice(0, 200)}`)
+    if (!windows) {
+      // 短名就是 machine 子命令。套接字指到不存在的地方：说明照样给，不去碰这台机器上在跑的设备服务
+      const help = execFileSync(short, ['--help'], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          CHA_LANG: 'en',
+          LITCH_DEVICE_SOCKET: join(root, 'no-such-device.sock'),
+        },
+      })
+      if (!help.startsWith('litch-machine: ')) {
+        throw new Error(`短名 litch-machine 的说明不对：${help.slice(0, 200)}`)
+      }
     }
   }
   return { root, target, version, staged }
@@ -185,22 +214,27 @@ async function sha256Of(file) {
   return hash.digest('hex')
 }
 
-/** 把摆好的包压成 <名字>.tar.gz 放进 outDir，返回文件名、大小和 SHA-256。level 是压缩的力度，发布用最大的 */
+/** 把摆好的包压成归档（Unix 为 .tar.gz，Windows 为 .zip）放进 outDir，返回文件名、大小和 SHA-256。level 是压缩的力度，发布用最大的 */
 export async function writeArchive(staged, outDir, level = 9) {
   const name = packageName(staged.version, staged.target)
-  const file = join(outDir, `${name}.tar.gz`)
+  const filename = archiveName(staged.version, staged.target)
+  const file = join(outDir, filename)
   mkdirSync(outDir, { recursive: true })
   // 条目的时间：给了 SOURCE_DATE_EPOCH 就用它，同一份源码出来的包才可能一样
   const mtime = Number(process.env.SOURCE_DATE_EPOCH) || Math.floor(Date.now() / 1000)
-  async function* archive() {
-    yield* tarEntries(staged.root, name, mtime)
-    // 结尾是两个全零的块
-    yield Buffer.alloc(1024)
+  if (archiveExtension(staged.target) === 'zip') {
+    writeZipDirectory(staged.root, name, file, { mtime, level })
+  } else {
+    async function* archive() {
+      yield* tarEntries(staged.root, name, mtime)
+      // 结尾是两个全零的块
+      yield Buffer.alloc(1024)
+    }
+    await pipeline(Readable.from(archive()), createGzip({ level }), createWriteStream(file))
   }
-  await pipeline(Readable.from(archive()), createGzip({ level }), createWriteStream(file))
   return {
     file,
-    name: `${name}.tar.gz`,
+    name: filename,
     bytes: lstatSync(file).size,
     sha256: await sha256Of(file),
   }
@@ -246,6 +280,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           work,
           goFrom: option('--go-from'),
           deviceFrom: option('--device-from'),
+          computerUse: process.argv.includes('--with-computer-use'),
         })
         const archive = await writeArchive(staged, outDir)
         console.log(
@@ -258,8 +293,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       return done
     })
     writeChecksums(outDir, archives)
-    cpSync(join(repo, 'scripts', 'install.sh'), join(outDir, 'install.sh'))
-    console.log(`发布包已出：${outDir}（${archives.length} 个压缩包、${CHECKSUMS}、install.sh）`)
+    const hasUnix = [...new Set(wanted)].some((target) => !target.startsWith('win32-'))
+    if (hasUnix) cpSync(join(repo, 'scripts', 'install.sh'), join(outDir, 'install.sh'))
+    const extras = hasUnix ? `${CHECKSUMS}、install.sh` : CHECKSUMS
+    console.log(`发布包已出：${outDir}（${archives.length} 个压缩包、${extras}）`)
   } catch (error) {
     console.error(`发布包没有出成：${error.message}`)
     process.exit(1)

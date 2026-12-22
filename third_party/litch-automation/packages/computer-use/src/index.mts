@@ -8,6 +8,16 @@ import type {
   ToolResult,
   TurnScope,
 } from '../../automation-contracts/src/runtime.mjs'
+import {
+  type AppAllowlistErrorDetail,
+  AppNotAllowedError,
+  assertAppAllowed,
+  type ComputerAppAllowlist,
+  type ComputerAppTarget,
+  isAppAllowed,
+  normalizeAllowlist,
+  normalizeAppIdentifier,
+} from './app-allowlist.mjs'
 import { createComputerExecutor as createRunner } from './executor.mjs'
 import type { HelperAccess } from './executor-shared.mjs'
 import { ComputerSelfGuard } from './self-guard.mjs'
@@ -24,6 +34,14 @@ export type {
 export type { HelperAccess, HelperRequester } from './executor-shared.mjs'
 export type { ComputerPresentation, ComputerToolsOptions } from './tools.mjs'
 export { computerTools } from './tools.mjs'
+export type { AppAllowlistErrorDetail, ComputerAppAllowlist, ComputerAppTarget }
+export {
+  AppNotAllowedError,
+  assertAppAllowed,
+  isAppAllowed,
+  normalizeAllowlist,
+  normalizeAppIdentifier,
+}
 
 export interface ComputerUseOptions extends ComputerToolsOptions {
   /** 一个 runtime 只属于一个可信宿主实例。 */
@@ -31,6 +49,8 @@ export interface ComputerUseOptions extends ComputerToolsOptions {
   helper: HelperAccess
   /** M2 原子状态端口；键按 hostId 隔离。 */
   state?: StateStore
+  /** 可选的应用白名单（静态或按回合解析）；未传时保持默认行为。 */
+  appAllowlist?: ComputerAppAllowlist | ((scope: TurnScope) => ComputerAppAllowlist | undefined)
   now?(): number
   onInvocation?(call: ToolInvocation, nativeSession: string): void
   /** 由宿主收尾传输；不会寻找其他宿主或路径。 */
@@ -77,6 +97,25 @@ export function createComputerUse(options: ComputerUseOptions) {
     selfGuard: guard,
     platform: options.platform,
     presentation: options,
+    ...(options.appAllowlist !== undefined
+      ? {
+          appAllowlist:
+            typeof options.appAllowlist === 'function'
+              ? (scope) => {
+                  const resolver = options.appAllowlist as (
+                    turn: TurnScope,
+                  ) => ComputerAppAllowlist | undefined
+                  const parsed = JSON.parse(scope.threadId) as [string, string, string]
+                  return resolver({
+                    hostId: parsed[0],
+                    deviceId: parsed[1],
+                    sessionId: parsed[2],
+                    turnId: scope.turnId,
+                  })
+                }
+              : options.appAllowlist,
+        }
+      : {}),
     ...(options.now ? { now: options.now } : {}),
   })
   const active = new Map<string, Set<{ controller: AbortController; context: InvocationContext }>>()
@@ -128,6 +167,7 @@ export function createComputerUse(options: ComputerUseOptions) {
           },
           {
             signal: controller.signal,
+            ...(context.appAllowlist !== undefined ? { appAllowlist: context.appAllowlist } : {}),
             ask: async (ask) => {
               const request = {
                 id: ask.id,
@@ -153,6 +193,31 @@ export function createComputerUse(options: ComputerUseOptions) {
           },
         )
         if (controller.signal.aborted) return failure('The call was cancelled.')
+        let structuredError: ToolResult['error']
+        if (!result.success) {
+          for (const item of result.contentItems) {
+            if (item.type !== 'inputText') continue
+            try {
+              const parsed = JSON.parse(item.text) as {
+                error?: { code?: unknown; message?: unknown }
+              }
+              if (
+                parsed?.error &&
+                typeof parsed.error.code === 'string' &&
+                typeof parsed.error.message === 'string'
+              ) {
+                structuredError = {
+                  code: parsed.error.code,
+                  message: parsed.error.message,
+                  mayHaveExecuted: false,
+                }
+                break
+              }
+            } catch {
+              // 非结构化文本项跳过
+            }
+          }
+        }
         return {
           success: result.success,
           content: result.contentItems.map((item) => {
@@ -162,6 +227,7 @@ export function createComputerUse(options: ComputerUseOptions) {
               throw new Error('The helper returned an invalid image')
             return { type: 'image' as const, mimeType: match[1], data: match[2] }
           }),
+          ...(structuredError ? { error: structuredError } : {}),
         }
       } catch (error) {
         return failure(

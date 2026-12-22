@@ -19,6 +19,11 @@ import { type Args, BadArgs, objectOf, str } from './args.mjs'
 import { newRefBook, type RefBook } from './ax.mjs'
 import { runBrowserActions } from './batch.mjs'
 import { CdpRefused } from './cdp-allow.mjs'
+import {
+  domainNotAllowedDetail,
+  isUrlAllowedByStrictDomainAllowlist,
+  type StrictDomainAllowlist,
+} from './domain-allowlist.mjs'
 import { guardedPage } from './guarded-page.mjs'
 import type { BrowserHost, BrowserPage, TabOwner } from './model.mjs'
 import { type SiteBook, sessionKey } from './sites.mjs'
@@ -155,6 +160,14 @@ export const SIGNING_IN =
 export interface BrowserExecutorOptions {
   host: BrowserHost
   sites: SiteBook
+  /** 可选的按回合/会话严格域名白名单；激活时严格禁止重定向/跳转/新开页离开白名单域名 */
+  strictDomainAllowlist?:
+    | StrictDomainAllowlist
+    | ((scope: {
+        deviceId: string
+        threadId: string
+        turnId: string
+      }) => StrictDomainAllowlist | undefined)
   /**
    * 导航之前改写网址：ssh 设备上的 localhost 经端口转发打开（browser/forwarding.mts）。不给就原样
    */
@@ -167,6 +180,20 @@ export interface BrowserExecutorOptions {
 
 /** 标签在人手里 */
 class SigningIn extends Error {}
+
+/** 严格域名白名单或站点访问被拒绝，保留结构化响应供上层直接返回 */
+class AccessRefused extends Error {
+  readonly response: ClientToolCallResponse
+  constructor(response: ClientToolCallResponse) {
+    super(
+      response.contentItems
+        .filter((item) => item.type === 'inputText')
+        .map((item) => item.text)
+        .join('\n'),
+    )
+    this.response = response
+  }
+}
 
 const defaultStat = (path: string) => {
   try {
@@ -202,6 +229,8 @@ export function createBrowserExecutor(options: BrowserExecutorOptions): BrowserE
   const currents = new Map<string, string>()
   /** 会话 → 正在进行的回合（导航闸门要按回合查“这一次”的允许） */
   const turns = new Map<string, string>()
+  /** 回合级严格域名白名单缓存（随 context.strictDomainAllowlist 写入，回合结束清理） */
+  const turnAllowlists = new Map<string, StrictDomainAllowlist>()
   const ended = new Set<string>()
   const busy = new Map<string, symbol>()
   const users = userTabs(host, (id) => {
@@ -220,13 +249,58 @@ export function createBrowserExecutor(options: BrowserExecutorOptions): BrowserE
     return state
   }
 
-  // 代理在用的标签上，网页自己跳去没审批过的来源一律拦下
+  const activeAllowlists = (
+    owner: TabOwner,
+    turnId: string,
+    contextAllowlist?: StrictDomainAllowlist,
+  ): StrictDomainAllowlist[] => {
+    const session = ownerKey(owner)
+    const lists: StrictDomainAllowlist[] = []
+    const configured =
+      typeof options.strictDomainAllowlist === 'function'
+        ? options.strictDomainAllowlist({
+            deviceId: owner.deviceId,
+            threadId: owner.threadId,
+            turnId,
+          })
+        : options.strictDomainAllowlist
+    if (configured !== undefined) lists.push(configured)
+    for (const fromBook of sites.strictAllowlists?.(session, turnId) ?? []) lists.push(fromBook)
+    const fromTurn = turnAllowlists.get(JSON.stringify([session, turnId]))
+    if (fromTurn !== undefined) lists.push(fromTurn)
+    if (contextAllowlist !== undefined) lists.push(contextAllowlist)
+    return lists
+  }
+
+  const strictRefusal = (
+    url: string,
+    owner: TabOwner,
+    turnId: string,
+    contextAllowlist?: StrictDomainAllowlist,
+  ): ClientToolCallResponse | null => {
+    const lists = activeAllowlists(owner, turnId, contextAllowlist)
+    for (const allowlist of lists) {
+      if (!isUrlAllowedByStrictDomainAllowlist(url, allowlist)) {
+        const detail = domainNotAllowedDetail(url, allowlist)
+        return clientToolFailure('blocked', detail.message, { ...detail })
+      }
+    }
+    return null
+  }
+
+  // 代理在用的标签上，网页自己跳去没审批过或不在严格域名白名单内的来源一律拦下
   host.setNavigationGate((page, url) => {
+    const owner = users.controller(page) ?? page.info().owner
+    const session = ownerKey(owner)
+    const turnId = turns.get(session) ?? ''
+    const lists = activeAllowlists(owner, turnId)
+    for (const allowlist of lists) {
+      if (!isUrlAllowedByStrictDomainAllowlist(url, allowlist)) return false
+    }
     if (!needsApproval(url)) return true
     const origin = originOf(url)
     if (!origin) return false
-    const session = ownerKey(users.controller(page) ?? page.info().owner)
-    return sites.verdict(session, turns.get(session) ?? '', origin) === 'allow'
+    return sites.verdict(session, turnId, origin) === 'allow'
   })
 
   const declined = (origin: string) =>
@@ -261,6 +335,9 @@ export function createBrowserExecutor(options: BrowserExecutorOptions): BrowserE
     const turnKey = JSON.stringify([session, invocation.turnId])
     if (ended.has(turnKey)) return clientToolFailure('failed', 'This turn has ended.')
     turns.set(session, invocation.turnId)
+    if (context.strictDomainAllowlist !== undefined) {
+      turnAllowlists.set(turnKey, [...context.strictDomainAllowlist])
+    }
     const used = new Set<BrowserPage>()
     const guarded = new Map<string, ReturnType<typeof guardedPage>>()
     const lock = Symbol()
@@ -308,13 +385,7 @@ export function createBrowserExecutor(options: BrowserExecutorOptions): BrowserE
               throw new BadArgs('The tab was released or closed.')
             if (options.handover?.active(page.id)) throw new SigningIn()
             const refusal = await admitPage(page)
-            if (refusal)
-              throw new Error(
-                refusal.contentItems
-                  .filter((item) => item.type === 'inputText')
-                  .map((item) => item.text)
-                  .join('\n'),
-              )
+            if (refusal) throw new AccessRefused(refusal)
           },
           stateOf(page).documentStamp,
           () => {
@@ -355,6 +426,8 @@ export function createBrowserExecutor(options: BrowserExecutorOptions): BrowserE
     }
 
     const admit = async (url: string): Promise<ClientToolCallResponse | null> => {
+      const strict = strictRefusal(url, owner, invocation.turnId, context.strictDomainAllowlist)
+      if (strict) return strict
       if (!needsApproval(url)) return null
       const origin = originOf(url)
       if (!origin) {
@@ -454,6 +527,12 @@ export function createBrowserExecutor(options: BrowserExecutorOptions): BrowserE
         const lines = [text]
         if (
           page &&
+          !strictRefusal(
+            page.info().url,
+            owner,
+            invocation.turnId,
+            context.strictDomainAllowlist,
+          ) &&
           (!needsApproval(page.info().url) ||
             sites.verdict(session, invocation.turnId, originOf(page.info().url) ?? '') === 'allow')
         ) {
@@ -587,6 +666,7 @@ export function createBrowserExecutor(options: BrowserExecutorOptions): BrowserE
         }
       return result
     } catch (error) {
+      if (error instanceof AccessRefused) return error.response
       if (error instanceof SigningIn) return clientToolFailure('failed', SIGNING_IN)
       if (error instanceof BadArgs)
         return clientToolFailure((error as { code?: string }).code ?? 'invalid', error.message)
@@ -615,6 +695,7 @@ export function createBrowserExecutor(options: BrowserExecutorOptions): BrowserE
       } else host.release(page.id)
     }
     sites.turnEnded(session, turn.turnId)
+    turnAllowlists.delete(JSON.stringify([session, turn.turnId]))
     options.handover?.turnEnded?.(session, turn.turnId)
     if (turns.get(session) === turn.turnId) turns.delete(session)
     const current = currents.get(session)

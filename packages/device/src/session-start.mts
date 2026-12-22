@@ -46,12 +46,15 @@ import {
 export { StartRefused } from './session-capacity.mjs'
 
 import { lineInstructions } from './manager-rules.mjs'
+import { assertWithinRestrictedCwd, pruneRestrictedDynamicTools } from './restricted-session.mjs'
 import {
   childPermissions,
   currentPermission,
+  restrictedSessionPermissions,
   supportedPermissions,
 } from './session-permissions.mjs'
 import type { SessionTree } from './session-tree.mjs'
+import { PrincipalPolicyError, type TurnPrincipalPolicy } from './turn-principal-policy.mjs'
 import { isObject } from './wire.mjs'
 import { repoOf } from './worktree-git.mjs'
 import { worktreeCwd } from './worktrees.mjs'
@@ -92,6 +95,8 @@ export interface ChildSpec {
   handOffBefore?: string | null
   /** 要不要自己的工作树：真开新的，假共用父会话的目录，不给照宿主算（placement） */
   worktree?: boolean | null
+  /** 受限会话派生子任务时显式透传的来源回合策略快照（锁死原发起人身份）。 */
+  principalPolicy?: TurnPrincipalPolicy | null
 }
 
 const SANDBOX_RANK: Record<string, number> = {
@@ -211,6 +216,12 @@ function childTools(
 ): unknown[] | null {
   const extensions = Array.isArray(link.runtime?.extensions) ? link.runtime.extensions : []
   if (!extensions.includes(EXTENSION.clientTools)) return null
+  if (tree.restricted?.isRestricted(parentId)) {
+    const inherited = pruneRestrictedDynamicTools(tree.store.tools(parentId) ?? []).filter(
+      (spec) => !isPresentationSpec(spec),
+    )
+    return [...inherited, ...(link.native ? [] : [PRESENTATION_SPEC])]
+  }
   // 呈现风格看子会话建在哪个 harness 上（原生 codex 不带，按设备侧的 link.native 认），不照搬父会话的
   const inherited = (tree.store.tools(parentId) ?? []).filter(
     (spec) =>
@@ -440,7 +451,27 @@ async function createChild(
       `background is longer than ${SESSION_TOOL_LIMITS.messageChars} characters; shorten it and point to files instead.`,
     )
   const parentHarness = await tree.owner(parentId)
-  const manager = tree.managers?.lines.managerFor(parentId)
+  const parentRestricted = tree.restricted?.get(parentId) ?? null
+  let lockedParentPolicy: TurnPrincipalPolicy | null = null
+  if (parentRestricted) {
+    if (!tree.turnPolicies)
+      throw new StartRefused(
+        'blocked',
+        '[PRINCIPAL_POLICY_MISSING] Restricted session cannot derive subtasks without a policy registry.',
+      )
+    try {
+      lockedParentPolicy = spec.principalPolicy ?? tree.turnPolicies.requireTurnPolicy(parentId)
+      if (lockedParentPolicy.serviceId !== parentRestricted.serviceId) {
+        throw new PrincipalPolicyError(
+          'PRINCIPAL_POLICY_SERVICE_MISMATCH',
+          'Derived subtask policy serviceId does not match parent restricted session.',
+        )
+      }
+    } catch (error) {
+      throw new StartRefused('blocked', error instanceof Error ? error.message : String(error))
+    }
+  }
+  const manager = parentRestricted ? null : tree.managers?.lines.managerFor(parentId)
   const harness = spec.harness || manager?.dispatch.harness || manager?.harness || parentHarness
   if (!tree.host.harnesses().some((source) => source.id === harness))
     throw new StartRefused('invalid', `There is no harness "${harness}" on this device.`)
@@ -460,7 +491,9 @@ async function createChild(
   const parentThread = isObject(parentConfig?.thread) ? parentConfig.thread : null
   const link = harness === parentHarness ? parentLink : await tree.link(harness)
   mark('targetHarness')
-  const permissions = childPermissions(parentConfig, spec, link, sameAgy)
+  const permissions = parentRestricted
+    ? restrictedSessionPermissions(spec.permission ?? currentPermission(parentConfig), link)
+    : childPermissions(parentConfig, spec, link, sameAgy)
   const managerFork = spec.kind === 'fork' && Boolean(tree.managers?.store.forThread(parentId))
   // Claude 的 thread/fork 经 saveRuntimeSettings 替换动态工具；其余现有引擎会原样继承，不能假装已经隔离。
   if (managerFork && (link.native || link.runtime?.engine !== 'claude-code'))
@@ -524,11 +557,20 @@ async function createChild(
     wanted && (wanted !== parentEffort || model !== parentModel)
       ? await fitEffort(link, model, wanted)
       : wanted
-  const cwd =
+  const rawCwd =
     spec.cwd ||
     (typeof parentConfig?.cwd === 'string' ? parentConfig.cwd : null) ||
     (typeof parentThread?.cwd === 'string' ? parentThread.cwd : null)
-  const worktree = spec.worktree ?? manager?.dispatch.worktree
+  const cwd = parentRestricted
+    ? (() => {
+        try {
+          return assertWithinRestrictedCwd(parentRestricted.cwd, rawCwd ?? parentRestricted.cwd)
+        } catch (error) {
+          throw new StartRefused('blocked', error instanceof Error ? error.message : String(error))
+        }
+      })()
+    : rawCwd
+  const worktree = parentRestricted ? false : (spec.worktree ?? manager?.dispatch.worktree)
   const place = placement(tree, parentId, cwd, worktree, Boolean(spec.cwd))
   mark('settingsAndModel')
   const made =
@@ -580,6 +622,27 @@ async function createChild(
     throw new Error(`${harness} 没有给回新会话`)
   }
   const threadId = thread.id
+  if (parentRestricted && lockedParentPolicy) {
+    tree.restricted?.register(threadId, harness, {
+      sessionMode: 'restricted',
+      serviceId: parentRestricted.serviceId,
+      cwd: where ?? parentRestricted.cwd,
+      ...(parentRestricted.mountedMethods
+        ? { mountedMethods: parentRestricted.mountedMethods }
+        : {}),
+      ...(parentRestricted.mountedRules ? { mountedRules: parentRestricted.mountedRules } : {}),
+    })
+    tree.turnPolicies?.lockDerivedWork(threadId, 'subtask', {
+      threadId: parentId,
+      policy: lockedParentPolicy,
+    })
+    tree.turnPolicies?.beginTurn(
+      threadId,
+      lockedParentPolicy,
+      undefined,
+      parentRestricted.serviceId,
+    )
+  }
   if (
     sameAgy &&
     isAgyMode(permissions.permissions) &&
@@ -680,8 +743,12 @@ async function createChild(
   )
   mark('firstTurnAck')
   // 释放预占前采纳回合应答，避免通知稍迟时出现空档；turnEvent 自身去重且忽略已结束回合。
-  if (isObject(begun) && isObject(begun.turn) && begun.turn.status === 'inProgress')
+  if (isObject(begun) && isObject(begun.turn) && begun.turn.status === 'inProgress') {
+    if (parentRestricted && typeof begun.turn.id === 'string') {
+      tree.turnPolicies?.attachTurnId(threadId, begun.turn.id)
+    }
     tree.turnEvent(harness, 'turn/started', { threadId, turn: begun.turn })
+  }
   tree.host.log(
     `会话 ${parentId} 派出子会话 ${threadId}（${harness}，${spec.kind}，${origin}${branch ? `，工作树分支 ${branch}` : ''}）`,
   )

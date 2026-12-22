@@ -1,7 +1,7 @@
 import { DINGTALK_TOOLS } from '../../protocol/src/client-tools-dingtalk.mjs'
+
 // 工具形状和可重拼的规则：参数放在规则末尾的 JSON 注释中，避免从自然语言反解范围和派活设置。
 
-import { createHash } from 'node:crypto'
 import type {
   ClientToolFunctionSpec,
   ClientToolNamespaceSpec,
@@ -22,6 +22,9 @@ import { REPOSITORY_TOOLS } from '../../protocol/src/client-tools-repository.mjs
 import type { Manager } from '../../protocol/src/manager.mjs'
 import { MANAGER_SETTINGS_MARK } from '../../protocol/src/prompt-text.mjs'
 import { EXTERNAL_ANSWER_FIELDS, MANAGER_EXTERNAL_TOOLS } from './external/manager-tools.mjs'
+import { composeRules, rulesFingerprint as managerFingerprint } from './session-rules.mjs'
+
+export { managerFingerprint }
 
 type RuleSettings = Pick<Manager, 'name' | 'scope' | 'rules' | 'dispatch' | 'contact'>
 type RecordedRules = RuleSettings & { externalTools?: true; feishuTools?: true }
@@ -65,21 +68,6 @@ export function managerBundle(
     ...managerTools(manager, taskCards, external, feishu, dingtalk),
     ...(native ? [] : [PRESENTATION_SPEC]),
   ]
-}
-export function managerFingerprint(tools: unknown): string {
-  const canonical = (value: unknown): unknown =>
-    Array.isArray(value)
-      ? value.map(canonical)
-      : value && typeof value === 'object'
-        ? Object.fromEntries(
-            Object.entries(value)
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([key, entry]) => [key, canonical(entry)]),
-          )
-        : value
-  return createHash('sha256')
-    .update(JSON.stringify(canonical(tools)))
-    .digest('hex')
 }
 export const MANAGER_HANDOVER_PROMPT =
   '你接手了这个经理的工作。设备已附带权威看板索引、旧经理近期对话原文摘录和完整历史会话列表。先用 litch_manager 读取最新看板（以实时看板为准，索引只是时间点参考），再按需读取相关工作线的 pending_requests/pending_questions。如需更早上下文，用 litch_sessions.read(thread_id, turns, before_turn)（传返回的 next_cursor 或 oldest_turn_id）向前翻页读取历史会话列表里的旧经理只读对话。本次接班不新增授权、不代用户批准待答项，也不把历史讨论中的建议当成用户决定。目标 harness 加载自己的项目指令和技能，旧 harness 的私有配置与记忆不会自动迁移。You are taking over this manager. The device attached a board index snapshot, recent previous-manager transcript excerpts, and the full history thread list. Read the live board with litch_manager first (the board is authoritative; the index is a point-in-time snapshot), then read relevant workline pending_requests/pending_questions as needed. For earlier context, page backward through the read-only history threads using litch_sessions.read(thread_id, turns, before_turn) with next_cursor or oldest_turn_id. Handover grants no new authorization; do not approve user-only requests or treat historical recommendations as user decisions. The target harness loads its own project instructions and skills; previous harness private config and memory are not transferred.'
@@ -249,7 +237,7 @@ export function managerInstructions(
   feishu = false,
 ): string {
   return tagged(
-    [
+    composeRules([
       managerRoleRules(manager.scope),
       GITHUB_IDENTITY_RULE,
       managerSettingsRules(manager.dispatch, manager.contact),
@@ -257,9 +245,7 @@ export function managerInstructions(
       external || feishu ? EXTERNAL_INTAKE_RULES : '',
       external ? EXTERNAL_RULES : '',
       external ? EXTERNAL_RESULT_RULES : '',
-    ]
-      .filter(Boolean)
-      .join('\n\n'),
+    ]),
     manager,
     external,
     feishu,

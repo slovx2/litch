@@ -129,6 +129,30 @@ export class AgyCatalog {
     this.cache = null
   }
 
+  /** 受限进程保留同一账号数据入口；用户主目录与 CLI 自定义内容目录独立，不复制凭据。 */
+  isolatedProfile() {
+    const { data } = this.paths()
+    const root = join(this.home, 'restricted-home')
+    const gemini = join(root, '.gemini')
+    const profile = join(gemini, 'profile')
+    mkdirSync(profile, { recursive: true, mode: 0o700 })
+    const dataArg = relative(gemini, data)
+    if (
+      isAbsolute(dataArg) ||
+      realpathSync(root) !== resolve(root) ||
+      realpathSync(profile) !== resolve(profile)
+    )
+      throw new ProtocolError(-32603, '无法隔离 AGY 用户配置目录')
+    return {
+      root,
+      args: [
+        '--gemini-dir=.gemini',
+        '--app-data-dir=' + dataArg,
+        '--cli_dir_name=' + relative(data, profile),
+      ],
+    }
+  }
+
   /** agy 的数据目录（照 CLI 参数里的路径开关） */
   private paths() {
     const agent = resolveAgent(this.env)

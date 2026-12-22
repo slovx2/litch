@@ -10,6 +10,18 @@ export { browserApprovalSubject } from './approval-subject.mjs'
 export { runBrowserActions } from './browser/batch.mjs'
 export { CdpRefused, isAllowedCdp } from './browser/cdp-allow.mjs'
 export type {
+  DomainAllowlistErrorDetail,
+  StrictDomainAllowlist,
+  StrictDomainRule,
+} from './browser/domain-allowlist.mjs'
+export {
+  compileStrictDomainAllowlist,
+  domainNotAllowedDetail,
+  formatStrictDomainRule,
+  isUrlAllowedByStrictDomainAllowlist,
+  parseStrictDomainRule,
+} from './browser/domain-allowlist.mjs'
+export type {
   BrowserExecutor,
   BrowserExecutorOptions,
   BrowserHandover,

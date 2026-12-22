@@ -23,12 +23,25 @@ import {
   type HarnessUnavailable,
 } from '../../protocol/src/device.mjs'
 import { DEVICE_AUTOSTART_EXTENSION } from '../../protocol/src/device-autostart.mjs'
+import {
+  DEVICE_COMPUTER_USE_CONFIGURE,
+  DEVICE_COMPUTER_USE_OPEN_SETTINGS,
+  DEVICE_COMPUTER_USE_PREFIX,
+  DEVICE_COMPUTER_USE_RECHECK,
+  DEVICE_COMPUTER_USE_STATUS,
+} from '../../protocol/src/device-computer-use.mjs'
 import { DEVICE_PAIR_ERROR } from '../../protocol/src/device-pairing.mjs'
 import { DEVICE_POWER_READ } from '../../protocol/src/device-power.mjs'
 import {
   DEVICE_SETTINGS_CHANGED,
   type DeviceSettingsChangedNotification,
 } from '../../protocol/src/device-settings.mjs'
+import {
+  DIRECT_WS_INFO,
+  DIRECT_WS_PREFIX,
+  type DirectWsEndpointInfo,
+  type DirectWsPrincipal,
+} from '../../protocol/src/direct-ws.mjs'
 import {
   EXTERNAL_NOTIFICATION,
   EXTERNAL_SOURCES_EXTENSION,
@@ -92,6 +105,7 @@ import type { CodexTitles } from './codex-titles.mjs'
 import type { ManagedHarness } from './control.mjs'
 import type { DeviceTrace } from './device.mjs'
 import type { DeviceAutostart, DeviceAutostartReply } from './device-autostart.mjs'
+import type { DeviceComputerUseRuntime } from './device-computer-use-runtime.mjs'
 import { DeviceCalls, type DeviceLayer } from './device-layer.mjs'
 import { type DeviceTools, declareDeviceTools } from './device-tools.mjs'
 import type { DeviceExternalRpc } from './external/device-rpc.mjs'
@@ -121,6 +135,15 @@ import type { RecoveryActions } from './recovery-actions.mjs'
 import { Relay } from './relay.mjs'
 import type { DeviceChromeRuntime } from './remote-chrome-runtime.mjs'
 import type { RestartResume } from './restart-resume.mjs'
+import { restrictedRules } from './restricted-rules.mjs'
+import {
+  assertWithinRestrictedCwd,
+  parseRestrictedSessionSpec,
+  RESTRICTED_SESSION_FIELD,
+  type RestrictedSessionRegistry,
+  type RestrictedSessionSpec,
+  TURN_PRINCIPAL_POLICY_FIELD,
+} from './restricted-session.mjs'
 import type { DeviceReviewsRpc } from './reviews.mjs'
 import { classify } from './routes.mjs'
 import { describeDevice } from './service-info.mjs'
@@ -130,10 +153,16 @@ import { sessionTreeCall } from './session-methods.mjs'
 import {
   requireSupportedPermission,
   requiresPermissionConfirmation,
+  restrictedSessionPermissions,
 } from './session-permissions.mjs'
 import type { SessionTree } from './session-tree.mjs'
 import { DEVICE_TASK_PREFIX, type DeviceTasks } from './tasks.mjs'
 import type { ThreadIndex } from './thread-index.mjs'
+import {
+  PrincipalPolicyError,
+  parseTurnPrincipalPolicy,
+  type TurnPrincipalRegistry,
+} from './turn-principal-policy.mjs'
 import type { TurnRecoveryObserver } from './turn-recovery.mjs'
 import { unattendedReply } from './unattended.mjs'
 import { type ForwardedRequest, INTERNAL_ID_PREFIX, UpstreamLink } from './upstream.mjs'
@@ -199,7 +228,11 @@ export interface SessionHost {
     runtime: Record<string, unknown> | null,
     native: boolean,
     chromeRouting: boolean,
+    computerRouting?: boolean,
+    restricted?: boolean,
   ): Record<string, unknown>
+  restrictedSessions?: RestrictedSessionRegistry
+  turnPolicies?: TurnPrincipalRegistry
 
   turnNotices?: import('./turn-notices.mjs').TurnNotices
   readStates?: import('./thread-read-state.mjs').ThreadReadStates
@@ -264,6 +297,8 @@ export interface SessionHost {
   /** 限时授权（timedApprovals）：按会话和类别放行审批，各连接共用 */
   timedApprovals?: import('./timed-approvals.mjs').TimedApprovals
   chrome?: DeviceChromeRuntime | null
+  computerUse?: DeviceComputerUseRuntime | null
+  directWsInfo?(): DirectWsEndpointInfo | null
   /** harness 详情设置经设备进程的翻译改了配置：告诉所有声明过 harnessConfig 的连接 */
   harnessConfigChanged(params: HarnessConfigChangedNotification): void
   /** 设备设置里 `harness.<id>.env` 填了哪些变量名。没有设置功能时是空的 */
@@ -324,7 +359,11 @@ export class ClientSession implements ClientToolPeer {
   /** 握手时声明能执行的客户端工具命名空间（clientTools 扩展） */
   remoteChrome = false
   chromeTargetRouting = false
+  deviceComputerUse = false
+  computerTargetRouting = false
   clientToolNamespaces: DeclaredClientTools = NO_CLIENT_TOOLS
+  /** 经直连 WSS EdDSA JWS 核验的连接主体；非直连 WSS 连接为 null（预留给受限会话/权限策略消费） */
+  readonly principal: DirectWsPrincipal | null
   /** 握手时报的桌面端信息（声明了 litch_machine 的 Litch 带） */
   desktop: ClientToolsDesktopInfo | null = null
   /** 每个 harness 上一次报给客户端的声明，用来判断状态是不是真的变了 */
@@ -339,10 +378,16 @@ export class ClientSession implements ClientToolPeer {
   private readonly powerAvailable = new Set<string>()
 
   private readonly deviceAdmin: boolean
-  constructor(host: SessionHost, wire: Wire, deviceAdmin = false) {
+  constructor(
+    host: SessionHost,
+    wire: Wire,
+    deviceAdmin = false,
+    principal: DirectWsPrincipal | null = null,
+  ) {
     this.host = host
     this.wire = wire
     this.deviceAdmin = deviceAdmin
+    this.principal = principal
     this.relay = new Relay({
       prepareMedia: async (link, frame, request) => {
         if (frame.id != null && typeof frame.method === 'string') return false
@@ -665,6 +710,17 @@ export class ClientSession implements ClientToolPeer {
     if (method === 'litch/internal/power/activity')
       throw new ProtocolError(-32601, 'Method not found')
     if (method === 'initialize') return this.initialize(id, frame.params)
+    if (
+      method === CLIENT_TOOL_METHOD.invoke &&
+      !this.deviceAdmin &&
+      this.host.computerUse &&
+      isObject(frame.params) &&
+      frame.params.namespace === 'litch_computer'
+    )
+      throw new DeviceError(
+        'deviceAdminRequired',
+        'Computer Use requires an authorized desktop turn.',
+      )
     // 命令行（litch-machine）的两个方法不用握手：握手要为它连一遍每个 harness 的运行时
     if (method === CLIENT_TOOL_METHOD.desktops && this.state !== 'closed')
       return this.host.clientInvoke.desktops()
@@ -818,6 +874,42 @@ export class ClientSession implements ClientToolPeer {
             throw new DeviceError('unsupported', 'Device Chrome is unavailable')
           const chrome = this.host.chrome
           return chrome.refresh().then(() => chrome.status)
+        }
+        if (method.startsWith(DIRECT_WS_PREFIX)) {
+          if (!this.declared.has(EXTENSION.directWs))
+            throw new DeviceError('extensionRequired', 'directWs must be declared')
+          const info = this.host.directWsInfo?.() ?? null
+          if (method !== DIRECT_WS_INFO || !info)
+            throw new DeviceError('unsupported', 'Direct WSS endpoint is unavailable')
+          return info
+        }
+        if (method.startsWith(DEVICE_COMPUTER_USE_PREFIX)) {
+          if (!this.deviceComputerUse)
+            throw new DeviceError('extensionRequired', 'deviceComputerUse must be declared')
+          const runtime = this.host.computerUse
+          if (!runtime) throw new DeviceError('unsupported', 'Device Computer Use is unavailable')
+          if (method !== DEVICE_COMPUTER_USE_STATUS && !this.deviceAdmin)
+            throw new DeviceError(
+              'deviceAdminRequired',
+              'Computer Use settings require a device administrator.',
+            )
+          const p = frame.params === undefined ? {} : frame.params
+          if (!isObject(p)) throw new ProtocolError(-32602, 'Expected an object')
+          const count = Object.keys(p).length
+          if (method === DEVICE_COMPUTER_USE_CONFIGURE) {
+            if (count !== 1 || typeof p.enabled !== 'boolean')
+              throw new ProtocolError(-32602, 'Expected {enabled: boolean}')
+            return runtime.configure(p.enabled)
+          }
+          if (method === DEVICE_COMPUTER_USE_OPEN_SETTINGS) {
+            if (count !== 1 || (p.pane !== 'accessibility' && p.pane !== 'screenRecording'))
+              throw new ProtocolError(-32602, 'Invalid permission pane')
+            return runtime.openSettings(p.pane)
+          }
+          if (method !== DEVICE_COMPUTER_USE_STATUS && method !== DEVICE_COMPUTER_USE_RECHECK)
+            throw new ProtocolError(-32601, 'Method not found')
+          if (count !== 0) throw new ProtocolError(-32602, 'Expected empty parameters')
+          return runtime.refresh(method === DEVICE_COMPUTER_USE_RECHECK)
         }
         if (method === ATTACHMENT_WATCH_METHOD) {
           if (!this.declared.has(EXTENSION.fileAttachments))
@@ -1159,15 +1251,123 @@ export class ClientSession implements ClientToolPeer {
     // 要在新工作树里建会话（worktrees 扩展的 litchWorktree）：设备层先建工作树、换掉 cwd，参数本身不带给引擎；
     // 没声明这项扩展的连接带了也当不认识的参数丢掉
     const wantsWorktree = method === 'thread/start' && fields !== null && 'litchWorktree' in fields
+    const hasRestrictedField =
+      method === 'thread/start' && fields !== null && RESTRICTED_SESSION_FIELD in fields
+    const hasTurnPolicyField =
+      method === 'turn/start' && fields !== null && TURN_PRINCIPAL_POLICY_FIELD in fields
+    let restrictedSpec: RestrictedSessionSpec | null = null
+    if (hasRestrictedField) {
+      try {
+        restrictedSpec = parseRestrictedSessionSpec(fields[RESTRICTED_SESSION_FIELD])
+      } catch (error) {
+        throw new ProtocolError(-32602, error instanceof Error ? error.message : String(error))
+      }
+      if (/^(feishu|dingtalk):/.test(restrictedSpec.routeKey ?? '') || restrictedSpec.imOnly)
+        throw new ProtocolError(-32602, 'Feishu service routes are device-managed.')
+      if (wantsWorktree)
+        throw new ProtocolError(
+          -32602,
+          '[PRINCIPAL_POLICY_INVALID] Restricted sessions cannot create unmanaged worktrees.',
+        )
+    }
     // harness 是聚合面的扩展参数，上游没声明认识它，不能带过去
     const dropped = [
       ...(keepHarness ? [] : ['harness']),
       ...withhold,
       ...(wantsWorktree ? ['litchWorktree'] : []),
+      ...(hasRestrictedField ? [RESTRICTED_SESSION_FIELD] : []),
+      ...(hasTurnPolicyField ? [TURN_PRINCIPAL_POLICY_FIELD] : []),
     ]
     let params = fields
     if (fields && dropped.some((key) => key in fields))
       params = Object.fromEntries(Object.entries(fields).filter(([key]) => !dropped.includes(key)))
+    const restored =
+      typeof params?.threadId === 'string'
+        ? this.host.restrictedSessions?.get(params.threadId)
+        : null
+    const bypass =
+      method.startsWith('thread/queue/') ||
+      [
+        'thread/compact/start',
+        'thread/settings/update',
+        'thread/inject_items',
+        'thread/goal/set',
+      ].includes(method)
+    if (restored?.imOnly && (bypass || method.startsWith('turn/') || method === 'thread/resume')) {
+      throw new ProtocolError(
+        -32600,
+        '[PRINCIPAL_POLICY_IDENTITY_LOCKED] Feishu service turns are device-managed.',
+      )
+    }
+    // 受限会话禁止通过 thread/fork 逃逸为普通会话，也禁止在运行中通过 turn/steer 插话。
+    if (
+      params &&
+      method === 'thread/fork' &&
+      typeof params.threadId === 'string' &&
+      this.host.restrictedSessions?.isRestricted(params.threadId)
+    ) {
+      throw new ProtocolError(
+        -32600,
+        '[PRINCIPAL_POLICY_TOOL_FORBIDDEN] Restricted sessions cannot be forked into standard sessions.',
+      )
+    }
+    if (
+      params &&
+      method === 'turn/steer' &&
+      typeof params.threadId === 'string' &&
+      this.host.restrictedSessions?.isRestricted(params.threadId)
+    ) {
+      throw new ProtocolError(
+        -32600,
+        '[PRINCIPAL_POLICY_IDENTITY_LOCKED] Interjecting via turn/steer into a restricted session turn is forbidden.',
+      )
+    }
+    if (
+      restored &&
+      (restored.rules !== undefined || restored.skillDirs || restored.isolateUserSkills)
+    ) {
+      if (bypass) throw new ProtocolError(-32602, 'Restricted sessions require a verified turn.')
+      if (
+        params &&
+        (method === 'thread/resume' || method === 'turn/start') &&
+        ([
+          'dynamicTools',
+          'developerInstructions',
+          'baseInstructions',
+          'config',
+          'collaborationMode',
+          'sandbox',
+          'sandboxPolicy',
+          'permissions',
+          'approvalPolicy',
+          'cwd',
+        ].some((key) => params?.[key] != null) ||
+          (Array.isArray(params.input) && params.input.some((p) => p?.type === 'skill')))
+      )
+        throw new ProtocolError(
+          -32602,
+          'Restricted session settings and skills are device-managed.',
+        )
+    }
+    if (restrictedSpec && params) {
+      try {
+        const safeCwd = assertWithinRestrictedCwd(
+          restrictedSpec.cwd,
+          typeof params.cwd === 'string' && params.cwd.trim() ? params.cwd : restrictedSpec.cwd,
+        )
+        const requestedPermission =
+          typeof params.permissions === 'string' ? params.permissions : undefined
+        const safePerm = restrictedSessionPermissions(requestedPermission, {
+          native: link.dialect.clientToolsByDevice === true,
+          runtime: link.facts.runtime,
+        })
+        if (safeCwd !== restrictedSpec.cwd) restrictedSpec = { ...restrictedSpec, cwd: safeCwd }
+        params = { ...params, cwd: safeCwd, ...safePerm }
+      } catch (error) {
+        if (error instanceof PrincipalPolicyError) throw new ProtocolError(-32602, error.message)
+        throw error
+      }
+    }
     // 普通分叉、侧聊均为普通会话，不能继承没有身份绑定的经理工具和规则。
     if (
       params &&
@@ -1256,11 +1456,14 @@ export class ClientSession implements ClientToolPeer {
     if (params && method === 'thread/unarchive' && typeof params.threadId === 'string')
       this.host.archives.userUnarchiving(params.threadId)
     // 建会话带的 litch_sessions 换成设备进程按设置给的那份（“每回合收尾”开关、这个 harness 的“任务卡”开关，
-    // session-tree.mts 的 currentSessionTools）
+    // session-tree.mts 的 currentSessionTools）；受限会话跳过 litch_sessions 替换，交由 prepareSession 硬裁剪。
     if (params && method === 'thread/start') {
-      const tools = this.host.sessionTree.currentSessionTools(params.dynamicTools, link.harness)
-      if (tools) params = { ...params, dynamicTools: tools }
+      if (!restrictedSpec) {
+        const tools = this.host.sessionTree.currentSessionTools(params.dynamicTools, link.harness)
+        if (tools) params = { ...params, dynamicTools: tools }
+      }
       if (
+        !restrictedSpec &&
         link.dialect.clientToolsByDevice &&
         this.declared.has(EXTENSION.nativeBackgroundWake) &&
         supportsNativeBackground(link.facts.runtime?.cliBuild)
@@ -1291,10 +1494,74 @@ export class ClientSession implements ClientToolPeer {
         link.facts.runtime,
         link.dialect.clientToolsByDevice === true,
         this.remoteChrome,
+        this.deviceComputerUse,
+        restrictedSpec !== null,
       )
     // 应答回来之后要记的（一个请求只有一个 after）；没成时要收拾的
     const afterwards: ((result: unknown) => void)[] = []
     const failures: (() => void)[] = []
+    let appliedRules: string | undefined
+    if (restrictedSpec) {
+      const registeredSpec = restrictedSpec
+      afterwards.push((result) => {
+        const thread = isObject(result) ? result.thread : null
+        if (isObject(thread) && typeof thread.id === 'string') {
+          this.host.restrictedSessions?.register(
+            thread.id,
+            link.harness,
+            registeredSpec,
+            undefined,
+            appliedRules,
+          )
+        }
+      })
+    }
+    if (params && method === 'turn/start' && typeof params.threadId === 'string') {
+      const restrictedThread = this.host.restrictedSessions?.get(params.threadId)
+      // 授权只记在发起连接收到的成功应答上，订阅者、机器人唤醒和后续回合不能继承。
+      if (this.deviceAdmin && this.host.computerUse) {
+        const localEpoch =
+          this.deviceComputerUse && this.host.computerUse.status.enabled
+            ? this.host.computerUse.epoch
+            : null
+        const threadId = params.threadId
+        afterwards.push((result) => {
+          if (isObject(result) && isObject(result.turn) && typeof result.turn.id === 'string')
+            this.host.clientTools.authorizeComputerUse(
+              link.harness,
+              threadId,
+              result.turn.id,
+              localEpoch,
+            )
+        })
+      }
+      if (restrictedThread) {
+        const threadId = params.threadId
+        if (!this.host.turnPolicies) {
+          throw new ProtocolError(
+            -32600,
+            '[PRINCIPAL_POLICY_MISSING] Restricted turn policy registry is unavailable.',
+          )
+        }
+        try {
+          const policy = hasTurnPolicyField
+            ? parseTurnPrincipalPolicy(fields?.[TURN_PRINCIPAL_POLICY_FIELD])
+            : this.host.turnPolicies.requireTurnPolicy(threadId)
+          this.host.turnPolicies.beginTurn(threadId, policy, undefined, restrictedThread.serviceId)
+        } catch (error) {
+          throw new ProtocolError(-32602, error instanceof Error ? error.message : String(error))
+        }
+        afterwards.push((result) => {
+          const turn = isObject(result) && isObject(result.turn) ? result.turn : null
+          if (typeof turn?.id === 'string') {
+            this.host.turnPolicies?.attachTurnId(threadId, turn.id)
+          }
+        })
+        failures.push(() => {
+          this.host.turnPolicies?.endTurn(threadId)
+        })
+      }
+    }
     if (params && link.dialect.clientToolsByDevice) {
       const given = params
       afterwards.push((result) => {
@@ -1562,6 +1829,42 @@ export class ClientSession implements ClientToolPeer {
       !worktrees ||
       !this.declared.has(EXTENSION.worktrees)
     ) {
+      const policy =
+        restrictedSpec ?? (method === 'thread/resume' || method === 'turn/start' ? restored : null)
+      if (
+        params &&
+        policy &&
+        (policy.rules !== undefined || policy.isolateUserSkills || policy.skillDirs)
+      ) {
+        const original = params
+        return restrictedRules(
+          policy,
+          link.harness,
+          link.dialect.clientToolsByDevice === true,
+          (asked, more) => this.query(link, asked, more),
+          link.facts.runtime,
+        ).then(
+          (snapshot) => {
+            appliedRules = snapshot.fingerprint
+            if (restored && restored.rulesFingerprint !== appliedRules) {
+              for (const cleanup of failures) cleanup()
+              throw new ProtocolError(
+                -32602,
+                'Restricted skills changed. Start a new restricted thread.',
+              )
+            }
+            return proceed(
+              method === 'turn/start'
+                ? original
+                : snapshot.apply(original, method === 'thread/resume'),
+            )
+          },
+          (error) => {
+            for (const cleanup of failures) cleanup()
+            throw error
+          },
+        )
+      }
       // 重新打开工作树已经删了的会话：先把目录建回来，引擎恢复会话要那个目录在
       if (method === 'thread/resume' && life && subject && life.waiting(subject))
         return life.reopen(subject).then(() => proceed(params))
@@ -1756,12 +2059,25 @@ export class ClientSession implements ClientToolPeer {
   /** 设备信息。会话编排开着才列 sessionTree：客户端按它决定带不带 litch_sessions、出不出派子会话的界面 */
   private deviceInfo(): DeviceInfo {
     const advertised = this.host.info
-    const info = this.remoteChrome
-      ? advertised
-      : {
-          ...advertised,
-          extensions: advertised.extensions.filter((name) => name !== EXTENSION.remoteChrome),
-        }
+    const directWsEnabled = this.host.directWsInfo?.()?.enabled === true
+    const hidden = new Set<string>()
+    if (!this.remoteChrome) hidden.add(EXTENSION.remoteChrome)
+    if (!this.deviceComputerUse) hidden.add(EXTENSION.deviceComputerUse)
+    if (!this.declared.has(EXTENSION.directWs) || !directWsEnabled) hidden.add(EXTENSION.directWs)
+    const baseExtensions = advertised.extensions.filter((name) => !hidden.has(name))
+    if (
+      directWsEnabled &&
+      this.declared.has(EXTENSION.directWs) &&
+      !baseExtensions.includes(EXTENSION.directWs)
+    )
+      baseExtensions.push(EXTENSION.directWs)
+    const info = {
+      ...advertised,
+      extensions: baseExtensions,
+      ...(this.deviceComputerUse && this.host.computerUse
+        ? { computerUse: this.host.computerUse.status }
+        : {}),
+    }
     return this.host.sessionTreeOn()
       ? {
           ...info,
@@ -2053,12 +2369,18 @@ export class ClientSession implements ClientToolPeer {
     this.declared = new Set(declared)
     this.initializeParams = params
     this.remoteChrome = this.declared.has(EXTENSION.remoteChrome)
+    this.deviceComputerUse = this.declared.has(EXTENSION.deviceComputerUse)
     this.clientToolNamespaces = clientToolNamespaces(params)
     this.chromeTargetRouting =
       this.remoteChrome &&
       this.clientToolNamespaces.has('litch_browser') &&
       isObject(capabilities.litchClientTools) &&
       capabilities.litchClientTools.chromeTargetRouting === 1
+    this.computerTargetRouting =
+      this.deviceComputerUse &&
+      this.clientToolNamespaces.has('litch_computer') &&
+      isObject(capabilities.litchClientTools) &&
+      capabilities.litchClientTools.computerTargetRouting === 1
     this.desktop = this.clientToolNamespaces.size ? desktopOf(capabilities) : null
     // 退订名单在路由层生效：被退订的通知直接不转发
     this.optOut = new Set(strings(capabilities.optOutNotificationMethods))

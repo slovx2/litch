@@ -15,12 +15,22 @@ export interface ClientToolCallResponse {
   success: boolean
   contentItems: ClientToolContentItem[]
 }
-export function clientToolFailure(kind: string, message: string): ClientToolCallResponse {
+export function clientToolFailure(
+  kind: string,
+  message: string,
+  error?: Record<string, unknown>,
+): ClientToolCallResponse {
   return {
     success: false,
     contentItems: [
       { type: 'inputText', text: `[litch:${kind}] ${message}` },
-      { type: 'inputText', text: JSON.stringify({ recovery: automationRecovery(kind, message) }) },
+      {
+        type: 'inputText',
+        text: JSON.stringify({
+          ...(error ? { error } : {}),
+          recovery: automationRecovery(kind, message),
+        }),
+      },
     ],
   }
 }
@@ -126,6 +136,8 @@ export interface ClientToolContext {
 
   /** 回合被打断、连接断了、超时时会被中止 */
   signal: AbortSignal
+  /** 可信宿主按回合/会话注入的严格域名白名单；未传时保持默认行为 */
+  readonly strictDomainAllowlist?: readonly string[]
   /** 在这个会话的对话里出一张卡片等用户答复；被取消时回 null */
   ask(ask: ClientToolAsk): Promise<ClientToolAnswer | null>
   /**

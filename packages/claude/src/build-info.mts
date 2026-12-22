@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
+import { SKILL_ISOLATION_CAPABILITY } from '../../protocol/src/restricted-rules.mjs'
 import { CODEX_PROTOCOL_VERSION } from '../../shared/src/runtime-version.mjs'
 import { harnessDeclaration } from './harness-declaration.mjs'
 import { hostClaudeExecutable, hostClaudeVersion } from './host-claude.mjs'
@@ -28,6 +29,7 @@ function collectBuildInfo() {
       'submission.idempotency',
       'dynamicTools',
       'nativeSession.rollback',
+      SKILL_ISOLATION_CAPABILITY,
     ],
     releaseReady: false,
     // 结构化的声明：显示名、徽标、能力位、权限预设、支持的扩展。上面那份字符串清单原样留着。

@@ -11,19 +11,34 @@ access. No public inbound endpoint is required.
 
 On the receiving device's settings page, open **DingTalk → Robot settings**.
 A device administrator enters the AppKey, AppSecret, RobotCode, organization
-ID and receiving manager. Litch stores the credentials on that device; it does
+ID, their own employee userId and receiving manager. Litch stores the credentials on that device; it does
 not show them after saving. Bind the employees by their organization userId
 and approve each internal group by its conversation ID. Group replies require
 Litch approval by default. The administrator can allow direct replies for a
 particular group.
 
-Litch receives direct messages from bound employees and explicit robot
+By default only the owner's bound account can contact the personal assistant
+in a direct message. Older configurations without an owner stop forwarding
+until the administrator specifies one. Explicitly allow other members and
+approved groups before accepting their messages.
+
+With this option enabled, Litch receives direct messages from bound employees and explicit robot
 mentions from those employees in approved internal groups. To continue a
 request, quote the original message and mention the robot, or include its
 `DT-n` number. If several requests match, specify the number. Only content
 actually received by the robot is available. Messages missed during outages
 are not recovered; check **Coverage and outages**. Desktop and phone may be
 closed while the device service is running.
+
+## Managing multiple robots
+
+Administrators can configure multiple robots on the same device. Bind a robot
+to a personal assistant or a team service, or leave it unassigned. Only approved
+groups can use an override, and the target must be a service of that robot.
+Revoking a group removes its override. Unbind services before deleting them,
+and remove the robot's services before deleting the robot. For a connection
+test, reply with the exact code in the same direct chat. Acceptance by DingTalk
+and a verified reply are reported separately.
 
 ## Manager replies
 
@@ -54,14 +69,22 @@ data and never grant local permissions or replace Litch approvals.
 接收设备要能主动连接钉钉 HTTPS 和 WebSocket，无需公网入站。
 
 设备管理员在 **设备设置 → 钉钉 → 机器人设置** 中填写 AppKey、AppSecret、
-RobotCode、企业 ID 和接收经理。凭据只存在接收设备，保存后不回显。按企业员工
+RobotCode、企业 ID、本人员工 userId 和接收经理。凭据只存在接收设备，保存后不回显。按企业员工
 userId 绑定成员，按群会话 ID 批准内部群。群发言默认在 Litch 审批；管理员可设为
 直接发送。更换应用、企业或接收经理后须重新绑定和批准。
 
-机器人只收已绑定成员的私聊，以及他们在已批准内部群中明确 @ 机器人的消息。
+私人助手默认只接收已绑定的本人私聊。旧配置未指定本人时暂停转交，需管理员补设。
+管理员显式允许后，其他已绑定成员的私聊和已批准内部群中的明确 @ 才会转交。
 继续请求时用钉钉原生引用并 @ 机器人，或在消息中带上 `DT-n`。同时匹配多项时，
 请指定编号。覆盖页列出断线区间，断线期间错过的消息不补收。设备服务仍在运行时，
 关闭桌面和手机不影响接收。
+
+一台设备可接入多个机器人，每个机器人可绑定私人助手、团队服务或暂不分派。
+只有已批准的群可单独改派到同一机器人的其他团队服务，撤销群准入也会清除改派。
+先解除引用再删除服务，移除机器人前需先移除其服务。连接测试只给授权成员发私聊，
+请在原私聊中原样回复验证码。平台接受发送和收到本人回复分别记录。
+
+接入团队服务时，管理员可设置独立规则和只读技能名单。配置实时鉴权后，每次办理前都会重新核验发起人；未通过或超时的消息不会交给模型，提示只回原会话。
 
 Claude Code 经理空闲后会原地更新工具。其他经理如果还没有钉钉工具，在经理设置中刷新或重置。
 

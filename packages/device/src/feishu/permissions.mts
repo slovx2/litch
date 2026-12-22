@@ -22,6 +22,7 @@ export const FEISHU_SCOPES = [
   'im:chat.members:bot_access',
   // 显示名字
   'contact:user.base:readonly',
+  'contact:user.employee_id:readonly',
   // 能力自检与补申请
   'application:application:self_manage',
   'application:application:patch',

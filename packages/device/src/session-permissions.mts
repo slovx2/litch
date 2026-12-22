@@ -7,6 +7,7 @@ import {
 } from '../../protocol/src/project-permissions.mjs'
 import { ProtocolError } from '../../shared/src/protocol-contract.mjs'
 import type { EngineLink } from './engine-link.mjs'
+import { PrincipalPolicyError } from './turn-principal-policy.mjs'
 import { isObject } from './wire.mjs'
 
 export function currentPermission(config: Record<string, unknown> | null): string | null {
@@ -117,4 +118,35 @@ export function childPermissions(
   // 保留已有更严的审批要求；权限预设本身交给引擎解析。
   const approvalPolicy = requested.approvalPolicy ?? parent?.approvalPolicy
   return { permissions: permission, ...(approvalPolicy == null ? {} : { approvalPolicy }) }
+}
+
+/**
+ * 受限会话权限上限：默认最高只允许 :workspace，禁止请求 :danger-full-access；
+ * 不支持的权限或越权请求直接拒绝，绝不静默降级为默认全权限。
+ */
+export function restrictedSessionPermissions(
+  requested: string | null | undefined,
+  link: Pick<EngineLink, 'native' | 'runtime'>,
+): { permissions: string } {
+  const permission = requested ?? ':workspace'
+  if (permission === ':danger-full-access') {
+    throw new PrincipalPolicyError(
+      'PRINCIPAL_POLICY_TOOL_FORBIDDEN',
+      'Restricted sessions cannot request :danger-full-access permissions.',
+      { requested: permission },
+    )
+  }
+  const rank = permissionRank(permission)
+  const maxRank = permissionRank(':workspace')
+  if (rank === null || maxRank === null || rank > maxRank) {
+    throw new PrincipalPolicyError(
+      'PRINCIPAL_POLICY_INVALID',
+      `Restricted session permission "${permission}" is invalid or exceeds :workspace.`,
+      { requested: permission },
+    )
+  }
+  // 官方 AGY 只接受 ACP 模式。受限服务一律收紧为计划模式，绝不映射为完全访问。
+  if (!link.native && link.runtime?.engine === 'agy') return { permissions: 'acp:mode:plan' }
+  requireSupportedPermission(link, permission)
+  return { permissions: permission }
 }

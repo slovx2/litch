@@ -1,0 +1,94 @@
+{
+  "extension": "deviceComputerUse",
+  "description": "Opt-in local Computer Use runtime on the session device with explicit dual-end routing (sessionDevice | controller), deviceId/turn pinning, optional per-turn appAllowlist, and zero cross-end fallback.",
+  "clientCapabilities": {
+    "litchExtensions": [
+      "deviceComputerUse"
+    ],
+    "litchClientTools": {
+      "computerTargetRouting": 1
+    }
+  },
+  "runtimeInfo": {
+    "device.extensions": [
+      "deviceComputerUse"
+    ],
+    "device.computerUse": "DeviceComputerUseStatus (cached; extension means management support, not execution permission)"
+  },
+  "clientToDevice": {
+    "litch/deviceComputerUse/status": {
+      "params": {},
+      "result": "DeviceComputerUseStatus"
+    },
+    "litch/deviceComputerUse/configure": {
+      "params": {
+        "enabled": "boolean"
+      },
+      "deviceAdminRequired": true,
+      "result": "DeviceComputerUseStatus"
+    },
+    "litch/deviceComputerUse/openSettings": {
+      "params": {
+        "pane": "accessibility | screenRecording"
+      },
+      "deviceAdminRequired": true,
+      "result": {
+        "opened": "boolean"
+      }
+    },
+    "litch/deviceComputerUse/recheck": {
+      "params": {},
+      "deviceAdminRequired": true,
+      "result": "DeviceComputerUseStatus"
+    }
+  },
+  "deviceToClient": {
+    "litch/deviceComputerUse/changed": "DeviceComputerUseStatus"
+  },
+  "routing": {
+    "targetLocation": [
+      "sessionDevice",
+      "controller"
+    ],
+    "hardGuardrails": "Each action binds to an explicit deviceId, session, turn, and optional appAllowlist. Offline, locked, permission-denied, declined, or disconnected/reconnected targets must fail explicitly and never silently fall back to the other execution end.",
+    "authorization": "sessionDevice requires an enabled harness and an administrator-initiated turn declaring deviceComputerUse or a trusted turn binding. Restricted turns additionally require a nonempty app allowlist. Status refreshes enabled devices; recheck restarts the helper after system permission changes."
+  },
+  "DeviceComputerUseStatus": {
+    "enabled": "boolean (opt-in, persisted per state directory)",
+    "supported": "boolean",
+    "helperPresent": "boolean",
+    "condition": [
+      "unsupported",
+      "disabled",
+      "helper_missing",
+      "permission_required",
+      "locked",
+      "ready",
+      "unavailable",
+      "disconnected",
+      "error",
+      "permission_denied"
+    ],
+    "desktop": [
+      "interactive",
+      "locked",
+      "asleep",
+      "unavailable",
+      "unknown"
+    ],
+    "permissions": {
+      "accessibility": "boolean?",
+      "screenRecording": "boolean?",
+      "captureStatus": "untested | pending | ready | denied | failed (optional)",
+      "integrity": "low | medium | high | system (optional)",
+      "uacEnabled": "boolean?"
+    },
+    "tools": {
+      "computer": "boolean",
+      "harnesses": "Record<string, boolean> (effective overrides)"
+    },
+    "deviceId": "string",
+    "hostLabel": "string",
+    "platform": "string"
+  }
+}

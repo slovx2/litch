@@ -263,9 +263,9 @@ if [ "$action" = uninstall ]; then
 fi
 
 case $target in
-  linux-x64 | linux-arm64 | darwin-arm64) ;;
-  *) fail '没有给 %s 的发布包（有的是 linux-x64、linux-arm64、darwin-arm64）' \
-    'There is no release for %s (available: linux-x64, linux-arm64, darwin-arm64)' "$target" ;;
+  linux-x64 | linux-arm64 | darwin-arm64 | darwin-x64) ;;
+  *) fail '没有给 %s 的发布包（有的是 linux-x64、linux-arm64、darwin-arm64、darwin-x64）' \
+    'There is no release for %s (available: linux-x64, linux-arm64, darwin-arm64, darwin-x64)' "$target" ;;
 esac
 
 # 随包带的 Node 是官方按 glibc 编的。musl 的系统（Alpine）上它起不来，而且报的错让人摸不着头脑

@@ -11,6 +11,11 @@
 // 编号、截图、停止的记录都按“会话 + 应用”记，回合结束时清掉（和 macOS 助手一样）。
 
 import { COMPUTER_TOOL } from '../../automation-contracts/src/litch/client-tools-computer.mjs'
+import {
+  assertAppAllowed,
+  type ComputerAppAllowlist,
+  type ComputerAppTarget,
+} from './app-allowlist.mjs'
 import { ACTION_DIFF_LIMIT, AXIndexBook, type AXLine, diff, render } from './ax-text.mjs'
 import type {
   ClientToolCallResponse,
@@ -51,6 +56,10 @@ export interface WinRunnerDeps {
   productName?: string
   namespace?: string
   helper: HelperAccess
+  allowlistsFor?: (
+    invocation: ClientToolInvocation,
+    context: ClientToolContext,
+  ) => readonly (ComputerAppAllowlist | undefined)[]
 }
 
 export function createWinRunner(deps: WinRunnerDeps) {
@@ -255,7 +264,21 @@ export function createWinRunner(deps: WinRunnerDeps) {
       return clientToolFailure('invalid', 'window must be a window number from list_apps.')
     }
 
-    const app = findApp(await listApps(signal), params.app)
+    const apps = await listApps(signal)
+    const app = findApp(apps, params.app)
+    const allowlists = deps.allowlistsFor?.(invocation, context) ?? []
+    if (allowlists.some((list) => list !== undefined)) {
+      const target: ComputerAppTarget = app
+        ? {
+            requested: params.app.trim(),
+            appId: app.appId,
+            name: app.name,
+            exe: app.exe,
+            aumid: app.aumid,
+          }
+        : { requested: params.app.trim() }
+      assertAppAllowed(params.app.trim(), target, allowlists)
+    }
     if (!app) {
       return clientToolFailure(
         'failed',
@@ -304,6 +327,28 @@ export function createWinRunner(deps: WinRunnerDeps) {
   }
 
   return {
+    async preflightAllowlist(
+      appNames: readonly string[],
+      allowlists: readonly (ComputerAppAllowlist | undefined)[],
+      signal: AbortSignal,
+    ): Promise<void> {
+      if (!allowlists.some((list) => list !== undefined)) return
+      const apps = await listApps(signal)
+      for (const raw of appNames) {
+        const query = raw.trim()
+        const matched = findApp(apps, query)
+        const target: ComputerAppTarget = matched
+          ? {
+              requested: query,
+              appId: matched.appId,
+              name: matched.name,
+              exe: matched.exe,
+              aumid: matched.aumid,
+            }
+          : { requested: query }
+        assertAppAllowed(query, target, allowlists)
+      }
+    },
     async run(invocation: ClientToolInvocation, context: ClientToolContext) {
       const pending = {
         session: sessionKey(invocation),

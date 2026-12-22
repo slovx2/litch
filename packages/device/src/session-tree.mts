@@ -49,6 +49,7 @@ import { ProtocolError } from '../../shared/src/protocol-contract.mjs'
 import type { EngineLink } from './engine-link.mjs'
 import type { DeviceManagers } from './manager.mjs'
 import { projectedRelations } from './manager-relations.mjs'
+import type { RestrictedSessionRegistry } from './restricted-session.mjs'
 import type { HarnessSource } from './session.mjs'
 import {
   type HistoryWindow,
@@ -62,6 +63,7 @@ import type { QueuedNote, SessionStore } from './session-store.mjs'
 import { SuggestionInbox } from './suggestion-inbox.mjs'
 import type { ThreadIndex } from './thread-index.mjs'
 import { remindChecks, TurnEndChecks } from './turn-end-checks.mjs'
+import type { TurnPrincipalRegistry } from './turn-principal-policy.mjs'
 import type { UnattendedRole } from './unattended.mjs'
 import { DeviceError, isObject, UpstreamRpcError } from './wire.mjs'
 import type { Workspaces } from './workspaces.mjs'
@@ -167,6 +169,8 @@ interface OfferWait {
 
 export class SessionTree {
   managers: DeviceManagers | null = null
+  restricted: RestrictedSessionRegistry | null = null
+  turnPolicies: TurnPrincipalRegistry | null = null
   readonly suggestions = new SuggestionInbox(this)
   restoreSource: ((threadId: string) => Promise<void>) | null = null
   private retentionDays = '7'
@@ -864,6 +868,8 @@ export class SessionTree {
     this.store.dropChildStart(threadId)
     this.managers?.lines.observe(method, params)
     if (method === 'turn/started') {
+      if (this.restricted?.isRestricted(threadId))
+        this.turnPolicies?.attachTurnId(threadId, turn.id)
       if (!maintenance && this.active.get(threadId) !== turn.id)
         this.managers?.idleCompact.activity(harness, threadId, turn.startedAt)
       this.active.set(threadId, turn.id)
@@ -910,6 +916,7 @@ export class SessionTree {
     this.activeStatus.delete(threadId)
     this.managers?.endings.completed(threadId, turn.id)
     this.pending.ended(threadId, turn.id)
+    if (this.restricted?.isRestricted(threadId)) this.turnPolicies?.endTurn(threadId, turn.id)
     const userDriven = this.clientTurns.delete(`${harness}\u0000${turn.id}`)
     const stop = this.userStops.get(threadId)
     this.userStops.delete(threadId)
@@ -2456,6 +2463,8 @@ export class SessionTree {
     this.store.dropTools(threadId)
     this.store.setSpeed(threadId, null)
     this.store.dropContacts(threadId)
+    this.restricted?.forget(threadId)
+    this.turnPolicies?.forgetThread(threadId)
   }
 
   /**

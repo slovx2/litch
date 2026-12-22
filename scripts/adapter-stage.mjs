@@ -319,7 +319,7 @@ function stagePackage(spec, out, guardTarget, from = join(repo, 'packages', spec
  * 按文件头认原生二进制，返回它是给哪个系统、哪种架构的；不是就返回 null。
  * 只认这次会碰到的几种：ELF（Linux）、64 位的 Mach-O 和它的多架构包（macOS）、PE（Windows）。
  */
-function nativeTarget(path) {
+export function nativeTarget(path) {
   const head = Buffer.alloc(64)
   const file = openSync(path, 'r')
   try {

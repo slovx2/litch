@@ -88,6 +88,8 @@ async function fixture(t: TestContext, harness = 'pi') {
       robotCode: ROBOT,
       corpId: CORP,
       managerId: manager.id,
+      ownerPrincipalId: EMPLOYEE,
+      allowOthersConfirmed: true,
     })
   await configure()
   await until(() => fake.connections === 1, '钉钉建立连接')

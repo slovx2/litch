@@ -8,6 +8,10 @@
 // 关着时黑名单不起作用、照常问。这两样和“一直允许”存在同一个文件里，所有会话、所有设备都算。
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import {
+  isUrlAllowedByStrictDomainAllowlist,
+  type StrictDomainAllowlist,
+} from './domain-allowlist.mjs'
 import { hostMatches, parseUrl } from './url.mjs'
 
 /** blocked：信任所有网站时撞上了黑名单 */
@@ -71,6 +75,14 @@ export interface SiteBook {
   block(host: string): void
   /** 从黑名单里去掉一项；host 不给就全去掉。回去掉了几项 */
   unblock(host?: string): number
+  /** 为指定会话或回合设置/清除严格域名白名单（turn 为 null 表示会话级，domains 为 null 表示清除） */
+  setStrictAllowlist?(
+    session: string,
+    turn: string | null,
+    domains: StrictDomainAllowlist | null,
+  ): void
+  /** 查询当前会话/回合生效的严格域名白名单列表（同时存在会话级和回合级时均返回） */
+  strictAllowlists?(session: string, turn: string): StrictDomainAllowlist[]
 }
 
 /** 会话的键：设备加会话 */
@@ -103,7 +115,17 @@ export function createSiteBook(file: string | SitePersistence | null): SiteBook 
   const sessions = new Map<string, Set<string>>()
   /** 键是“会话 + 回合” */
   const turns = new Map<string, Map<string, SiteVerdict>>()
+  const sessionStrict = new Map<string, StrictDomainAllowlist>()
+  const turnStrict = new Map<string, StrictDomainAllowlist>()
   const turnKey = (session: string, turn: string) => `${session}\u0000${turn}`
+  const strictListsOf = (session: string, turn: string): StrictDomainAllowlist[] => {
+    const lists: StrictDomainAllowlist[] = []
+    const s = sessionStrict.get(session)
+    if (s !== undefined) lists.push(s)
+    const t = turnStrict.get(turnKey(session, turn))
+    if (t !== undefined) lists.push(t)
+    return lists
+  }
 
   const save = () => {
     if (!storage) return
@@ -124,6 +146,14 @@ export function createSiteBook(file: string | SitePersistence | null): SiteBook 
 
   return {
     verdict(session, turn, origin) {
+      const strict = strictListsOf(session, turn)
+      if (strict.length > 0) {
+        for (const allowlist of strict) {
+          if (!isUrlAllowedByStrictDomainAllowlist(origin, allowlist, { allowBlank: false })) {
+            return 'blocked'
+          }
+        }
+      }
       if (trustAll) {
         const host = parseUrl(origin)?.hostname ?? ''
         return [...blocked].some((one) => hostMatches(host, one)) ? 'blocked' : 'allow'
@@ -145,7 +175,22 @@ export function createSiteBook(file: string | SitePersistence | null): SiteBook 
       always.set(origin, Date.now())
       save()
     },
-    turnEnded: (session, turn) => void turns.delete(turnKey(session, turn)),
+    turnEnded(session, turn) {
+      const key = turnKey(session, turn)
+      turns.delete(key)
+      turnStrict.delete(key)
+    },
+    setStrictAllowlist(session, turn, domains) {
+      if (turn === null) {
+        if (domains === null) sessionStrict.delete(session)
+        else sessionStrict.set(session, [...domains])
+      } else {
+        const key = turnKey(session, turn)
+        if (domains === null) turnStrict.delete(key)
+        else turnStrict.set(key, [...domains])
+      }
+    },
+    strictAllowlists: strictListsOf,
     saved: () => [...always].map(([origin, at]) => ({ origin, at })).sort((a, b) => b.at - a.at),
     forget(origin) {
       const before = always.size

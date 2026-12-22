@@ -116,5 +116,6 @@ func (c configuration) launchOptions() []string {
 	if c.harness != "" {
 		options = append(options, "--harness", c.harness, "--port", strconv.Itoa(c.port))
 	}
+	options = append(options, c.directWs.arguments()...)
 	return options
 }

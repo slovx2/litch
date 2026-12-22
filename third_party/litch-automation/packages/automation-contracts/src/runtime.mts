@@ -77,6 +77,10 @@ export interface InvocationContext {
   readonly approvals: ApprovalPort
   /** 等人期间暂停宿主工具超时，返回幂等的恢复函数。 */
   hold(): () => void
+  /** 可信宿主按回合注入的 Computer Use 应用白名单；未传时保持默认行为。 */
+  readonly appAllowlist?: readonly string[]
+  /** 可信宿主按回合注入的浏览器严格域名白名单；未传时保持默认行为。 */
+  readonly strictDomainAllowlist?: readonly string[]
 }
 
 export interface ToolExecutor {

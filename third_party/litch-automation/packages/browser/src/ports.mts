@@ -1,4 +1,5 @@
 import type { BrowserDriver } from '../../automation-contracts/src/browser.mjs'
+import type { StrictDomainAllowlist } from './browser/domain-allowlist.mjs'
 import type { BrowserHandover } from './browser/executor.mjs'
 import type { BrowserHost, BrowserPage } from './browser/model.mjs'
 import type { SiteBook } from './browser/sites.mjs'
@@ -11,6 +12,14 @@ export interface CdpDriverOptions {
   sites: SiteBook
   /** Chrome 的 localhost 也需审批；调用方可注入比默认更严格的判断。 */
   requiresApproval?(url: string): boolean
+  /** 可选的严格域名白名单（静态或按会话/回合解析）；激活时严禁离开白名单域名。 */
+  strictDomainAllowlist?:
+    | StrictDomainAllowlist
+    | ((scope: {
+        deviceId: string
+        threadId: string
+        turnId: string
+      }) => StrictDomainAllowlist | undefined)
   statFile?(path: string): { file: boolean; size: number } | null
   /** 与工具执行器共用的脚本标记/登录闸。 */
   browserHandover?: BrowserHandover

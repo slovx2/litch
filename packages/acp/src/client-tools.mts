@@ -33,6 +33,7 @@ import {
   AGY_EXTERNAL_TOOLS,
 } from '../../protocol/src/client-tools-agy-external.mjs'
 import { withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
+import { isolatedSkills } from '../../protocol/src/restricted-rules.mjs'
 import { resolveAutomationTools } from '../../shared/src/automation-tools.mjs'
 import {
   BACKGROUND_SHELL_NAMESPACE,
@@ -443,7 +444,7 @@ export class ClientTools {
 
   /** 计算真正暴露给 MCP tools/list 的工具签名（不含命名空间 instructions），用于区分仅指令变更与工具变更。 */
   mcpSignature(raw: unknown): string {
-    const specs = [...dynamicToolSpecs(raw), ...this.builtIn]
+    const specs = [...dynamicToolSpecs(raw), ...(isolatedSkills(raw) ? [] : this.builtIn)]
     const agyScoped = this.host.agentId === 'agy' && specs.some(agyScopedTool)
     const finalSpecs = agyScoped
       ? specs.map((spec) => ({
@@ -456,6 +457,7 @@ export class ClientTools {
   }
 
   withAgyExternal(raw: unknown): unknown {
+    if (isolatedSkills(raw)) return raw
     if (
       this.host.agentId !== 'agy' ||
       (raw != null && !Array.isArray(raw)) ||
@@ -477,7 +479,9 @@ export class ClientTools {
   /** 这个会话交给 agent 的全部工具：建会话时带的动态工具，加上入口自己带的 */
   specs(threadId: string): DynamicToolSpec[] {
     const own = this.dynamic(threadId)
-    return this.builtIn.length ? [...own, ...this.builtIn] : own
+    return this.builtIn.length && !isolatedSkills(this.raw(threadId))
+      ? [...own, ...this.builtIn]
+      : own
   }
 
   private dynamic(threadId: string): DynamicToolSpec[] {
@@ -610,7 +614,7 @@ export class ClientTools {
     withInstructions = true,
     generation = 0,
   ): Promise<{ servers: StdioMcpServer[]; key: string | null }> {
-    const specs = [...dynamicToolSpecs(raw), ...this.builtIn]
+    const specs = [...dynamicToolSpecs(raw), ...(isolatedSkills(raw) ? [] : this.builtIn)]
     const agyScoped = this.host.agentId === 'agy' && specs.some(agyScopedTool)
     const instructions = withInstructions ? toolInstructions(raw) : ''
     if (!specs.length && !instructions) return { servers: [], key: null }

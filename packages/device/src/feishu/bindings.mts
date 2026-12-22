@@ -67,6 +67,7 @@ export interface PairingRequest {
 }
 
 export interface FeishuBindingsOptions {
+  assistantLabel: (appId: string, openId: string) => string | null
   store: FeishuStore
   messages: ImMessages
   api: (appId: string) => FeishuApi | null
@@ -91,10 +92,17 @@ function newCode(): string {
 
 const shown = (code: string) => `${code.slice(0, 4)}-${code.slice(4)}`
 
-export const PAIRING_TEXT = (code: string) =>
-  `【Litch】请把配对码 ${shown(code)} 告诉 Litch 的使用者，由对方在 Litch 里确认绑定，1 小时内有效。\nTo chat with this bot, give the pairing code ${shown(code)} to the Litch user and ask them to confirm it in Litch. The code expires in 1 hour.`
+export const PAIRING_TEXT = (code: string, brand = 'Litch') =>
+  `【${brand}】请把配对码 ${shown(code)} 告诉 ${brand} 的使用者，由对方在 ${brand} 里确认绑定，1 小时内有效。\nTo chat with this bot, give the pairing code ${shown(code)} to the ${brand} user and ask them to confirm it in ${brand}. The code expires in 1 hour.`
 export const BOUND_TEXT =
   '【Litch】已绑定，之后的私聊消息会交给经理处理。\nYou are now paired. Your direct messages will go to the manager.'
+
+function boundText(brand: string, label: string | null): string {
+  const name = label?.replace(/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/gu, ' ').trim()
+  return name
+    ? `【${brand}】已配对，私聊消息将由「${name}」接待。\nYou are now paired. Your direct messages will go to ${name}.`
+    : `【${brand}】已配对，等待管理员为你配置接待对象。\nYou are now paired. An administrator still needs to set up who will handle your messages.`
+}
 
 export class FeishuBindings {
   private readonly options: FeishuBindingsOptions
@@ -283,7 +291,7 @@ export class FeishuBindings {
       await this.system(
         appId,
         result.chatId,
-        PAIRING_TEXT(result.code),
+        PAIRING_TEXT(result.code, store.app(appId)?.hostBrand?.trim()),
         `pair-${result.seq}-${result.sends}`,
       )
     })
@@ -335,7 +343,7 @@ export class FeishuBindings {
   }
 
   /** 确认配对：绑定，回一句“已绑定” */
-  async approve(appId: string, code: string): Promise<FeishuBinding> {
+  async approve(appId: string, code: string, hostBrand?: string): Promise<FeishuBinding> {
     const { store, fail } = this.options
     if (!store.app(appId)) fail('feishu_app_not_found')
     const before = this.find(appId, code) ?? fail('feishu_pairing_not_found')
@@ -375,11 +383,12 @@ export class FeishuBindings {
     this.changed(appId, binding.openId)
     if (binding.p2pChatId) {
       const chatId = binding.p2pChatId
+      const brand = (hostBrand ?? store.app(appId)?.hostBrand)?.trim()
       this.background(() =>
         this.system(
           appId,
           chatId,
-          BOUND_TEXT,
+          brand ? boundText(brand, this.options.assistantLabel(appId, binding.openId)) : BOUND_TEXT,
           `bound-${binding.openId.slice(3, 30)}-${binding.revision}`,
         ),
       )

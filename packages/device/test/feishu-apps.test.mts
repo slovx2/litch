@@ -251,7 +251,7 @@ test('凭据在飞书侧失效：连接标凭据被拒，不再重试', async (t
 })
 
 test('创建向导：轮询拿到凭据后自动添加；Lark 租户被拒；可取消', async (t) => {
-  const { fake, admin } = await setup(t)
+  const { fake, admin, env } = await setup(t)
   fake.addApp({ appId: APP, botName: '向导机器人' })
   fake.registration = {
     deviceCode: '',
@@ -266,6 +266,7 @@ test('创建向导：轮询拿到凭据后自动添加；Lark 租户被拒；可
   const { registration } = await admin.call(M.appRegisterBegin, {
     operationId: 'w',
     name: '向导机器人',
+    hostBrand: 'Example',
   })
   assert.equal(registration.state, 'waiting')
   const url = new URL(registration.url)
@@ -280,6 +281,8 @@ test('创建向导：轮询拿到凭据后自动添加；Lark 租户被拒；可
   assert.equal(done.url, undefined)
   const { app } = await admin.call(M.appGet, { appId: APP })
   assert.equal(app.creatorOpenId, 'ou_creator')
+  assert.equal(env.device.feishu?.store.app(APP)?.hostBrand, 'Example')
+  assert.equal('hostBrand' in app, false)
 
   fake.registration = {
     deviceCode: '',
@@ -315,6 +318,7 @@ test('创建向导：清单带上用户身份权限；建好后还缺的自动�
     events: { items: { tenant: string[] } }
     callbacks: { items: string[] }
   }
+  assert.ok(manifest.scopes.tenant.includes('contact:user.employee_id:readonly'))
   assert.deepEqual(manifest.scopes, { tenant: [...FEISHU_SCOPES], user: [...FEISHU_USER_SCOPES] })
   // 最坏情况：创建页只开了机器人身份的权限、事件和回调，用户身份的一项没开
   const app = fake.addApp({ appId: APP, botName: '向导机器人' })
@@ -369,13 +373,18 @@ test('能力自检列出缺项；补申请只追加清单里的并提交发布',
   // 没开自管理权限
   let checked = (await admin.call(M.appCheck, { appId: APP })).app
   assert.equal(checked.capability.state, 'needs_self_manage')
-  for (const scope of FEISHU_SCOPES) if (scope !== 'im:resource') app.scopes.add(scope)
+  for (const scope of FEISHU_SCOPES)
+    if (scope !== 'im:resource' && scope !== 'contact:user.employee_id:readonly')
+      app.scopes.add(scope)
   for (const event of FEISHU_EVENTS) app.events.add(event)
   for (const scope of FEISHU_USER_SCOPES) if (scope !== 'im:chat:read') app.userScopes.add(scope)
   app.allowRefreshToken = false
   checked = (await admin.call(M.appCheck, { appId: APP })).app
   assert.equal(checked.capability.state, 'missing')
-  assert.deepEqual(checked.capability.missingScopes, ['im:resource'])
+  assert.deepEqual(checked.capability.missingScopes, [
+    'im:resource',
+    'contact:user.employee_id:readonly',
+  ])
   assert.deepEqual(checked.capability.missingCallbacks, ['card.action.trigger'])
   assert.deepEqual(checked.capability.missingUserScopes, ['im:chat:read'])
   assert.equal(checked.capability.refreshTokenDisabled, true)
@@ -386,6 +395,7 @@ test('能力自检列出缺项；补申请只追加清单里的并提交发布',
     scope: {
       add_scopes: [
         { scope_name: 'im:resource', token_type: 'tenant' },
+        { scope_name: 'contact:user.employee_id:readonly', token_type: 'tenant' },
         { scope_name: 'im:chat:read', token_type: 'user' },
       ],
     },

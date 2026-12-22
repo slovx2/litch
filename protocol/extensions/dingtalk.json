@@ -8,6 +8,10 @@
   },
   "undeclared": "不提供钉钉方法及通知。",
   "rules": [
+    "仅 state、bot/list、bot/get 可供非管理员读取，非管理员的 target 固定为 null；路由、服务、收发回执和所有写入仅限管理员。",
+    "bot/configure 新建时不传版本，覆盖时传当前机器人版本。成员、群、目标共用机器人版本，服务独立计版。",
+    "target=null 解绑。私人经理须指定本人，默认禁止群和非本人，旧配置缺少本人时暂停投递。按群覆盖只允许已准入群和本机器人服务。",
+    "test/send 只发固定私聊验证码；按 operationId 幂等，平台发送回执和私聊回信分开记录。",
     "仅设备管理员能更新。查询不返回应用凭据、临时回传 URL 和附件换码字段。",
     "覆盖时间戳是 UTC epoch 毫秒。断线处不补历史。发言审批走 litchReviews。",
     "类型定义和写入校验见 packages/protocol/src/dingtalk.mts。"
@@ -27,6 +31,7 @@
           {
             "type": "object",
             "additionalProperties": false,
+            "dependencies": { "allowOthersConfirmed": ["ownerPrincipalId"] },
             "required": ["action", "appKey", "appSecret", "robotCode", "corpId", "managerId"],
             "properties": {
               "action": { "const": "configure" },
@@ -34,7 +39,9 @@
               "appSecret": { "type": "string", "pattern": "^[!-~]{1,512}$" },
               "robotCode": { "$ref": "#/definitions/Id" },
               "corpId": { "$ref": "#/definitions/Id" },
-              "managerId": { "$ref": "#/definitions/Id" }
+              "managerId": { "$ref": "#/definitions/Id" },
+              "ownerPrincipalId": { "$ref": "#/definitions/UserId" },
+              "allowOthersConfirmed": { "type": "boolean" }
             }
           },
           {
@@ -70,9 +77,533 @@
       },
       "result": { "$ref": "#/definitions/State" }
     },
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/bot/list",
+      "params": {"type":"object","additionalProperties":false,"properties":{}},
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["admin","bots"],
+        "properties": {"admin":{"type":"boolean"},"bots":{"type":"array","items":{"$ref":"#/definitions/Bot"}}}
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/bot/get",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["botId"],
+        "properties": {"botId":{"$ref":"#/definitions/LogicalId"}}
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["bot"],
+        "properties": {"bot":{"$ref":"#/definitions/Bot"}}
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/bot/configure",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["botId","appKey","appSecret","robotCode","corpId","target"],
+        "properties": {
+          "botId": {"$ref":"#/definitions/LogicalId"},
+          "appKey": {"$ref":"#/definitions/Id"},
+          "appSecret": {"type":"string","pattern":"^[!-~]{1,512}$"},
+          "robotCode": {"$ref":"#/definitions/Id"},
+          "corpId": {"$ref":"#/definitions/Id"},
+          "target": {"$ref":"#/definitions/RouteInput"},
+          "enabled": {"type":"boolean"},
+          "expectedRevision": {"$ref":"#/definitions/Revision"},
+          "name": {"$ref":"#/definitions/Name"}
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["bot"],
+        "properties": {"bot":{"$ref":"#/definitions/Bot"}}
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/bot/enable",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["botId","expectedRevision","enabled"],
+        "properties": {
+          "botId": {"$ref":"#/definitions/LogicalId"},
+          "expectedRevision": {"$ref":"#/definitions/Revision"},
+          "enabled": {"type":"boolean"}
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["bot"],
+        "properties": {"bot":{"$ref":"#/definitions/Bot"}}
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/bot/remove",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["botId","expectedRevision"],
+        "properties": {"botId":{"$ref":"#/definitions/LogicalId"},"expectedRevision":{"$ref":"#/definitions/Revision"}}
+      },
+      "result": {"type":"object","additionalProperties":false,"properties":{}}
+    },
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/member/set",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["botId","expectedRevision","userId","name"],
+        "properties": {
+          "botId": {"$ref":"#/definitions/LogicalId"},
+          "expectedRevision": {"$ref":"#/definitions/Revision"},
+          "userId": {"$ref":"#/definitions/UserId"},
+          "name": {"$ref":"#/definitions/Name"},
+          "remove": {"type":"boolean"}
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["bot"],
+        "properties": {"bot":{"$ref":"#/definitions/Bot"}}
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/group/set",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["botId","expectedRevision","id","name","mode"],
+        "properties": {
+          "botId": {"$ref":"#/definitions/LogicalId"},
+          "expectedRevision": {"$ref":"#/definitions/Revision"},
+          "id": {"$ref":"#/definitions/Id"},
+          "name": {"$ref":"#/definitions/Name"},
+          "mode": {"$ref":"#/definitions/Mode"},
+          "remove": {"type":"boolean"}
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["bot"],
+        "properties": {"bot":{"$ref":"#/definitions/Bot"}}
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/route/get",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["botId"],
+        "properties": {"botId":{"$ref":"#/definitions/LogicalId"}}
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["route"],
+        "properties": {"route":{"$ref":"#/definitions/Route"}}
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/route/set",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["botId","expectedRevision","target"],
+        "properties": {
+          "botId": {"$ref":"#/definitions/LogicalId"},
+          "expectedRevision": {"$ref":"#/definitions/Revision"},
+          "target": {"$ref":"#/definitions/RouteInput"}
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["route"],
+        "properties": {"route":{"$ref":"#/definitions/Route"}}
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/route/group/set",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["botId","expectedRevision","groupId","serviceId"],
+        "properties": {
+          "botId": {"$ref":"#/definitions/LogicalId"},
+          "expectedRevision": {"$ref":"#/definitions/Revision"},
+          "groupId": {"$ref":"#/definitions/Id"},
+          "serviceId": {"oneOf":[{"type":"null"},{"$ref":"#/definitions/LogicalId"}]}
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["route"],
+        "properties": {"route":{"$ref":"#/definitions/Route"}}
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/service/list",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["botId"],
+        "properties": {"botId":{"$ref":"#/definitions/LogicalId"}}
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["services"],
+        "properties": {"services":{"type":"array","items":{"$ref":"#/definitions/Service"}}}
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/service/register",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["botId","service"],
+        "properties": {"botId":{"$ref":"#/definitions/LogicalId"},"service":{"$ref":"#/definitions/ServiceConfig"}}
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["service"],
+        "properties": {"service":{"$ref":"#/definitions/Service"}}
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/service/update",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["botId","expectedRevision","service"],
+        "properties": {
+          "botId": {"$ref":"#/definitions/LogicalId"},
+          "expectedRevision": {"$ref":"#/definitions/Revision"},
+          "service": {"$ref":"#/definitions/ServiceConfig"}
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["service"],
+        "properties": {"service":{"$ref":"#/definitions/Service"}}
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/service/remove",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["botId","expectedRevision","serviceId"],
+        "properties": {
+          "botId": {"$ref":"#/definitions/LogicalId"},
+          "expectedRevision": {"$ref":"#/definitions/Revision"},
+          "serviceId": {"$ref":"#/definitions/LogicalId"}
+        }
+      },
+      "result": {"type":"object","additionalProperties":false,"properties":{}}
+    },
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/test/send",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["botId","operationId","userId"],
+        "properties": {
+          "botId": {"$ref":"#/definitions/LogicalId"},
+          "operationId": {"$ref":"#/definitions/OperationId"},
+          "userId": {"$ref":"#/definitions/UserId"}
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["receipt"],
+        "properties": {"receipt":{"$ref":"#/definitions/Receipt"}}
+      }
+    },
+    {
+      "kind": "Method",
+      "name": "litch/dingtalk/test/get",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["botId","operationId"],
+        "properties": {"botId":{"$ref":"#/definitions/LogicalId"},"operationId":{"$ref":"#/definitions/OperationId"}}
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["receipt"],
+        "properties": {"receipt":{"$ref":"#/definitions/Receipt"}}
+      }
+    },
     { "kind": "Notification", "name": "litch/dingtalk/changed", "params": { "type": "object", "additionalProperties": false } }
   ],
   "definitions": {
+    "LogicalId": {"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}$"},
+    "OperationId": {"type":"string","pattern":"^[A-Za-z0-9_-]{8,40}$"},
+    "Revision": {"type":"integer","minimum":1,"maximum":9007199254740991},
+    "RouteInput": {
+      "oneOf": [
+        {"type":"null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["targetKind","managerId","ownerPrincipalId"],
+          "properties": {
+            "targetKind": {"const":"manager"},
+            "managerId": {"$ref":"#/definitions/Id"},
+            "ownerPrincipalId": {"$ref":"#/definitions/UserId"},
+            "allowOthersConfirmed": {"type":"boolean"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["targetKind","defaultServiceId"],
+          "properties": {"targetKind":{"const":"restricted_service"},"defaultServiceId":{"$ref":"#/definitions/LogicalId"}}
+        }
+      ]
+    },
+    "Target": {
+      "oneOf": [
+        {"type":"null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["targetKind","managerId","allowOthersConfirmed"],
+          "properties": {
+            "targetKind": {"const":"manager"},
+            "managerId": {"$ref":"#/definitions/Id"},
+            "allowOthersConfirmed": {"type":"boolean"},
+            "ownerPrincipalId": {"$ref":"#/definitions/UserId"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["targetKind","defaultServiceId"],
+          "properties": {
+            "targetKind": {"const":"restricted_service"},
+            "defaultServiceId": {"$ref":"#/definitions/LogicalId"},
+            "groupRouteOverrides": {
+              "type": "object",
+              "propertyNames": {"$ref":"#/definitions/Id"},
+              "additionalProperties": {"$ref":"#/definitions/LogicalId"}
+            }
+          }
+        }
+      ]
+    },
+    "Route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["botId","revision","target"],
+      "properties": {
+        "botId": {"$ref":"#/definitions/LogicalId"},
+        "revision": {"$ref":"#/definitions/Revision"},
+        "target": {"$ref":"#/definitions/Target"}
+      }
+    },
+    "Bot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "admin",
+        "configured",
+        "enabled",
+        "corpId",
+        "managerId",
+        "members",
+        "groups",
+        "managers",
+        "connection",
+        "connectedAt",
+        "gaps",
+        "limited",
+        "pendingChecks",
+        "botId",
+        "revision",
+        "target"
+      ],
+      "properties": {
+        "admin": {"type":"boolean"},
+        "configured": {"type":"boolean"},
+        "enabled": {"type":"boolean"},
+        "corpId": {"type":"string"},
+        "managerId": {"type":"string"},
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["userId","name"],
+            "additionalProperties": false,
+            "properties": {"userId":{"$ref":"#/definitions/UserId"},"name":{"$ref":"#/definitions/Name"}}
+          }
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id","name","mode"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {"$ref":"#/definitions/Id"},
+              "name": {"$ref":"#/definitions/Name"},
+              "mode": {"$ref":"#/definitions/Mode"}
+            }
+          }
+        },
+        "managers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id","name"],
+            "additionalProperties": false,
+            "properties": {"id":{"$ref":"#/definitions/Id"},"name":{"type":"string"}}
+          }
+        },
+        "connection": {"enum":["disabled","connecting","online","offline","authentication","rateLimited"]},
+        "connectedAt": {"$ref":"#/definitions/Time"},
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from","to"],
+            "additionalProperties": false,
+            "properties": {"from":{"type":"number"},"to":{"$ref":"#/definitions/Time"}}
+          }
+        },
+        "limited": {"type":"boolean"},
+        "pendingChecks": {"type":"integer","minimum":0},
+        "botId": {"$ref":"#/definitions/LogicalId"},
+        "revision": {"$ref":"#/definitions/Revision"},
+        "target": {"$ref":"#/definitions/Target"},
+        "name": {"$ref":"#/definitions/Name"}
+      }
+    },
+    "ServiceConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["serviceId","harness","cwd","enabled","memberStaffIds"],
+      "properties": {
+        "serviceId": {"$ref":"#/definitions/LogicalId"},
+        "harness": {"$ref":"#/definitions/LogicalId"},
+        "cwd": {"type":"string","maxLength":4096,"pattern":"^(?:/|[A-Za-z]:[\\\\/])[^\\x00-\\x1f]*$"},
+        "enabled": {"type":"boolean"},
+        "memberStaffIds": {"type":"array","items":{"$ref":"#/definitions/UserId"},"uniqueItems":true,"maxItems":200},
+        "permission": {"enum":[":read-only",":workspace"]},
+        "model": {"type":"string","maxLength":256,"pattern":"^(?!.*[\\x00-\\x1f])(?=.*\\S).+$"},
+        "effort": {"type":"string","maxLength":256,"pattern":"^(?!.*[\\x00-\\x1f])(?=.*\\S).+$"},
+        "rules": {"type":"string","maxLength":65536},
+        "skillDirs": {
+          "type": "array",
+          "items": {"type":"string","maxLength":4096,"pattern":"^(?:/|[A-Za-z]:[\\\\/])[^\\x00-\\x1f]*$"},
+          "uniqueItems": true,
+          "maxItems": 32
+        },
+        "isolateUserSkills": {"type":"boolean"},
+        "allowedTools": {"type":"array","items":{"enum":["read_message","reply"]},"uniqueItems":true,"maxItems":2},
+        "allowedApps": {
+          "type": "array",
+          "items": {"type":"string","maxLength":256,"pattern":"^(?!.*[\\x00-\\x1f])(?=.*\\S).+$"},
+          "uniqueItems": true,
+          "maxItems": 200
+        },
+        "allowedDomains": {
+          "type": "array",
+          "items": {"type":"string","maxLength":256,"pattern":"^(?!.*[\\x00-\\x1f])(?=.*\\S).+$"},
+          "uniqueItems": true,
+          "maxItems": 200
+        }
+      }
+    },
+    "Receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["botId","operationId","userId","status"],
+      "properties": {
+        "botId": {"$ref":"#/definitions/LogicalId"},
+        "operationId": {"$ref":"#/definitions/OperationId"},
+        "userId": {"$ref":"#/definitions/UserId"},
+        "status": {"enum":["sending","sent","failed","unknown"]},
+        "processQueryKey": {"type":"string"},
+        "sentAt": {"type":"number"},
+        "reply": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["messageId","receivedAt"],
+          "properties": {"messageId":{"type":"string"},"receivedAt":{"type":"number"}}
+        }
+      }
+    },
+    "Service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["serviceId","harness","cwd","enabled","memberStaffIds","botId","revision"],
+      "properties": {
+        "serviceId": {"$ref":"#/definitions/LogicalId"},
+        "harness": {"$ref":"#/definitions/LogicalId"},
+        "cwd": {"type":"string","maxLength":4096,"pattern":"^(?:/|[A-Za-z]:[\\\\/])[^\\x00-\\x1f]*$"},
+        "enabled": {"type":"boolean"},
+        "memberStaffIds": {"type":"array","items":{"$ref":"#/definitions/UserId"},"uniqueItems":true,"maxItems":200},
+        "permission": {"enum":[":read-only",":workspace"]},
+        "model": {"type":"string","maxLength":256,"pattern":"^(?!.*[\\x00-\\x1f])(?=.*\\S).+$"},
+        "effort": {"type":"string","maxLength":256,"pattern":"^(?!.*[\\x00-\\x1f])(?=.*\\S).+$"},
+        "rules": {"type":"string","maxLength":65536},
+        "skillDirs": {
+          "type": "array",
+          "items": {"type":"string","maxLength":4096,"pattern":"^(?:/|[A-Za-z]:[\\\\/])[^\\x00-\\x1f]*$"},
+          "uniqueItems": true,
+          "maxItems": 32
+        },
+        "isolateUserSkills": {"type":"boolean"},
+        "allowedTools": {"type":"array","items":{"enum":["read_message","reply"]},"uniqueItems":true,"maxItems":2},
+        "allowedApps": {
+          "type": "array",
+          "items": {"type":"string","maxLength":256,"pattern":"^(?!.*[\\x00-\\x1f])(?=.*\\S).+$"},
+          "uniqueItems": true,
+          "maxItems": 200
+        },
+        "allowedDomains": {
+          "type": "array",
+          "items": {"type":"string","maxLength":256,"pattern":"^(?!.*[\\x00-\\x1f])(?=.*\\S).+$"},
+          "uniqueItems": true,
+          "maxItems": 200
+        },
+        "botId": {"$ref":"#/definitions/LogicalId"},
+        "revision": {"$ref":"#/definitions/Revision"}
+      }
+    },
     "Id": { "type": "string", "pattern": "^[A-Za-z0-9_=:+./$-]{1,256}$" },
     "UserId": { "allOf": [{"$ref":"#/definitions/Id"}, {"not":{"pattern":"^\\$:"}}] },
     "Name": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "\\S" },

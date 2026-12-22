@@ -17,12 +17,17 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
+  domainNotAllowedDetail,
+  isUrlAllowedByStrictDomainAllowlist,
+} from '../../../third_party/litch-automation/packages/browser/src/browser/domain-allowlist.mjs'
+import {
   type ClientToolCallParams,
   type ClientToolCallResponse,
   type ClientToolsDesktopInfo,
   type ClientToolUnattended,
   clientToolFailure,
 } from '../../protocol/src/client-tools.mjs'
+import type { ComputerUseTargetBinding } from '../../protocol/src/device-computer-use.mjs'
 import {
   REMOTE_CHROME_APPROVAL,
   type RemoteChromePrompt,
@@ -32,8 +37,11 @@ import {
   noClientToolExecutor,
   pickClientToolExecutor,
 } from '../../shared/src/client-tool-executor.mjs'
+import type { ComputerUseRouter } from './computer-use-routing.mjs'
 import { requestChromeApproval } from './remote-chrome-approval.mjs'
 import type { RemoteChromeRouter } from './remote-chrome-routing.mjs'
+import { isRestrictedForbiddenNamespace } from './restricted-session.mjs'
+import type { TurnPrincipalPolicy } from './turn-principal-policy.mjs'
 import { type UnattendedRole, unattendedNotice } from './unattended.mjs'
 import type { UpstreamLink } from './upstream.mjs'
 import { type Frame, idKey, isObject, type RpcId } from './wire.mjs'
@@ -56,6 +64,8 @@ export interface ClientToolPeer {
   readonly desktop: ClientToolsDesktopInfo | null
   readonly remoteChrome?: boolean
   readonly chromeTargetRouting?: boolean
+  readonly deviceComputerUse?: boolean
+  readonly computerTargetRouting?: boolean
   /**
    * 把一次调用转给这条连接的客户端。frame 是上游发来的原样请求；客户端的答复交给 onAnswer。
    * 返回客户端看到的请求号（和这条连接上别的待答请求撞了时会换一个）
@@ -87,6 +97,7 @@ interface Call {
 export interface ClientToolRouterOptions {
   enabled?(harness: string, namespace: string): boolean
   remoteChrome?: RemoteChromeRouter
+  computerUse?: ComputerUseRouter
   chromeHostLabel?(): string
   projectChromeApproval?(prompt: RemoteChromePrompt): () => void
   chromeFullAccess?(harness: string, threadId: string): Promise<boolean>
@@ -94,6 +105,11 @@ export interface ClientToolRouterOptions {
   timedApproval?(threadId: string, category: 'chrome'): boolean
   /** 会话在无人值守经理的树里（unattended.mts）：交出去的调用带上标记，执行方不弹卡等人 */
   unattended?(threadId: string): UnattendedRole | null
+  /** 受限会话策略查询：用于硬拦截越权命名空间及禁止转交控制端桌面执行。 */
+  restrictedPolicy?(
+    threadId: string,
+    turnId?: string,
+  ): { restricted: boolean; imOnly?: boolean; policy: TurnPrincipalPolicy | null }
 
   /**
    * 按已知的发起者和订阅者挑不出执行方时，等其余几份到齐的工夫（毫秒）。几份是 codex 一口气发给
@@ -106,6 +122,49 @@ export interface ClientToolRouterOptions {
 }
 
 const sep = '\u0000'
+
+/** 从浏览器工具参数中提取需要按严格域名白名单校验的目标 URL（含 run_actions 批处理）。 */
+function extractBrowserUrls(args: unknown): string[] {
+  if (!isObject(args)) return []
+  const urls: string[] = []
+  if (typeof args.url === 'string' && args.url.trim()) urls.push(args.url.trim())
+  if (Array.isArray(args.urls)) {
+    for (const item of args.urls) {
+      if (typeof item === 'string' && item.trim()) urls.push(item.trim())
+    }
+  }
+  if (Array.isArray(args.actions)) {
+    for (const step of args.actions) {
+      if (isObject(step) && 'arguments' in step) urls.push(...extractBrowserUrls(step.arguments))
+    }
+  }
+  return urls
+}
+
+/** 受限回合启用了 allowedDomains 时，在设备侧对 litch_browser 调用做严格域名白名单前置校验。 */
+function checkBrowserDomainAllowlist(
+  rawParams: unknown,
+  allowedDomains: readonly string[] | undefined,
+): ClientToolCallResponse | null {
+  if (allowedDomains === undefined || !isObject(rawParams)) return null
+  const urls = extractBrowserUrls(rawParams.arguments)
+  for (const url of urls) {
+    if (!isUrlAllowedByStrictDomainAllowlist(url, allowedDomains)) {
+      const detail = domainNotAllowedDetail(url, allowedDomains)
+      return {
+        success: false,
+        contentItems: [
+          {
+            type: 'inputText',
+            text: `[litch:blocked] [PRINCIPAL_POLICY_DOMAIN_FORBIDDEN] ${detail.message}`,
+          },
+          { type: 'inputText', text: JSON.stringify({ error: detail }) },
+        ],
+      }
+    }
+  }
+  return null
+}
 
 /**
  * 最多记住 16384 次已了结调用，按先入先出淘汰，避免常驻设备随历史无限增长。
@@ -161,6 +220,15 @@ export class ClientToolRouter {
       )
         return this.unattendedOf(threadId) !== null
     return false
+  }
+
+  authorizeComputerUse(
+    harness: string,
+    threadId: string,
+    turnId: string,
+    localEpoch: string | null,
+  ): void {
+    this.options.computerUse?.authorize({ harness, threadId, turnId }, localEpoch)
   }
 
   /** 连接握手完成 */
@@ -228,6 +296,57 @@ export class ClientToolRouter {
     }
     if (!call.copies.some((copy) => copy.link === link)) call.copies.push({ link, peer })
     if (call.executor || call.remote) return
+    const restricted = this.options.restrictedPolicy?.(call.threadId, call.turnId || undefined)
+    let restrictedPolicy: TurnPrincipalPolicy | null = null
+    if (restricted?.restricted) {
+      if (restricted.imOnly || isRestrictedForbiddenNamespace(call.namespace)) {
+        this.finish(
+          call,
+          clientToolFailure(
+            'blocked',
+            `[PRINCIPAL_POLICY_TOOL_FORBIDDEN] Tool namespace "${call.namespace}" is forbidden in restricted sessions.`,
+          ),
+          '受限会话硬拒绝越权工具',
+        )
+        return
+      }
+      if (!restricted.policy) {
+        this.finish(
+          call,
+          clientToolFailure(
+            'blocked',
+            `[PRINCIPAL_POLICY_MISSING] Restricted session "${call.threadId}" has no verified principal policy for this turn.`,
+          ),
+          '受限会话缺少回合策略',
+        )
+        return
+      }
+      restrictedPolicy = restricted.policy
+      if (
+        call.namespace === 'litch_computer' &&
+        (!restrictedPolicy.allowedApps?.length || !this.options.computerUse?.authorized(call))
+      ) {
+        this.finish(
+          call,
+          clientToolFailure(
+            'blocked',
+            '[PRINCIPAL_POLICY_APP_FORBIDDEN] This turn has no authorized Computer Use apps.',
+          ),
+          '受限回合未授权工作机应用',
+        )
+        return
+      }
+      if (call.namespace === 'litch_browser') {
+        const domainBlocked = checkBrowserDomainAllowlist(
+          call.frame.params,
+          restrictedPolicy.allowedDomains,
+        )
+        if (domainBlocked) {
+          this.finish(call, domainBlocked, '受限会话域名白名单拦截')
+          return
+        }
+      }
+    }
     if (this.options.enabled?.(link.harness, call.namespace) === false) {
       this.finish(
         call,
@@ -240,7 +359,20 @@ export class ClientToolRouter {
       return
     }
     const executor = this.pick(call)
-    if (this.routeChrome(call, executor)) return
+    if (this.routeChrome(call, executor, restrictedPolicy)) return
+    if (this.routeComputerUse(call, executor, restrictedPolicy)) return
+    // 受限回合禁止将未命中工作机本地运行时的工具回退或转交给控制端桌面执行。
+    if (restrictedPolicy?.canUseControllerDevice === false) {
+      this.finish(
+        call,
+        clientToolFailure(
+          'blocked',
+          `[PRINCIPAL_POLICY_CONTROLLER_FORBIDDEN] Restricted session "${call.threadId}" cannot dispatch "${call.namespace}" to a controller desktop.`,
+        ),
+        '受限会话禁止操作控制端设备',
+      )
+      return
+    }
     if (executor) this.deliver(call, executor)
     else if (!call.grace)
       call.grace = setTimeout(() => {
@@ -248,7 +380,8 @@ export class ClientToolRouter {
         if (!current || current.executor || current.remote) return
         current.grace = null
         const late = this.pick(current)
-        if (this.routeChrome(current, late)) return
+        if (this.routeChrome(current, late, restrictedPolicy)) return
+        if (this.routeComputerUse(current, late, restrictedPolicy)) return
         if (late) this.deliver(current, late)
         else this.finish(current, noClientToolExecutor(current.namespace), '没有能执行的连接')
       }, this.options.graceMs)
@@ -276,7 +409,11 @@ export class ClientToolRouter {
     )
   }
 
-  private routeChrome(call: Call, executor: ClientToolPeer | null): boolean {
+  private routeChrome(
+    call: Call,
+    executor: ClientToolPeer | null,
+    restrictedPolicy: TurnPrincipalPolicy | null = null,
+  ): boolean {
     const router = this.options.remoteChrome
     if (!router || call.namespace !== 'litch_browser' || !isObject(call.frame.params)) return false
     const raw = call.frame.params
@@ -303,7 +440,13 @@ export class ClientToolRouter {
       (this.managedTurns.has(turn) ||
         (call.copies.some((copy) => copy.peer?.remoteChrome) && executor?.remoteChrome !== false))
     const abort = new AbortController()
-    const desktop = executor?.remoteChrome && executor.chromeTargetRouting ? executor : null
+    // 受限回合禁止使用控制端桌面浏览器，只允许命中工作机本地浏览器或明确拒绝。
+    const desktop =
+      restrictedPolicy?.canUseControllerDevice === false
+        ? null
+        : executor?.remoteChrome && executor.chromeTargetRouting
+          ? executor
+          : null
     let fullAccess: Promise<boolean> | undefined
     const fullAccessOf = () =>
       (fullAccess ??=
@@ -377,6 +520,96 @@ export class ClientToolRouter {
         // 审批等待期间设备或 harness 可以关闭浏览器；迟到的答复不能恢复执行权。
         return this.options.enabled?.(call.harness, call.namespace) === false ? null : decision
       },
+    })
+    if (!routed) return false
+    if (call.grace) clearTimeout(call.grace)
+    call.grace = null
+    call.remote = abort
+    void routed.then((result) => {
+      if (this.calls.get(call.key) !== call) return
+      this.send(call, { id: call.upstreamId, result })
+      this.settle(call)
+    })
+    return true
+  }
+
+  private routeComputerUse(
+    call: Call,
+    executor: ClientToolPeer | null,
+    restrictedPolicy: TurnPrincipalPolicy | null = null,
+  ): boolean {
+    const router = this.options.computerUse
+    if (!router || call.namespace !== 'litch_computer' || !isObject(call.frame.params)) return false
+    const raw = call.frame.params
+    if (
+      typeof raw.tool !== 'string' ||
+      typeof raw.callId !== 'string' ||
+      !call.threadId ||
+      !call.turnId
+    )
+      return false
+    const params: ClientToolCallParams = {
+      threadId: call.threadId,
+      turnId: call.turnId,
+      callId: raw.callId,
+      namespace: call.namespace,
+      tool: raw.tool,
+      arguments: raw.arguments,
+    }
+    const scope = { harness: call.harness, threadId: call.threadId, turnId: call.turnId }
+    const abort = new AbortController()
+    const forbidController = restrictedPolicy?.canUseControllerDevice === false
+    const desktop =
+      !forbidController &&
+      executor?.ready &&
+      executor.clientToolNamespaces.supports('litch_computer', raw.tool)
+        ? executor
+        : null
+    // 受限回合强制锁定在工作机本地执行并透传 appAllowlist；模型不可覆盖为 controller。
+    const turnBinding: ComputerUseTargetBinding | undefined = forbidController
+      ? {
+          location: 'sessionDevice',
+          ...(restrictedPolicy.allowedApps !== undefined
+            ? { appAllowlist: restrictedPolicy.allowedApps }
+            : {}),
+        }
+      : undefined
+    const routed = router.route(scope, params, {
+      negotiated: router.authorized(scope),
+      signal: abort.signal,
+      ...(turnBinding ? { policy: turnBinding } : {}),
+      controller: desktop
+        ? {
+            id: desktop.id,
+            deviceId: desktop.desktop?.hostname || desktop.id,
+            hostLabel: desktop.desktop?.name || desktop.desktop?.hostname || 'Litch desktop',
+            ready: () => desktop.ready,
+            call: async (forwarded, signal) => {
+              call.executor = desktop
+              const unattended = this.unattendedOf(call.threadId)
+              const result = await this.callDesktop(
+                desktop,
+                call.harness,
+                {
+                  id: `computer-use:${randomUUID()}`,
+                  method: 'item/tool/call',
+                  params: unattended ? { ...forwarded, litchUnattended: unattended } : forwarded,
+                },
+                signal,
+              )
+              if (
+                !isObject(result) ||
+                typeof result.success !== 'boolean' ||
+                !Array.isArray(result.contentItems)
+              )
+                return clientToolFailure(
+                  'failed',
+                  'The Computer Use controller disconnected or did not reply. It will not fall back to sessionDevice.',
+                )
+              return result as unknown as ClientToolCallResponse
+            },
+          }
+        : null,
     })
     if (!routed) return false
     if (call.grace) clearTimeout(call.grace)
@@ -559,6 +792,7 @@ export class ClientToolRouter {
   /** 会话真正离开运行时或归档、删除时释放状态；单条连接退订不代表会话卸载。 */
   threadClosed(harness: string, threadId: string): void {
     this.options.remoteChrome?.endSession(harness, threadId)
+    this.options.computerUse?.endSession(harness, threadId)
     for (const call of [...this.calls.values()])
       if (call.harness === harness && call.threadId === threadId)
         this.finish(
@@ -596,6 +830,7 @@ export class ClientToolRouter {
   /** 回合结束：撤回待答调用、清掉发起者；已了结记录仍挡住恢复会话时补发的旧调用。 */
   turnEnded(harness: string, turnId: string): void {
     this.options.remoteChrome?.endTurn(harness, turnId)
+    this.options.computerUse?.endTurn(harness, turnId)
     this.managedTurns.delete(harness + sep + turnId)
     this.chromeOrigin.delete(harness + sep + turnId)
     for (const call of [...this.calls.values()])
@@ -612,13 +847,20 @@ export class ClientToolRouter {
 
   interrupt(harness: string, threadId: string, turnId: unknown): void {
     const turn = this.running.get(threadId)
-    if (!this.options.remoteChrome || turn?.harness !== harness || turn.turnId !== turnId) return
-    this.options.remoteChrome.endTurn(harness, turn.turnId)
+    if (turn?.harness !== harness || turn.turnId !== turnId) return
+    if (!this.options.remoteChrome && !this.options.computerUse) return
+    this.options.remoteChrome?.endTurn(harness, turn.turnId)
+    this.options.computerUse?.endTurn(harness, turn.turnId)
     for (const call of [...this.calls.values()])
       if (call.remote && call.harness === harness && call.turnId === turn.turnId)
         this.finish(
           call,
-          clientToolFailure('failed', 'The user interrupted this Chrome call.'),
+          clientToolFailure(
+            'failed',
+            call.namespace === 'litch_computer'
+              ? 'The user interrupted this Computer Use call.'
+              : 'The user interrupted this Chrome call.',
+          ),
           '回合已打断',
         )
   }

@@ -61,6 +61,7 @@ test('DECL-001：runtime/info 带结构化声明，原有字段原样保留', as
       'submission.idempotency',
       'dynamicTools',
       'nativeSession.rollback',
+      'restricted.skillIsolation',
     ])
     const { displayName, badge, extensions, features: wired, permissionPresets } = result
     assert.deepEqual(

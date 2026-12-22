@@ -65,7 +65,8 @@ export interface FeishuRecordsOptions {
 }
 
 /** 事件和历史接口两种来源的消息，统一成一个形状 */
-interface Incoming {
+interface Incoming
+  extends Pick<StoredMessage, 'tenantKey' | 'senderOpenId' | 'senderUnionId' | 'senderUserId'> {
   messageId: string
   chatId: string
   chatKind: 'group' | 'p2p'
@@ -117,7 +118,8 @@ function mentionsOf(raw: unknown): StoredMention[] {
 function fromEvent(data: Json): Incoming | null {
   const message = isObject(data.message) ? data.message : null
   const sender = isObject(data.sender) ? data.sender : {}
-  const senderId = isObject(sender.sender_id) ? text(sender.sender_id.open_id, 128) : ''
+  const ids = isObject(sender.sender_id) ? sender.sender_id : {}
+  const senderId = text(ids.open_id, 128)
   if (!message || !senderId) return null
   const messageId = text(message.message_id, 128)
   const chatId = text(message.chat_id, 128)
@@ -137,6 +139,16 @@ function fromEvent(data: Json): Incoming | null {
     createTime,
     updateTime: ms(message.update_time) || createTime,
     senderId,
+    senderOpenId: senderId,
+    ...optional(
+      'tenantKey',
+      text(
+        sender.tenant_key || data.tenant_key || (isObject(data.header) && data.header.tenant_key),
+        128,
+      ),
+    ),
+    ...optional('senderUnionId', text(ids.union_id, 128)),
+    ...optional('senderUserId', text(ids.user_id, 128)),
     senderIdType: 'open_id',
     senderType: sender.sender_type === 'app' ? 'app' : 'user',
     mentions: mentionsOf(message.mentions),
@@ -194,8 +206,12 @@ const sleep = (delay: number) => new Promise((resolve) => setTimeout(resolve, de
 
 /** 私聊（私聊绑定挂进来）：只记已绑定的人的私聊，没绑定的交给配对 */
 export interface FeishuP2pHooks {
+  accepts?(appId: string, message: Incoming): boolean
+  probeReply?(appId: string, openId: string, parentId: string, messageId: string): boolean
   /** 发送人已绑定（没撤销） */
   bound(appId: string, openId: string): boolean
+  /** 受限服务模式下允许未配对私聊用户直接入库并进入受限分发，不触发私人经理配对码。 */
+  acceptUnbound?(appId: string, openId: string): boolean
   /** 私聊 chat_id 对应的绑定；active 是还绑着，since 是绑定时间（秒） */
   chat(
     appId: string,
@@ -314,6 +330,21 @@ export class FeishuRecords {
 
   /** 存一条消息：已有的按平台最新版更新（撤回、编辑）；返回新存进来的那行 */
   private store(appId: string, incoming: Incoming, source: MessageSource): StoredMessage | null {
+    if (
+      source === 'gap' &&
+      incoming.chatKind === 'p2p' &&
+      incoming.senderType === 'user' &&
+      incoming.parentId &&
+      this.p2p.probeReply?.(appId, incoming.senderId, incoming.parentId, incoming.messageId)
+    )
+      return null
+    if (
+      incoming.chatKind === 'p2p' &&
+      incoming.senderType === 'user' &&
+      !incoming.deleted &&
+      this.p2p.accepts?.(appId, incoming) === false
+    )
+      return null
     const existing = this.messages.get(appId, incoming.messageId)
     if (existing) {
       if (incoming.deleted) this.drop(this.messages.recall(appId, incoming.messageId))
@@ -339,7 +370,19 @@ export class FeishuRecords {
         existing.state === 'normal' &&
         (source === 'event' || source === 'gap')
       )
-        this.notifyStored(existing, source)
+        this.notifyStored(
+          source === 'event' &&
+            existing.senderId === incoming.senderId &&
+            existing.chatId === incoming.chatId
+            ? {
+                ...existing,
+                ...(incoming.tenantKey ? { tenantKey: incoming.tenantKey } : {}),
+                ...(incoming.senderUnionId ? { senderUnionId: incoming.senderUnionId } : {}),
+                ...(incoming.senderUserId ? { senderUserId: incoming.senderUserId } : {}),
+              }
+            : existing,
+          source,
+        )
       return null
     }
     if (incoming.deleted) return null
@@ -355,6 +398,9 @@ export class FeishuRecords {
       ...(incoming.position !== undefined ? { position: incoming.position } : {}),
       ...(incoming.threadPosition !== undefined ? { threadPosition: incoming.threadPosition } : {}),
       senderId: incoming.senderId,
+      ...(incoming.tenantKey ? { tenantKey: incoming.tenantKey } : {}),
+      ...(incoming.senderUnionId ? { senderUnionId: incoming.senderUnionId } : {}),
+      ...(incoming.senderUserId ? { senderUserId: incoming.senderUserId } : {}),
       senderIdType: incoming.senderIdType,
       senderType: incoming.senderType,
       msgType: incoming.msgType,
@@ -421,7 +467,17 @@ export class FeishuRecords {
     if (!incoming) return
     if (incoming.chatKind === 'p2p') {
       if (incoming.senderType !== 'user') return
+      if (
+        incoming.parentId &&
+        this.p2p.probeReply?.(appId, incoming.senderId, incoming.parentId, incoming.messageId)
+      )
+        return
       if (!this.p2p.bound(appId, incoming.senderId)) {
+        if (this.p2p.acceptUnbound?.(appId, incoming.senderId)) {
+          this.store(appId, incoming, 'event')
+          this.advance(appId, incoming.chatId, incoming.createTime)
+          return
+        }
         const sender =
           isObject(data.sender) && isObject(data.sender.sender_id) ? data.sender.sender_id : {}
         this.p2p.unbound(appId, {

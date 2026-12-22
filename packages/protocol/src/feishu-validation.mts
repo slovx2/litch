@@ -16,45 +16,22 @@ import {
   type FeishuRequests,
 } from './feishu.mjs'
 
-type Check = (value: unknown) => boolean
-const str =
-  (max = 256, min = 1): Check =>
-  (value) =>
-    typeof value === 'string' && [...value].length >= min && [...value].length <= max
-const int =
-  (min = 0, max = Number.MAX_SAFE_INTEGER): Check =>
-  (value) =>
-    typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max
-const pattern =
-  (regex: RegExp): Check =>
-  (value) =>
-    typeof value === 'string' && regex.test(value)
-const bool: Check = (value) => typeof value === 'boolean'
-const nullable =
-  (check: Check): Check =>
-  (value) =>
-    value === null || check(value)
-
-function obj(required: Record<string, Check> = {}, optional: Record<string, Check> = {}): Check {
-  return (value) => {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return false
-    const fields = value as Record<string, unknown>
-    return (
-      Object.entries(required).every(
-        ([key, check]) => Object.hasOwn(fields, key) && check(fields[key]),
-      ) &&
-      Object.entries(fields).every(
-        ([key, field]) =>
-          Object.hasOwn(required, key) || (Object.hasOwn(optional, key) && optional[key]?.(field)),
-      )
-    )
-  }
-}
+import {
+  bool,
+  type Check,
+  int,
+  label,
+  logicalId,
+  nullable,
+  obj,
+  pattern,
+  revision,
+  serviceFields,
+  str,
+} from './im-validation.mjs'
 
 const operationId = str(128)
 const appId = pattern(FEISHU_APP_ID)
-const logicalId = pattern(/^[A-Za-z0-9_-]{1,128}$/)
-const revision = int(1)
 // 机器人名去掉首尾空白后不能为空
 const botName: Check = (value) =>
   str(FEISHU_BOT_NAME_MAX)(value) && (value as string).trim().length > 0
@@ -99,13 +76,35 @@ const openId = pattern(FEISHU_OPEN_ID)
 const pairingCode = pattern(FEISHU_PAIRING_CODE)
 const accessFields = { wakeBound: bool, wakers, retentionDays, reviewTtlHours }
 
+const routeRef = { appId, expectedRevision: revision }
+const testRef = { appId, operationId: outboxOperationId }
+const target: Check = (value) =>
+  obj(
+    { targetKind: (v) => v === 'manager', managerId: logicalId },
+    { ownerPrincipalId: openId, allowOthersConfirmed: bool },
+  )(value) ||
+  obj({ targetKind: (v) => v === 'restricted_service', defaultServiceId: logicalId })(value)
+const displayName: Check = (value) =>
+  label(value) && !/[\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(value as string)
+const branding = { hostBrand: displayName }
+const service = serviceFields('memberOpenIds', openId, { assistantLabel: displayName })
+
 const checks = {
+  [FEISHU_METHOD.routeGet]: obj({ appId }),
+  [FEISHU_METHOD.routeSet]: obj({ ...routeRef, target: nullable(target) }, branding),
+  [FEISHU_METHOD.routeGroupSet]: obj({ ...routeRef, chatId, serviceId: nullable(logicalId) }),
+  [FEISHU_METHOD.serviceList]: obj({ appId }),
+  [FEISHU_METHOD.serviceRegister]: obj({ appId, service }),
+  [FEISHU_METHOD.serviceUpdate]: obj({ ...routeRef, service }),
+  [FEISHU_METHOD.serviceRemove]: obj({ ...routeRef, serviceId: logicalId }),
+  [FEISHU_METHOD.testSend]: obj({ ...testRef, openId }),
+  [FEISHU_METHOD.testGet]: obj(testRef),
   [FEISHU_METHOD.appList]: obj(),
   [FEISHU_METHOD.appGet]: obj({ appId }),
-  [FEISHU_METHOD.appRegisterBegin]: obj({ operationId, name: botName }),
+  [FEISHU_METHOD.appRegisterBegin]: obj({ operationId, name: botName }, branding),
   [FEISHU_METHOD.appRegisterGet]: obj({ registrationId: logicalId }),
   [FEISHU_METHOD.appRegisterCancel]: obj({ registrationId: logicalId }),
-  [FEISHU_METHOD.appConfigure]: obj({ operationId, appId, appSecret: secret }),
+  [FEISHU_METHOD.appConfigure]: obj({ operationId, appId, appSecret: secret }, branding),
   [FEISHU_METHOD.appRotate]: obj({
     operationId,
     appId,
@@ -154,7 +153,7 @@ const checks = {
   [FEISHU_METHOD.grantRevoke]: obj({ appId, openId }),
   [FEISHU_METHOD.bindingList]: obj({ appId }),
   [FEISHU_METHOD.bindingLookup]: obj({ appId, code: pairingCode }),
-  [FEISHU_METHOD.bindingApprove]: obj({ appId, code: pairingCode }),
+  [FEISHU_METHOD.bindingApprove]: obj({ appId, code: pairingCode }, branding),
   [FEISHU_METHOD.bindingRevoke]: obj({ appId, openId, expectedRevision: revision }),
   [FEISHU_METHOD.bindingUpdate]: (value) =>
     obj({ appId, openId, expectedRevision: revision }, { approver: bool, retentionDays })(value) &&

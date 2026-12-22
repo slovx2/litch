@@ -516,3 +516,60 @@ test('设备声明专属执行器后，既有和新建 ACP 会话都挂载受控
     await work.restore()
   }
 })
+
+test('受限技能运行在独立的 AGY 进程，换进程恢复仍禁用默认自定义内容并重新挂载规则', async () => {
+  const work = await isolate()
+  let s = agy(work, APPEND_CAPS)
+  try {
+    await open(s)
+    const tools = [
+      {
+        type: 'namespace',
+        name: 'litch_isolated_skills',
+        description: 'Restricted',
+        instructions: 'RULE_V1\nSKILL_V1',
+        tools: [],
+      },
+    ]
+    const { thread } = await s.desktop.call('thread/start', {
+      cwd: s.cwd,
+      dynamicTools: tools,
+      permissions: 'acp:mode:plan',
+    })
+    const restricted = s.server.currentAgyAgent(thread.id)
+    assert.ok(restricted)
+    assert.ok(restricted.child.spawnargs.includes('--include-default-customizations=false'))
+    assert.ok(restricted.child.spawnargs.includes('--sandbox'))
+    assert.ok(
+      (await readFile(join(work.root, 'agent-messages.jsonl'), 'utf8')).includes(
+        JSON.stringify({ isolatedHome: join(work.home, 'restricted-home') }).slice(1, -1),
+      ),
+    )
+    const normal = await s.desktop.call('thread/start', { cwd: s.cwd })
+    const ordinary = s.server.currentAgyAgent(normal.thread.id)
+    assert.notEqual(ordinary?.generation, restricted.generation)
+    assert.equal(
+      ordinary?.child.spawnargs.includes('--include-default-customizations=false'),
+      false,
+    )
+    await s.server.close()
+    s = agy(work, APPEND_CAPS)
+    await open(s)
+    await s.desktop.call('thread/resume', { threadId: thread.id })
+    assert.equal((await turn(s, thread.id, text('hello'))).status, 'completed')
+    assert.ok(
+      s.server
+        .currentAgyAgent(thread.id)
+        ?.child.spawnargs.includes('--include-default-customizations=false'),
+    )
+    const resumed = (await sent(s, 'session/resume')).at(-1)
+    assert.equal(
+      resumed.params._meta.antigravity.systemPrompt.append,
+      '# Tool instructions: litch_isolated_skills\nRULE_V1\nSKILL_V1',
+    )
+    assert.deepEqual(resumed.params.mcpServers, [])
+  } finally {
+    await s.server.close()
+    await work.restore()
+  }
+})

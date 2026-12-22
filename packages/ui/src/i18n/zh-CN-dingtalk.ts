@@ -6,6 +6,8 @@ export const zhCNDingTalk = {
   'dingtalk.field.appSecret': 'AppSecret',
   'dingtalk.field.robotCode': 'RobotCode',
   'dingtalk.field.corpId': '企业 ID',
+  'dingtalk.field.ownerPrincipalId': '本人员工 userId',
+  'dingtalk.allowOthers': '允许其他已绑定成员和已批准群使用我的私人助手',
   'dingtalk.manager': '接收经理',
   'dingtalk.credentialsNote': '应用、企业或接收经理更改后，需要重新绑定成员和批准群。',
   'dingtalk.enable': '启用',

@@ -1,6 +1,7 @@
 // manager.sqlite 里的飞书表：应用配置、幂等记录、审计。键列加 body JSON，照经理库的写法。
 // 连接状态是运行时的，只在内存里（service.mts），不进库。
 import type { FeishuAckReaction, FeishuCapability } from '../../../protocol/src/feishu.mjs'
+import type { ImBotTarget } from '../im-dual-mode.mjs'
 import type { ManagerStore } from '../manager-store.mjs'
 
 export const FEISHU_APPS_MIGRATION = `
@@ -12,8 +13,17 @@ CREATE TABLE feishu_audit(seq INTEGER PRIMARY KEY AUTOINCREMENT, app_id TEXT, at
 CREATE INDEX feishu_audit_app ON feishu_audit(app_id, seq);
 `
 
+export const FEISHU_SERVICES_MIGRATION = `
+CREATE TABLE feishu_services(
+  service_id TEXT PRIMARY KEY NOT NULL, app_id TEXT NOT NULL, generation TEXT NOT NULL, body TEXT NOT NULL
+);
+CREATE INDEX feishu_services_app ON feishu_services(app_id);
+`
+
 /** 库里存的应用记录：不含连接状态，不含秘密 */
 export interface FeishuAppRecord {
+  /** 配对消息使用的宿主品牌，未指定时沿用默认文案。 */
+  hostBrand?: string
   appId: string
   revision: number
   name: string
@@ -27,6 +37,20 @@ export interface FeishuAppRecord {
   createdAt: number
   /** 收到消息时加的表情；没设过（含升级前的应用）按默认敲键盘 */
   ackReaction?: FeishuAckReaction
+  /** 双模式绑定目标（私人助手直连 vs 受限服务）；未设置时按 managerId 保持旧版经理兼容行为。 */
+  binding?: ImBotTarget
+}
+
+/** 旧记录没有确认过对外开放；应用创建者、配对用户均不等同于设备所有者。 */
+export function effectiveTarget(app: FeishuAppRecord): ImBotTarget | null {
+  if (app.binding) return app.binding
+  return app.managerId
+    ? {
+        targetKind: 'manager',
+        managerId: app.managerId,
+        allowOthersConfirmed: false,
+      }
+    : null
 }
 
 export type FeishuAuditAction =
@@ -65,6 +89,13 @@ export type FeishuAuditAction =
   | 'grant_failed'
   | 'grant_expired'
   | 'grant_revoked'
+  | 'service_saved'
+  | 'service_removed'
+  | 'test_sent'
+  | 'app_target_updated'
+  | 'restricted_dispatched'
+  | 'restricted_rejected'
+  | 'manager_others_blocked'
 
 export interface FeishuAuditEntry {
   action: FeishuAuditAction
