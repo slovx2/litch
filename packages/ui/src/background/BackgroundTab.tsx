@@ -215,6 +215,8 @@ const EntryRow = memo(function EntryRow({
       title={rowTitle}
       onClick={open}
       onKeyDown={(event) => {
+        // 焦点在行内“停止/停止看护”按钮上时，把 Enter/Space 留给按钮自身激活
+        if (event.target !== event.currentTarget) return
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
           open()
