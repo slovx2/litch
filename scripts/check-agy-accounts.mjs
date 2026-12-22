@@ -47,6 +47,7 @@ mkdirSync(work)
 const requests = []
 const httpObservations = []
 let gate
+let forceGates
 const model = createServer(async (req, res) => {
   try {
     const chunks = []
@@ -79,6 +80,14 @@ const model = createServer(async (req, res) => {
       if (prompt.includes('ACCOUNT_HOLD') && gate) {
         gate.started.resolve()
         await gate.release.promise
+      }
+      if (forceGates) {
+        for (const [tag, entry] of Object.entries(forceGates)) {
+          if (prompt.includes(tag)) {
+            entry.started.resolve()
+            await entry.release.promise
+          }
+        }
       }
     }
     const result = JSON.stringify({
@@ -412,6 +421,85 @@ try {
   await turn(ordinary, 'ACCOUNT_NATIVE_AGAIN')
   expectKey('ACCOUNT_NATIVE_AGAIN', 'default')
   assert.ok(hasHistory('ACCOUNT_NATIVE_AGAIN', 'ACCOUNT_ROLLBACK_A'))
+
+  // 真实官方 agy 显式强切：普通会话与受管经理同时阻塞回合时停止旧工作、切换并重接历史
+  await select(a)
+  const listedBeforeForce = await client.call('litch/acp/accounts/list', { harness: 'agy' })
+  assert.equal(listedBeforeForce.forceSelect, true)
+  assert.equal(listedBeforeForce.current, a)
+  forceGates = {
+    ACCOUNT_FORCE_ORDINARY: { started: Promise.withResolvers(), release: Promise.withResolvers() },
+    ACCOUNT_FORCE_MANAGER: { started: Promise.withResolvers(), release: Promise.withResolvers() },
+  }
+  try {
+    const heldOrd = await client.call('turn/start', {
+      threadId: ordinary,
+      input: input('ACCOUNT_FORCE_ORDINARY'),
+    })
+    const heldMgr = await client.call('turn/start', {
+      threadId: manager.threadId,
+      input: input('ACCOUNT_FORCE_MANAGER'),
+    })
+    await Promise.race([
+      Promise.all([
+        forceGates.ACCOUNT_FORCE_ORDINARY.started.promise,
+        forceGates.ACCOUNT_FORCE_MANAGER.started.promise,
+      ]),
+      sleep(20_000).then(() => assert.fail('强切前置普通/经理回合未到回环')),
+    ])
+    await assert.rejects(
+      client.call('litch/acp/accounts/select', { ...scope(b), expectedCurrent: a }),
+      { code: -32071 },
+    )
+    await assert.rejects(
+      client.call('litch/acp/accounts/select', {
+        ...scope(b),
+        expectedCurrent: 'default',
+        force: true,
+      }),
+      { code: -32004, message: /当前账号已变化/ },
+    )
+    const forced = await client.call('litch/acp/accounts/select', {
+      ...scope(b),
+      expectedCurrent: a,
+      force: true,
+    })
+    assert.deepEqual(forced, { current: b })
+    for (const [tid, turnId] of [
+      [ordinary, heldOrd.turn.id],
+      [manager.threadId, heldMgr.turn.id],
+    ]) {
+      await until(
+        () =>
+          client.notifications.some(
+            (frame) =>
+              frame.method === 'turn/completed' &&
+              frame.params.threadId === tid &&
+              frame.params.turn.id === turnId &&
+              frame.params.turn.status === 'interrupted',
+          ),
+        `强切中断 ${tid}`,
+      )
+    }
+  } finally {
+    for (const entry of Object.values(forceGates)) entry.release.resolve()
+    forceGates = undefined
+  }
+  await quota(b, 70)
+  await turn(ordinary, 'ACCOUNT_AFTER_FORCE_ORDINARY')
+  await turn(manager.threadId, 'ACCOUNT_AFTER_FORCE_MANAGER')
+  await turn(line.threadId, 'ACCOUNT_AFTER_FORCE_LINE')
+  expectKey('ACCOUNT_AFTER_FORCE_ORDINARY', 'B')
+  expectKey('ACCOUNT_AFTER_FORCE_MANAGER', 'B')
+  expectKey('ACCOUNT_AFTER_FORCE_LINE', 'B')
+  assert.ok(hasHistory('ACCOUNT_AFTER_FORCE_ORDINARY', 'ACCOUNT_NATIVE_AGAIN'))
+  assert.ok(hasHistory('ACCOUNT_AFTER_FORCE_MANAGER', 'ACCOUNT_MANAGER_B'))
+  assert.ok(hasHistory('ACCOUNT_AFTER_FORCE_LINE', 'ACCOUNT_LINE_B'))
+  const tasksAfterForce = await client.call('litch/task/list', {})
+  assert.ok(tasksAfterForce.data.some((row) => row.id === task.id && row.status === 'active'))
+  console.log(
+    '通过：真实隔离官方 agy 显式强切停止普通与经理在途回合，切到 B 后重接原历史且定时任务配置完整。',
+  )
   console.log('通过：重登当前账号后，原生登录重复时回滚；默认账号重新授权和再次切回均保留原会话。')
   console.log(
     '通过：B 运行中新增、重登、取消、删除其他账号并开并行回合；空闲后重登 B。A → B → A 保留历史；经理、工作线、定时任务与额度跟随。',

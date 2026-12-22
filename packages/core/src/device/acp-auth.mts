@@ -47,8 +47,23 @@ export function createAcpAuth(host: {
         sensitive: method === 'litch/acp/auth/continue',
       })
     } catch (error) {
-      if (params.harness === 'agy' && error instanceof RpcError && error.code === AGY_ACCOUNT_BUSY)
+      if (
+        params.harness === 'agy' &&
+        error instanceof RpcError &&
+        error.code === AGY_ACCOUNT_BUSY
+      ) {
+        if (
+          method === 'litch/acp/accounts/select' &&
+          (params as { force?: boolean }).force === true
+        )
+          throw new ChannelError(
+            'unsupported',
+            '此设备服务版本不支持强制切换 Antigravity 账号，请等待空闲或升级设备服务',
+            undefined,
+            { key: 'agyAccountForceUnsupported' },
+          )
         throw new ChannelError('busy', error.message, undefined, { key: 'agyAccountIdle' })
+      }
       throw host.fail(error)
     }
   }
@@ -59,8 +74,20 @@ export function createAcpAuth(host: {
       call('litch/acp/accounts/rename', { harness: 'agy', litchAgyAccountId, label }),
     delete: (litchAgyAccountId: string, expectedCurrent?: string) =>
       call('litch/acp/accounts/delete', { harness: 'agy', litchAgyAccountId, expectedCurrent }),
-    select: (litchAgyAccountId: string, expectedCurrent?: string) =>
-      call('litch/acp/accounts/select', { harness: 'agy', litchAgyAccountId, expectedCurrent }),
+    select: (litchAgyAccountId: string, expectedCurrent?: string, force?: boolean) => {
+      if (force !== undefined && typeof force !== 'boolean')
+        return Promise.reject(new ChannelError('rejected', 'force 必须是布尔值'))
+      if (force === true && (typeof expectedCurrent !== 'string' || !expectedCurrent))
+        return Promise.reject(
+          new ChannelError('rejected', '强制切换 Antigravity 账号必须提供 expectedCurrent'),
+        )
+      return call('litch/acp/accounts/select', {
+        harness: 'agy',
+        litchAgyAccountId,
+        expectedCurrent,
+        ...(force === true ? { force: true } : {}),
+      })
+    },
     read: (harness: string, account: AgyAccountSelection = {}) =>
       call('litch/acp/auth/read', { harness, ...account }),
     authenticate: (

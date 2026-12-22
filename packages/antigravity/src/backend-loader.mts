@@ -9,6 +9,7 @@ export interface Backend {
   close(): Promise<void>
   probeAccount?(): Promise<AgyAccountProof>
   accountBusy?(): boolean
+  stopForAccountSwitch?(options?: { timeoutMs?: number; cancelGraceMs?: number }): Promise<void>
   setAccountGuard?(guard: AgyStartupGuard): void
   ensureAccount?(): Promise<void>
   cancelTerminalLogin?(id: string): void

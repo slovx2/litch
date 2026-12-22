@@ -123,6 +123,40 @@ export const TURN_STOPPED = '回合已停止'
 
 /** 打断之后等 agent 回 session/prompt 的时限，到点由适配器收尾 */
 const INTERRUPT_WAIT_MS = 10_000
+/** 强切账号停止旧工作时的总超时与单轮 cancel 宽限（可通过环境变量在测试中收紧）。 */
+const agyForceSwitchTimeoutMs = (env: NodeJS.ProcessEnv): number => {
+  const given = Number(env.CHA_AGY_FORCE_SWITCH_TIMEOUT_MS)
+  return Number.isFinite(given) && given > 0 ? given : 25_000
+}
+const agyForceSwitchCancelGraceMs = (env: NodeJS.ProcessEnv): number => {
+  const given = Number(env.CHA_AGY_FORCE_SWITCH_CANCEL_GRACE_MS)
+  return Number.isFinite(given) && given >= 0 ? given : 3_000
+}
+const AGY_MEMORY_BACKGROUND_METHODS = new Set([
+  'thread/backgroundTerminals/list',
+  'thread/backgroundTerminals/terminate',
+  'thread/backgroundTerminals/clean',
+])
+const ACCOUNT_STOP_BLOCKED_METHODS = new Set([
+  'thread/start',
+  'thread/fork',
+  'turn/start',
+  'turn/steer',
+  'thread/compact/start',
+  'litch/thread/compact/start',
+  'thread/settings/update',
+  'turn/settings/update',
+  'thread/delete',
+  'thread/backgroundTerminals/list',
+  'thread/backgroundTerminals/terminate',
+  'thread/backgroundTerminals/clean',
+  'model/list',
+  'config/read',
+  'litch/acp/config/set',
+  'litch/acp/auth/authenticate',
+  'litch/acp/auth/continue',
+  'litch/acp/auth/logout',
+])
 
 export interface LiveThread {
   projection: Projection
@@ -437,6 +471,9 @@ export class AcpServer {
   private readonly resumeToolsPeers = new Set<RpcPeer>()
   private closed = false
   private readonly closing = new AbortController()
+  private accountStopping = false
+  private accountStopPromise: Promise<void> | null = null
+  private readonly accountStopAbort = new AbortController()
   private readonly loading = new Map<string, Promise<LiveThread>>()
   private readonly locks = new Map<string, Promise<unknown>>()
   /** 独立于协议请求锁的接回串行队列：防止后台 drive.attach 与并发 resume/settings 交错改写同一会话的桥。 */
@@ -533,6 +570,7 @@ export class AcpServer {
               const live = this.live.get(id)
               return (
                 !this.closed &&
+                !this.accountStopping &&
                 !!live &&
                 !live.running &&
                 !live.projection.active &&
@@ -544,6 +582,8 @@ export class AcpServer {
               this.serial(id, async () => {
                 const live = this.live.get(id)
                 if (
+                  this.closed ||
+                  this.accountStopping ||
                   !live ||
                   live.running ||
                   live.projection.active ||
@@ -551,6 +591,14 @@ export class AcpServer {
                 )
                   return []
                 const agent = await this.attach(live, { retry: 'none' })
+                if (
+                  this.closed ||
+                  this.accountStopping ||
+                  live.running ||
+                  live.projection.active ||
+                  !this.agyBackground?.tasks(id).length
+                )
+                  return []
                 if (!agent.caps.loadSession) return null
                 const capture = { updates: [] as any[], bytes: 0, overflow: false }
                 this.backgroundReplays.set(id, capture)
@@ -560,6 +608,14 @@ export class AcpServer {
                     agent.caps,
                   )
                   const { servers, meta } = await this.equip(agent, id, this.clientTools.raw(id))
+                  if (
+                    this.closed ||
+                    this.accountStopping ||
+                    live.running ||
+                    live.projection.active ||
+                    !this.agyBackground?.tasks(id).length
+                  )
+                    return []
                   await this.ask(agent, 'session/load', {
                     sessionId: id,
                     cwd: live.projection.thread.cwd,
@@ -567,6 +623,14 @@ export class AcpServer {
                     mcpServers: [...environment.mcpServers, ...servers],
                     ...meta,
                   })
+                  if (
+                    this.closed ||
+                    this.accountStopping ||
+                    live.running ||
+                    live.projection.active ||
+                    !this.agyBackground?.tasks(id).length
+                  )
+                    return []
                   return capture.overflow ? null : capture.updates
                 } finally {
                   this.backgroundReplays.delete(id)
@@ -574,7 +638,15 @@ export class AcpServer {
               }),
             append: (id, updates, sourceTurnId) => {
               const live = this.live.get(id)
-              if (!live || live.running || live.projection.active) return
+              if (
+                this.closed ||
+                this.accountStopping ||
+                !live ||
+                live.running ||
+                live.projection.active ||
+                !this.agyBackground?.tasks(id).length
+              )
+                return
               live.projection.backgroundSnapshot(
                 `agy-background:${sourceTurnId}`,
                 updates,
@@ -763,7 +835,17 @@ export class AcpServer {
     try {
       const params =
         message.params && typeof message.params === 'object' ? (message.params as any) : {}
-      const work = () => dispatch(this, peer, message.method, params)
+      const bypassSerial =
+        this.agentId === 'agy' && AGY_MEMORY_BACKGROUND_METHODS.has(message.method)
+      if (this.closed) throw new ProtocolError(-32004, 'ACP 适配器已关闭')
+      if (this.accountStopping && ACCOUNT_STOP_BLOCKED_METHODS.has(message.method))
+        throw new ProtocolError(-32004, 'Antigravity 正在强制切换账号，旧账号工作已停止')
+      const work = () => {
+        if (this.closed) throw new ProtocolError(-32004, 'ACP 适配器已关闭')
+        if (this.accountStopping && ACCOUNT_STOP_BLOCKED_METHODS.has(message.method))
+          throw new ProtocolError(-32004, 'Antigravity 正在强制切换账号，旧账号工作已停止')
+        return dispatch(this, peer, message.method, params)
+      }
       const threadId = typeof params.threadId === 'string' ? params.threadId : null
       // 先撤销回读，再等同一会话的锁；已经在途的 load 必须排空后才交新 prompt。
       if (
@@ -779,9 +861,10 @@ export class AcpServer {
         ].includes(message.method)
       )
         this.agyBackground?.stop(threadId)
-      // 插话要等回合的提示词先交出去（AcpServer.steer），不占会话锁，免得挡住同时到的打断
+      // 插话要等回合的提示词先交出去（AcpServer.steer），不占会话锁，免得挡住同时到的打断；
+      // agy 的后台终端列表与停止是纯同步内存操作，绕开会话串行锁以免被阻塞回读挡住。
       const result =
-        threadId && message.method !== 'turn/steer'
+        threadId && message.method !== 'turn/steer' && !bypassSerial
           ? await this.serial(threadId, work)
           : await work()
       peer.send({ id: message.id, result: this.shape(peer.id, result) } as any)
@@ -1320,6 +1403,173 @@ export class AcpServer {
     )
   }
 
+  /**
+   * 仅由显式强制切换账号调用：先同步立起停止屏障并抑制任何续跑/唤醒，再在有界超时内停止
+   * 当前共享账号的全部 agy 回合（普通、受管、隔离、自发与子会话）、后台看护、后台命令、
+   * 模型目录探测与 ACP 进程，并确认它们已退出。失败时抛 ProtocolError(-32004)。
+   */
+  stopForAccountSwitch(
+    options: { timeoutMs?: number; cancelGraceMs?: number } = {},
+  ): Promise<void> {
+    if (this.closed) return Promise.resolve()
+    if (this.accountStopPromise) return this.accountStopPromise
+    const timeoutMs =
+      options.timeoutMs && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+        ? options.timeoutMs
+        : agyForceSwitchTimeoutMs(this.env)
+    const cancelGraceMs =
+      options.cancelGraceMs !== undefined &&
+      Number.isFinite(options.cancelGraceMs) &&
+      options.cancelGraceMs >= 0
+        ? options.cancelGraceMs
+        : agyForceSwitchCancelGraceMs(this.env)
+    const deadline = Date.now() + timeoutMs
+    const remaining = () => Math.max(0, deadline - Date.now())
+    const bounded = async <T,>(work: Promise<T>, label: string): Promise<T> => {
+      const left = remaining()
+      if (left <= 0) throw new ProtocolError(-32004, `停止 Antigravity ${label}超时，未切换账号`)
+      let timer: NodeJS.Timeout | undefined
+      try {
+        return await Promise.race([
+          work,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new ProtocolError(-32004, `停止 Antigravity ${label}超时，未切换账号`)),
+              left,
+            )
+            timer.unref?.()
+          }),
+        ])
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+
+    // 同步建立停止屏障，防止在首个 await 之前再接受新回合、后台唤醒或回读。
+    this.accountStopping = true
+    this.accountStopAbort.abort()
+    this.agyBackground?.close()
+    this.requests.reject(() => true, TURN_STOPPED)
+
+    const cancelRegisteredShellWakes = () => {
+      const shellThreads = new Set<string>([
+        ...this.agyPendingWake,
+        ...this.agyShellWake.keys(),
+        ...this.live.keys(),
+        ...(this.shells?.runningThreadIds() ?? []),
+      ])
+      for (const threadId of shellThreads) {
+        this.stoppedUnsolicited.add(threadId)
+        const pending = this.agyShellWake.get(threadId)
+        if (pending) pending.length = 0
+        if (this.shells) {
+          for (const task of this.shells.list(threadId)) {
+            if (task.continuation?.state === 'registered') this.shells.cancelWake(threadId, task.id)
+          }
+        }
+      }
+      this.agyShellWake.clear()
+      this.agyPendingWake.clear()
+    }
+
+    cancelRegisteredShellWakes()
+    if (this.shells) {
+      for (const threadId of this.shells.runningThreadIds())
+        this.shells.stopThread(threadId, 'user')
+    }
+    for (const id of [...this.unsolicited.keys()]) {
+      this.stoppedUnsolicited.add(id)
+      this.currentAgyAgent(id)?.connection.notify('session/cancel', { sessionId: id })
+      this.finishUnsolicited(id, true)
+    }
+
+    const runningTurns: Promise<void>[] = []
+    for (const [id, live] of this.live) {
+      this.stoppedUnsolicited.add(id)
+      const running = live.running
+      if (running) {
+        running.stopped = true
+        running.abort.abort()
+        running.errorWatch?.stop()
+        const agent = this.currentAgyAgent(id)
+        if (running.sent && agent && live.generation === agent.generation)
+          agent.connection.notify('session/cancel', { sessionId: id })
+        runningTurns.push(running.done.catch(() => {}))
+      } else if (live.projection.active) {
+        const child = this.children.get(id)
+        const agent = child ? this.currentAgyAgent(child.parent) : this.currentAgyAgent(id)
+        if (agent && (!child || (child.cancel && agent.generation === child.generation)))
+          agent.connection.notify('session/cancel', { sessionId: id })
+        live.projection.finish({ interrupted: true }, (method, params) =>
+          this.notify(id, method, params),
+        )
+        this.saveTurns(live)
+      }
+    }
+
+    const run = (async () => {
+      if (runningTurns.length) {
+        const grace = Math.min(cancelGraceMs, remaining())
+        if (grace > 0) await within(Promise.allSettled(runningTurns), grace)
+      }
+
+      const stopSteps: Array<Promise<unknown>> = [
+        this.terminalLogin.close(),
+        this.shells?.close() ?? Promise.resolve(),
+        this.agyCatalog?.close(false) ?? Promise.resolve(),
+        this.agents.close(false),
+        this.runtime.close(false, true),
+        this.agyManaged?.close(false, true) ?? Promise.resolve(),
+        this.agyIsolated?.close(false, true) ?? Promise.resolve(),
+        this.terminals.closeAll(),
+      ]
+      try {
+        await bounded(Promise.all(stopSteps), '旧账号工作')
+      } catch (error) {
+        if (error instanceof ProtocolError) throw error
+        throw new ProtocolError(
+          -32004,
+          error instanceof Error ? error.message : '停止 Antigravity 旧账号工作失败',
+        )
+      }
+
+      if (this.shells?.runningCount())
+        throw new ProtocolError(-32004, '未能确认 Antigravity 后台命令已停止，未切换账号')
+
+      this.agyCatalog?.flushRefresh()
+
+      const drainTurns = [...this.live.values()].flatMap((live) =>
+        live.running ? [live.running.done.catch(() => {})] : [],
+      )
+      if (drainTurns.length) await bounded(Promise.allSettled(drainTurns), '旧账号回合收尾')
+
+      const inFlightLocks = [
+        ...this.locks.values(),
+        ...this.attachLocks.values(),
+        ...this.loading.values(),
+      ].map((p) => p.catch(() => {}))
+      if (inFlightLocks.length) await bounded(Promise.allSettled(inFlightLocks), '会话状态排空')
+
+      for (const [id, live] of this.live) {
+        this.agyNativeBackground?.agentClosed(id)
+        if (live.projection.active) {
+          live.projection.finish({ interrupted: true }, (method, params) =>
+            this.notify(id, method, params),
+          )
+          this.saveTurns(live)
+        }
+      }
+      cancelRegisteredShellWakes()
+      await bounded(this.clientTools.close(), '工具连接清理')
+
+      if (this.accountBusy())
+        throw new ProtocolError(-32004, '未能确认 Antigravity 旧账号工作全部停止，未切换账号')
+    })()
+
+    this.accountStopPromise = run
+    return run
+  }
+
   setAccountGuard(guard: AgyStartupGuard): void {
     this.accountGuard = guard
   }
@@ -1422,7 +1672,9 @@ export class AcpServer {
       this.requests.reject((threadId) => threadId === id, error.message)
       if (live.projection.active) {
         live.projection.finish(
-          { error: `${agent.resolved.spec.displayName} 进程已退出：${error.message}` },
+          this.accountStopping || live.running?.stopped
+            ? { interrupted: true }
+            : { error: `${agent.resolved.spec.displayName} 进程已退出：${error.message}` },
           (method, params) => this.notify(id, method, params),
         )
         this.saveTurns(live)
@@ -1562,10 +1814,10 @@ export class AcpServer {
   async attach(live: LiveThread, options: AttachOptions = {}): Promise<AgentHandle> {
     const id = live.projection.thread.id
     const policy = agyRetryPolicy(this.env, options.retry ?? 'control')
-    const signal = options.signal
-      ? AbortSignal.any([this.closing.signal, options.signal])
-      : this.closing.signal
-    const isStopped = () => this.closed || signal.aborted || options.aborted?.() === true
+    const baseSignal = AbortSignal.any([this.closing.signal, this.accountStopAbort.signal])
+    const signal = options.signal ? AbortSignal.any([baseSignal, options.signal]) : baseSignal
+    const isStopped = () =>
+      this.closed || this.accountStopping || signal.aborted || options.aborted?.() === true
     const startedAt = Date.now()
     const minNextAttemptMs = Math.min(1_500, policy.confirmMs)
     let lastFailed: {
@@ -1621,12 +1873,12 @@ export class AcpServer {
         }
         let agent: AgentHandle
         try {
-          if (this.closed) throw new Error('适配器正在关闭')
+          if (this.closed || this.accountStopping) throw new Error('适配器正在关闭')
           const runtime = this.agyManaged
             ? await this.pickAgyRuntime(id)
             : await this.agents.pick(id, spoken(live))
           // pick 可能在等待前一个进程退出；关闭、停止或上次重试进程已断连时不再启动 agent。
-          if (this.closed || isStopped()) throw new Error('接回会话已取消')
+          if (this.closed || this.accountStopping || isStopped()) throw new Error('接回会话已取消')
           if (attempt > 1 && lastFailed?.agent.connection.closed) abortRetryOnDisconnect(lastFailed)
           agent = await runtime.agent()
         } catch (error) {
@@ -2097,7 +2349,7 @@ export class AcpServer {
 
   /** 回合结束后若仍有待生效的 TurnOverlay 刷新，在空闲且仍附着进程时就地补发。 */
   private async applyPendingOverlayRefresh(live: LiveThread): Promise<void> {
-    if (this.closed || live.running || live.projection.active) return
+    if (this.closed || this.accountStopping || live.running || live.projection.active) return
     if (live.pendingOverlayRefresh !== 'overlay') return
     const id = live.projection.thread.id
     const agent = this.currentAgyAgent(id)
@@ -3107,12 +3359,13 @@ export class AcpServer {
           endedNormally &&
           turn.status === 'completed' &&
           !running.stopped &&
+          !this.accountStopping &&
           turn.items[0]?.type !== 'contextCompaction' &&
           agyNeedsReadback(running.agent?.caps.agentInfo?.version)
         )
           this.agyBackground?.start(threadId, turn.id)
         else this.agyBackground?.stop(threadId)
-        if (!this.closed)
+        if (!this.closed && !this.accountStopping)
           void this.serial(threadId, async () => {
             await this.applyPendingOverlayRefresh(live).catch(() => {})
             await this.release(threadId)
@@ -3180,7 +3433,7 @@ export class AcpServer {
    * （非 agy、正在 /compact 或回合已停）仍等回合收尾后再处理。
    */
   private shellFinished(threadId: string, tasks: ShellTask[]): void {
-    if (this.closed) return
+    if (this.closed || this.accountStopping) return
     const agy = this.agentId === 'agy'
     const queued = agy ? this.agyShellWake.get(threadId) : undefined
     if (queued) {
@@ -3215,6 +3468,7 @@ export class AcpServer {
     const threadId = live.projection.thread.id
     const canSteer = () =>
       !this.closed &&
+      !this.accountStopping &&
       !this.shellWakeBlocked(threadId) &&
       live.running === busy &&
       !busy.stopped &&
@@ -3326,6 +3580,7 @@ export class AcpServer {
 
   private shellWakeBlocked(threadId: string): boolean {
     return (
+      this.accountStopping ||
       this.stoppedUnsolicited.has(threadId) ||
       this.store.getMeta('thread', threadId)?.archived === true
     )
@@ -3717,9 +3972,9 @@ export class AcpServer {
     }
     await Promise.all([
       this.agents.close(signalled),
-      this.runtime.close(signalled),
-      this.agyManaged?.close(signalled),
-      this.agyIsolated?.close(signalled),
+      this.runtime.close(signalled, true),
+      this.agyManaged?.close(signalled, true),
+      this.agyIsolated?.close(signalled, true),
       this.agyCatalog?.close(signalled),
     ])
     this.agyCatalog?.flushRefresh()

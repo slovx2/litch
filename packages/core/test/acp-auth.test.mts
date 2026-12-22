@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { connectChannel, createCore, createPortPair, serveChannel } from '../src/index.mjs'
+import {
+  connectChannel,
+  createCore,
+  createMockCore,
+  createPortPair,
+  serveChannel,
+} from '../src/index.mjs'
 import { fakeDevice, harness } from './fake-device.mjs'
 import { fakeOpener, RpcFailure } from './fake-server.mjs'
 import { fakeClock, settle } from './helpers.mjs'
@@ -14,10 +20,18 @@ test('账号命令经真实核心路由到指定设备与 harness；只透传方
   ])
   let status = 'signedOut'
   let rejectLogin = false
+  let selectBehavior: 'busy' | 'ok' = 'busy'
   const peer = fakeOpener({
     ...fake.handlers,
-    'litch/acp/accounts/select': () => {
-      throw new RpcFailure(-32071, 'waiting')
+    'litch/acp/accounts/list': () => ({
+      accounts: [],
+      subscription: true,
+      current: 'default',
+      forceSelect: true,
+    }),
+    'litch/acp/accounts/select': (params: any) => {
+      if (selectBehavior === 'busy') throw new RpcFailure(-32071, 'waiting')
+      return { current: params.litchAgyAccountId }
     },
     'litch/acp/auth/read': () => ({
       methods: [{ id: 'oauth-personal', name: 'Google', type: 'agent', description: null }],
@@ -79,6 +93,8 @@ test('账号命令经真实核心路由到指定设备与 harness；只透传方
     const channel = connectChannel(ui)
     try {
       const params = { deviceId: 'dev', litchAgyAccountId: 'target', expectedCurrent: 'default' }
+      const listed = await channel.command('agy.accounts.list', { deviceId: 'dev' })
+      assert.equal(listed.forceSelect, true)
       await assert.rejects(channel.command('agy.accounts.select', params), {
         code: 'busy',
         key: 'agyAccountIdle',
@@ -87,6 +103,39 @@ test('账号命令经真实核心路由到指定设备与 harness；只透传方
         peer.last().seen.find((r) => r.method === 'litch/acp/accounts/select')?.params,
         { harness: 'agy', litchAgyAccountId: 'target', expectedCurrent: 'default' },
       )
+      // force:true 必须绑定 expectedCurrent，缺失时核心直接拒绝且不发请求
+      const sentBefore = peer
+        .last()
+        .seen.filter((r) => r.method === 'litch/acp/accounts/select').length
+      await assert.rejects(
+        channel.command('agy.accounts.select', {
+          deviceId: 'dev',
+          litchAgyAccountId: 'target',
+          force: true,
+        }),
+        { code: 'rejected' },
+      )
+      assert.equal(
+        peer.last().seen.filter((r) => r.method === 'litch/acp/accounts/select').length,
+        sentBefore,
+      )
+      // 旧设备忽略 force 并在忙时返回 -32071：核心明确翻译为 unsupported，绝不进入等待空闲循环
+      await assert.rejects(channel.command('agy.accounts.select', { ...params, force: true }), {
+        code: 'unsupported',
+        key: 'agyAccountForceUnsupported',
+      })
+      assert.deepEqual(
+        peer
+          .last()
+          .seen.filter((r) => r.method === 'litch/acp/accounts/select')
+          .at(-1)?.params,
+        { harness: 'agy', litchAgyAccountId: 'target', expectedCurrent: 'default', force: true },
+      )
+      // 新设备强切成功
+      selectBehavior = 'ok'
+      assert.deepEqual(await channel.command('agy.accounts.select', { ...params, force: true }), {
+        current: 'target',
+      })
       await assert.rejects(
         channel.command('acp.auth.authenticate', {
           ...params,
@@ -101,5 +150,49 @@ test('账号命令经真实核心路由到指定设备与 harness；只透传方
     }
   } finally {
     core.stop()
+  }
+})
+
+test('Mock Core 账号列表暴露 forceSelect 且强切严格校验 expectedCurrent 与 force', async () => {
+  const clock = fakeClock().clock
+  const mock = createMockCore({ clock })
+  const [ui, host] = createPortPair()
+  const stop = serveChannel(host, mock, { clock })
+  const channel = connectChannel(ui)
+  try {
+    const listed = await channel.command('agy.accounts.list', { deviceId: 'mock-dev' })
+    assert.equal(listed.forceSelect, true)
+    assert.equal(listed.current, 'default')
+    const work = listed.accounts.find((a) => a.id !== 'default' && a.state === 'ready')
+    assert.ok(work)
+    await assert.rejects(
+      channel.command('agy.accounts.select', {
+        deviceId: 'mock-dev',
+        litchAgyAccountId: work.id,
+        force: true,
+      }),
+      { code: 'rejected' },
+    )
+    await assert.rejects(
+      channel.command('agy.accounts.select', {
+        deviceId: 'mock-dev',
+        litchAgyAccountId: work.id,
+        expectedCurrent: 'wrong',
+        force: true,
+      }),
+      { code: 'rejected' },
+    )
+    assert.deepEqual(
+      await channel.command('agy.accounts.select', {
+        deviceId: 'mock-dev',
+        litchAgyAccountId: work.id,
+        expectedCurrent: 'default',
+        force: true,
+      }),
+      { current: work.id },
+    )
+  } finally {
+    channel.close()
+    stop()
   }
 })

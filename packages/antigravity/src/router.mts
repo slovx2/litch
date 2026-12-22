@@ -12,10 +12,11 @@ import {
 import type { HarnessDeclaration } from '../../protocol/src/harness-capabilities.mjs'
 import { HARNESS_IDENTITY } from '../../protocol/src/harness-identity.mjs'
 import type { AgyAccountProof } from '../../shared/src/agy-account-proof.mjs'
+import { backgroundTerminalsPage } from '../../shared/src/background-report.mjs'
 import { declaredExtensions } from '../../shared/src/harness-declaration.mjs'
 import type { JsonlLog } from '../../shared/src/log-file.mjs'
 import { applyNotificationOptOut } from '../../shared/src/notification-opt-out.mjs'
-import { ProtocolError, pageRecords } from '../../shared/src/protocol-contract.mjs'
+import { ProtocolError, pageRecords, requiredString } from '../../shared/src/protocol-contract.mjs'
 import { rpcEventLog } from '../../shared/src/rpc-log.mjs'
 import {
   CODEX_PROTOCOL_VERSION,
@@ -124,6 +125,11 @@ const accountWork = new Set([
   'model/list',
   'config/read',
 ])
+const localBackgroundControls = new Set([
+  'thread/backgroundTerminals/list',
+  'thread/backgroundTerminals/terminate',
+  'thread/backgroundTerminals/clean',
+])
 const scopedMethods = new Set([
   'thread/start',
   'model/list',
@@ -160,7 +166,9 @@ export class AntigravityRouter implements Backend {
   private readonly dataDir: string | undefined
   private readonly vault: AgyCredentialVault | undefined
   private work = 0
+  private readonly workWaiters = new Set<() => void>()
   private switching: Promise<void> | undefined
+  private forceStopping = false
   private blocked = false
   private autoRecoverTried: string | undefined
   private defaultObservation: ReturnType<AntigravityRouter['observe']> | undefined
@@ -227,7 +235,7 @@ export class AntigravityRouter implements Backend {
             this.options.quota?.(id, signal) ??
             queryQuota(join(this.settings.home, 'quota'), this.environment(id), signal)
           return query.finally(() => {
-            this.work--
+            this.finishWork()
           })
         },
         (rateLimits) => {
@@ -302,9 +310,53 @@ export class AntigravityRouter implements Backend {
     }
     return server
   }
+  private finishWork(): void {
+    this.work--
+    if (this.work <= 0) {
+      this.work = 0
+      for (const wake of [...this.workWaiters]) wake()
+    }
+  }
+
+  private rejectPendingAcp(message: string): void {
+    for (const [id, pending] of this.pending)
+      if (pending.backend === 'acp') {
+        clearTimeout(pending.timer)
+        this.pending.delete(id)
+        pending.reject(new ProtocolError(-32004, message))
+      }
+  }
+
+  private async waitWorkDrain(timeoutMs: number): Promise<void> {
+    if (this.work <= 0) return
+    if (timeoutMs <= 0)
+      throw new ProtocolError(-32004, '等待 Antigravity 进行中的操作结束超时，未切换账号')
+    await new Promise<void>((resolve, reject) => {
+      const done = () => {
+        clearTimeout(timer)
+        this.workWaiters.delete(done)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        this.workWaiters.delete(done)
+        reject(new ProtocolError(-32004, '等待 Antigravity 进行中的操作结束超时，未切换账号'))
+      }, timeoutMs)
+      timer.unref?.()
+      this.workWaiters.add(done)
+      if (this.work <= 0) done()
+    })
+  }
+
+  private forceSwitchTimeoutMs(): number {
+    const raw = (this.options.env ?? process.env).CHA_AGY_FORCE_SWITCH_TIMEOUT_MS
+    const given = Number(raw)
+    return Number.isFinite(given) && given > 0 ? given : 25_000
+  }
+
   private async discardActive(): Promise<void> {
     const server = this.acp.get('acp')
     this.quotas.get(this.accounts.current())?.invalidate()
+    this.rejectPendingAcp('Antigravity 正在切换账号，旧账号请求已中止')
     if (server) {
       try {
         await (await server).close()
@@ -318,6 +370,7 @@ export class AntigravityRouter implements Backend {
     for (const peer of this.peers.keys()) this.connections.delete(`acp:${peer}`)
     for (const [id, request] of this.requests)
       if (request.backend === 'acp') this.requests.delete(id)
+    this.rejectPendingAcp('Antigravity 正在切换账号，旧账号请求已中止')
   }
 
   private accountId(params: any): string {
@@ -471,30 +524,106 @@ export class AntigravityRouter implements Backend {
     return this.swap.identity
   }
 
-  private async exclusive<T>(action: () => Promise<T>): Promise<T> {
+  private async exclusive<T>(action: () => Promise<T>, force = false): Promise<T> {
     if (this.switching || this.blocked || this.closed)
       throw new ProtocolError(-32004, 'Antigravity 正在切换或账号状态异常，请重新读取账号')
     const busy = () =>
       new ProtocolError(AGY_ACCOUNT_BUSY, 'Antigravity 有进行中的操作，正在等待空闲')
-    if (this.work) throw busy()
+    if (!force && this.work) throw busy()
     // 在第一次 await 前封住新回合，短暂的凭据事务结束后再按生效账号接收请求。
     let release!: () => void
     this.switching = new Promise((resolve) => {
       release = resolve
     })
     try {
-      if ((await this.acp.get('acp'))?.accountBusy?.()) throw busy()
+      if (!force && (await this.acp.get('acp'))?.accountBusy?.()) throw busy()
       return await action()
     } finally {
+      this.forceStopping = false
       this.switching = undefined
       release()
     }
   }
 
-  private async openSwap(peer: RpcPeer, target: string, incoming: string) {
+  /**
+   * 显式强切在打开凭据事务前的停止阶段：取消旧账号额度查询、停止当前共享 ACP 后端的全部
+   * 回合/后台看护/命令并排空在途请求。失败或发起连接断开时绝不移动凭据。
+   */
+  private async stopForForceSwitch(peer: RpcPeer, from: string): Promise<{ wasBusy: boolean }> {
+    const timeoutMs = this.forceSwitchTimeoutMs()
+    const deadline = Date.now() + timeoutMs
+    const remaining = () => Math.max(0, deadline - Date.now())
+    this.forceStopping = true
+    this.quotas.get(from)?.invalidate()
+    let stoppedServer = false
+    let wasBusy = this.work > 0
+    try {
+      const active = this.acp.get('acp')
+      if (active) {
+        let server: Backend | null = null
+        try {
+          server = await active
+        } catch {
+          if (this.acp.get('acp') === active) this.acp.delete('acp')
+        }
+        if (server) {
+          const busyNow = server.accountBusy?.() === true
+          if (busyNow) wasBusy = true
+          if (from === AGY_DEFAULT_ACCOUNT && !wasBusy) await this.rememberDefault(peer)
+          if (!this.peers.has(peer.id) || this.closed) throw new ProtocolError(-32004, '连接已断开')
+          if (server.stopForAccountSwitch) {
+            stoppedServer = true
+            await server.stopForAccountSwitch({ timeoutMs: remaining() })
+          } else if (busyNow) {
+            throw new ProtocolError(-32004, '当前 Antigravity 后端不支持强制停止运行中的工作')
+          }
+          if (server.accountBusy?.())
+            throw new ProtocolError(-32004, '未能确认 Antigravity 旧账号工作全部停止，未切换账号')
+        }
+      }
+      this.rejectPendingAcp('Antigravity 正在强制切换账号，旧账号请求已中止')
+      await this.waitWorkDrain(remaining())
+      if (!this.peers.has(peer.id) || this.closed) throw new ProtocolError(-32004, '连接已断开')
+      return { wasBusy }
+    } catch (error) {
+      if (stoppedServer) {
+        try {
+          await this.discardActive()
+        } catch (cleanupError) {
+          throw cleanupError instanceof ProtocolError
+            ? cleanupError
+            : new ProtocolError(
+                -32004,
+                cleanupError instanceof Error
+                  ? cleanupError.message
+                  : '清理 Antigravity 旧进程失败',
+              )
+        }
+      }
+      if (error instanceof ProtocolError) throw error
+      const code =
+        typeof (error as { code?: unknown } | null)?.code === 'number'
+          ? (error as { code: number }).code
+          : -32004
+      throw new ProtocolError(
+        code,
+        error instanceof Error ? error.message : '停止 Antigravity 旧账号工作失败',
+      )
+    } finally {
+      this.forceStopping = false
+    }
+  }
+
+  private async openSwap(
+    peer: RpcPeer,
+    target: string,
+    incoming: string,
+    options: { skipRememberDefault?: boolean } = {},
+  ) {
     const from = this.accounts.current()
     if (!this.vault) throw new ProtocolError(-32004, '自定义 ACP 数据目录无法切换 Antigravity 账号')
-    if (from === AGY_DEFAULT_ACCOUNT) await this.rememberDefault(peer)
+    if (from === AGY_DEFAULT_ACCOUNT && !options.skipRememberDefault)
+      await this.rememberDefault(peer)
     if (!this.peers.has(peer.id) || this.closed) throw new ProtocolError(-32004, '连接已断开')
     if ((await this.acp.get('acp'))?.accountBusy?.())
       throw new ProtocolError(-32004, 'Antigravity 已开始新回合，未切换账号')
@@ -551,27 +680,39 @@ export class AntigravityRouter implements Backend {
       })
   }
 
-  private async select(peer: RpcPeer, id: string) {
+  private async select(peer: RpcPeer, id: string, force = false) {
+    if (this.blocked)
+      throw new ProtocolError(
+        -32004,
+        'Antigravity 账号状态未能恢复，请重启设备上的 Antigravity 运行时',
+      )
+    if (this.closed || !this.peers.has(peer.id)) throw new ProtocolError(-32004, '连接已断开')
     if (this.attempt || this.switching)
       throw new ProtocolError(-32004, '请先结束 Antigravity 登录或切换')
-    if (id === this.accounts.current()) {
+    const from = this.accounts.current()
+    if (id === from) {
       if (this.recoverable(id)) {
         this.work++
         try {
           await this.checkReady()
         } finally {
-          this.work--
+          this.finishWork()
         }
       }
       return { current: id }
     }
+    if (!this.vault) throw new ProtocolError(-32004, '自定义 ACP 数据目录无法切换 Antigravity 账号')
     if (
       id !== AGY_DEFAULT_ACCOUNT &&
-      (!this.vault?.has(id) || (this.accounts.find(id).state !== 'ready' && !this.recoverable(id)))
+      (!this.vault.has(id) || (this.accounts.find(id).state !== 'ready' && !this.recoverable(id)))
     )
       throw new ProtocolError(-32004, '请先登录此 Antigravity 账号')
+    if (force) this.vault.preflight(from, id)
     return this.exclusive(async () => {
-      const transaction = await this.openSwap(peer, id, id)
+      if (force) await this.stopForForceSwitch(peer, from)
+      const transaction = await this.openSwap(peer, id, id, {
+        skipRememberDefault: force,
+      })
       try {
         const identity = await this.inspectSwap(id, peer)
         if (!this.peers.has(peer.id) || this.closed) throw new ProtocolError(-32004, '连接已断开')
@@ -590,7 +731,7 @@ export class AntigravityRouter implements Backend {
         throw error
       }
       return { current: id }
-    })
+    }, force)
   }
 
   private async manageAccount(peer: RpcPeer, method: string, params: any): Promise<unknown> {
@@ -610,13 +751,14 @@ export class AntigravityRouter implements Backend {
         } catch {
           // 复验失败时返回最新状态，不阻断账号列表读取。
         } finally {
-          this.work--
+          this.finishWork()
         }
       }
       return {
         current: this.accounts.current(),
         accounts: this.accounts.list(),
         subscription: this.settings.mode() === 'subscription',
+        forceSelect: true,
       }
     }
     if (method === 'litch/acp/accounts/add') {
@@ -627,7 +769,7 @@ export class AntigravityRouter implements Backend {
     const id = this.accountId(params)
     if (method === 'litch/acp/accounts/rename')
       return { account: this.accounts.rename(id, params.label) }
-    if (method === 'litch/acp/accounts/select') return this.select(peer, id)
+    if (method === 'litch/acp/accounts/select') return this.select(peer, id, params.force === true)
     if (method !== 'litch/acp/accounts/delete')
       throw new ProtocolError(-32601, '未知 Antigravity 账号操作')
     if (id === AGY_DEFAULT_ACCOUNT) throw new ProtocolError(-32602, '默认账号可以退出，不能删除')
@@ -782,7 +924,7 @@ export class AntigravityRouter implements Backend {
         try {
           await this.rememberDefault(peer)
         } finally {
-          this.work--
+          this.finishWork()
         }
       }
       const identity = await this.inspect(
@@ -888,7 +1030,7 @@ export class AntigravityRouter implements Backend {
         } else if (view.status === 'signedOut') this.accounts.change(id, 'signedOut')
         return view
       } finally {
-        this.work--
+        this.finishWork()
       }
     }
     if (method === 'litch/acp/auth/logout') {
@@ -1123,6 +1265,15 @@ export class AntigravityRouter implements Backend {
       }
     }
     if (!this.peers.has(peer.id) || this.closed) throw new ProtocolError(-32002, '请先 initialize')
+    if (method === 'litch/acp/accounts/select') {
+      if (params.force !== undefined && typeof params.force !== 'boolean')
+        throw new ProtocolError(-32602, 'force 必须是布尔值')
+      if (
+        params.force === true &&
+        (typeof params.expectedCurrent !== 'string' || !params.expectedCurrent)
+      )
+        throw new ProtocolError(-32602, '强制切换 Antigravity 账号必须提供 expectedCurrent')
+    }
     if (
       params.expectedCurrent !== undefined &&
       (method.startsWith('litch/acp/accounts/') || method.startsWith('litch/acp/auth/')) &&
@@ -1163,7 +1314,7 @@ export class AntigravityRouter implements Backend {
         } else this.quotaPeers.add(peer.id)
         return await this.quota(id).read()
       } finally {
-        this.work--
+        this.finishWork()
       }
     }
     if (method.startsWith('litch/harness/config/')) {
@@ -1228,6 +1379,8 @@ export class AntigravityRouter implements Backend {
     // 只拦订阅后端；已经到达的回合在事务结束后使用最终生效的凭据。
     while (this.switching) await this.switching
     if (this.closed || !this.peers.has(peer.id)) throw new ProtocolError(-32002, '连接已断开')
+    if (localBackgroundControls.has(method))
+      return this.localBackgroundControl(peer, method, params)
     const current = this.accounts.current()
     if (
       this.nativeLogin ||
@@ -1241,9 +1394,61 @@ export class AntigravityRouter implements Backend {
     this.work++
     try {
       if (accountWork.has(method) || !accountReads.has(method)) await this.checkReady()
+      if (this.forceStopping)
+        throw new ProtocolError(-32004, 'Antigravity 正在强制切换账号，已取消旧账号请求')
       return await this.forward(peer, method, params, backend)
     } finally {
-      this.work--
+      this.finishWork()
+    }
+  }
+
+  /**
+   * 共享 ACP 后端的后台终端列表与停止只作用于当前已加载后端内存中的在存任务：
+   * 账号失效、阻塞或登录中时仍允许清理现存后台命令/看护，且绝不启动新后端、凭据核验或 CLI。
+   */
+  private async localBackgroundControl(
+    peer: RpcPeer,
+    method: string,
+    params: any,
+  ): Promise<unknown> {
+    requiredString(params.threadId, 'threadId')
+    if (method === 'thread/backgroundTerminals/terminate')
+      requiredString(params.processId, 'processId')
+    const empty = () => {
+      if (method === 'thread/backgroundTerminals/list') return backgroundTerminalsPage([], params)
+      if (method === 'thread/backgroundTerminals/terminate') return { terminated: false }
+      return {}
+    }
+    const existing = this.acp.get('acp')
+    if (!existing) return empty()
+    this.work++
+    try {
+      let server: Backend
+      try {
+        server = await existing
+      } catch {
+        return empty()
+      }
+      if (this.closed || !this.peers.has(peer.id)) throw new ProtocolError(-32002, '连接已断开')
+      if (this.forceStopping)
+        throw new ProtocolError(-32004, 'Antigravity 正在强制切换账号，已取消旧账号请求')
+      if (this.acp.get('acp') !== existing) return empty()
+      const connection = this.ensureConnection('acp', server, peer)
+      await connection.initializing
+      if (this.closed || !this.peers.has(peer.id)) throw new ProtocolError(-32002, '连接已断开')
+      if (this.forceStopping)
+        throw new ProtocolError(-32004, 'Antigravity 正在强制切换账号，已取消旧账号请求')
+      if (this.acp.get('acp') !== existing) return empty()
+      const result = await this.raw(
+        'acp',
+        server,
+        connection.peer,
+        method,
+        rewriteThreads(params, 'acp', false),
+      )
+      return this.outbound(peer, 'acp', result, method)
+    } finally {
+      this.finishWork()
     }
   }
 
@@ -1339,7 +1544,7 @@ export class AntigravityRouter implements Backend {
           },
         })
       } finally {
-        if (usingShared) this.work--
+        if (usingShared) this.finishWork()
       }
     }
     if (!succeeded) throw new Error('Antigravity 两个后端均无法读取会话列表')

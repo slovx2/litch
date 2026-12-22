@@ -65,6 +65,8 @@ export class AcpRuntime {
   private readonly managedAgyShell: boolean
   private readonly isolatedProfile?: (() => { root: string; args: string[] }) | undefined
   private starting: Promise<AgentHandle> | null = null
+  private startingChild: ChildProcess | null = null
+  private sealed = false
   private running: AgentHandle | null = null
   /** 作废了的进程（retire）：闲下来就换 */
   private stale: AgentHandle | null = null
@@ -133,6 +135,7 @@ export class AcpRuntime {
 
   /** 要用 agent：没起就起一个，等握手完 */
   agent(resolved?: ResolvedAgent): Promise<AgentHandle> {
+    if (this.sealed) return Promise.reject(new Error('ACP 运行时已停止'))
     const running = this.running
     if (running && !running.connection.closed) {
       if (this.isCurrentAccount(running) || !(this.events.retirable?.(running) ?? true))
@@ -169,6 +172,7 @@ export class AcpRuntime {
   }
 
   private async start(resolved = resolveAgent(this.env)): Promise<AgentHandle> {
+    if (this.sealed) throw new Error('ACP 运行时已停止')
     mkdirSync(this.home, { recursive: true, mode: 0o700 })
     const [command, ...args] = resolved.argv as [string, ...string[]]
     this.log(`\n[${new Date().toISOString()}] 启动 ${resolved.argv.join(' ')}\n`)
@@ -199,6 +203,10 @@ export class AcpRuntime {
       env,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
+    this.startingChild = child
+    const clearStarting = () => {
+      if (this.startingChild === child) this.startingChild = null
+    }
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', (chunk: string) => {
       this.log(chunk)
@@ -260,6 +268,7 @@ export class AcpRuntime {
         }),
       ])
     } catch (error) {
+      clearStarting()
       child.kill('SIGKILL')
       const message = error instanceof Error ? error.message : String(error)
       throw new Error(`${resolved.spec.displayName} 没有完成 ACP 握手：${message}${this.tail()}`)
@@ -267,6 +276,7 @@ export class AcpRuntime {
     const caps = capabilitiesOf(response)
     // 协议版本只认这一个。命令行的诊断按“ACP 协议版本不符”这几个字认原因，改要两边一起改。
     if (caps.protocolVersion !== versions.acpProtocol) {
+      clearStarting()
       child.kill('SIGKILL')
       throw new Error(
         `ACP 协议版本不符：适配器支持 ${versions.acpProtocol}，${resolved.spec.displayName} 回报 ${String(response?.protocolVersion)}`,
@@ -282,15 +292,27 @@ export class AcpRuntime {
         ? { accountIdentity: agyIdentity(response), managedAgyShell: this.managedAgyShell }
         : {}),
     }
+    if (this.sealed) {
+      clearStarting()
+      await this.stop(candidate, false)
+      throw new Error('ACP 运行时已停止')
+    }
     // 所有入口（包括后台唤醒）共用 starting。核验前不发布句柄，也不接收它的反向请求。
     if (verify) {
       try {
         await verify(candidate)
         if (connection.closed) throw new Error('Antigravity 核验期间进程已退出')
+        if (this.sealed) throw new Error('ACP 运行时已停止')
       } catch (error) {
+        clearStarting()
         await this.stop(candidate, false)
         throw error
       }
+    }
+    clearStarting()
+    if (this.sealed) {
+      await this.stop(candidate, false)
+      throw new Error('ACP 运行时已停止')
     }
     this.known = caps
     handle = candidate
@@ -308,7 +330,12 @@ export class AcpRuntime {
    * signalled：适配器自己是被结束信号要求退出的，同一组里的 agent 多半也收到了，时限短一些
    *（命令行等运行时一共 5 秒）。
    */
-  async close(signalled = false): Promise<void> {
+  async close(signalled = false, seal = false): Promise<void> {
+    if (seal) this.sealed = true
+    const child = this.startingChild
+    if (seal && child && child.exitCode === null && child.signalCode === null) {
+      await this.stopChild(child, signalled, this.env.CHA_ACP_AGENT === 'agy')
+    }
     const starting = this.starting
     if (starting) await starting.catch(() => null)
     const handle = this.running
@@ -318,7 +345,14 @@ export class AcpRuntime {
   }
 
   private async stop(handle: AgentHandle, signalled: boolean): Promise<void> {
-    const { child } = handle
+    await this.stopChild(handle.child, signalled, handle.resolved.spec.id === 'agy')
+  }
+
+  private async stopChild(
+    child: ChildProcess,
+    signalled: boolean,
+    strictAgy: boolean,
+  ): Promise<void> {
     if (child.exitCode !== null || child.signalCode !== null) return
     const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
     // 等到点的计时器用完就清掉，不让它把适配器自己的退出拖住
@@ -338,7 +372,6 @@ export class AcpRuntime {
     child.kill('SIGTERM')
     if (await wait(signalled ? EXIT_TIMING.signalledTermMs : EXIT_TIMING.termMs)) return
     child.kill('SIGKILL')
-    if (!(await wait(1_000)) && handle.resolved.spec.id === 'agy')
-      throw new Error('未确认 Antigravity ACP 进程已退出')
+    if (!(await wait(1_000)) && strictAgy) throw new Error('未确认 Antigravity ACP 进程已退出')
   }
 }

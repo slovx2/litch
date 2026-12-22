@@ -1,4 +1,5 @@
 import { homedir } from 'node:os'
+import { AGY_DEFAULT_ACCOUNT, agyAccountOf } from '../../protocol/src/agy-accounts.mjs'
 import { DINGTALK_TOOLS_NAMESPACE } from '../../protocol/src/client-tools-dingtalk.mjs'
 import { FEISHU_TOOLS_NAMESPACE } from '../../protocol/src/client-tools-feishu.mjs'
 import {
@@ -363,6 +364,7 @@ export class DeviceServer {
   )
   private readonly host: SessionHost
   private readonly sessions = new Set<ClientSession>()
+  private agyForceSwitches = 0
   private readonly db: DatabaseSync
   /** 会话树的库（sessions.sqlite），带迁移，和 device.sqlite 分开 */
   private readonly sessionsDb: DatabaseSync
@@ -1209,6 +1211,17 @@ export class DeviceServer {
       readStates: this.readStates,
       restart: this.restart,
       power: () => this.power,
+      agyForceAccountSwitch: () => {
+        this.agyForceSwitches++
+        let released = false
+        return () => {
+          if (released) return
+          released = true
+          this.agyForceSwitches = Math.max(0, this.agyForceSwitches - 1)
+        }
+      },
+      observeAgyForceStop: (harness, method, params) =>
+        this.observeAgyForceStop(harness, method, params),
       recovery: this.recovery,
       recoveryActions: this.recoveryActions,
       ...(options.loopWatch ? { loopWatch: options.loopWatch } : {}),
@@ -1812,6 +1825,7 @@ export class DeviceServer {
       }
       this.recovery.observe(link.harness, method, params)
       this.power?.notification(link.harness, method, params)
+      this.observeAgyForceStop(link.harness, method, params)
       if (method === BACKGROUND_TASKS_NOTIFICATION.changed) this.background.reportedChanged(params)
       else if (link.native) this.background.codexNotification(method, params)
     })
@@ -1971,6 +1985,35 @@ export class DeviceServer {
       }
     }
     return link
+  }
+
+  private observeAgyForceStop(
+    harness: string,
+    method: string,
+    params: Record<string, unknown>,
+  ): void {
+    if (harness !== 'agy' || this.agyForceSwitches <= 0) return
+    const threadId = typeof params.threadId === 'string' ? params.threadId : null
+    if (!threadId || agyAccountOf(threadId) !== AGY_DEFAULT_ACCOUNT) return
+    if (method === BACKGROUND_TASKS_NOTIFICATION.changed && Array.isArray(params.tasks)) {
+      const tasks = params.tasks.filter(isObject)
+      if (
+        tasks.some((task) => task.status === 'stopped') &&
+        !tasks.some((task) => task.status === 'running')
+      ) {
+        this.sessionTree.backgroundStopped(threadId)
+        this.restart?.cancel(threadId)
+      }
+      return
+    }
+    if (
+      method === 'turn/completed' &&
+      isObject(params.turn) &&
+      params.turn.status === 'interrupted'
+    ) {
+      this.sessionTree.interrupted(threadId)
+      this.restart?.cancel(threadId, true)
+    }
   }
 
   get connections(): number {

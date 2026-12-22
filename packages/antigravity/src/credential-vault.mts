@@ -124,6 +124,24 @@ export class AgyCredentialVault {
     }
   }
 
+  /** 只读前置检查：在强切停止旧工作之前确认凭据路径和事务状态健康，不创建目录或移动文件。 */
+  preflight(from: string, to: string): void {
+    const hasRoot = this.layout(false)
+    if (!hasRoot) {
+      checkedDirectory(dirname(this.data))
+      checkedDirectory(this.data)
+      checkedDirectory(join(this.data, 'cache'))
+    }
+    const fromPath = this.location(from),
+      toPath = this.location(to)
+    if (resolve(fromPath) === resolve(toPath) || (hasRoot && this.read())) throw unsafe()
+    for (const name of filenames) {
+      file(join(this.data, name))
+      file(join(toPath, name))
+      if (file(join(fromPath, name))) throw unsafe()
+    }
+  }
+
   begin(from: string, to: string, temporary = false): string {
     this.layout(true)
     const fromPath = this.location(from),

@@ -3,10 +3,10 @@
   "description": "设备上的 Antigravity 官方 ACP 订阅账号槽，不管理 Gemini API key 后端；不读取或传递凭据。",
   "declaration": "客户端和 Antigravity 路由在 litchExtensions / extensions 声明 litchAgyAccounts；账号管理还需要 acpControls。",
   "methods": {
-    "litch/acp/accounts/list": "{harness:'agy'} → {accounts:[{id,label,state,identityVerified,verificationRequired?,email?,sessions?}],subscription:boolean,current:string}。email 只作显示；sessions 是独立槽保留的会话数。",
+    "litch/acp/accounts/list": "{harness:'agy'} → {accounts:[{id,label,state,identityVerified,verificationRequired?,email?,sessions?}],subscription:boolean,current:string,forceSelect?:boolean}。email 只作显示；sessions 是独立槽保留的会话数；forceSelect 为 true 表示支持 select 的 force 强切。",
     "litch/acp/accounts/add": "{harness:'agy', label:string} → {account}",
     "litch/acp/accounts/rename": "{harness:'agy', litchAgyAccountId:string,label:string} → {account}",
-    "litch/acp/accounts/select": "{harness:'agy', litchAgyAccountId:string,expectedCurrent?:string} → {current}。空闲时核验并切换订阅会话的生效账号。",
+    "litch/acp/accounts/select": "{harness:'agy', litchAgyAccountId:string,expectedCurrent?:string,force?:boolean} → {current}。默认空闲时核验并切换；显式 force:true 且绑定 expectedCurrent 时先停止当前设备共享该账号的 agy 工作再核验切换。",
     "litch/acp/accounts/delete": "{harness:'agy', litchAgyAccountId:string,expectedCurrent?:string} → {account}。退出并移出列表：只清本槽登录凭据，会话库保留；默认槽不能删除。",
     "litch/acp/auth/read|authenticate|continue|cancel|logout": "可选 litchAgyAccountId；authenticate、logout 可带 expectedCurrent。仅发起连接可继续或取消登录。",
     "account/rateLimits/read": "可选 litchAgyAccountId；明确查询指定槽，不把该槽的额度广播为默认额度。",
@@ -21,6 +21,7 @@
   },
   "rules": [
     "expectedCurrent 与当前账号不同时拒绝执行。只有 -32071 表示尚未执行，可由发起方等待空闲后重试原请求；continue 此时尚未消费授权码。服务端不保留自动切换请求。",
+    "force:true 仅用于 litch/acp/accounts/select 且必须提供 expectedCurrent；须先完成目标、登录中、当前身份、并发与连接校验，再阻断新工作、停止当前设备共享该账号的 agy 回合/后台看护/命令并抑制续跑，然后按原流程核验和失败回滚，不返回 -32071。旧设备不支持 force 时忙态仍返回 -32071 且不停止任何工作。",
     "默认账号使用设备原生登录，重登并切换须等空闲。保存账号只在授权和核验时使用独立临时 HOME；重登非当前账号不会切换，重登当前账号须等空闲才提交授权码。原会话和历史保留。",
     "没有身份字段的上游不声明已核验；读取到身份冲突时冻结槽，绝不回落到另一个账号。",
     "需要额外验证时只标记被挑战的槽；链接与说明由该槽的 auth/read 返回。",

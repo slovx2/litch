@@ -241,6 +241,9 @@ export interface SessionHost {
   recoveryActions?: RecoveryActions
   power(): PowerActivity | null
   powerLost?(harness: string): void
+  /** agy 强制切账号在途登记：用于把被停共享会话的回合/后台停止事件标记为已停止，避免误唤醒。 */
+  agyForceAccountSwitch?(): () => void
+  observeAgyForceStop?(harness: string, method: string, params: Record<string, unknown>): void
   /** 这台设备上现在已知的全部 harness，顺序就是对外报告的顺序。名单和状态会变 */
   harnesses(): HarnessSource[]
   /** 设备配置接口（设置、重启、诊断、日志） */
@@ -440,6 +443,7 @@ export class ClientSession implements ClientToolPeer {
           host.sessionTree.pending.clientAnswered(harness, threadId, requestId),
         clientTurn: (harness, turnId) => host.sessionTree.clientTurn(harness, turnId),
         turnEvent: (harness, method, params) => {
+          host.observeAgyForceStop?.(harness, method, params)
           host.sessionTree.turnEvent(harness, method, params)
         },
         itemEvent: (params) => host.sessionTree.itemEvent(params),
@@ -458,6 +462,7 @@ export class ClientSession implements ClientToolPeer {
           if (link.dialect.clientToolsByDevice)
             host.nativeBackground?.observe(link.harness, method, params)
           if (method === BACKGROUND_TASKS_NOTIFICATION.changed) {
+            host.observeAgyForceStop?.(link.harness, method, params)
             host.background.reportedChanged(params)
           } else if (link.dialect.clientToolsByDevice)
             host.background.codexNotification(method, params)
@@ -1663,6 +1668,19 @@ export class ClientSession implements ClientToolPeer {
         this.powerPending.add(done)
         afterwards.push(done)
         failures.push(done)
+      }
+      const releaseForce =
+        method === 'litch/acp/accounts/select' && link.harness === 'agy' && outgoing?.force === true
+          ? this.host.agyForceAccountSwitch?.()
+          : undefined
+      if (releaseForce) {
+        const doneForce = () => {
+          releaseForce()
+          this.powerPending.delete(doneForce)
+        }
+        this.powerPending.add(doneForce)
+        afterwards.push(doneForce)
+        failures.push(doneForce)
       }
       // owner、额度等异步等待期间也可能完成换绑；实际发给引擎前再核一次，不能迟到启动旧经理。
       if (

@@ -42,11 +42,21 @@ export interface AcpAuthLogin {
 export interface AcpControlsRequests {
   'litch/acp/accounts/list': {
     params: { harness: 'agy' }
-    /** current：本设备所有 Litch Antigravity 订阅会话的生效账号 */
-    result: { accounts: AgyAccount[]; subscription: boolean; current: string }
+    /** current：本设备所有 Litch Antigravity 订阅会话的生效账号；forceSelect：服务端支持 select 的 force 强切 */
+    result: {
+      accounts: AgyAccount[]
+      subscription: boolean
+      current: string
+      forceSelect?: boolean
+    }
   }
   'litch/acp/accounts/select': {
-    params: AgyAccountGuard & { harness: 'agy'; litchAgyAccountId: string }
+    params: AgyAccountGuard & {
+      harness: 'agy'
+      litchAgyAccountId: string
+      /** 显式强切：仅 true 生效，必须绑定 expectedCurrent；先停止当前设备共享该账号的 agy 工作再切换。 */
+      force?: boolean | undefined
+    }
     result: { current: string }
   }
   'litch/acp/accounts/add': {

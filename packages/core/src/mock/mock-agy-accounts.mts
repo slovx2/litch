@@ -5,7 +5,14 @@ import type { AgyAccount } from '../../../protocol/src/agy-accounts.mjs'
 import { ChannelError, type Commands } from '../channel/protocol.mjs'
 
 type Slot = AgyAccount & { signedIn: boolean }
-type Params = { deviceId: string; litchAgyAccountId?: string; label?: string; attemptId?: string }
+type Params = {
+  deviceId: string
+  litchAgyAccountId?: string
+  label?: string
+  attemptId?: string
+  expectedCurrent?: string
+  force?: boolean
+}
 
 const WORK = 'a0000000-0000-4000-8000-000000000002'
 const OLD = 'a0000000-0000-4000-8000-000000000003'
@@ -81,7 +88,12 @@ export function createMockAgyAccounts(): MockAgyAccounts {
   const handlers: Record<string, (p: Params) => unknown> = {
     'agy.accounts.list': (p) => {
       const state = of(p.deviceId)
-      return { subscription: true, current: state.current, accounts: state.slots.map(view) }
+      return {
+        subscription: true,
+        current: state.current,
+        accounts: state.slots.map(view),
+        forceSelect: true,
+      }
     },
     'agy.accounts.add': (p) => {
       const state = of(p.deviceId)
@@ -102,10 +114,17 @@ export function createMockAgyAccounts(): MockAgyAccounts {
       return { account: view(slot) }
     },
     'agy.accounts.select': (p) => {
+      if (p.force !== undefined && typeof p.force !== 'boolean')
+        throw new ChannelError('rejected', 'force 必须是布尔值')
+      if (p.force === true && (typeof p.expectedCurrent !== 'string' || !p.expectedCurrent))
+        throw new ChannelError('rejected', '强制切换 Antigravity 账号必须提供 expectedCurrent')
+      const state = of(p.deviceId)
+      if (p.expectedCurrent !== undefined && p.expectedCurrent !== state.current)
+        throw new ChannelError('rejected', 'Antigravity 当前账号已变化，请重新读取账号')
       const slot = find(p)
       if (slot.state !== 'ready')
         throw new ChannelError('rejected', '请先登录这个 Antigravity 账号')
-      of(p.deviceId).current = slot.id
+      state.current = slot.id
       return { current: slot.id }
     },
     'agy.accounts.delete': (p) => {

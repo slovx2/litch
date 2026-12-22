@@ -332,7 +332,7 @@ export class AgyCatalog {
   }
 
   private stop(runtime: AcpRuntime, signalled: boolean): Promise<void> {
-    this.stopping ??= runtime.close(signalled)
+    this.stopping ??= runtime.close(signalled, true)
     return this.stopping
   }
 }

@@ -2045,7 +2045,11 @@ export function createCore(options: CoreOptions): Core {
         }
         case 'agy.accounts.select': {
           const p = params as Commands['agy.accounts.select']['params']
-          return deviceOf(p.deviceId).acpAuth.select(p.litchAgyAccountId, p.expectedCurrent)
+          return deviceOf(p.deviceId).acpAuth.select(
+            p.litchAgyAccountId,
+            p.expectedCurrent,
+            p.force,
+          )
         }
         case 'agy.accounts.quota': {
           const p = params as Commands['agy.accounts.quota']['params']
