@@ -4,7 +4,9 @@
 //   litch_machine、全局全量 IM 工具等），彻底阻断从受限会话跳转到私人助手或读取私人会话/目录的链路；
 // - 持久化登记到 sessions.sqlite，重启后仍保持受限边界。
 
-import { isAbsolute, relative, resolve } from 'node:path'
+import { accessSync, constants, realpathSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { CLIENT_TOOL_NAMESPACE } from '../../protocol/src/client-tools.mjs'
 import { AGY_EXTERNAL_NAMESPACE } from '../../protocol/src/client-tools-agy-external.mjs'
 import { DINGTALK_TOOLS_NAMESPACE } from '../../protocol/src/client-tools-dingtalk.mjs'
@@ -39,7 +41,14 @@ export const RESTRICTED_FORBIDDEN_NAMESPACES: ReadonlySet<string> = new Set([
   CLIENT_TOOL_NAMESPACE.tasks,
 ])
 
-export interface RestrictedSessionSpec {
+export interface RestrictedRules {
+  readonly rules?: string
+  readonly skillDirs?: readonly string[]
+  readonly isolateUserSkills?: boolean
+  readonly revision?: string | number
+}
+
+export interface RestrictedSessionSpec extends RestrictedRules {
   readonly sessionMode: 'restricted'
   readonly serviceId: string
   readonly cwd: string
@@ -52,6 +61,7 @@ export interface RestrictedSessionSpec {
 }
 
 export interface RestrictedSessionRecord extends RestrictedSessionSpec {
+  readonly rulesFingerprint?: string
   readonly threadId: string
   readonly harness: string
   readonly createdAt: number
@@ -74,6 +84,62 @@ function normalizeMountList(values: unknown, field: string): readonly string[] |
     )
   }
   return Object.freeze([...new Set(values.map((one) => one.trim()))])
+}
+
+function within(root: string, path: string): boolean {
+  const rel = relative(root, path)
+  return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)
+}
+
+export function parseRestrictedRules(value: Record<string, unknown>): RestrictedRules {
+  const { rules, revision, isolateUserSkills } = value
+  if (
+    (rules !== undefined && (typeof rules !== 'string' || rules.length > 65536)) ||
+    (revision !== undefined &&
+      typeof revision !== 'string' &&
+      !(typeof revision === 'number' && Number.isFinite(revision))) ||
+    (isolateUserSkills !== undefined && typeof isolateUserSkills !== 'boolean')
+  )
+    throw new PrincipalPolicyError(
+      'PRINCIPAL_POLICY_INVALID',
+      'Invalid restricted rules, revision or isolateUserSkills.',
+    )
+  const skillDirs = normalizeMountList(value.skillDirs, 'skillDirs')
+  if (skillDirs) {
+    try {
+      if (skillDirs.length > 32) throw new Error()
+      const privateRoots = [
+        join(homedir(), '.agents', 'skills'),
+        join(homedir(), '.codex', 'skills'),
+        join(homedir(), '.claude', 'skills'),
+        join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'skills'),
+        join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'skills'),
+      ]
+      const cwd = typeof value.cwd === 'string' && skillDirs.length ? realpathSync(value.cwd) : null
+      for (const dir of skillDirs) {
+        if (
+          resolve(dir) === parse(dir).root ||
+          (cwd && within(cwd, dir)) ||
+          privateRoots.some((root) => within(root, dir))
+        )
+          throw new Error()
+        if (!isAbsolute(dir) || realpathSync(dir) !== resolve(dir) || !statSync(dir).isDirectory())
+          throw new Error()
+        accessSync(dir, constants.R_OK | constants.X_OK)
+      }
+    } catch {
+      throw new PrincipalPolicyError(
+        'PRINCIPAL_POLICY_INVALID',
+        'skillDirs must be absolute, readable, non-symlink directories outside the workspace and personal skill roots.',
+      )
+    }
+  }
+  return Object.freeze({
+    ...(typeof rules === 'string' ? { rules } : {}),
+    ...(typeof revision === 'string' || typeof revision === 'number' ? { revision } : {}),
+    ...(skillDirs ? { skillDirs } : {}),
+    ...(typeof isolateUserSkills === 'boolean' ? { isolateUserSkills } : {}),
+  })
 }
 
 /** 解析并校验受限会话声明；非法声明直接抛出结构化错误，不静默降级为普通会话。 */
@@ -117,6 +183,7 @@ export function parseRestrictedSessionSpec(value: unknown): RestrictedSessionSpe
   const routeKey =
     typeof value.routeKey === 'string' && value.routeKey.trim() ? value.routeKey.trim() : undefined
   return Object.freeze({
+    ...parseRestrictedRules(value),
     sessionMode: 'restricted',
     serviceId: value.serviceId.trim(),
     cwd: resolve(value.cwd.trim()),
@@ -182,14 +249,23 @@ export class RestrictedSessionRegistry {
     harness: string,
     spec: RestrictedSessionSpec,
     createdAt = Math.floor(Date.now() / 1000),
+    rulesFingerprint?: string,
   ): RestrictedSessionRecord {
     const validated = parseRestrictedSessionSpec(spec)
     const record: RestrictedSessionRecord = Object.freeze({
       ...validated,
+      ...(rulesFingerprint ? { rulesFingerprint } : {}),
       threadId,
       harness,
       createdAt,
     })
+    // 换代只摘旧线程的路由；保留受限登记，历史线程绝不能重新变成普通线程。
+    const old = record.routeKey && this.findByRoute(record.routeKey)
+    if (old && old.threadId !== threadId) {
+      const { routeKey: _routeKey, ...detached } = old
+      this.store?.saveRestrictedSession(detached)
+      this.records.set(old.threadId, Object.freeze(detached))
+    }
     this.records.set(threadId, record)
     if (record.routeKey) this.byRoute.set(record.routeKey, threadId)
     this.store?.saveRestrictedSession(record)

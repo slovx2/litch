@@ -405,3 +405,42 @@ test('CODEX-DEV-008：没有规则、客户端给了自己的开发者指令的�
     await env.close()
   }
 })
+
+test('原生 Codex：受限启动、恢复均重新核验清单并注入服务规则，普通会话不受影响', async (t) => {
+  const env = codexRig()
+  t.after(() => env.close())
+  withConfig(env)
+  const cwd = env.stateDir
+  const path = join(cwd, '.codex', 'skills', 'private', 'SKILL.md')
+  env.codex.handlers['skills/list'] = () => ({
+    data: [{ cwd, errors: [], skills: [{ name: 'private', path }] }],
+  })
+  const client = await litch(env)
+  const { thread } = await client.call('thread/start', {
+    harness: 'codex',
+    cwd,
+    litchRestricted: {
+      sessionMode: 'restricted',
+      serviceId: 'service',
+      cwd,
+      rules: 'BUSINESS_RULE',
+      isolateUserSkills: true,
+    },
+  })
+  await client.call('thread/resume', { harness: 'codex', threadId: thread.id })
+  for (const method of ['thread/start', 'thread/resume']) {
+    const request = last(env, method)
+    assert.deepEqual(request.config['skills.config'], [{ path, enabled: false }])
+    assert.match(request.developerInstructions, /BUSINESS_RULE/)
+    assert.doesNotMatch(request.developerInstructions, /private|From config/)
+    assert.equal(request.litchRestricted, undefined)
+  }
+  assert.deepEqual(
+    sentTo(env.codex, 'skills/list'),
+    Array(2).fill({ cwds: [cwd], forceReload: true }),
+  )
+  await client.call('thread/start', { harness: 'codex', cwd })
+  const normal = last(env, 'thread/start')
+  assert.equal(normal.config?.['skills.config'], undefined)
+  assert.match(normal.developerInstructions, /From config/)
+})

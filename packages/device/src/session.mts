@@ -135,6 +135,7 @@ import type { RecoveryActions } from './recovery-actions.mjs'
 import { Relay } from './relay.mjs'
 import type { DeviceChromeRuntime } from './remote-chrome-runtime.mjs'
 import type { RestartResume } from './restart-resume.mjs'
+import { restrictedRules } from './restricted-rules.mjs'
 import {
   assertWithinRestrictedCwd,
   parseRestrictedSessionSpec,
@@ -1261,7 +1262,7 @@ export class ClientSession implements ClientToolPeer {
       } catch (error) {
         throw new ProtocolError(-32602, error instanceof Error ? error.message : String(error))
       }
-      if (restrictedSpec.routeKey?.startsWith('feishu:') || restrictedSpec.imOnly)
+      if (/^(feishu|dingtalk):/.test(restrictedSpec.routeKey ?? '') || restrictedSpec.imOnly)
         throw new ProtocolError(-32602, 'Feishu service routes are device-managed.')
       if (wantsWorktree)
         throw new ProtocolError(
@@ -1280,15 +1281,19 @@ export class ClientSession implements ClientToolPeer {
     let params = fields
     if (fields && dropped.some((key) => key in fields))
       params = Object.fromEntries(Object.entries(fields).filter(([key]) => !dropped.includes(key)))
-    if (
-      params &&
-      typeof params.threadId === 'string' &&
-      this.host.restrictedSessions?.get(params.threadId)?.imOnly &&
-      (method.startsWith('turn/') ||
-        method.startsWith('thread/queue/') ||
-        method === 'thread/resume' ||
-        method === 'thread/goal/set')
-    ) {
+    const restored =
+      typeof params?.threadId === 'string'
+        ? this.host.restrictedSessions?.get(params.threadId)
+        : null
+    const bypass =
+      method.startsWith('thread/queue/') ||
+      [
+        'thread/compact/start',
+        'thread/settings/update',
+        'thread/inject_items',
+        'thread/goal/set',
+      ].includes(method)
+    if (restored?.imOnly && (bypass || method.startsWith('turn/') || method === 'thread/resume')) {
       throw new ProtocolError(
         -32600,
         '[PRINCIPAL_POLICY_IDENTITY_LOCKED] Feishu service turns are device-managed.',
@@ -1317,6 +1322,33 @@ export class ClientSession implements ClientToolPeer {
         '[PRINCIPAL_POLICY_IDENTITY_LOCKED] Interjecting via turn/steer into a restricted session turn is forbidden.',
       )
     }
+    if (
+      restored &&
+      (restored.rules !== undefined || restored.skillDirs || restored.isolateUserSkills)
+    ) {
+      if (bypass) throw new ProtocolError(-32602, 'Restricted sessions require a verified turn.')
+      if (
+        params &&
+        (method === 'thread/resume' || method === 'turn/start') &&
+        ([
+          'dynamicTools',
+          'developerInstructions',
+          'baseInstructions',
+          'config',
+          'collaborationMode',
+          'sandbox',
+          'sandboxPolicy',
+          'permissions',
+          'approvalPolicy',
+          'cwd',
+        ].some((key) => params?.[key] != null) ||
+          (Array.isArray(params.input) && params.input.some((p) => p?.type === 'skill')))
+      )
+        throw new ProtocolError(
+          -32602,
+          'Restricted session settings and skills are device-managed.',
+        )
+    }
     if (restrictedSpec && params) {
       try {
         const safeCwd = assertWithinRestrictedCwd(
@@ -1329,6 +1361,7 @@ export class ClientSession implements ClientToolPeer {
           native: link.dialect.clientToolsByDevice === true,
           runtime: link.facts.runtime,
         })
+        if (safeCwd !== restrictedSpec.cwd) restrictedSpec = { ...restrictedSpec, cwd: safeCwd }
         params = { ...params, cwd: safeCwd, ...safePerm }
       } catch (error) {
         if (error instanceof PrincipalPolicyError) throw new ProtocolError(-32602, error.message)
@@ -1467,12 +1500,19 @@ export class ClientSession implements ClientToolPeer {
     // 应答回来之后要记的（一个请求只有一个 after）；没成时要收拾的
     const afterwards: ((result: unknown) => void)[] = []
     const failures: (() => void)[] = []
+    let appliedRules: string | undefined
     if (restrictedSpec) {
       const registeredSpec = restrictedSpec
       afterwards.push((result) => {
         const thread = isObject(result) ? result.thread : null
         if (isObject(thread) && typeof thread.id === 'string') {
-          this.host.restrictedSessions?.register(thread.id, link.harness, registeredSpec)
+          this.host.restrictedSessions?.register(
+            thread.id,
+            link.harness,
+            registeredSpec,
+            undefined,
+            appliedRules,
+          )
         }
       })
     }
@@ -1789,6 +1829,42 @@ export class ClientSession implements ClientToolPeer {
       !worktrees ||
       !this.declared.has(EXTENSION.worktrees)
     ) {
+      const policy =
+        restrictedSpec ?? (method === 'thread/resume' || method === 'turn/start' ? restored : null)
+      if (
+        params &&
+        policy &&
+        (policy.rules !== undefined || policy.isolateUserSkills || policy.skillDirs)
+      ) {
+        const original = params
+        return restrictedRules(
+          policy,
+          link.harness,
+          link.dialect.clientToolsByDevice === true,
+          (asked, more) => this.query(link, asked, more),
+          link.facts.runtime,
+        ).then(
+          (snapshot) => {
+            appliedRules = snapshot.fingerprint
+            if (restored && restored.rulesFingerprint !== appliedRules) {
+              for (const cleanup of failures) cleanup()
+              throw new ProtocolError(
+                -32602,
+                'Restricted skills changed. Start a new restricted thread.',
+              )
+            }
+            return proceed(
+              method === 'turn/start'
+                ? original
+                : snapshot.apply(original, method === 'thread/resume'),
+            )
+          },
+          (error) => {
+            for (const cleanup of failures) cleanup()
+            throw error
+          },
+        )
+      }
       // 重新打开工作树已经删了的会话：先把目录建回来，引擎恢复会话要那个目录在
       if (method === 'thread/resume' && life && subject && life.waiting(subject))
         return life.reopen(subject).then(() => proceed(params))

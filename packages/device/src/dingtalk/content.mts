@@ -13,6 +13,8 @@ export interface DingTalkMessage extends Content {
   id: string
   corpId: string
   userId: string
+  staffId: string
+  unionId?: string
   group: boolean
   conversation: string
   quote?: Content & { id?: string }
@@ -83,6 +85,7 @@ export function normalizeMessage(
   const p = object(raw)
   const id = identifier(p.msgId)
   const userId = identifier(p.senderStaffId)
+  const unionId = identifier(p.senderUnionId ?? p.unionId)
   const conversation = identifier(p.conversationId)
   const bot = identifier(p.chatbotUserId)
   const group = p.conversationType === '2'
@@ -121,6 +124,8 @@ export function normalizeMessage(
     id,
     corpId,
     userId,
+    staffId: userId,
+    ...(unionId ? { unionId } : {}),
     group,
     conversation,
     ...(related || quote.text || quote.attachments.length

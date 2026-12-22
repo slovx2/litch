@@ -24,6 +24,7 @@ import {
 } from '../../protocol/src/manager-idle-compact.mjs'
 import { NATIVE_OWNER_NOTIFICATION, type NativeOwner } from '../../protocol/src/native-owner.mjs'
 import type { LitchPeer } from '../../protocol/src/peer-messages.mjs'
+import { isolatedSkills } from '../../protocol/src/restricted-rules.mjs'
 import { RESUME_TOOLS_CHANGED, RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
 import {
   type LitchToolLoading,
@@ -4136,6 +4137,11 @@ export class CodexClaudeAppServer {
     // an `imageView` ThreadItem per image so the App's transcript shows them
     // inline next to the user message instead of losing them.
     if (typeof params.cwd === 'string' && params.cwd.length > 0) thread.cwd = params.cwd
+    if (
+      isolatedSkills(this.store.threadSettings(thread.id).dynamicTools) &&
+      input.some((part) => part?.type === 'skill')
+    )
+      throw new ProtocolError(-32602, '隔离会话不接受外部 Skill 输入')
     // 选中的 Skill 按上游的方式把正文交给模型（见 SkillsRpc.expandSkillInputs）；标题、工作流命令仍按用户写的话认
     const skills = this.skills.expandSkillInputs(
       thread.cwd,
@@ -4372,8 +4378,8 @@ export class CodexClaudeAppServer {
     // 下面取 diff 基线要起 git，会等；等的时候会话换了权限档的话，晚读的沙箱策略已经是新的一档，
     // 和开始时的权限模式凑不到一起：工作区档配上没有可写目录的完全访问策略，回合里写文件全被当成越界。
     this.saveRuntimeSettings(thread.id, params)
-    const claudeBackend = claudeBackendMode()
     const turnSettings = this.store.threadSettings(thread.id)
+    const claudeBackend = isolatedSkills(turnSettings.dynamicTools) ? 'sdk' : claudeBackendMode()
     // 回合开始前的工作区即 diff 基线，既有未提交改动与此前回合的结果都不属于本回合。
     const diffBase = await gitWorktreeTree(thread.cwd)
     // MultiAgent V2 uses subAgentActivity for display/liveness and the
@@ -4957,12 +4963,16 @@ export class CodexClaudeAppServer {
         mcpConfigSource: this.mcpScope(runtimeThread.id).source,
         dynamicTools: this.store.threadSettings(runtimeThread.id).dynamicTools ?? [],
         allowedTools: defaultAllowedTools(),
-        addDirs: stringListFromEnv('CHA_CLAUDE_ADD_DIRS', []),
+        addDirs: isolatedSkills((parentSettings ?? turnSettings).dynamicTools)
+          ? []
+          : stringListFromEnv('CHA_CLAUDE_ADD_DIRS', []),
         // 线程 config 里的 skills 按会话生效；追问回合跑在父会话的 CLI 里，用父会话的
-        skillOverrides: this.skills.runtimeOverrides(
-          stringOr(params.cwd, thread.cwd),
-          (parentSettings ?? turnSettings).config,
-        ),
+        skillOverrides: isolatedSkills((parentSettings ?? turnSettings).dynamicTools)
+          ? {}
+          : this.skills.runtimeOverrides(
+              stringOr(params.cwd, thread.cwd),
+              (parentSettings ?? turnSettings).config,
+            ),
         ...(this.bundledSkillsDisabled((parentSettings ?? turnSettings).config)
           ? { disableBundledSkills: true }
           : {}),

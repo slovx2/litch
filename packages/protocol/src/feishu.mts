@@ -479,6 +479,9 @@ export interface FeishuServiceConfig {
   cwd: string
   enabled: boolean
   memberOpenIds: string[]
+  rules?: string
+  skillDirs?: readonly string[]
+  isolateUserSkills?: boolean
   permission?: ':read-only' | ':workspace'
   model?: string
   effort?: string

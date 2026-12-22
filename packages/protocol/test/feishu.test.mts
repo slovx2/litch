@@ -149,6 +149,9 @@ const service = {
   serviceId: 'orders',
   harness: 'pi',
   cwd: '/srv/orders',
+  rules: '本服务规则',
+  skillDirs: ['/srv/approved'],
+  isolateUserSkills: true,
   enabled: true,
   memberOpenIds: ['ou_alice'],
 }
@@ -412,6 +415,10 @@ test('路由和受限服务的协议与入口一致拒绝越权字段、模糊�
     { memberOpenIds: ['ou_a', 'ou_a'] },
     { cwd: '../home' },
     { allowedApps: [' '] },
+    { rules: 1 },
+    { isolateUserSkills: 1 },
+    { skillDirs: ['relative'] },
+    { skillDirs: ['/srv/a', '/srv/a'] },
   ]) {
     const params = { appId, service: { ...service, ...patch } }
     assert.equal(wire(FEISHU_METHOD.serviceRegister, 'params', params), false)

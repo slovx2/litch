@@ -7,7 +7,8 @@ import { FEISHU_METHOD } from '../../../protocol/src/feishu.mjs'
 import { isFeishuMethodParams } from '../../../protocol/src/feishu-validation.mjs'
 import { ProtocolError } from '../../../shared/src/protocol-contract.mjs'
 import type { RestrictedImDispatcher } from '../im-dual-mode.mjs'
-import { createTurnPrincipalPolicy } from '../turn-principal-policy.mjs'
+import { parseRestrictedRules } from '../restricted-session.mjs'
+import { createTurnPrincipalPolicy, PrincipalPolicyError } from '../turn-principal-policy.mjs'
 import type { FeishuStore } from './store.mjs'
 
 function fail(code: string): never {
@@ -56,7 +57,12 @@ export class FeishuServices {
         })
       )
         throw new Error('feishu_invalid_service_record')
-      this.install(record, String(row.generation))
+      try {
+        this.install(record, String(row.generation))
+      } catch (error) {
+        // 启动时挂载卷暂不可用：该服务保持离线，不能拖垮其他服务或退回个人技能。
+        if (!(error instanceof PrincipalPolicyError)) throw error
+      }
     }
   }
 
@@ -69,6 +75,7 @@ export class FeishuServices {
       harness,
       enabled,
       generation,
+      ...parseRestrictedRules({ ...record, revision: undefined }),
       permission: record.permission ?? ':read-only',
       allowedTools: record.allowedTools ?? [],
       ...(model ? { model } : {}),
@@ -110,6 +117,7 @@ export class FeishuServices {
     const { serviceId } = config
     const cwd = resolve(config.cwd)
     if (!isAbsolute(config.cwd) || !validRoot(cwd)) fail('feishu_invalid_workspace')
+    parseRestrictedRules({ ...config })
     const generation = randomUUID()
     const record = this.store.transaction(() => {
       if (!this.store.app(appId)) fail('feishu_app_not_found')

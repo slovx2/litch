@@ -25,6 +25,7 @@ App Secret 只保存在设备的私有目录里（只有设备账号能读），
 
 - **私人经理**：默认仅本人配对后可以私聊。没有指定本人时，即使是应用创建者，私聊配对也不会自动开放经理。管理员需通过设备管理接口指定本人。只有管理员明确确认对外开放后，其他已配对用户和已接入群的叫醒名单才生效。换经理后需要重新确认。
 - **团队服务**：由管理员通过设备管理接口设置成员和独立工作目录，私聊无需经理配对。不同人的私聊互相隔离；已接入群的成员按服务授权用 @ 或回复机器人发起请求，同一群内共享服务会话。管理员可以给某个群另选服务，清除后回到默认服务。服务不可用或不允许该成员时不转给私人经理。
+- **服务规则与工作方法**：管理员可以指定服务规则和只读的技能目录。启用隔离或指定目录后，服务只使用指定的方法；空名单表示不加载任何技能。规则、技能或授权版本变化时，会从新的会话开始处理下一条消息。启用了实时鉴权的服务会在每条消息开始办理前核验发起人；拒绝或超时不会继续办理，提示只回原会话，并遵守群发言限制。
 - **连接测试**：管理员可向已绑定用户或默认团队服务的授权成员发送固定测试私信。收到后请引用回复这条消息。发送成功仅表示飞书已接收，看到回复回执才表示设备也收到了回信。测试回复不会叫醒经理或启动服务。
 
 以下群、私聊绑定和收件箱说明针对已确认开放的经理。
@@ -137,6 +138,7 @@ In groups that allow free speech and in bound direct messages, the manager brief
 | 图片与文件 | `im:resource` |
 | 群与成员 | `im:chat:read`、`im:chat.members:read`、`im:chat.members:bot_access` |
 | 名字 | `contact:user.base:readonly` |
+| 受限服务核验企业用户 ID | `contact:user.employee_id:readonly` |
 | 能力检查与补申请 | `application:application:self_manage`、`application:application:patch` |
 | 经理调用的其他接口 | `docx:document`、`drive:drive`、`sheets:spreadsheet`、`bitable:app`、`wiki:wiki`、`calendar:calendar`、`task:task` |
 

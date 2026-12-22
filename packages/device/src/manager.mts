@@ -96,6 +96,7 @@ import {
   validateTool,
 } from './manager-validate.mjs'
 import { requireSupportedPermission, supportedPermissions } from './session-permissions.mjs'
+import { rulesChanged, rulesResume } from './session-rules.mjs'
 import type { SessionTree } from './session-tree.mjs'
 import type { UnattendedRole } from './unattended.mjs'
 import { DeviceError, isObject } from './wire.mjs'
@@ -791,7 +792,7 @@ export class DeviceManagers {
           })
         const after = { ...before, ...patch, updatedAt: managerNow() }
         const agyOverlay = this.resets.isAgyOverlay(before)
-        const promptChanged = before.scope !== after.scope || before.rules !== after.rules
+        const promptChanged = rulesChanged(before, after)
         let updatedAgyTools: unknown[] | null = null
         if (agyOverlay && promptChanged) {
           // 空底座 agy 经理改自定义规则/范围：仅原地热更 TurnOverlay，不改动已安装的工具集合。
@@ -803,11 +804,7 @@ export class DeviceManagers {
             this.tree.host.taskCards(after.harness),
           )
           const link = await this.tree.link(after.harness)
-          const resumeParams = {
-            threadId: after.threadId,
-            excludeTurns: true,
-            dynamicTools: nextTools,
-          }
+          const resumeParams = rulesResume(after.threadId, nextTools)
           this.ruleUpdates.add(resumeParams)
           try {
             await link.request('thread/resume', resumeParams)
@@ -820,10 +817,7 @@ export class DeviceManagers {
           this.store.saveManager(after)
           this.store.record(id, 'manager', 'user', before, after, 'Manager settings updated')
           // agy 存量旧会话的追加系统提示随底座持久化；空底座会话已直接热更 TurnOverlay，均不另发规则事件。
-          if (
-            after.harness !== 'agy' &&
-            (before.scope !== after.scope || before.rules !== after.rules)
-          )
+          if (after.harness !== 'agy' && promptChanged)
             this.store.enqueue(
               id,
               formatSessionEvent({

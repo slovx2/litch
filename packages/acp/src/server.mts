@@ -13,6 +13,7 @@ import {
   isIdleCompactTurnId,
   MANAGER_IDLE_COMPACT_EXTENSION,
 } from '../../protocol/src/manager-idle-compact.mjs'
+import { isolatedSkills } from '../../protocol/src/restricted-rules.mjs'
 import { RESUME_TOOLS_CHANGED, type ResumeToolsSnapshot } from '../../protocol/src/resume-tools.mjs'
 import type { AgyStartupGuard } from '../../shared/src/agy-account-proof.mjs'
 import {
@@ -250,6 +251,7 @@ export class AcpServer {
   readonly ephemeral = new Map<string, LiveThread>()
   readonly runtime: AcpRuntime
   private readonly agyManaged: AcpRuntime | null
+  private readonly agyIsolated: AcpRuntime | null
   private readonly agyDeviceSocket: string
   private readonly agyThreadPrefix: string
   private readonly agyCatalog: AgyCatalog | null
@@ -509,10 +511,17 @@ export class AcpServer {
       this.agentId === 'agy'
         ? new AcpRuntime(home, events(true), env, generations, false, true)
         : null
-    this.agyCatalog =
+    // AGY 的自定义内容开关是进程级的。单独起受管进程，普通会话和经理保留原来的加载行为。
+    const catalog =
       this.agentId === 'agy'
         ? new AgyCatalog(home, env, (agent, error) => this.failure(agent, error))
         : null
+    this.agyCatalog = catalog
+    this.agyIsolated = catalog
+      ? new AcpRuntime(home, events(true), env, generations, false, true, () =>
+          catalog.isolatedProfile(),
+        )
+      : null
     this.agents = new SessionAgents(this.runtime, {
       enabled: this.agentId === 'gemini',
       directory: join(home, 'session-agents'),
@@ -1070,6 +1079,11 @@ export class AcpServer {
       ['session/request_permission', 'elicitation/create'].includes(method)
     )
       attached.projection.beginLive(notify)
+    if (
+      agent === this.agyIsolated?.current() &&
+      (method.startsWith('terminal/') || method.startsWith('fs/'))
+    )
+      throw new ProtocolError(-32602, '受限 AGY 不提供写入与终端')
     switch (method) {
       case 'elicitation/create':
         if (!attached) return { action: 'cancel' }
@@ -1089,6 +1103,7 @@ export class AcpServer {
           if (attached.projection.active) attached.projection.ensureTool(params.toolCall, notify)
           return { outcome: { outcome: 'selected', optionId: once } }
         }
+        if (agent === this.agyIsolated?.current()) return { outcome: { outcome: 'cancelled' } }
         const mcp = commandTool
           ? { server: AGY_EXTERNAL_NAMESPACE, tool: deviceTool.tool }
           : reportedMcpTool(params?.toolCall, this.agentId === 'agy')
@@ -1175,6 +1190,7 @@ export class AcpServer {
     this.agyCatalog?.invalidate()
     this.runtime.retire()
     this.agyManaged?.retire()
+    this.agyIsolated?.retire()
   }
 
   private noteAgyVerification(agent: AgentHandle, text: string): void {
@@ -1188,11 +1204,14 @@ export class AcpServer {
   }
 
   private agyRuntime(agent: AgentHandle): AcpRuntime {
+    if (this.agyIsolated?.current() === agent) return this.agyIsolated
     return agent.managedAgyShell && this.agyManaged ? this.agyManaged : this.runtime
   }
 
   currentAgyAgent(threadId: string): AgentHandle | null {
     const generation = this.live.get(threadId)?.generation
+    const isolated = this.agyIsolated?.current()
+    if (isolated && isolated.generation === generation) return isolated
     const managed = this.agyManaged?.current()
     if (managed && managed.generation === generation) return managed
     const host = this.runtime.current()
@@ -1376,6 +1395,11 @@ export class AcpServer {
       } catch (error) {
         throw new ProtocolError(-32603, error instanceof Error ? error.message : String(error))
       }
+      if (
+        agent === this.agyIsolated?.current() &&
+        (!agent.caps.systemPromptAppend || !agent.caps.resume)
+      )
+        throw new ProtocolError(-32602, 'AGY 无法恢复受限技能')
       if (live.generation === agent.generation && live.pendingOverlayRefresh !== 'relaunch') {
         if (live.pendingOverlayRefresh === 'overlay') {
           await this.refreshOverlayUnlocked(live, agent)
@@ -1455,6 +1479,7 @@ export class AcpServer {
 
   private async pickAgyRuntime(id: string): Promise<AcpRuntime> {
     if (!this.agyManaged) return this.runtime
+    if (this.agyIsolated && isolatedSkills(this.clientTools.raw(id))) return this.agyIsolated
     const previous = this.currentAgyAgent(id)
     // 原生子会话由父 agent 管理，必须留在父会话的进程里。
     const child = this.children.get(id)
@@ -1505,7 +1530,7 @@ export class AcpServer {
       inheritsShellRule || (threadId !== null && this.store.getMeta(AGY_SHELL_RULE, threadId))
     const instructions = [
       // 空底座会话与旧版未落盘会话每次接回均带完整指令；改造前已落盘底座的旧会话只补缺失的后台规则。
-      ...(this.agentId === 'agy' && !hasShellRule
+      ...(this.agentId === 'agy' && !isolatedSkills(raw) && !hasShellRule
         ? [`# Tool instructions: litch_shell\n${AGY_WAIT_RULE}`]
         : []),
       ...(!stored ? [toolInstructions(raw)] : []),
@@ -1583,6 +1608,8 @@ export class AcpServer {
     dynamicToolSpecs(rawDynamicTools)
     const id = live.projection.thread.id
     const prevRaw = this.clientTools.raw(id)
+    if (isolatedSkills(prevRaw) !== isolatedSkills(rawDynamicTools))
+      throw new ProtocolError(-32602, '不能更改会话技能隔离模式')
     const nextRaw = this.clientTools.withAgyExternal(rawDynamicTools)
     const toolsChanged =
       this.clientTools.mcpSignature(prevRaw) !== this.clientTools.mcpSignature(nextRaw)
@@ -1896,14 +1923,18 @@ export class AcpServer {
     const incubated = await this.agents.incubate()
     let agent: AgentHandle
     try {
-      agent = await (managedAgyShell && this.agyManaged
-        ? this.agyManaged
-        : incubated.runtime
+      agent = await (isolatedSkills(dynamicTools) && this.agyIsolated
+        ? this.agyIsolated
+        : managedAgyShell && this.agyManaged
+          ? this.agyManaged
+          : incubated.runtime
       ).agent()
     } catch (error) {
       await incubated.discard()
       throw new ProtocolError(-32603, error instanceof Error ? error.message : String(error))
     }
+    if (isolatedSkills(dynamicTools) && (!agent.caps.systemPromptAppend || !agent.caps.resume))
+      throw new ProtocolError(-32602, '受限技能需要支持系统指令和恢复的 AGY')
     const environment = sessionOptions(options, agent.caps)
     const overlay = this.agentId === 'agy' && agent.caps.systemPromptAppend && agent.caps.resume
     let key: string | null = null
@@ -3169,6 +3200,7 @@ export class AcpServer {
       this.agents.close(signalled),
       this.runtime.close(signalled),
       this.agyManaged?.close(signalled),
+      this.agyIsolated?.close(signalled),
       this.agyCatalog?.close(signalled),
     ])
     this.agyCatalog?.flushRefresh()

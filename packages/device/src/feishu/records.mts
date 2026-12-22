@@ -65,7 +65,8 @@ export interface FeishuRecordsOptions {
 }
 
 /** 事件和历史接口两种来源的消息，统一成一个形状 */
-interface Incoming {
+interface Incoming
+  extends Pick<StoredMessage, 'tenantKey' | 'senderOpenId' | 'senderUnionId' | 'senderUserId'> {
   messageId: string
   chatId: string
   chatKind: 'group' | 'p2p'
@@ -117,7 +118,8 @@ function mentionsOf(raw: unknown): StoredMention[] {
 function fromEvent(data: Json): Incoming | null {
   const message = isObject(data.message) ? data.message : null
   const sender = isObject(data.sender) ? data.sender : {}
-  const senderId = isObject(sender.sender_id) ? text(sender.sender_id.open_id, 128) : ''
+  const ids = isObject(sender.sender_id) ? sender.sender_id : {}
+  const senderId = text(ids.open_id, 128)
   if (!message || !senderId) return null
   const messageId = text(message.message_id, 128)
   const chatId = text(message.chat_id, 128)
@@ -137,6 +139,16 @@ function fromEvent(data: Json): Incoming | null {
     createTime,
     updateTime: ms(message.update_time) || createTime,
     senderId,
+    senderOpenId: senderId,
+    ...optional(
+      'tenantKey',
+      text(
+        sender.tenant_key || data.tenant_key || (isObject(data.header) && data.header.tenant_key),
+        128,
+      ),
+    ),
+    ...optional('senderUnionId', text(ids.union_id, 128)),
+    ...optional('senderUserId', text(ids.user_id, 128)),
     senderIdType: 'open_id',
     senderType: sender.sender_type === 'app' ? 'app' : 'user',
     mentions: mentionsOf(message.mentions),
@@ -358,7 +370,19 @@ export class FeishuRecords {
         existing.state === 'normal' &&
         (source === 'event' || source === 'gap')
       )
-        this.notifyStored(existing, source)
+        this.notifyStored(
+          source === 'event' &&
+            existing.senderId === incoming.senderId &&
+            existing.chatId === incoming.chatId
+            ? {
+                ...existing,
+                ...(incoming.tenantKey ? { tenantKey: incoming.tenantKey } : {}),
+                ...(incoming.senderUnionId ? { senderUnionId: incoming.senderUnionId } : {}),
+                ...(incoming.senderUserId ? { senderUserId: incoming.senderUserId } : {}),
+              }
+            : existing,
+          source,
+        )
       return null
     }
     if (incoming.deleted) return null
@@ -374,6 +398,9 @@ export class FeishuRecords {
       ...(incoming.position !== undefined ? { position: incoming.position } : {}),
       ...(incoming.threadPosition !== undefined ? { threadPosition: incoming.threadPosition } : {}),
       senderId: incoming.senderId,
+      ...(incoming.tenantKey ? { tenantKey: incoming.tenantKey } : {}),
+      ...(incoming.senderUnionId ? { senderUnionId: incoming.senderUnionId } : {}),
+      ...(incoming.senderUserId ? { senderUserId: incoming.senderUserId } : {}),
       senderIdType: incoming.senderIdType,
       senderType: incoming.senderType,
       msgType: incoming.msgType,
