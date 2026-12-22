@@ -22,6 +22,8 @@ CREATE INDEX feishu_services_app ON feishu_services(app_id);
 
 /** 库里存的应用记录：不含连接状态，不含秘密 */
 export interface FeishuAppRecord {
+  /** 配对消息使用的宿主品牌，未指定时沿用默认文案。 */
+  hostBrand?: string
   appId: string
   revision: number
   name: string

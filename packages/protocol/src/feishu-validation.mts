@@ -116,6 +116,9 @@ const list =
     value.every(item)
 const label: Check = (value) =>
   str()(value) && !/[\x00-\x1f]/.test(value as string) && (value as string).trim().length > 0
+const displayName: Check = (value) =>
+  label(value) && !/[\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(value as string)
+const branding = { hostBrand: displayName }
 const service = obj(
   {
     serviceId: logicalId,
@@ -126,6 +129,7 @@ const service = obj(
   },
   {
     permission: (v) => v === ':read-only' || v === ':workspace',
+    assistantLabel: displayName,
     model: label,
     effort: label,
     allowedTools: list((v) => v === 'read_message' || v === 'reply', 2),
@@ -136,7 +140,7 @@ const service = obj(
 
 const checks = {
   [FEISHU_METHOD.routeGet]: obj({ appId }),
-  [FEISHU_METHOD.routeSet]: obj({ ...routeRef, target: nullable(target) }),
+  [FEISHU_METHOD.routeSet]: obj({ ...routeRef, target: nullable(target) }, branding),
   [FEISHU_METHOD.routeGroupSet]: obj({ ...routeRef, chatId, serviceId: nullable(logicalId) }),
   [FEISHU_METHOD.serviceList]: obj({ appId }),
   [FEISHU_METHOD.serviceRegister]: obj({ appId, service }),
@@ -146,10 +150,10 @@ const checks = {
   [FEISHU_METHOD.testGet]: obj(testRef),
   [FEISHU_METHOD.appList]: obj(),
   [FEISHU_METHOD.appGet]: obj({ appId }),
-  [FEISHU_METHOD.appRegisterBegin]: obj({ operationId, name: botName }),
+  [FEISHU_METHOD.appRegisterBegin]: obj({ operationId, name: botName }, branding),
   [FEISHU_METHOD.appRegisterGet]: obj({ registrationId: logicalId }),
   [FEISHU_METHOD.appRegisterCancel]: obj({ registrationId: logicalId }),
-  [FEISHU_METHOD.appConfigure]: obj({ operationId, appId, appSecret: secret }),
+  [FEISHU_METHOD.appConfigure]: obj({ operationId, appId, appSecret: secret }, branding),
   [FEISHU_METHOD.appRotate]: obj({
     operationId,
     appId,
@@ -198,7 +202,7 @@ const checks = {
   [FEISHU_METHOD.grantRevoke]: obj({ appId, openId }),
   [FEISHU_METHOD.bindingList]: obj({ appId }),
   [FEISHU_METHOD.bindingLookup]: obj({ appId, code: pairingCode }),
-  [FEISHU_METHOD.bindingApprove]: obj({ appId, code: pairingCode }),
+  [FEISHU_METHOD.bindingApprove]: obj({ appId, code: pairingCode }, branding),
   [FEISHU_METHOD.bindingRevoke]: obj({ appId, openId, expectedRevision: revision }),
   [FEISHU_METHOD.bindingUpdate]: (value) =>
     obj({ appId, openId, expectedRevision: revision }, { approver: bool, retentionDays })(value) &&

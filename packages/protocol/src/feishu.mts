@@ -474,6 +474,8 @@ export type FeishuRouteInput =
   | null
 
 export interface FeishuServiceConfig {
+  /** 已授权成员配对时显示的服务名称，不用于路由。 */
+  assistantLabel?: string
   serviceId: string
   harness: string
   cwd: string
@@ -506,7 +508,10 @@ type TestRef = { appId: string; operationId: string }
 
 export interface FeishuRequests {
   [FEISHU_METHOD.routeGet]: Request<{ appId: string }, { route: FeishuRoute }>
-  [FEISHU_METHOD.routeSet]: Request<RouteRef & { target: FeishuRouteInput }, { route: FeishuRoute }>
+  [FEISHU_METHOD.routeSet]: Request<
+    RouteRef & { target: FeishuRouteInput; hostBrand?: string },
+    { route: FeishuRoute }
+  >
   [FEISHU_METHOD.routeGroupSet]: Request<
     RouteRef & { chatId: string; serviceId: string | null },
     { route: FeishuRoute }
@@ -524,10 +529,13 @@ export interface FeishuRequests {
   [FEISHU_METHOD.testSend]: Request<TestRef & { openId: string }, { receipt: FeishuTestReceipt }>
   [FEISHU_METHOD.testGet]: Request<TestRef, { receipt: FeishuTestReceipt }>
   /** admin：这条连接能不能做写操作 */
-  [FEISHU_METHOD.appList]: Request<Empty, { apps: FeishuApp[]; admin?: boolean }>
+  [FEISHU_METHOD.appList]: Request<
+    Empty,
+    { apps: FeishuApp[]; admin?: boolean; supportsPairingCopy?: boolean }
+  >
   [FEISHU_METHOD.appGet]: Request<{ appId: string }, { app: FeishuApp }>
   [FEISHU_METHOD.appRegisterBegin]: Request<
-    { operationId: string; name: string },
+    { operationId: string; name: string; hostBrand?: string },
     { registration: FeishuRegistration }
   >
   [FEISHU_METHOD.appRegisterGet]: Request<
@@ -539,7 +547,7 @@ export interface FeishuRequests {
     { registration: FeishuRegistration }
   >
   [FEISHU_METHOD.appConfigure]: Request<
-    { operationId: string; appId: string; appSecret: string },
+    { operationId: string; appId: string; appSecret: string; hostBrand?: string },
     { app: FeishuApp }
   >
   [FEISHU_METHOD.appRotate]: Request<
@@ -612,7 +620,7 @@ export interface FeishuRequests {
   >
   /** 确认配对：绑定后给对方回一句“已绑定” */
   [FEISHU_METHOD.bindingApprove]: Request<
-    { appId: string; code: string },
+    { appId: string; code: string; hostBrand?: string },
     { binding: FeishuBinding }
   >
   /** 本应用已绑定用户的用户身份授权 */

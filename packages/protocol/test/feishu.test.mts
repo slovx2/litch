@@ -147,6 +147,7 @@ const outboxEntry = {
 
 const service = {
   serviceId: 'orders',
+  assistantLabel: '售后服务',
   harness: 'pi',
   cwd: '/srv/orders',
   enabled: true,
@@ -166,7 +167,12 @@ const samples: {
 } = {
   [FEISHU_METHOD.routeGet]: [{ appId }, { route }],
   [FEISHU_METHOD.routeSet]: [
-    { appId, expectedRevision: 1, target: { targetKind: 'manager', managerId: 'm1' } },
+    {
+      appId,
+      expectedRevision: 1,
+      target: { targetKind: 'manager', managerId: 'm1' },
+      hostBrand: 'Example',
+    },
     {
       route: {
         appId,
@@ -191,15 +197,21 @@ const samples: {
     probe,
     { receipt: { ...receipt, reply: { messageId: 'om_reply', receivedAt: 112 } } },
   ],
-  [FEISHU_METHOD.appList]: [{}, { apps: [app], admin: true }],
+  [FEISHU_METHOD.appList]: [{}, { apps: [app], admin: true, supportsPairingCopy: true }],
   [FEISHU_METHOD.appGet]: [{ appId }, { app }],
-  [FEISHU_METHOD.appRegisterBegin]: [{ operationId: 'op', name: '示例机器人' }, { registration }],
+  [FEISHU_METHOD.appRegisterBegin]: [
+    { operationId: 'op', name: '示例机器人', hostBrand: 'Example' },
+    { registration },
+  ],
   [FEISHU_METHOD.appRegisterGet]: [{ registrationId: 'reg-1' }, { registration }],
   [FEISHU_METHOD.appRegisterCancel]: [
     { registrationId: 'reg-1' },
     { registration: { ...registration, state: 'canceled' } },
   ],
-  [FEISHU_METHOD.appConfigure]: [{ operationId: 'op', appId, appSecret: 'fixture-only' }, { app }],
+  [FEISHU_METHOD.appConfigure]: [
+    { operationId: 'op', appId, appSecret: 'fixture-only', hostBrand: 'Example' },
+    { app },
+  ],
   [FEISHU_METHOD.appRotate]: [
     { operationId: 'op', appId, appSecret: 'fixture-only', expectedGeneration: 1 },
     { app },
@@ -380,7 +392,7 @@ const samples: {
       },
     },
   ],
-  [FEISHU_METHOD.bindingApprove]: [{ appId, code: 'ABCDEFGH' }, { binding }],
+  [FEISHU_METHOD.bindingApprove]: [{ appId, code: 'ABCDEFGH', hostBrand: 'Example' }, { binding }],
   [FEISHU_METHOD.bindingRevoke]: [
     { appId, openId: 'ou_alice', expectedRevision: 2 },
     { binding: { ...binding, state: 'revoked', revokedAt: 99 } },

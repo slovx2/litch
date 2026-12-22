@@ -62,6 +62,57 @@ async function setup(t: TestContext) {
   return { pi, h, admin, fake, app, env, feishu, service, dm, route, register }
 }
 
+test('品牌配对：按确认时的私聊目标和成员范围显示名称', async (t) => {
+  const { admin, fake, feishu, dm, service, env } = await setup(t)
+  assert.equal((await admin.call(M.appList, {})).supportsPairingCopy, true)
+  const lastText = () => JSON.parse(fake.messages.at(-1)?.content ?? '{}').text as string
+  const request = async (sender: string) => {
+    await dm(sender)
+    await feishu.bindings.idle()
+    const text = lastText()
+    assert.match(text, /^【Example】.*\n.*in Example\./)
+    assert.doesNotMatch(text, /Litch/)
+    const code = /[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(text)?.[0]
+    assert.ok(code)
+    return code
+  }
+  const approve = async (code: string) => {
+    await admin.call(M.bindingApprove, { appId, code })
+    await feishu.bindings.idle()
+    assert.match(lastText(), /^【Example】已配对/)
+    assert.doesNotMatch(lastText(), /Litch|经理|orders/)
+    return lastText()
+  }
+  const ref = { appId, expectedRevision: 1, target: null }
+  for (const hostBrand of [' ', 'x\ny', 'x'.repeat(257)])
+    assert.equal((await admin.fails(M.routeSet, { ...ref, hostBrand })).code, -32602)
+  await admin.call(M.routeSet, { ...ref, hostBrand: 'Example' })
+  assert.match(await approve(await request('ou_first')), /等待管理员/)
+  const a = await request(alice)
+  const b = await request(bob)
+  const c = await request('ou_third')
+  env.device.managers.store.saveManager({
+    id: managerId,
+    name: '小禾',
+    status: 'active',
+    threadId: 't1',
+  } as never)
+  await admin.call(M.routeSet, {
+    appId,
+    expectedRevision: 2,
+    target: {
+      targetKind: 'manager',
+      managerId,
+      ownerPrincipalId: 'ou_third',
+    },
+  })
+  assert.match(await approve(c), /小禾.*\n.*小禾/)
+  await admin.call(M.serviceRegister, { appId, service: { ...service, assistantLabel: '客服' } })
+  await admin.call(M.routeSet, { appId, expectedRevision: 3, target })
+  assert.match(await approve(a), /客服.*\n.*客服/)
+  assert.doesNotMatch(await approve(b), /客服|小禾/)
+})
+
 test('管理方法先检查扩展、管理员权限，再严格校验参数；公有查询不暴露路由', async (t) => {
   const { env, admin, service, register, fake, h } = await setup(t)
   const reader = env.connect()

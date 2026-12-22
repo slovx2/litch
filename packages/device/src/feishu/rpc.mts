@@ -43,10 +43,10 @@ export class DeviceFeishuRpc {
       case M.routeGet:
         return { route: service.route(args(method).appId) }
       case M.routeSet: {
-        const { appId, expectedRevision, target } = args(method)
+        const { appId, expectedRevision, target, hostBrand } = args(method)
         if (target?.targetKind === 'restricted_service')
           service.services.get(appId, target.defaultServiceId)
-        service.setTarget(appId, expectedRevision, target)
+        service.setTarget(appId, expectedRevision, target, false, hostBrand)
         return { route: service.route(appId) }
       }
       case M.routeGroupSet: {
@@ -82,12 +82,14 @@ export class DeviceFeishuRpc {
       }
       case M.appList:
         args(method)
-        return { apps: service.apps(), admin: access.admin }
+        return { apps: service.apps(), admin: access.admin, supportsPairingCopy: true }
       case M.appGet:
         return { app: service.app(args(method).appId) }
       case M.appRegisterBegin: {
         const input = args(method)
-        return { registration: await service.registerBegin(input.name, input.operationId) }
+        return {
+          registration: await service.registerBegin(input.name, input.operationId, input.hostBrand),
+        }
       }
       case M.appRegisterGet:
         return { registration: service.registerGet(args(method).registrationId) }
@@ -95,7 +97,14 @@ export class DeviceFeishuRpc {
         return { registration: service.registerCancel(args(method).registrationId) }
       case M.appConfigure: {
         const input = args(method)
-        return { app: await service.configure(input.appId, input.appSecret, input.operationId) }
+        return {
+          app: await service.configure(
+            input.appId,
+            input.appSecret,
+            input.operationId,
+            input.hostBrand,
+          ),
+        }
       }
       case M.appRotate: {
         const input = args(method)
@@ -193,7 +202,7 @@ export class DeviceFeishuRpc {
       }
       case M.bindingApprove: {
         const input = args(method)
-        return { binding: await service.bindingApprove(input.appId, input.code) }
+        return { binding: await service.bindingApprove(input.appId, input.code, input.hostBrand) }
       }
       case M.bindingRevoke: {
         const input = args(method)
