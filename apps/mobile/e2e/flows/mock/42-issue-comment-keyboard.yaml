@@ -1,0 +1,113 @@
+# 手机 issue 评论避让系统键盘：覆盖第二版详情页（X-12）、讨论抽屉（D-17）与完整讨论页，
+# 均在键盘打开状态下直接输入多行文本并点击发送，验证输入区、发送按钮和最新回复可见，收键盘后草稿保留。
+appId: dev.litch.app
+name: mock-手机 issue 评论随键盘上移
+tags:
+  - mock
+---
+- runFlow:
+    file: ../_shared/fresh.yaml
+    env:
+      MODE: mock
+      CONTROLLED: "1"
+      ISSUE_V2: "1"
+      READY: device:local
+- scrollUntilVisible:
+    element:
+      id: devices:managers
+    direction: UP
+- tapOn:
+    id: devices:managers
+- tapOn:
+    id: manager:m1
+# 1. 第二版 issue 详情页（X-12）：滑到时间线顶部看最新上下文后弹键盘，评论框与发送按钮必须上移到键盘上方，不收键盘直接发送且新评论立即可见。
+- tapOn:
+    id: manager-tab:issues
+- tapOn:
+    id: iv2-issue:X-12
+- assertVisible:
+    id: iv2-comment
+- scrollUntilVisible:
+    element:
+      id: iv2-timeline
+    direction: DOWN
+- tapOn:
+    id: iv2-comment
+- inputText: Mobile detail line 1
+- pressKey: Enter
+- inputText: Mobile detail line 2
+- assertVisible:
+    id: iv2-comment
+- assertVisible:
+    id: iv2-comment-send
+- tapOn:
+    id: iv2-comment-send
+- scrollUntilVisible:
+    element:
+      text: ".*Mobile detail line 2.*"
+    direction: DOWN
+    timeout: 15000
+# 保留草稿：再次输入后收键盘，草稿留在输入框内。
+- tapOn:
+    id: iv2-comment
+- inputText: Draft kept after dismiss
+- runFlow: ../_shared/dismiss-keyboard.yaml
+- assertVisible:
+    id: iv2-comment
+    text: Draft kept after dismiss
+- tapOn:
+    id: header:back
+# 2. 讨论抽屉（D-17）：弹键盘、多行增长、切全屏与发送，均保持最新回复与输入区可见。
+- tapOn:
+    id: manager-tab:decision
+- tapOn:
+    id: issue-card:D-17
+- tapOn:
+    id: post-discussion:D-17
+- tapOn:
+    id: issue-comment-input
+- inputText: Drawer reply line 1
+- pressKey: Enter
+- inputText: Drawer reply line 2
+- assertVisible:
+    id: discussion-drawer:close
+- assertVisible:
+    id: issue-comment-send
+- tapOn:
+    id: discussion-drawer:size
+- assertVisible:
+    id: discussion-drawer:close
+- tapOn:
+    id: issue-comment-send
+- extendedWaitUntil:
+    visible:
+      text: ".*Drawer reply line 2.*"
+    timeout: 10000
+- tapOn:
+    id: issue-comment-input
+- inputText: Drawer kept draft
+- runFlow: ../_shared/dismiss-keyboard.yaml
+- assertVisible:
+    id: issue-comment-input
+    text: Drawer kept draft
+# 3. 完整讨论页（ManagerIssueV1，带展开正文）：评论栏固定在底部并随键盘上移，不遮挡提交且可继续发送。
+- tapOn:
+    id: issue-sheet:D-17:open
+- assertVisible:
+    id: issue-comment-input
+    text: Drawer kept draft
+- tapOn:
+    id: issue-body-toggle
+- tapOn:
+    id: issue-comment-input
+- assertVisible:
+    id: issue-comment-send
+- tapOn:
+    id: issue-comment-send
+- extendedWaitUntil:
+    visible:
+      text: ".*Drawer kept draft.*"
+    timeout: 10000
+- runFlow: ../_shared/dismiss-keyboard.yaml
+- assertVisible:
+    id: manager-issue-composer-bar

@@ -693,6 +693,7 @@ export function IssueSheetDrawer({
   const special = issue ? issue.kind !== 'ordinary' : false
   const [talking, setTalking] = useState(!special)
   const [bodyOpen, setBodyOpen] = useState(false)
+  const [revealEnd, setRevealEnd] = useState(0)
   useIssueSeen({ manager, issue, open: true, disabled, commands })
   if (!issue) return null
   const post = board?.posts?.find((one) => one.id === (issue.id as string))
@@ -723,7 +724,8 @@ export function IssueSheetDrawer({
       title={issue.title}
       testID={`issue-sheet:${issue.id}`}
       open={{ label: t('issue.full.open'), onPress: onFull }}
-      stickToEnd={false}
+      stickToEnd={talking && !bodyOpen}
+      revealEnd={revealEnd}
       pinCardActions={special && !talking}
       onClose={onClose}
       onBack={onClose}
@@ -744,6 +746,7 @@ export function IssueSheetDrawer({
             disabled={disabled}
             reason={reason}
             commands={commands}
+            onSent={() => setRevealEnd((value) => value + 1)}
           />
         ) : undefined
       }

@@ -1,6 +1,6 @@
 // 手机上一条 issue 的讨论界面：半屏抽屉（IssueSheet）和完整讨论页共用，与桌面 IssueThread 对应。
 // 讨论默认只显示时间线；原帖、状态与跟进、关联都折叠。输入框是单独的 IssueComposer，
-// 抽屉里放在底部固定，完整页放在页尾。触控区不小于主题的 hit。
+// 抽屉和完整页都固定在键盘避让区域底部。触控区不小于主题的 hit。
 import type { ManagerView } from '@litch/core'
 import { useIsFocused } from '@react-navigation/native'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
@@ -534,12 +534,18 @@ export function IssueComposer({
   disabled,
   reason,
   commands,
+  onFocus,
+  onBlur,
+  onSent,
 }: {
   manager: ManagerView
   issue: ManagerIssue
   disabled: boolean
   reason: string
   commands: IssueCommands
+  onFocus?(): void
+  onBlur?(): void
+  onSent?(): void
 }) {
   const t = useT()
   const { c, font, radius, hit } = useTheme()
@@ -562,6 +568,7 @@ export function IssueComposer({
     try {
       await commands.comment({ id: issue.id, revision: issue.revision, body })
       edit('')
+      onSent?.()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -576,6 +583,8 @@ export function IssueComposer({
           {...grow}
           value={text}
           onChangeText={edit}
+          onFocus={onFocus}
+          onBlur={onBlur}
           editable={!disabled}
           multiline
           placeholder={disabled ? reason : t('issue.comment.placeholder')}

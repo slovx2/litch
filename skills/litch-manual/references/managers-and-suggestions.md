@@ -58,7 +58,7 @@ On desktop and mobile, the first page refreshes first. During a burst of board c
 - 对话排在 issue 前，是直接打开经理时的默认页签。返回已打开的经理时保留选中的页签；通知和 issue 链接仍打开各自的目标。
 - 列表顶上是搜索框，下面一行三个状态按钮“等你 n / 卡住 n / 进行中 n”，单选，再点一次回到全部；两行滚动时吸在顶上。需要你、来源、相关这几项筛选只在桌面有。
 - 快速记录：顶栏右侧强调色的“＋”拉起约占屏高 85% 的底部弹层（可拖到全屏），打开即弹键盘，底部只有“新建 issue”；下拉、点 ✕ 或点外侧关闭。草稿同样按设备和经理存在本机。提交后底部提示“已记为 X-n”，列表里这一条加粗框，点提示进详情。
-- 详情整屏显示；完成、放弃、重开、合并到…在右上角 ⋯ 里，不能结束时菜单项写明原因；评论框在页底。
+- 详情整屏显示；完成、放弃、重开、合并到…在右上角 ⋯ 里，不能结束时菜单项写明原因；评论栏固定在页底，弹键盘与多行输入时随键盘上移并保持最新上下文、输入区和发送按钮可见，收起键盘后还原并保留草稿。
 - 决策、建议、请你做、报告页顶上一行两个按钮：左边“全部 issue”打开底部弹层选 issue（可搜索，也可选“无 issue”），右边“筛选”打开原有的底部抽屉（状态、排序，另有“按 issue 分组”开关）。
 - 工作线页同样按归属 issue 分组，顶上只有“全部 issue”选择器（选一个 issue 时也列出与它相关的线）。各页组头在编号前标出该 issue 的状态。
 - 经理对话里点 X-n 拉起半屏卡，只显示状态和现状、需要你、最近 5 条时间线；标题行的图标打开完整详情。
@@ -90,7 +90,7 @@ On the phone:
 - Chat comes first, before Issues, and is the default when opening a manager directly. Returning to an open manager keeps the selected tab. Notifications and issue links still open their destinations.
 - The list has a search box with three state buttons below it — Waiting on you n, Stuck n, In progress n. Pick one to show only that state; tap it again for all. Both rows stay pinned while scrolling. Needs you, Source and Related filters are desktop only.
 - **Quick capture**: the accent **+** in the header opens a bottom sheet about 85% of the screen tall (drag up for full screen) with the keyboard up and a single **New issue** button. Swipe down, tap ✕ or tap outside to close. The draft is kept per device and manager. After submitting, a "Saved as X-n" banner appears at the bottom and the new row is outlined; tap the banner to open the issue.
-- Issue details open full screen. Done, Drop, Reopen and Merge into… are in the ⋯ menu, which states why ending is unavailable; the comment box is at the bottom.
+- Issue details open full screen. Done, Drop, Reopen and Merge into… are in the ⋯ menu, which states why ending is unavailable; the comment bar stays fixed at the bottom, rises above the keyboard as it opens or grows across lines while keeping recent context, the input and the send button visible, and restores with the draft preserved when the keyboard closes.
 - Decisions, Suggestions, For you and Reports have two buttons on top: **All issues** opens a searchable bottom sheet to pick an issue (or **No issue**), and **Filters** opens the existing drawer with Status, Sort and a **Group by issue** switch.
 - Lines are grouped by owning issue too, with only the **All issues** picker on top (picking an issue also lists lines related to it). Group headers on every tab show the issue's state before its number.
 - Tapping X-n in the manager chat opens a half-height card with the state and summary, Needs you and the last 5 timeline entries; the icon in its title row opens the full issue.
@@ -142,7 +142,7 @@ issue 页签默认只勾类型“issue”（X-n）；类型是多选，带勾的
 经理正在运行时插入当前回合，空闲时沿用现有唤醒规则。只有用户或经理显式暂停跟进后，
 才显示暂停提示并停止自动投递；评论仍保存。恢复跟进不回放暂停期间的评论。
 经理自己的评论不会唤醒自己。
-桌面讨论抽屉只显示标题、讨论消息、问题和回复框，不重复上方已显示的正文与选项。标题行的“查看正文”会在上方列表定位并展开议题；当前列表没有该议题时，正文与对应操作在抽屉内按需展开，默认收起。完整讨论页保留原帖和处理入口。手机切到讨论后正文默认收起，可用“查看正文”展开；完整讨论页也先折叠正文。
+桌面讨论抽屉只显示标题、讨论消息、问题和回复框，不重复上方已显示的正文与选项。标题行的“查看正文”会在上方列表定位并展开议题；当前列表没有该议题时，正文与对应操作在抽屉内按需展开，默认收起。完整讨论页保留原帖和处理入口。手机切到讨论后正文默认收起，可用“查看正文”展开；完整讨论页也先折叠正文。手机讨论抽屉与完整讨论页的评论栏固定在底部，弹键盘与多行输入时随键盘上移并保持最新回复、输入区和发送按钮可见，收起键盘后还原并保留草稿。
 决策提交答复（可只选选项）、请你做交付或回复、建议开始或编辑后开始、报告标为已阅仍在正文区域，评论不会代替这些操作。
 经理把详细内容写进看板，对话里给出看板链接和简短要点。桌面和手机都可点击链接直接打开对应的决策、请你做、报告、建议或 issue。链接属于其他经理，或条目已不存在时，会显示提示。
 Managers keep the full write-up on the board and share a link and a short summary in chat. On desktop and mobile, the link opens the decision, For you request, report, suggestion, or issue. You’ll see a message if the link belongs to another manager or the entry no longer exists.
@@ -171,7 +171,7 @@ Comments on reports reach the manager in its current turn when running, or use t
 when idle. Only an explicit pause by the user or manager shows a paused notice and stops automatic
 delivery; comments remain saved. Resuming does not replay comments from the paused period.
 Manager comments never wake the manager itself.
-Desktop discussion drawers show the title, messages, questions and reply field without repeating the description or options above. **View description** locates and expands the issue in the list; if it is absent from that list, the description and its actions can be expanded inside the drawer and start collapsed. Full discussion pages retain the original content and actions. On phones, descriptions start collapsed in discussion drawers and full discussion pages.
+Desktop discussion drawers show the title, messages, questions and reply field without repeating the description or options above. **View description** locates and expands the issue in the list; if it is absent from that list, the description and its actions can be expanded inside the drawer and start collapsed. Full discussion pages retain the original content and actions. On phones, descriptions start collapsed in discussion drawers and full discussion pages. In mobile discussion drawers and full discussion pages, the comment bar stays fixed at the bottom, rises above the keyboard as it opens or grows across lines while keeping recent replies, the input and the send button visible, and restores with the draft preserved when the keyboard closes.
 The description retains the relevant action: submit a decision answer (an option alone is enough), deliver or reply to a request, start or edit a suggestion, and mark a report as read. Comments do not replace these actions.
 Evidence and links initially show only their title and count. Click to expand; reopening the page collapses them again. Activity shows substantive manager edits and status changes, omitting duplicate user responses, link or evidence changes, discussion toggles, and entries without a valid timestamp. The underlying history is retained.
 Overview counts still cover X-n issues. Clicking a count selects the Issues tab and the Issue type with the corresponding filter.

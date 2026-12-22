@@ -15,7 +15,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native'
-import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller'
+import { type KeyboardAwareScrollViewRef, useKeyboardState } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ModalConsentHost } from '../../privacy/ConsentPresentation'
 import { useT } from '../../ui/i18n'
@@ -25,6 +25,8 @@ import { ModalKeyboardArea } from '../../ui/kit/ModalKeyboardArea'
 import { useTheme } from '../../ui/theme'
 import { BoardActionScrollView, FixedCardActions } from './CardActions'
 import { motionReduced } from './card-motion'
+import { commentBottomPadding } from './comment-scroll'
+import { useCommentScrollFollow } from './use-comment-scroll'
 
 /** 拖过这么远才换档，免得点把手时误触 */
 const SNAP = 40
@@ -46,6 +48,7 @@ export function DiscussionDrawer({
   bodyAction,
   pinCardActions = false,
   stickToEnd = true,
+  revealEnd = 0,
   ratio = RATIO,
   header,
   onEnd,
@@ -68,8 +71,10 @@ export function DiscussionDrawer({
   bodyAction?: { label: string; expanded: boolean; onPress(): void }
   /** 单卡详情：操作栏占独立空间，正文只在它上方滚动。 */
   pinCardActions?: boolean
-  /** 内容变高时滚到底（讨论是最新在下面）；半屏议题卡从头看 */
+  /** 内容变高或键盘压缩视口时保持滚到底（讨论是最新在下面）；半屏议题卡从头看 */
   stickToEnd?: boolean
+  /** 递增时强制滚到底部（例如刚发出新评论） */
+  revealEnd?: number
   /** 默认档占屏高的比例（快速记录 0.85） */
   ratio?: number
   /** 标题行下、滚动区上面固定的一块（选择器的搜索框） */
@@ -85,6 +90,7 @@ export function DiscussionDrawer({
   const theme = useTheme()
   const { c, font, hit, radius } = theme
   const insets = useSafeAreaInsets()
+  const keyboardShown = useKeyboardState((state) => state.isVisible)
   const { height } = useWindowDimensions()
   const [full, setFull] = useState(false)
   const [drag, setDrag] = useState(0)
@@ -93,6 +99,12 @@ export function DiscussionDrawer({
   // 抽屉还在往上滑：卡尾操作栏先藏着，到位后重量再出现
   const [rising, setRising] = useState(false)
   const scroll = useRef<KeyboardAwareScrollViewRef>(null)
+  const followScroll = useCommentScrollFollow({
+    scroll,
+    follow: stickToEnd,
+    stickOnEnable: stickToEnd,
+    revealTrigger: revealEnd,
+  })
   // 0 在屏幕下方，1 到位；遮罩由弹层淡入，只有抽屉跟着它滑
   const rise = useRef(new Animated.Value(0)).current
   useEffect(() => {
@@ -149,22 +161,22 @@ export function DiscussionDrawer({
     <ScrollView
       ref={scroll}
       testID="discussion-drawer:body"
-      {...(pinCardActions ? {} : { settled: `${shown}:${full}:${sheet}`, moving: rising })}
+      {...(pinCardActions
+        ? {}
+        : { settled: `${shown}:${full}:${sheet}:${keyboardShown}`, moving: rising })}
       style={styles.fill}
       contentContainerStyle={styles.body}
       keyboardShouldPersistTaps="handled"
-      // 问答按时间排，最新在下面：打开或来了新问答时滚到底
-      onContentSizeChange={() => {
-        if (stickToEnd) scroll.current?.scrollToEnd({ animated: false })
+      onLayout={followScroll.onLayout}
+      onContentSizeChange={followScroll.onContentSizeChange}
+      scrollEventThrottle={onEnd ? 64 : 16}
+      onScroll={(event) => {
+        followScroll.onScroll(event)
+        if (onEnd) {
+          const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
+          if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 80) onEnd()
+        }
       }}
-      scrollEventThrottle={onEnd ? 64 : undefined}
-      onScroll={
-        onEnd
-          ? ({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
-              if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 80) onEnd()
-            }
-          : undefined
-      }
     >
       {children}
     </ScrollView>
@@ -198,7 +210,7 @@ export function DiscussionDrawer({
               borderColor: c.line3,
               borderTopLeftRadius: radius.l,
               borderTopRightRadius: radius.l,
-              paddingBottom: insets.bottom,
+              paddingBottom: commentBottomPadding(0, insets.bottom, keyboardShown),
             },
           ]}
         >

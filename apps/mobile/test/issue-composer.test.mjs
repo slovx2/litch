@@ -17,6 +17,7 @@ function fixture(kind) {
   let cursor = 0
   let growing
   let fail = false
+  let sentCount = 0
   const sent = []
   const element = (type, props) => ({ type, props })
   const module = { exports: {} }
@@ -75,6 +76,9 @@ function fixture(kind) {
     },
     disabled: false,
     reason: '',
+    onSent() {
+      sentCount += 1
+    },
   }
   let tree
   const render = () => {
@@ -87,6 +91,7 @@ function fixture(kind) {
     input,
     grow: () => growing,
     sent,
+    sentCount: () => sentCount,
     edit(text) {
       input().props.onChangeText(text)
       render()
@@ -124,9 +129,11 @@ for (const kind of kinds) {
     f.reject(true)
     await f.send()
     assert.equal(f.grow().text, draft, '提交失败保持草稿高度')
+    assert.equal(f.sentCount(), 0, '提交失败不触发 onSent')
     f.reject(false)
     await f.send()
     assert.equal(f.sent[0].body, draft)
+    assert.equal(f.sentCount(), 1, '提交成功触发 onSent')
     assert.equal(f.grow().text, '', '发送后重新测量空输入')
     f.remount()
     assert.equal(f.input().props.value, '', '成功提交后不恢复旧草稿')

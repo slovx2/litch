@@ -3,22 +3,27 @@
 // 设备有 issue 第二版时 ManagerIssue 路由打开 X-n 走这里，其余仍是第一版的讨论页。
 import { keys, type ManagerBoardTopicView, type ManagerView } from '@litch/core'
 import type { NativeStackScreenProps } from '@react-navigation/native-stack'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { useKeyboardState } from 'react-native-keyboard-controller'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type {
   ManagerChatMessageRef,
   ManagerIssueNumber,
 } from '../../../../../../packages/core/src/model-manager-issue-v2.mts'
 import { requestChatReveal } from '../../../detail/chat-reveal'
+import { useGrow } from '../../../detail/composer/grow'
 import type { RootStackParamList } from '../../../nav/routes'
 import { useKey } from '../../../shell/services'
 import { useT } from '../../../ui/i18n'
 import { Button, Empty } from '../../../ui/kit/controls'
+import { KeyboardArea } from '../../../ui/kit/KeyboardForm'
 import { Dialog, type SheetAction } from '../../../ui/kit/overlays'
 import { Screen } from '../../../ui/kit/Screen'
 import { useTheme } from '../../../ui/theme'
 import { BoardError } from '../BoardError'
 import { BoardActionScrollView } from '../CardActions'
+import { commentBottomPadding } from '../comment-scroll'
 import { errorText, issueV2View, useIssueV2Commands, useIssueV2Watch, useNow } from './data'
 import { IssueBlocks, type IssueLinks, NeedCards } from './IssueBlocks'
 import { IssueFolds } from './IssueFolds'
@@ -28,11 +33,15 @@ import { PickerSheet } from './PickerSheet'
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ManagerIssue'>
 
+const commentDrafts = new Map<string, string>()
+
 export function IssueDetailScreen({ route, navigation }: Props) {
   const { deviceId, managerId } = route.params
   const id = route.params.id as ManagerIssueNumber
   const t = useT()
   const { c, font, radius } = useTheme()
+  const insets = useSafeAreaInsets()
+  const keyboardShown = useKeyboardState((state) => state.isVisible)
   const now = useNow()
   const manager = useKey<ManagerView>(keys.manager(deviceId, managerId))
   const view = useKey<ManagerBoardTopicView>(keys.managerBoard(deviceId, managerId))
@@ -44,7 +53,15 @@ export function IssueDetailScreen({ route, navigation }: Props) {
   const [menu, setMenu] = useState(false)
   const [closing, setClosing] = useState<'done' | 'dropped' | null>(null)
   const [merging, setMerging] = useState(false)
-  const [comment, setComment] = useState('')
+  const draftKey = JSON.stringify([deviceId, managerId, id])
+  const [comment, setCommentState] = useState(() => commentDrafts.get(draftKey) ?? '')
+  const commentInput = useRef<TextInput>(null)
+  const grow = useGrow(commentInput, comment)
+  const setComment = (value: string) => {
+    setCommentState(value)
+    if (value) commentDrafts.set(draftKey, value)
+    else commentDrafts.delete(draftKey)
+  }
   const [original, setOriginal] = useState<ManagerChatMessageRef | null>(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
@@ -151,75 +168,93 @@ export function IssueDetailScreen({ route, navigation }: Props) {
         },
       ]}
     >
-      <BoardActionScrollView style={styles.fill} contentContainerStyle={styles.body}>
-        {error ? (
-          <Text accessibilityRole="alert" style={{ color: c.err }} testID="iv2-detail-error">
-            {error}
-          </Text>
-        ) : null}
-        <IssueBlocks
-          manager={manager}
-          view={view}
-          v2={v2}
-          detail={detail}
-          commands={commands}
-          now={now}
-          links={links}
-        />
-        {contents ? (
-          <IssueFolds
-            issue={issue}
-            contents={contents}
+      <KeyboardArea>
+        <BoardActionScrollView
+          testID="iv2-detail-scroll"
+          style={styles.fill}
+          contentContainerStyle={styles.body}
+        >
+          {error ? (
+            <Text accessibilityRole="alert" style={{ color: c.err }} testID="iv2-detail-error">
+              {error}
+            </Text>
+          ) : null}
+          <IssueBlocks
+            manager={manager}
+            view={view}
+            v2={v2}
+            detail={detail}
+            commands={commands}
+            now={now}
             links={links}
-            renderReports={(reports) => (
-              <NeedCards
-                manager={manager}
-                view={view}
-                needs={reports.map((head) => ({ kind: 'object', head, related: false }))}
-                links={links}
-              />
-            )}
           />
-        ) : null}
-      </BoardActionScrollView>
-      <View style={[styles.bar, { borderTopColor: c.line1, backgroundColor: c.panel }]}>
-        {ended ? (
-          <Text style={{ color: c.ink3, fontSize: font.size.meta }}>
-            {t('mgr.x.comment.ended')}
-          </Text>
-        ) : null}
-        <View style={styles.barRow}>
-          <TextInput
-            value={comment}
-            onChangeText={setComment}
-            multiline
-            editable={!readOnly}
-            placeholder={readOnly ? reason : t('mgr.x.comment')}
-            placeholderTextColor={c.ink3}
-            accessibilityLabel={t('mgr.x.comment')}
-            testID="iv2-comment"
-            style={[
-              styles.input,
-              {
-                minHeight: 40,
-                color: c.ink,
-                borderColor: c.line2,
-                borderRadius: radius.m,
-                backgroundColor: c.sunken,
-                fontSize: font.size.body,
-              },
-            ]}
-          />
-          <Button
-            kind="plain"
-            label={t('mgr.x.comment.send')}
-            busy={sending}
-            disabled={readOnly || !comment.trim()}
-            testID="iv2-comment-send"
-            onPress={() => void send()}
-          />
+          {contents ? (
+            <IssueFolds
+              issue={issue}
+              contents={contents}
+              links={links}
+              renderReports={(reports) => (
+                <NeedCards
+                  manager={manager}
+                  view={view}
+                  needs={reports.map((head) => ({ kind: 'object', head, related: false }))}
+                  links={links}
+                />
+              )}
+            />
+          ) : null}
+        </BoardActionScrollView>
+        <View
+          testID="iv2-comment-bar"
+          style={[
+            styles.bar,
+            {
+              borderTopColor: c.line1,
+              backgroundColor: c.panel,
+              paddingBottom: commentBottomPadding(10, insets.bottom, keyboardShown),
+            },
+          ]}
+        >
+          {ended ? (
+            <Text style={{ color: c.ink3, fontSize: font.size.meta }}>
+              {t('mgr.x.comment.ended')}
+            </Text>
+          ) : null}
+          <View style={styles.barRow}>
+            <TextInput
+              ref={commentInput}
+              {...grow}
+              value={comment}
+              onChangeText={setComment}
+              multiline
+              editable={!readOnly}
+              placeholder={readOnly ? reason : t('mgr.x.comment')}
+              placeholderTextColor={c.ink3}
+              accessibilityLabel={t('mgr.x.comment')}
+              testID="iv2-comment"
+              style={[
+                styles.input,
+                {
+                  minHeight: 40,
+                  color: c.ink,
+                  borderColor: c.line2,
+                  borderRadius: radius.m,
+                  backgroundColor: c.sunken,
+                  fontSize: font.size.body,
+                },
+              ]}
+            />
+            <Button
+              kind="plain"
+              label={t('mgr.x.comment.send')}
+              busy={sending}
+              disabled={readOnly || !comment.trim()}
+              testID="iv2-comment-send"
+              onPress={() => void send()}
+            />
+          </View>
         </View>
-      </View>
+      </KeyboardArea>
       {menu ? <IssueMenu actions={actions} onClose={() => setMenu(false)} /> : null}
       {closing ? (
         <ReasonDialog
@@ -360,10 +395,10 @@ function ReasonDialog({
 }
 
 const styles = StyleSheet.create({
-  fill: { flex: 1 },
+  fill: { flex: 1, minHeight: 0 },
   body: { padding: 12, gap: 16 },
-  bar: { gap: 4, padding: 10, borderTopWidth: 1 },
-  barRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  bar: { gap: 4, paddingHorizontal: 10, paddingTop: 10, borderTopWidth: 1 },
+  barRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   input: { flex: 1, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 8, maxHeight: 140 },
   reason: { borderWidth: 1, paddingHorizontal: 10, paddingVertical: 8 },
   menu: {

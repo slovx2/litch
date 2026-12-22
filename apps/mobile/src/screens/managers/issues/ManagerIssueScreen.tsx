@@ -1,4 +1,5 @@
-// 经理 issue 的完整讨论页：和半屏抽屉同一套讨论界面（IssueThread），整页滚动，输入框在页尾。
+// 经理 issue 的完整讨论页：和半屏抽屉同一套讨论界面（IssueThread），正文在上方滚动，
+// 评论框固定在键盘避让区底部，随键盘上移并保持最新回复可见。
 // 特殊 issue 把原来的快速处理卡放在原帖位置，评论不代替快速处理。
 import {
   keys,
@@ -8,19 +9,24 @@ import {
   type SuggestionView,
 } from '@litch/core'
 import type { NativeStackScreenProps } from '@react-navigation/native-stack'
-import { useEffect, useState } from 'react'
-import { StyleSheet, Text } from 'react-native'
+import { useEffect, useRef, useState } from 'react'
+import { StyleSheet, Text, View } from 'react-native'
+import { type KeyboardAwareScrollViewRef, useKeyboardState } from 'react-native-keyboard-controller'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { RootStackParamList } from '../../../nav/routes'
 import { useChannel, useKey, useReplica } from '../../../shell/services'
 import { useT } from '../../../ui/i18n'
 import { Empty } from '../../../ui/kit/controls'
+import { KeyboardArea } from '../../../ui/kit/KeyboardForm'
 import { Screen } from '../../../ui/kit/Screen'
 import { useTheme } from '../../../ui/theme'
-import { BoardActionScrollView, CardActionArea, CardActions } from '../CardActions'
+import { BoardActionScrollView } from '../CardActions'
+import { commentBottomPadding } from '../comment-scroll'
 import { Issue } from '../Issue'
 import { IssueContext } from '../IssueRelations'
 import { issueV2On } from '../issue-v2/data'
 import { IssueDetailScreen } from '../issue-v2/IssueDetailScreen'
+import { useCommentScrollFollow } from '../use-comment-scroll'
 import { useIssueCommands, useIssueWatch, useManagerIssues } from './data'
 import {
   IssueComposer,
@@ -47,6 +53,10 @@ function ManagerIssueV1({ route, navigation }: Props) {
   const { deviceId, managerId, id } = route.params
   const t = useT()
   const { c, font } = useTheme()
+  const insets = useSafeAreaInsets()
+  const keyboardShown = useKeyboardState((state) => state.isVisible)
+  const scroll = useRef<KeyboardAwareScrollViewRef>(null)
+  const followScroll = useCommentScrollFollow({ scroll, follow: true })
   const replica = useReplica()
   const channel = useChannel()
   useEffect(() => replica.openManagerBoard(deviceId, managerId), [replica, deviceId, managerId])
@@ -111,8 +121,16 @@ function ManagerIssueV1({ route, navigation }: Props) {
     ) : undefined
   return (
     <Screen title={`${issue.id} · ${t('issue.full.title')}`} testID="manager-issue">
-      <BoardActionScrollView testID="manager-issue-scroll" style={styles.fill}>
-        <CardActionArea style={styles.body}>
+      <KeyboardArea>
+        <BoardActionScrollView
+          ref={scroll}
+          testID="manager-issue-scroll"
+          style={styles.fill}
+          contentContainerStyle={styles.body}
+          onLayout={followScroll.onLayout}
+          onContentSizeChange={followScroll.onContentSizeChange}
+          onScroll={followScroll.onScroll}
+        >
           <Text style={{ color: c.ink, fontSize: font.size.title + 1, fontWeight: '600' }}>
             {issue.title}
           </Text>
@@ -145,22 +163,34 @@ function ManagerIssueV1({ route, navigation }: Props) {
             quick={quick}
             onOpenItem={openItem}
           />
-          <CardActions full>
-            <IssueComposer
-              manager={manager}
-              issue={issue}
-              disabled={disabled}
-              reason={reason}
-              commands={commands}
-            />
-          </CardActions>
-        </CardActionArea>
-      </BoardActionScrollView>
+        </BoardActionScrollView>
+        <View
+          testID="manager-issue-composer-bar"
+          style={[
+            styles.composerBar,
+            {
+              borderTopColor: c.line1,
+              backgroundColor: c.panel,
+              paddingBottom: commentBottomPadding(10, insets.bottom, keyboardShown),
+            },
+          ]}
+        >
+          <IssueComposer
+            manager={manager}
+            issue={issue}
+            disabled={disabled}
+            reason={reason}
+            commands={commands}
+            onSent={() => followScroll.scrollToEnd()}
+          />
+        </View>
+      </KeyboardArea>
     </Screen>
   )
 }
 
 const styles = StyleSheet.create({
-  fill: { flex: 1 },
+  fill: { flex: 1, minHeight: 0 },
   body: { padding: 16, gap: 12 },
+  composerBar: { paddingHorizontal: 12, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth },
 })
