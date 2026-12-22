@@ -153,6 +153,7 @@ const service = {
   rules: '本服务规则',
   skillDirs: ['/srv/approved'],
   isolateUserSkills: true,
+  requireExternalAuthorizer: true,
   enabled: true,
   memberOpenIds: ['ou_alice'],
 }
@@ -429,6 +430,8 @@ test('路由和受限服务的协议与入口一致拒绝越权字段、模糊�
     { allowedApps: [' '] },
     { rules: 1 },
     { isolateUserSkills: 1 },
+    { requireExternalAuthorizer: 'true' },
+    { authorizeTurn: 'url' },
     { skillDirs: ['relative'] },
     { skillDirs: ['/srv/a', '/srv/a'] },
   ]) {

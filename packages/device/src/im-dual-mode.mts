@@ -293,6 +293,7 @@ export const RESTRICTED_IM_TOOLS = {
 } as const
 
 export interface RestrictedServiceDefinition extends RestrictedRules {
+  readonly requireExternalAuthorizer?: boolean
   readonly authorizeTurn?: AuthorizeTurn
   readonly authorizeTimeoutMs?: number
   readonly serviceId: string
@@ -358,6 +359,7 @@ export interface RestrictedImDispatchResult {
 
 export interface RestrictedImDispatcherHost {
   authorizeTurn?: AuthorizeTurn
+  externalAuthorizer?(): AuthorizeTurn | undefined
   restrictedSessions: RestrictedSessionRegistry
   turnPolicies: TurnPrincipalRegistry
   openEngineLink(harness: string): Promise<EngineLink>
@@ -416,6 +418,11 @@ export class RestrictedImDispatcher {
     if (!service.serviceId.trim()) {
       throw new ImRoutingError('IM_TARGET_INVALID', 'serviceId must be non-empty.')
     }
+    if (
+      service.requireExternalAuthorizer !== undefined &&
+      typeof service.requireExternalAuthorizer !== 'boolean'
+    )
+      throw new ImRoutingError('IM_TARGET_INVALID', 'Invalid external authorization requirement.')
     if (
       service.authorizeTimeoutMs !== undefined &&
       (!Number.isSafeInteger(service.authorizeTimeoutMs) ||
@@ -676,6 +683,10 @@ export class RestrictedImDispatcher {
     const incoming = this.incomingByKey.get(item.dedupeKey)
     if (!incoming) return
     const service = this.services.get(incoming.serviceId)
+    const external = this.host.externalAuthorizer?.()
+    const changed = () => external !== this.host.externalAuthorizer?.()
+    const stale = new Error('权限核验已变更，本条消息未办理，请稍后重试。')
+    const denied = { code: 'IM_TURN_DENIED', reason: stale.message }
     const current = () => {
       if (
         !service ||
@@ -689,18 +700,28 @@ export class RestrictedImDispatcher {
     }
     if (!service) throw new ImRoutingError('IM_SERVICE_UNREACHABLE', 'Service removed.')
     current()
-    const authorization = await authorizeRestrictedTurn(incoming, service, this.host.authorizeTurn)
+    const authorization = await authorizeRestrictedTurn(
+      incoming,
+      service,
+      this.host.authorizeTurn,
+      external,
+    )
     current()
-    if (!authorization.ok) {
-      await this.handleRejected(item, authorization)
+    if (!authorization.ok || changed()) {
+      await this.handleRejected(item, authorization.ok ? denied : authorization)
       return
     }
     const routeKey = item.groupKey
     const link = await this.host.openEngineLink(service.harness)
     let threadId = ''
     let turnId = ''
-    try {
+    // 引擎握手和会话恢复都可能等待；直到真正发出 turn/start 才消费本次授权。
+    const beforeSend = () => {
       current()
+      if (changed()) throw stale
+    }
+    try {
+      beforeSend()
       const sessionKey = service.generation
         ? `${routeKey}:generation:${service.generation}`
         : routeKey
@@ -711,7 +732,7 @@ export class RestrictedImDispatcher {
         incoming.chatKind,
         authorization.rules,
       )
-      current()
+      beforeSend()
       threadId = session.threadId
       this.host.turnPolicies.beginTurn(threadId, policy, undefined, service.serviceId)
       const context: ScopedTurnImContext = { threadId, turnId: null, policy, incoming, service }
@@ -742,7 +763,7 @@ export class RestrictedImDispatcher {
             input: [{ type: 'text', text: inputText, text_elements: [] }],
             ...(service.effort ? { effort: service.effort } : {}),
           },
-          { beforeSend: current },
+          { beforeSend },
         )
         const turn = isObject(started) && isObject(started.turn) ? started.turn : null
         turnId = typeof turn?.id === 'string' ? turn.id : ''
@@ -762,6 +783,9 @@ export class RestrictedImDispatcher {
         offClose()
       }
       this.incomingByKey.delete(item.dedupeKey)
+    } catch (error) {
+      if (error !== stale) throw error
+      await this.handleRejected(item, denied)
     } finally {
       if (threadId) {
         this.activeContexts.delete(threadId)

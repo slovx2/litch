@@ -34,6 +34,7 @@ export function imService(
     harness,
     enabled,
     generation,
+    requireExternalAuthorizer: record.requireExternalAuthorizer ?? false,
     ...parseRestrictedRules({ ...record, revision: undefined }),
     permission: record.permission ?? ':read-only',
     allowedTools: record.allowedTools ?? [],

@@ -1,25 +1,15 @@
+import type {
+  TurnAuthorization,
+  TurnAuthorizationRequest,
+} from '../../protocol/src/restricted-authorizer.mjs'
 import type { RestrictedIncomingMessage, RestrictedServiceDefinition } from './im-dual-mode.mjs'
-import { parseRestrictedRules, type RestrictedRules } from './restricted-session.mjs'
+import { parseRestrictedRules } from './restricted-session.mjs'
 
-export interface EnterpriseSender {
-  readonly tenantKey?: string
-  readonly senderOpenId?: string
-  readonly senderUnionId?: string
-  readonly senderUserId?: string
-  readonly corpId?: string
-  readonly unionId?: string
-  readonly staffId?: string
-}
-
-export type TurnAuthorizationRequest = EnterpriseSender &
-  Pick<RestrictedIncomingMessage, 'platform' | 'botId' | 'serviceId' | 'chatId' | 'chatKind'> & {
-    readonly senderOpenId: string
-  }
-
-export interface TurnAuthorization extends Omit<RestrictedRules, 'isolateUserSkills'> {
-  readonly allowed: boolean
-  readonly denialMessage?: string
-}
+export type {
+  EnterpriseSender,
+  TurnAuthorization,
+  TurnAuthorizationRequest,
+} from '../../protocol/src/restricted-authorizer.mjs'
 
 export type AuthorizeTurn = (
   request: TurnAuthorizationRequest,
@@ -33,6 +23,7 @@ export async function authorizeRestrictedTurn(
   incoming: RestrictedIncomingMessage,
   service: RestrictedServiceDefinition,
   deviceHook?: AuthorizeTurn,
+  external?: AuthorizeTurn,
 ) {
   const {
     platform,
@@ -62,6 +53,8 @@ export async function authorizeRestrictedTurn(
     ...(staffId ? { staffId } : {}),
   })
   try {
+    if (service.requireExternalAuthorizer && !external)
+      return denied('暂时无法核验权限，本条消息未办理，请稍后重试。')
     if (
       (incoming.senderOpenId !== undefined && incoming.senderOpenId !== incoming.senderId) ||
       (staffId !== undefined && staffId !== incoming.senderId)
@@ -69,7 +62,7 @@ export async function authorizeRestrictedTurn(
       return denied('发起人身份不一致，本条消息未办理。')
     let rules = parseRestrictedRules({ ...service })
     const revisions: (string | number | undefined)[] = []
-    for (const hook of new Set([deviceHook, service.authorizeTurn])) {
+    for (const hook of new Set([deviceHook, service.authorizeTurn, external])) {
       if (hook === undefined) continue
       const controller = new AbortController()
       let timer: ReturnType<typeof setTimeout> | undefined

@@ -6,6 +6,7 @@ import { AGY_ACCOUNTS } from '../../protocol/src/agy-accounts.mjs'
 // 归属存在设备层，引擎自己那一份和聚合面互不相通。
 import { isClientToolNamespace } from '../../protocol/src/client-tools.mjs'
 import { EXTENSION } from '../../protocol/src/device.mjs'
+import { RESTRICTED_AUTHORIZER_METHOD } from '../../protocol/src/restricted-authorizer.mjs'
 import { RESUME_TOOLS_CHANGED } from '../../protocol/src/resume-tools.mjs'
 import type { TimedApproval } from '../../protocol/src/timed-approvals.mjs'
 import type { DeviceTools } from './device-tools.mjs'
@@ -462,6 +463,13 @@ export class Relay {
    * 撞了就给后来的那个换一个请求号，应答和“已经有结果”的通知都按表换回去。
    */
   private serverRequest(link: UpstreamLink, frame: Frame, upstreamId: RpcId, raw: string): void {
+    // 鉴权请求只能由设备发起，不能把引擎的同名请求转交宿主。
+    if (frame.method === RESTRICTED_AUTHORIZER_METHOD.authorizeTurn) {
+      link.reply(
+        JSON.stringify({ id: upstreamId, error: { code: -32601, message: 'Method not found' } }),
+      )
+      return
+    }
     const fields = isObject(frame.params) ? frame.params : null
     const threadId = typeof fields?.threadId === 'string' ? fields.threadId : null
     // 设备进程自己执行的命名空间（litch_sessions……）：哪种上游发来的都不转给客户端，在这里答。

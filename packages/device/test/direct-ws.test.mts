@@ -17,6 +17,10 @@ import {
   type DirectWsEndpointInfo,
   type DirectWsPrincipal,
 } from '../../protocol/src/direct-ws.mjs'
+import {
+  RESTRICTED_AUTHORIZER_EXTENSION,
+  RESTRICTED_AUTHORIZER_METHOD,
+} from '../../protocol/src/restricted-authorizer.mjs'
 import { parseArgs } from '../src/args.mjs'
 import {
   certSha256,
@@ -218,13 +222,23 @@ test('自环回 WSS 端到端集成：有效令牌走通 RPC、证书指纹核�
     assert.equal(peerCertSha256, info.tls_cert_sha256)
     const init = await rpcCall(ws, 1, 'initialize', {
       clientInfo: { name: 'neon-direct-test', version: '1.0.0' },
-      capabilities: { litchExtensions: ['harness', DIRECT_WS_EXTENSION] },
+      capabilities: {
+        litchExtensions: ['harness', DIRECT_WS_EXTENSION, RESTRICTED_AUTHORIZER_EXTENSION],
+      },
     })
     assert.ok(init.result, JSON.stringify(init))
     const runtimeInfo = await rpcCall(ws, 2, 'runtime/info')
     const deviceExtensions = (runtimeInfo.result as { device: { extensions: string[] } }).device
       .extensions
     assert.ok(deviceExtensions.includes(DIRECT_WS_EXTENSION))
+    assert.ok(!deviceExtensions.includes(RESTRICTED_AUTHORIZER_EXTENSION))
+    for (const method of [
+      RESTRICTED_AUTHORIZER_METHOD.register,
+      RESTRICTED_AUTHORIZER_METHOD.unregister,
+    ]) {
+      const denied = await rpcCall(ws, 4, method)
+      assert.partialDeepStrictEqual(denied.error, { data: { litch: 'deviceAdminRequired' } })
+    }
     const queriedInfo = await rpcCall(ws, 3, DIRECT_WS_INFO)
     const endpoint = queriedInfo.result as DirectWsEndpointInfo
     assert.equal(endpoint.device_id, info.device_id)

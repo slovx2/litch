@@ -50,6 +50,7 @@ const service = {
   rules: '团队规则',
   skillDirs: ['/skills'],
   isolateUserSkills: true,
+  requireExternalAuthorizer: false,
 }
 const testRef = { botId, operationId: 'op_test01' }
 const receipt = {
@@ -128,6 +129,7 @@ test('私人确认、覆盖、版本和受限权限严格校验', () => {
       { skillDirs: ['../skills'] },
       { allowedTools: ['exec'] },
       { isolateUserSkills: 1 },
+      { requireExternalAuthorizer: 1 },
       { authorizeTurn: 'url' },
     ].map((extra) => [M.serviceRegister, { botId, service: { ...service, ...extra } }] as const),
   ] as const) {

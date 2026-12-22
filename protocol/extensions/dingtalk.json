@@ -531,6 +531,7 @@
           "uniqueItems": true,
           "maxItems": 32
         },
+        "requireExternalAuthorizer": { "type": "boolean", "default": false },
         "isolateUserSkills": {"type":"boolean"},
         "allowedTools": {"type":"array","items":{"enum":["read_message","reply"]},"uniqueItems":true,"maxItems":2},
         "allowedApps": {
@@ -586,6 +587,7 @@
           "uniqueItems": true,
           "maxItems": 32
         },
+        "requireExternalAuthorizer": { "type": "boolean", "default": false },
         "isolateUserSkills": {"type":"boolean"},
         "allowedTools": {"type":"array","items":{"enum":["read_message","reply"]},"uniqueItems":true,"maxItems":2},
         "allowedApps": {

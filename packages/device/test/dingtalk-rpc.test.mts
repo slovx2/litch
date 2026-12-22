@@ -3,6 +3,10 @@ import { mkdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { DINGTALK_EXTENSION, DINGTALK_METHOD as M } from '../../protocol/src/dingtalk.mjs'
+import {
+  RESTRICTED_AUTHORIZER_METHOD as AUTH,
+  RESTRICTED_AUTHORIZER_EXTENSION,
+} from '../../protocol/src/restricted-authorizer.mjs'
 import type { AuthorizeTurn, TurnAuthorizationRequest } from '../src/restricted-authorization.mjs'
 import { APP_KEY, CORP, EMPLOYEE, FakeDingTalk, GROUP, ROBOT, SECRET } from './dingtalk-fake.mjs'
 import { FakeEngine } from './fake-engine.mjs'
@@ -265,6 +269,54 @@ test('服务版本、目录隔离和群准入：恢复后按覆盖办理，撤�
   assert.equal(result.bot.revision, 7)
   await next.admin.call(M.serviceRemove, { ...version(1), serviceId: 'delivery' })
   assert.equal(next.env.device.restrictedIm.getService('delivery'), null)
+})
+
+test('钉钉服务更新后重启保留强制鉴权，Stream 逐条传递企业、员工和统一身份', async (t) => {
+  const { start, admin, service, restart, fake, pi } = await setup(t)
+  await start()
+  await admin.call(M.serviceUpdate, {
+    ...version(1),
+    service: { ...service, requireExternalAuthorizer: true },
+  })
+  const { env } = await restart()
+  await until(() => fake.connections === 2, '重新连接')
+  const dt = env.device.dingtalk
+  assert.ok(dt)
+  const failures: string[] = []
+  dt.onRestrictedUnhandled = (f) => {
+    failures.push(f.code)
+  }
+  await fake.push(fake.message('absent'))
+  await until(() => failures.length === 1, '无鉴权连接')
+  const client = new TestClient((wire) =>
+    env.device.attach({ ...wire, localDeviceSocket: true }, true),
+  )
+  t.after(() => client.close())
+  await client.initialize(['harness', RESTRICTED_AUTHORIZER_EXTENSION])
+  await client.call(AUTH.register, {})
+  await fake.push(fake.message('deny', { senderUnionId: 'union' }))
+  const frame = await client.waitFor((f) => f.method === AUTH.authorizeTurn)
+  assert.partialDeepStrictEqual(frame.params, {
+    platform: 'dingtalk',
+    botId,
+    serviceId,
+    corpId: CORP,
+    staffId: EMPLOYEE,
+    unionId: 'union',
+    senderOpenId: EMPLOYEE,
+    senderUserId: EMPLOYEE,
+    senderUnionId: 'union',
+  })
+  client.answer(frame.id, { allowed: false })
+  await until(() => failures.length === 2, '外置拒绝')
+  assert.deepEqual(failures, ['IM_TURN_DENIED', 'IM_TURN_DENIED'])
+  assert.equal(pi.sent('thread/start').length, 0)
+  await fake.push(fake.message('allow'))
+  const next = await client.waitFor((f) => f.method === AUTH.authorizeTurn && f.id !== frame.id)
+  client.answer(next.id, { allowed: true })
+  await until(() => pi.sent('turn/start').length === 1, '重新授权')
+  pi.end(pi.sent('turn/start')[0].threadId)
+  await env.device.restrictedIm.queue.drainIdle()
 })
 
 test('回环钉钉 Stream 到设备鉴权：成员不符、拒绝、抛错、超时均不进引擎，下一条重新授权', async (t) => {

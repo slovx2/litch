@@ -119,11 +119,14 @@ export async function listenDeviceEndpoints(
   directWs?: DirectWsEndpointOptions,
 ): Promise<Listener[]> {
   const listeners: Listener[] = []
-  const accept = (wire: Wire) => attach(wire, true, null)
   try {
-    listeners.push(await listenUnix(local, accept))
+    listeners.push(
+      await listenUnix(local, (wire) => attach({ ...wire, localDeviceSocket: true }, true, null)),
+    )
     if (proxy && proxy !== local)
-      listeners.push(await listenUnix(proxy, accept, proxyHeartbeat, PROXY_DEFLATE))
+      listeners.push(
+        await listenUnix(proxy, (wire) => attach(wire, true, null), proxyHeartbeat, PROXY_DEFLATE),
+      )
     if (directWs) {
       const { onReady, ...wsOptions } = directWs
       const listener = await listenDirectWs({

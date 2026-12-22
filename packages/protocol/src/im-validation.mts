@@ -65,10 +65,11 @@ export const serviceFields = (memberKey: string, user: Check, extras: Record<str
         32,
       ),
       isolateUserSkills: bool,
+      requireExternalAuthorizer: bool,
       allowedTools: list((v) => v === 'read_message' || v === 'reply', 2),
       allowedApps: list(label),
       allowedDomains: list(label),
     },
   )
 
-export { bool, type Check, int, label, logicalId, nullable, obj, pattern, revision, str }
+export { bool, type Check, int, label, list, logicalId, nullable, obj, pattern, revision, str }

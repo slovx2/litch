@@ -17,8 +17,15 @@ import {
   type DeviceInitializeCapabilities,
   EXTENSION,
   type InitializeResponse,
+  isTurnAuthorization,
+  isTurnAuthorizationRequest,
   type JsonRpcId,
   MODEL_RANKING_ENABLED,
+  RESTRICTED_AUTHORIZER_EXTENSION,
+  RESTRICTED_AUTHORIZER_METHOD,
+  type RestrictedAuthorizerRequests,
+  type TurnAuthorization,
+  type TurnAuthorizationRequest,
 } from '../../../protocol/src/index.mjs'
 import {
   MACHINE_APPROVAL_CONTROLS,
@@ -34,13 +41,20 @@ import {
   type TimedApprovalRequests,
 } from '../../../protocol/src/timed-approvals.mjs'
 import { type Cancel, createCancel } from '../channel/cancel.mjs'
-import type { Clock } from '../channel/protocol.mjs'
+import type { AbortSignalLike, Clock } from '../channel/protocol.mjs'
 import type { ConnectGuide, ConnectStage } from '../model.mjs'
 import { phrase, type Text } from '../phrase.mjs'
 import type { ExternalWireRequests } from '../projection/external.mjs'
 import type { CoreTrace } from '../trace.mjs'
 import type { ManagerRequests } from './manager-protocol.mjs'
-import { createRpc, type Rpc, RpcAbortError, RpcError, type RpcRequestOptions } from './rpc.mjs'
+import {
+  createRpc,
+  NO_REPLY,
+  type Rpc,
+  RpcAbortError,
+  RpcError,
+  type RpcRequestOptions,
+} from './rpc.mjs'
 import { requestAfterNativeChange } from './session-changing.mjs'
 import {
   type ClientCloseSource,
@@ -91,6 +105,11 @@ export interface LinkOptions {
    * 不给、或者返回 null 就不报
    */
   clientToolsDesktop?(): ClientToolsDesktopInfo | null
+  /** 只在本机管理员连接上设置。每次 connected 后由宿主显式 request(RESTRICTED_AUTHORIZER_METHOD.register, {})。 */
+  authorizeTurn?(
+    request: TurnAuthorizationRequest,
+    signal: AbortSignalLike,
+  ): Promise<TurnAuthorization>
   /** 对面发来、要答复的请求。返回 undefined 表示不处理（会回“方法不存在”） */
   request?(method: string, params: unknown, id: JsonRpcId): Promise<unknown> | undefined
   log?(line: string): void
@@ -124,6 +143,7 @@ export interface Link {
       | keyof PathPickerRequests
       | keyof ExternalWireRequests
       | keyof DingTalkRequests
+      | keyof RestrictedAuthorizerRequests
       | keyof FeishuRequests
       | keyof ReviewsRequests,
   >(
@@ -135,6 +155,7 @@ export interface Link {
       PathPickerRequests &
       ExternalWireRequests &
       DingTalkRequests &
+      RestrictedAuthorizerRequests &
       FeishuRequests &
       ReviewsRequests)[M]['params'],
     options?: RpcRequestOptions,
@@ -146,6 +167,7 @@ export interface Link {
       PathPickerRequests &
       ExternalWireRequests &
       DingTalkRequests &
+      RestrictedAuthorizerRequests &
       FeishuRequests &
       ReviewsRequests)[M]['result']
   >
@@ -222,17 +244,57 @@ export function createLink(options: LinkOptions): Link {
       }
       opening = null
       setState({ phase: 'handshaking', attempt })
+      const authorizations = new Map<JsonRpcId, Cancel>()
+      const authorize = async (params: unknown, id: JsonRpcId) => {
+        if (!options.authorizeTurn || !isTurnAuthorizationRequest(params) || authorizations.has(id))
+          return { allowed: false }
+        const pending = createCancel()
+        authorizations.set(id, pending)
+        try {
+          const result = await options.authorizeTurn(Object.freeze(params), pending.signal)
+          if (pending.signal.aborted) return NO_REPLY
+          return isTurnAuthorization(result) ? result : { allowed: false }
+        } catch {
+          // 宿主错误可能包含内部身份信息，不通过 RPC 转发。
+          return pending.signal.aborted ? NO_REPLY : { allowed: false }
+        } finally {
+          authorizations.delete(id)
+        }
+      }
       const peer = createRpc(transport, {
         clock,
         ...(options.requestTimeoutMs === undefined
           ? {}
           : { requestTimeoutMs: options.requestTimeoutMs }),
         notification: (method, params) => {
-          if (rpc === peer) options.notification(method, params)
+          if (rpc !== peer) return
+          if (
+            method === 'serverRequest/resolved' &&
+            params &&
+            typeof params === 'object' &&
+            'requestId' in params
+          ) {
+            const id = params.requestId
+            if (typeof id === 'string' || typeof id === 'number') {
+              const pending = authorizations.get(id)
+              if (pending) {
+                authorizations.delete(id)
+                pending.abort()
+                return
+              }
+            }
+          }
+          options.notification(method, params)
         },
-        request: (method, params, id) =>
-          rpc === peer ? options.request?.(method, params, id) : undefined,
+        request: (method, params, id) => {
+          if (rpc !== peer) return undefined
+          if (options.authorizeTurn && method === RESTRICTED_AUTHORIZER_METHOD.authorizeTurn)
+            return authorize(params, id)
+          return options.request?.(method, params, id)
+        },
         close: (reason) => {
+          for (const pending of authorizations.values()) pending.abort()
+          authorizations.clear()
           // 只关心“当前这条、已经连上”的断开；握手期间的断开由下面的 catch 处理
           if (rpc !== peer || stale()) return
           rpc = null
@@ -297,6 +359,7 @@ export function createLink(options: LinkOptions): Link {
                 EXTERNAL_SOURCES_EXTENSION,
                 DEVICE_AUTOSTART_EXTENSION,
                 FEISHU_EXTENSION,
+                ...(options.authorizeTurn ? [RESTRICTED_AUTHORIZER_EXTENSION] : []),
                 DINGTALK_EXTENSION,
                 REVIEWS_EXTENSION,
                 EXTENSION.manager,
