@@ -281,6 +281,7 @@ Antigravity 订阅使用你安装的官方 `agy acp`。在桌面或手机打开 
 - **重新登录**：添加账号、重新登录或删除非当前的已保存账号，无需等待回合结束，也不会切换账号。重新登录当前的已保存账号时，可以先完成浏览器授权，登录在 Antigravity 空闲后生效。
 - **切换到此账号**：已有有效登录时无需重新授权。普通会话、经理、工作线和定时任务在同一会话中使用新账号，额度与模型列表也一起切换。额度耗尽不会自动换号，也不会重发消息。
 - **等待与取消**：切换、更新、退出或删除当前账号时，如果 Antigravity 有回合、后台任务或其他操作正在进行，请保持账号页和登录框打开，空闲后会自动继续。点「取消等待」或离开页面可停止等待。已经提交的操作请刷新状态确认结果。登录失败时按提示处理，再点「重试」获取新链接。
+- **停止并切换**：仅当设备支持强制切换、正在切换账号（含默认账号「核验并切换」）且设备明确回报需等待空闲时，等待行才会额外出现「停止并切换」。点选后会暂停自动重试并弹出一次确认，说明将停止当前设备上当前账号正在运行的 Antigravity 回合与看护，已停止的工作无法回滚且不会自动恢复，若切换或核验失败仍保留原账号。取消确认会恢复等待空闲；确认后只发送一次强制切换请求，失败直接报错且不再自动重试；旧版设备服务不支持时会提示等待空闲或升级设备服务。登录、重新登录、退出和删除账号不提供停止并切换。
 - **默认账号**：使用设备原有的 agy 登录。列表里的「当前」只影响 Litch 启动的 agy。终端里的 agy 仍使用设备的登录；退出默认账号也会让它退出。
 - **切回默认账号时身份冲突**：若设备上的 agy 登录已变成某个已保存账号，Litch 会保留当前账号。无需退出或删除它。在默认账号一行选「重新登录并切换」，授权该行原来的 Google 邮箱；若设备已恢复原登录，直接选「核验并切换」。旧版显示「未登录」时也可这样操作。重新授权会更新设备上的官方登录，Litch 只能在空闲且核验通过后切换，无法撤销官方登录的变化。
 - **退出或删除**：清除本设备保存的该账号登录，保留共享会话。账号过期、身份不符或当前 agy 版本不能确认文件凭据模式时，请使用原 Google 账号重新登录，或切回默认账号。
@@ -305,6 +306,15 @@ you gave the account. On mobile, tap a row for its actions.
   running, stay on the Accounts page and leave any sign-in dialog open to resume automatically. Choose
   **Cancel wait** or leave the page to stop waiting. Refresh the status to check an operation already
   submitted. If sign-in fails, address the reported issue and choose **Retry** for a new link.
+- **Stop and switch:** Shown on the wait row only when the device supports force-switching, you are
+  switching accounts (including **Verify and switch** on the default account), and the device reports
+  that Antigravity must be idle first. Selecting it pauses automatic retries and asks for one confirmation
+  stating that running Antigravity turns and watches for the current account on that device will stop,
+  stopped work cannot be rolled back or restored automatically, and the current account stays active if
+  switching or verification fails. Canceling the confirmation resumes waiting for idle; confirming sends
+  one force-switch request and reports any failure directly without retrying automatically. Older device
+  services report that you should wait for idle or upgrade the device service. Sign-in, re-authentication,
+  sign-out, and account removal do not offer **Stop and switch**.
 - **Default account:** Uses agy's existing device sign-in. The **Current** badge applies to agy started
   by Litch. agy in your terminal keeps its device sign-in; signing out of the default account also
   signs it out.

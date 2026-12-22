@@ -3,7 +3,17 @@
 import type { AcpAuthView, Commands } from '@litch/core'
 
 type Roster = Commands['agy.accounts.list']['result']
+type AgyRoster = Roster & { forceSelect?: boolean }
 type Account = Roster['accounts'][number]
+
+export function canForceSelectAgy(roster: Roster | null | undefined): boolean {
+  return (roster as AgyRoster | null | undefined)?.forceSelect === true
+}
+
+export function isAgyForceUnsupported(error: unknown): boolean {
+  const reason = error as { code?: string; key?: string } | null | undefined
+  return reason?.code === 'unsupported' && reason.key === 'agyAccountForceUnsupported'
+}
 
 export type AgyRowStatus = 'ready' | 'verify' | 'signedOut' | 'mismatch' | 'unavailable' | 'removed'
 export type AgyRowAction = 'login' | 'select' | 'quota' | 'rename' | 'logout' | 'delete'

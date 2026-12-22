@@ -1,7 +1,7 @@
 // Antigravity 订阅账号（照桌面端的 AgyAccounts）：一个列表，一行一个账号；点一行弹出它能做的操作。
 // 行模型、显示名和能做的操作都来自 packages/ui 的 agy-account-rows.ts，两端一致。
-import type { Commands } from '@litch/core'
-import { useState } from 'react'
+import { type Commands, type DeviceView, keys } from '@litch/core'
+import { useEffect, useState } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
 import { whyNot } from '../../../../../../packages/ui/src/app/errors.ts'
 import {
@@ -15,13 +15,15 @@ import {
 import { useAcpAuth } from '../../../../../../packages/ui/src/devices/hconfig/useAcpAuth.ts'
 import {
   type AgyLoginTarget,
+  canForceSelectAgy,
   changedAgyAccounts,
+  isAgyForceUnsupported,
   quotaRows,
   useAgyAccountAction,
   useAgyAccounts,
 } from '../../../../../../packages/ui/src/devices/hconfig/useAgyAccounts.ts'
 import { DiagnosticText } from '../../../detail/DiagnosticText'
-import { useChannel } from '../../../shell/services'
+import { useChannel, useKey } from '../../../shell/services'
 import { useT } from '../../../ui/i18n'
 import { Button, Row, SectionLabel } from '../../../ui/kit/controls'
 import { Confirm, Prompt, Sheet } from '../../../ui/kit/overlays'
@@ -30,11 +32,13 @@ import { AgyLoginSheet } from './AgyLoginSheet'
 import { Note } from './parts'
 
 type Quota = Commands['agy.accounts.quota']['result']
+type ForceAsk = { device: string; current: string; target: string }
 
 export function AgyAccounts({ deviceId }: { deviceId: string }) {
   const channel = useChannel()
   const t = useT()
   const { c, font } = useTheme()
+  const device = useKey<DeviceView>(keys.device(deviceId))
   const { roster, error, refresh } = useAgyAccounts(channel, deviceId, true)
   const { run, pending } = useAgyAccountAction(channel, deviceId)
   const currentAuth = useAcpAuth(channel, deviceId, 'agy', roster?.current ?? 'default')
@@ -45,10 +49,14 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
     row: AgyRow
     expectedCurrent: string
   } | null>(null)
+  const [forceAsk, setForceAsk] = useState<ForceAsk | null>(null)
   const [signingIn, setSigningIn] = useState<AgyLoginTarget | null>(null)
   const [quota, setQuota] = useState<{ row: AgyRow; value: Quota | null } | null>(null)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<unknown>(null)
+  useEffect(() => {
+    if (!pending?.forceSwitch) setForceAsk(null)
+  }, [pending?.forceSwitch])
   if (!roster) {
     return error ? (
       <View style={styles.fill}>
@@ -64,6 +72,25 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
   const defaultName = t('agy.default')
   const rows = agyRows(roster, currentAuth.data)
   const nameOf = (row: AgyRow) => agyRowName(row, defaultName)
+  const deviceName = device
+    ? t.text(device.name)
+    : deviceId === 'local'
+      ? t('device.local')
+      : deviceId
+  const accountLabel = (id: string) => {
+    const matched = rows.find((item) => item.id === id)
+    if (matched) return nameOf(matched)
+    return id === 'default' ? defaultName : id.slice(0, 8)
+  }
+  const askForceSwitch = (row: AgyRow) => {
+    if (!pending?.forceSwitch || pending.id !== row.id) return
+    if (!pending.forceSwitch.begin()) return
+    setForceAsk({
+      device: deviceName,
+      current: accountLabel(pending.expectedCurrent),
+      target: nameOf(row),
+    })
+  }
   const changed = () => {
     changedAgyAccounts(channel, deviceId)
     if (!currentAuth.busy) void currentAuth.run('read')
@@ -85,10 +112,11 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
     action: 'select' | 'logout' | 'delete',
     row: AgyRow,
     expectedCurrent: string,
+    allowForce = false,
   ) => {
     setFailure(null)
     try {
-      if (!(await run(action, row.id, expectedCurrent))) return
+      if (!(await run(action, row.id, expectedCurrent, { allowForce }))) return
       if (action === 'select' || quota?.row.id === row.id) setQuota(null)
       if (row.current && !currentAuth.busy) void currentAuth.run('read')
     } catch (error) {
@@ -104,7 +132,8 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
       return setNaming({ row, initial: row.label ?? (row.isDefault ? defaultName : '') })
     if (action === 'logout' || action === 'delete')
       return setAsking({ kind: action, row, expectedCurrent: roster.current })
-    if (action === 'select') return void changeAccount(action, row, roster.current)
+    if (action === 'select')
+      return void changeAccount(action, row, roster.current, canForceSelectAgy(roster))
     setQuota({ row, value: null })
     void channel.command('agy.accounts.quota', { deviceId, litchAgyAccountId: row.id }).then(
       (value) => setQuota({ row, value }),
@@ -138,15 +167,27 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
             onPress={busy || pending ? undefined : () => setMenu(row)}
           />
           {pending?.id === row.id ? (
-            <View style={styles.note}>
+            <View style={styles.waitBox}>
               <Note text={t(pending.progress)} testID="hc:agy:progress" />
-              {pending.cancel ? (
-                <Button
-                  kind="plain"
-                  label={t('agy.cancelWait')}
-                  testID="hc:agy:cancel"
-                  onPress={pending.cancel}
-                />
+              {pending.forceSwitch || pending.cancel ? (
+                <View style={styles.waitActions}>
+                  {pending.forceSwitch ? (
+                    <Button
+                      kind="danger"
+                      label={t('agy.forceSwitch.action')}
+                      testID="hc:agy:forceSwitch"
+                      onPress={() => askForceSwitch(row)}
+                    />
+                  ) : null}
+                  {pending.cancel ? (
+                    <Button
+                      kind="plain"
+                      label={t('agy.cancelWait')}
+                      testID="hc:agy:cancel"
+                      onPress={pending.cancel}
+                    />
+                  ) : null}
+                </View>
               ) : null}
             </View>
           ) : null}
@@ -179,7 +220,15 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
           )}
         </View>
       ) : null}
-      {failure ? <Note tone="err" text={whyNot(failure, t)} /> : null}
+      {failure ? (
+        <Note
+          tone="err"
+          text={
+            isAgyForceUnsupported(failure) ? t('agy.forceSwitch.unsupported') : whyNot(failure, t)
+          }
+          testID="hc:agy:error"
+        />
+      ) : null}
       <View style={styles.actions}>
         <Button
           label={t('agy.add')}
@@ -270,6 +319,20 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
         }}
         onClose={() => setAsking(null)}
       />
+      <Confirm
+        visible={forceAsk !== null && Boolean(pending?.forceSwitch)}
+        title={forceAsk ? t('agy.forceSwitch.title', { target: forceAsk.target }) : ''}
+        detail={forceAsk ? t('agy.forceSwitch.note', forceAsk) : ''}
+        confirmLabel={t('agy.forceSwitch.action')}
+        danger
+        onConfirm={() => {
+          pending?.forceSwitch?.confirm()
+        }}
+        onClose={() => {
+          setForceAsk(null)
+          pending?.forceSwitch?.resume()
+        }}
+      />
       {signingIn ? (
         <AgyLoginSheet
           deviceId={deviceId}
@@ -314,4 +377,6 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   actions: { padding: 16, gap: 8 },
   note: { paddingHorizontal: 16, paddingVertical: 8 },
+  waitBox: { paddingBottom: 8 },
+  waitActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 16 },
 })

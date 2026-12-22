@@ -1,12 +1,12 @@
 // Antigravity 订阅账号：一个列表，一行一个账号（邮箱或名字、是否当前、状态），添加、登录、设为当前、
 // 额度、重命名、退出、删除都在行上。默认账号就是设备上 agy 原来的登录，只能退出，不能删除；
 // 删除保存的账号会清理登录，旧独立槽的只读历史保留。
-import type { Commands } from '@litch/core'
-import { useState } from 'react'
+import { type Commands, type DeviceView, keys } from '@litch/core'
+import { useEffect, useState } from 'react'
 import { useT } from '../../app/appearance.ts'
 import { Confirm } from '../../app/Confirm.tsx'
 import { whyNot } from '../../app/errors.ts'
-import { useServices } from '../../app/services.tsx'
+import { useKey, useServices } from '../../app/services.tsx'
 import { DiagnosticText } from '../../transcript/DiagnosticText.tsx'
 import { AgyLoginDialog } from './AgyLoginDialog.tsx'
 import {
@@ -21,7 +21,9 @@ import { HcDialog } from './parts.tsx'
 import { useAcpAuth } from './useAcpAuth.ts'
 import {
   type AgyLoginTarget,
+  canForceSelectAgy,
   changedAgyAccounts,
+  isAgyForceUnsupported,
   quotaRows,
   useAgyAccountAction,
   useAgyAccounts,
@@ -30,6 +32,7 @@ import {
 type Quota = Commands['agy.accounts.quota']['result']
 type Editing = { kind: 'add' } | { kind: 'rename'; row: AgyRow }
 type Asking = { kind: 'logout' | 'delete'; row: AgyRow; expectedCurrent: string }
+type ForceAsk = { device: string; current: string; target: string }
 
 const PILL: Record<AgyRow['status'], string> = {
   ready: 'pill ok',
@@ -43,17 +46,22 @@ const PILL: Record<AgyRow['status'], string> = {
 export function AgyAccounts({ deviceId }: { deviceId: string }) {
   const { channel } = useServices()
   const t = useT()
+  const device = useKey<DeviceView>(keys.device(deviceId))
   const { roster, error, refresh } = useAgyAccounts(channel, deviceId, true)
   const { run, pending } = useAgyAccountAction(channel, deviceId)
   const currentAuth = useAcpAuth(channel, deviceId, 'agy', roster?.current ?? 'default')
   const [editing, setEditing] = useState<Editing | null>(null)
   const [label, setLabel] = useState('')
   const [asking, setAsking] = useState<Asking | null>(null)
+  const [forceAsk, setForceAsk] = useState<ForceAsk | null>(null)
   const [signingIn, setSigningIn] = useState<AgyLoginTarget | null>(null)
   const [quota, setQuota] = useState<{ id: string; value: Quota | null } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [failure, setFailure] = useState<unknown>(null)
   const [dialogFailure, setDialogFailure] = useState<string | null>(null)
+  useEffect(() => {
+    if (!pending?.forceSwitch) setForceAsk(null)
+  }, [pending?.forceSwitch])
   if (!roster) {
     return (
       <div className="hc-tab" data-hc-tab="accounts" data-agy-accounts>
@@ -77,6 +85,25 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
   const rows = agyRows(roster, currentAuth.data)
   const defaultName = t('agy.default')
   const nameOf = (row: AgyRow) => agyRowName(row, defaultName)
+  const deviceName = device
+    ? t.text(device.name)
+    : deviceId === 'local'
+      ? t('device.local')
+      : deviceId
+  const accountLabel = (id: string) => {
+    const matched = rows.find((item) => item.id === id)
+    if (matched) return nameOf(matched)
+    return id === 'default' ? defaultName : id.slice(0, 8)
+  }
+  const askForceSwitch = (row: AgyRow) => {
+    if (!pending?.forceSwitch || pending.id !== row.id) return
+    if (!pending.forceSwitch.begin()) return
+    setForceAsk({
+      device: deviceName,
+      current: accountLabel(pending.expectedCurrent),
+      target: nameOf(row),
+    })
+  }
   const changed = () => {
     changedAgyAccounts(channel, deviceId)
     if (!currentAuth.busy) void currentAuth.run('read')
@@ -95,7 +122,8 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
     setBusy(row.id)
     try {
       if (action === 'select') {
-        if (await run(action, row.id, roster.current)) setQuota(null)
+        if (await run(action, row.id, roster.current, { allowForce: canForceSelectAgy(roster) }))
+          setQuota(null)
       } else if (quota?.id === row.id) setQuota(null)
       else {
         setQuota({ id: row.id, value: null })
@@ -201,12 +229,13 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
             issue={row.current ? currentAuth.data?.issue?.text : undefined}
             deviceId={deviceId}
             onAct={(action) => void act(row, action)}
+            onForceSwitch={() => askForceSwitch(row)}
           />
         ))}
       </ul>
       {failure ? (
         <p role="alert" className="form-note err">
-          {whyNot(failure, t)}
+          {isAgyForceUnsupported(failure) ? t('agy.forceSwitch.unsupported') : whyNot(failure, t)}
         </p>
       ) : null}
       {editing ? (
@@ -256,6 +285,22 @@ export function AgyAccounts({ deviceId }: { deviceId: string }) {
           onClose={() => setAsking(null)}
         />
       ) : null}
+      {forceAsk && pending?.forceSwitch ? (
+        <Confirm
+          title={t('agy.forceSwitch.title', { target: forceAsk.target })}
+          note={t('agy.forceSwitch.note', forceAsk)}
+          yes={t('agy.forceSwitch.action')}
+          no={t('permission.confirm.no')}
+          onYes={() => {
+            setForceAsk(null)
+            pending.forceSwitch?.confirm()
+          }}
+          onClose={() => {
+            setForceAsk(null)
+            pending.forceSwitch?.resume()
+          }}
+        />
+      ) : null}
       {signingIn ? (
         <AgyLoginDialog
           deviceId={deviceId}
@@ -283,6 +328,7 @@ function AccountRow({
   issue,
   deviceId,
   onAct,
+  onForceSwitch,
 }: {
   row: AgyRow
   name: string
@@ -293,6 +339,7 @@ function AccountRow({
   issue: string | undefined
   deviceId: string
   onAct(action: AgyRowAction): void
+  onForceSwitch(): void
 }) {
   const t = useT()
   const tip =
@@ -351,6 +398,16 @@ function AccountRow({
           <span className="form-note" role="status">
             {t(pending.progress)}
           </span>
+          {pending.forceSwitch ? (
+            <button
+              className="btn danger"
+              type="button"
+              data-agy-force-switch
+              onClick={onForceSwitch}
+            >
+              {t('agy.forceSwitch.action')}
+            </button>
+          ) : null}
           {pending.cancel ? (
             <button className="btn" type="button" data-agy-cancel onClick={pending.cancel}>
               {t('agy.cancelWait')}

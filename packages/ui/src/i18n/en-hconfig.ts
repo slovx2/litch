@@ -42,8 +42,15 @@ export const enHconfig: Record<keyof typeof zhHconfig, Entry> = {
   'agy.wait.delete': 'The account will be removed when Antigravity is idle.',
   'agy.cancelWait': 'Cancel wait',
   'agy.running.select': 'Switching accounts…',
+  'agy.running.forceSelect': 'Stopping Antigravity and switching…',
   'agy.running.delete': 'Removing account…',
   'agy.running.logout': 'Signing out…',
+  'agy.forceSwitch.action': 'Stop and switch',
+  'agy.forceSwitch.title': 'Stop Antigravity and switch to {target}?',
+  'agy.forceSwitch.note':
+    'This stops running Antigravity turns and watches for {current} on {device}, then switches to {target}. Stopped work can’t be rolled back or restored automatically; if switching or verification fails, your current account stays active.',
+  'agy.forceSwitch.unsupported':
+    'This device service doesn’t support Stop and switch. Wait for Antigravity to become idle, or upgrade the device service.',
   'agy.act.recheck': 'Verify and switch',
   'agy.defaultLogin':
     'Use the original email for the default account. Signing in updates agy on this device. Litch switches only after verifying the account.',

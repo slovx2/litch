@@ -35,8 +35,15 @@ export const zhHconfig = {
   'agy.wait.delete': 'Antigravity 正忙，空闲后自动删除账号。',
   'agy.cancelWait': '取消等待',
   'agy.running.select': '正在切换账号…',
+  'agy.running.forceSelect': '正在停止运行中的 Antigravity 并切换…',
   'agy.running.delete': '正在删除账号…',
   'agy.running.logout': '正在退出账号…',
+  'agy.forceSwitch.action': '停止并切换',
+  'agy.forceSwitch.title': '停止 Antigravity 并切换到 {target}？',
+  'agy.forceSwitch.note':
+    '将停止设备“{device}”上当前账号（{current}）正在运行的 Antigravity 回合与看护，再切换到 {target}。已停止的工作无法回滚，也不会自动恢复；若切换或核验失败，仍保留原账号。',
+  'agy.forceSwitch.unsupported':
+    '当前设备服务不支持停止并切换。请等待 Antigravity 空闲后再切换，或升级设备服务。',
   'agy.act.recheck': '核验并切换',
   'agy.defaultLogin':
     '请使用默认账号的原邮箱。授权会更新设备上 agy 的登录，Litch 核验通过后才会切换。',
