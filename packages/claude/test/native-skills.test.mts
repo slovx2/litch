@@ -584,3 +584,62 @@ test('SKILLS-008：线程 config 的 skills 按会话关掉 Skill，别的会话
     await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
+
+test('隔离线程只消费设备 Skill 快照，真实 CLI 不注入用户或项目 Skill，恢复后仍隔离', {
+  timeout: 90000,
+}, async () => {
+  const home = await realpath(await mkdtemp('/tmp/isolated-skills-'))
+  const cwd = join(home, 'project')
+  const path = await writeSkill(
+    join(home, 'claude', 'skills'),
+    'private-test',
+    join(home, 'effect'),
+  )
+  await writeSkill(join(cwd, '.claude', 'skills'), 'project-test', join(home, 'effect'))
+  const model = new MockLLM()
+  const endpoint = await model.start()
+  let client = await ProtocolClient.start(home, endpoint)
+  try {
+    const { thread } = await client.request('thread/start', {
+      cwd,
+      permissions: ':read-only',
+      approvalPolicy: 'never',
+      dynamicTools: [
+        {
+          type: 'namespace',
+          description: 'Restricted session',
+          name: 'litch_isolated_skills',
+          tools: [],
+          instructions: 'TEST_RULE\nAPPROVED_METHOD',
+        },
+      ],
+    })
+    const run = async () => {
+      model.enqueue(() => [{ type: 'text', text: 'OK' }])
+      const { turn } = await client.request('turn/start', {
+        threadId: thread.id,
+        input: [{ type: 'text', text: 'hello' }],
+      })
+      const result = await client.completed(turn.id)
+      assert.equal(result.status, 'completed', JSON.stringify(result.error))
+      const body = JSON.stringify(model.requests.at(-1))
+      assert.match(body, /TEST_RULE/)
+      assert.match(body, /APPROVED_METHOD/)
+      assert.doesNotMatch(body, /NATIVE_SKILL_(DESCRIPTION|BODY)|"name":"Skill"/)
+    }
+    await run()
+    await client.raw(
+      'turn/start',
+      { threadId: thread.id, input: [{ type: 'skill', name: 'private-test', path }] },
+      -32602,
+    )
+    await client.close()
+    client = await ProtocolClient.start(home, endpoint)
+    await client.request('thread/resume', { threadId: thread.id })
+    await run()
+  } finally {
+    await client.close()
+    await model.close()
+    await rm(home, { recursive: true, force: true })
+  }
+})

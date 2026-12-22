@@ -39,6 +39,9 @@ const MIGRATIONS = [
     PRIMARY KEY(provider, app_id, chat_id)
   );`,
   'ALTER TABLE im_messages ADD COLUMN position TEXT; ALTER TABLE im_messages ADD COLUMN thread_position TEXT;',
+  `ALTER TABLE im_messages ADD COLUMN tenant_key TEXT;
+   ALTER TABLE im_messages ADD COLUMN sender_union_id TEXT;
+   ALTER TABLE im_messages ADD COLUMN sender_user_id TEXT;`,
 ]
 
 export const IM_MESSAGES_SCHEMA_VERSION = MIGRATIONS.length
@@ -107,6 +110,10 @@ export interface StoredMessage {
   position?: string
   threadPosition?: string
   senderId: string
+  senderOpenId?: string
+  tenantKey?: string
+  senderUnionId?: string
+  senderUserId?: string
   senderIdType: 'open_id' | 'app_id'
   senderType: 'user' | 'app'
   msgType: string
@@ -187,6 +194,10 @@ function messageOf(row: Row): StoredMessage {
     ...(row.position === null ? {} : { position: String(row.position) }),
     ...(row.thread_position === null ? {} : { threadPosition: String(row.thread_position) }),
     senderId: String(row.sender_id),
+    ...(row.sender_id_type === 'open_id' ? { senderOpenId: String(row.sender_id) } : {}),
+    ...(row.tenant_key ? { tenantKey: String(row.tenant_key) } : {}),
+    ...(row.sender_union_id ? { senderUnionId: String(row.sender_union_id) } : {}),
+    ...(row.sender_user_id ? { senderUserId: String(row.sender_user_id) } : {}),
     senderIdType: row.sender_id_type === 'app_id' ? 'app_id' : 'open_id',
     senderType: row.sender_type === 'app' ? 'app' : 'user',
     msgType: String(row.msg_type),
@@ -247,8 +258,9 @@ export class ImMessages {
         .prepare(
           `INSERT INTO im_messages(provider, app_id, message_id, chat_id, chat_kind, root_id,
             parent_id, thread_id, sender_id, sender_id_type, sender_type, msg_type, text, content,
-            mentions, create_time, update_time, state, source, triage, position, thread_position)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            mentions, create_time, update_time, state, source, triage, position, thread_position,
+            tenant_key, sender_union_id, sender_user_id)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           this.provider,
@@ -273,6 +285,9 @@ export class ImMessages {
           message.triage,
           message.position ?? null,
           message.threadPosition ?? null,
+          message.tenantKey ?? null,
+          message.senderUnionId ?? null,
+          message.senderUserId ?? null,
         )
       this.saveAttachments(message.appId, message.messageId, attachments)
       return {

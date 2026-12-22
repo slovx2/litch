@@ -132,6 +132,12 @@ const service = obj(
     assistantLabel: displayName,
     model: label,
     effort: label,
+    rules: str(65536, 0),
+    skillDirs: list(
+      (value) => str(4096)(value) && pattern(/^(?:\/|[A-Za-z]:[\\/])[^\x00-\x1f]*$/)(value),
+      32,
+    ),
+    isolateUserSkills: bool,
     allowedTools: list((v) => v === 'read_message' || v === 'reply', 2),
     allowedApps: list(label),
     allowedDomains: list(label),

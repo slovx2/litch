@@ -18,6 +18,7 @@ import { DingTalkTools } from './dingtalk/tools.mjs'
 import { RestrictedImDispatcher } from './im-dual-mode.mjs'
 import type { ImWakeHost } from './im-wake-policy.mjs'
 import { DeviceModelRanking } from './model-ranking.mjs'
+import type { AuthorizeTurn } from './restricted-authorization.mjs'
 import { ResumeTools } from './resume-tools.mjs'
 import { reserveSessionWork } from './session-capacity.mjs'
 import { prepareSessionTools } from './session-client-tools.mjs'
@@ -165,6 +166,7 @@ export type DeviceTrace = (
 ) => void
 
 export interface DeviceOptions {
+  authorizeTurn?: AuthorizeTurn
   external?: Pick<DeviceExternalOptions, 'deviceSocket' | 'fixture'>
   /** 飞书来源；生产与 external 同时开，测试经 fixture 指向回环假服务端 */
   feishu?: Pick<DeviceFeishuOptions, 'fixture' | 'cliBinary'>
@@ -835,27 +837,10 @@ export class DeviceServer {
     this.sessionTree.restricted = this.restrictedSessions
     this.sessionTree.turnPolicies = this.turnPolicies
     this.restrictedIm = new RestrictedImDispatcher({
+      ...(options.authorizeTurn ? { authorizeTurn: options.authorizeTurn } : {}),
       restrictedSessions: this.restrictedSessions,
       turnPolicies: this.turnPolicies,
       openEngineLink: (harness) => this.openEngineLink(harness),
-      prepareSession: (
-        params,
-        harness,
-        runtime,
-        native,
-        chromeRouting,
-        computerRouting,
-        restricted,
-      ) =>
-        this.prepareSession(
-          params,
-          harness,
-          runtime,
-          native,
-          chromeRouting,
-          computerRouting,
-          restricted,
-        ),
       seeThread: (thread, harness) => {
         if (typeof thread.id === 'string') {
           this.index.see(
@@ -1837,6 +1822,8 @@ export class DeviceServer {
     link.request = async (method, params, options) => {
       if (this.closed)
         throw new EngineUnavailable(link.harness, 'the device service is shutting down')
+      const restrictedStart =
+        method === 'thread/start' && isObject(params) && RESTRICTED_SESSION_FIELD in params
       this.managers.resets.checkInternalInput(method, params)
       if (['turn/start', 'turn/steer', 'thread/queue/add'].includes(method))
         this.attachments.observe(link.harness, params)
@@ -1934,7 +1921,10 @@ export class DeviceServer {
       const release = method === 'turn/start' ? this.power?.begin(link.harness) : undefined
       try {
         const ready =
-          link.native && supportsNativeBackground(link.runtime?.cliBuild) && isObject(params)
+          !restrictedStart &&
+          link.native &&
+          supportsNativeBackground(link.runtime?.cliBuild) &&
+          isObject(params)
             ? this.nativeBackground.prepare(link.harness, method, params)
             : params
         const result = link.native

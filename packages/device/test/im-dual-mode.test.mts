@@ -323,9 +323,14 @@ test('飞书双模式解耦：直连私人助手非本人确认闸 + 受限服�
   mkdirSync(logisticsRoot, { recursive: true })
   mkdirSync(financeRoot, { recursive: true })
 
+  const identities: unknown[] = []
   let financeOnline = true
   env.device.restrictedIm.registerService({
     serviceId: 'svc-logistics',
+    authorizeTurn: async (request) => {
+      identities.push(request)
+      return { allowed: true }
+    },
     harness: 'pi',
     cwd: logisticsRoot,
     enabled: true,
@@ -421,7 +426,15 @@ test('飞书双模式解耦：直连私人助手非本人确认闸 + 受限服�
     chatType: 'p2p',
     at: nowSec * 1000,
   })
-  await fake.push(APP_COLLEAGUE, 'im.message.receive_v1', fake.receiveEvent(dmAlice))
+  const event = fake.receiveEvent(dmAlice)
+  await fake.push(APP_COLLEAGUE, 'im.message.receive_v1', {
+    ...event,
+    sender: {
+      tenant_key: 'tenant',
+      sender_type: 'user',
+      sender_id: { open_id: 'ou_alice', union_id: 'union', user_id: 'employee' },
+    },
+  })
   const dmBob = fake.postMessage({
     chatId: 'oc_p2p_bob',
     sender: 'ou_bob',
@@ -440,6 +453,20 @@ test('飞书双模式解耦：直连私人助手非本人确认闸 + 受限服�
         `feishu:${APP_COLLEAGUE}:svc-logistics:p2p:ou_bob`,
       ) !== null,
     '私聊按发起人隔离创建两个独立受限会话',
+  )
+  assert.deepEqual(
+    identities.find((item: any) => item.senderOpenId === 'ou_alice'),
+    {
+      platform: 'feishu',
+      botId: APP_COLLEAGUE,
+      serviceId: 'svc-logistics',
+      chatId: 'oc_p2p_alice',
+      chatKind: 'p2p',
+      senderOpenId: 'ou_alice',
+      tenantKey: 'tenant',
+      senderUnionId: 'union',
+      senderUserId: 'employee',
+    },
   )
   const aliceDmRecord = env.device.restrictedSessions.findByRoute(
     `feishu:${APP_COLLEAGUE}:svc-logistics:p2p:ou_alice`,
@@ -678,9 +705,14 @@ test('钉钉多机器人并存与双模式路由：私人助手机器人与受�
   const financeRoot = join(env.stateDir, 'dt-finance')
   mkdirSync(logisticsRoot, { recursive: true })
   mkdirSync(financeRoot, { recursive: true })
+  const identities: unknown[] = []
   let financeAvailable = true
   env.device.restrictedIm.registerService({
     serviceId: 'svc-dt-logistics',
+    authorizeTurn: async (request) => {
+      identities.push(request)
+      return { allowed: true }
+    },
     harness: 'pi',
     cwd: logisticsRoot,
     enabled: true,
@@ -797,6 +829,7 @@ test('钉钉多机器人并存与双模式路由：私人助手机器人与受�
   // 1. 受限服务私聊隔离（不攒批）
   await fake.push('app-colleague', {
     msgId: 'dt-dm-a',
+    senderUnionId: 'union-a',
     conversationType: '1',
     conversationId: 'conv-dm-a',
     chatbotCorpId: 'corp-1',
@@ -828,6 +861,22 @@ test('钉钉多机器人并存与双模式路由：私人助手机器人与受�
         'dingtalk:bot-colleague:svc-dt-logistics:p2p:staff-b',
       ) !== null,
     '钉钉受限私聊按人隔离',
+  )
+  assert.deepEqual(
+    identities.find((item: any) => item.staffId === 'staff-a'),
+    {
+      platform: 'dingtalk',
+      botId: 'bot-colleague',
+      serviceId: 'svc-dt-logistics',
+      chatId: 'conv-dm-a',
+      chatKind: 'p2p',
+      senderOpenId: 'staff-a',
+      senderUserId: 'staff-a',
+      senderUnionId: 'union-a',
+      corpId: 'corp-1',
+      staffId: 'staff-a',
+      unionId: 'union-a',
+    },
   )
   const dmARecord = env.device.restrictedSessions.findByRoute(
     'dingtalk:bot-colleague:svc-dt-logistics:p2p:staff-a',

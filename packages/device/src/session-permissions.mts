@@ -145,6 +145,8 @@ export function restrictedSessionPermissions(
       { requested: permission },
     )
   }
+  // 官方 AGY 只接受 ACP 模式。受限服务一律收紧为计划模式，绝不映射为完全访问。
+  if (!link.native && link.runtime?.engine === 'agy') return { permissions: 'acp:mode:plan' }
   requireSupportedPermission(link, permission)
   return { permissions: permission }
 }

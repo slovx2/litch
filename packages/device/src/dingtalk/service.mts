@@ -767,6 +767,9 @@ export class DeviceDingTalkService {
       chatId: message.conversation,
       messageId: message.id,
       senderId: message.userId,
+      corpId: message.corpId,
+      staffId: message.staffId,
+      ...(message.unionId ? { unionId: message.unionId } : {}),
       ...(member?.name ? { senderName: member.name } : {}),
       text: message.text,
       ...(message.quote

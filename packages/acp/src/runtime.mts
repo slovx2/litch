@@ -63,6 +63,7 @@ export class AcpRuntime {
   private readonly env: NodeJS.ProcessEnv
   private readonly catalogOnly: boolean
   private readonly managedAgyShell: boolean
+  private readonly isolatedProfile?: (() => { root: string; args: string[] }) | undefined
   private starting: Promise<AgentHandle> | null = null
   private running: AgentHandle | null = null
   /** 作废了的进程（retire）：闲下来就换 */
@@ -84,12 +85,14 @@ export class AcpRuntime {
     generations = { value: 0 },
     catalogOnly = false,
     managedAgyShell = false,
+    isolatedProfile?: () => { root: string; args: string[] },
   ) {
     this.home = home
     this.events = events
     this.env = env
     this.catalogOnly = catalogOnly
     this.managedAgyShell = managedAgyShell
+    this.isolatedProfile = isolatedProfile
     this.generations = generations
   }
 
@@ -177,6 +180,19 @@ export class AcpRuntime {
     // agy 自己起的 shell 没有会话号，范围由所在的 ACP 进程决定。
     if (resolved.spec.id === 'agy')
       env[AGY_ACP_SHELL_ENVIRONMENT] = this.managedAgyShell ? '1' : 'host'
+    if (this.isolatedProfile) {
+      const { root, args: profileArgs } = this.isolatedProfile()
+      Object.assign(env, {
+        HOME: root,
+        USERPROFILE: root,
+        CODEX_HOME: join(root, '.codex'),
+        CLAUDE_CONFIG_DIR: join(root, '.claude'),
+        XDG_CONFIG_HOME: join(root, '.config'),
+      })
+      if (args.some((arg) => /^--(?:dangerously-skip-permissions|add-dir|agent)(?:=|$)/.test(arg)))
+        throw new Error('AGY 启动参数与受限模式冲突')
+      args.push(...profileArgs, '--include-default-customizations=false', '--sandbox')
+    }
     const verify = this.events.beforeStart?.()
     const child = spawn(command, args, {
       cwd: this.home,
@@ -226,12 +242,13 @@ export class AcpRuntime {
           {
             protocolVersion: versions.acpProtocol,
             clientCapabilities: {
-              ...(!this.catalogOnly && {
-                fs: { readTextFile: true, writeTextFile: true },
-                terminal: true,
-                elicitation: { form: {} },
-                subagents: {},
-              }),
+              ...(!this.catalogOnly &&
+                !this.isolatedProfile && {
+                  fs: { readTextFile: true, writeTextFile: true },
+                  terminal: true,
+                  elicitation: { form: {} },
+                  subagents: {},
+                }),
               session: { configOptions: { boolean: {} } },
             },
             clientInfo: { name: 'litch', title: 'Litch', version: versions.adapter },

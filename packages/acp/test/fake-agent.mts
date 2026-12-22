@@ -36,6 +36,9 @@ const log = (entry: object) => {
 // 进程起来时记一行：它环境里的会话号文件（Gemini 会话自己的进程才有，见 session-agents.mts）
 log({
   started: true,
+  ...(process.argv.includes('--include-default-customizations=false')
+    ? { isolatedHome: homedir() }
+    : {}),
   threadFile: process.env.LITCH_THREAD_ID_FILE ?? null,
   hasLogDir: 'LITCH_LOG_DIR' in process.env,
 })

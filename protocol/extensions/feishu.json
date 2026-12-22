@@ -985,6 +985,23 @@
           "maxLength": 256,
           "pattern": "^(?!.*[\\x00-\\x1f])(?=.*\\S).+$"
         },
+        "rules": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "skillDirs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096,
+            "pattern": "^(?:/|[A-Za-z]:[\\\\/])[^\\x00-\\x1f]*$"
+          },
+          "uniqueItems": true,
+          "maxItems": 32
+        },
+        "isolateUserSkills": {
+          "type": "boolean"
+        },
         "allowedTools": {
           "type": "array",
           "items": {
@@ -1061,6 +1078,23 @@
           "type": "string",
           "maxLength": 256,
           "pattern": "^(?!.*[\\x00-\\x1f])(?=.*\\S).+$"
+        },
+        "rules": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "skillDirs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096,
+            "pattern": "^(?:/|[A-Za-z]:[\\\\/])[^\\x00-\\x1f]*$"
+          },
+          "uniqueItems": true,
+          "maxItems": 32
+        },
+        "isolateUserSkills": {
+          "type": "boolean"
         },
         "allowedTools": {
           "type": "array",
