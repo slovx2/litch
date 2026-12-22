@@ -9,7 +9,8 @@ import type {
   ManagerIssueState,
 } from '../../../../protocol/src/manager-issue-v2.mts'
 import { useT } from '../../app/appearance.ts'
-import { issueStateText } from './text.ts'
+import { isManagerProxyOrigin, issueOriginOf } from './origin.ts'
+import { issueOriginText, issueStateText } from './text.ts'
 
 /** 状态记号（列表行、组头、选择器用；形状随状态变，分组标题已经写了状态，这里只给悬停） */
 export function StateDot({
@@ -60,18 +61,33 @@ export function StateChip({
   )
 }
 
-/** 标题后的小标签：外部来源、待在原帖回复（虚线框）、待整理 */
+/** 标题后的小标签：单一来源、与来源不重复的外部关联、待在原帖回复（虚线框）、待整理 */
 export function HeadTags({
   head,
 }: {
-  head: Pick<ManagerIssueHeadV2, 'sources' | 'replyOwed' | 'capture' | 'state'>
+  head: Pick<ManagerIssueHeadV2, 'sources' | 'replyOwed' | 'capture' | 'state' | 'author'> & {
+    origin?: unknown
+  }
 }) {
   const t = useT()
+  const origin = issueOriginOf(head)
+  const proxy = isManagerProxyOrigin(head)
+  // 保留真实外部关联标志；若外部关联与主来源同名，不重复叠画两枚相同标签
+  const extraSources = origin ? head.sources.filter((source) => source !== origin) : head.sources
   const untriaged = !!head.capture && !head.capture.triaged && head.state !== 'ended'
-  if (!head.sources.length && !head.replyOwed && !untriaged) return null
+  if (!origin && !extraSources.length && !head.replyOwed && !untriaged) return null
   return (
     <span className="iv2-tags">
-      {head.sources.map((source) => (
+      {origin ? (
+        <span
+          className="iv2-tag"
+          data-origin={origin}
+          title={proxy ? t('iv2.origin.proxy.tip') : t(`iv2.origin.${origin}.desc`)}
+        >
+          {issueOriginText(t, origin)}
+        </span>
+      ) : null}
+      {extraSources.map((source) => (
         <span key={source} className="iv2-tag" data-source={source}>
           {t(`iv2.source.${source}`)}
         </span>

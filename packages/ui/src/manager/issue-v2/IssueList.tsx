@@ -9,7 +9,6 @@ import type {
   ManagerIssueUnassignedEntry,
 } from '../../../../core/src/model-manager-issue-v2.mts'
 import {
-  activeIssueFilterCount,
   managerIssueRowBadge,
   managerIssueRowNote,
   managerIssueRowTime,
@@ -23,6 +22,7 @@ import { BoardError } from '../BoardError.tsx'
 import { useIssueV2 } from './data.ts'
 import { IssuePicker } from './IssuePicker.tsx'
 import { ListToolbar } from './ListToolbar.tsx'
+import { activeV2FilterCount, hasLegacyIssueFilters, sanitizeIssueListFilter } from './origin.ts'
 import { HeadTags, StateDot } from './parts.tsx'
 import { issueBadgeText, noteText } from './text.ts'
 
@@ -222,12 +222,18 @@ export function IssueList({
   const list = view?.list
   const filter = list?.filter ?? {}
   const loading = view?.loading ?? []
-  const setFilter = (next: ManagerIssueFilter) => run(commands.query(next))
+  const setFilter = (next: ManagerIssueFilter) => run(commands.query(sanitizeIssueListFilter(next)))
   const more = (group: Parameters<typeof commands.more>[0]) => run(commands.more(group))
+  const legacy = hasLegacyIssueFilters(list?.filter)
+  // 若旧记忆残留已下线的需要你/相关/待整理/旧来源筛选，进入列表时主动清除，防止暗中过滤
+  useEffect(() => {
+    if (!legacy || !list?.filter) return
+    void commands.query(sanitizeIssueListFilter(list.filter)).catch(() => {})
+  }, [legacy, list?.filter, commands])
   const now = list?.now ?? Date.now()
   const groups = visibleOpenGroups(filter)
   const shown = groups.filter((group) => (list?.groups[group].entries.length ?? 0) > 0)
-  const filtered = activeIssueFilterCount(filter) > 0
+  const filtered = activeV2FilterCount(filter, { includeSearch: true }) > 0
   const listLoading = loading.includes('list') && !shown.length
   const noneTotal = list?.counts?.none ?? list?.none.total ?? 0
   const endedTotal = list?.counts?.ended ?? list?.groups.ended.total ?? 0

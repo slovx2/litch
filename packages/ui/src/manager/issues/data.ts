@@ -18,6 +18,7 @@ import type {
   ManagerOrdinaryStatus,
 } from '../../../../protocol/src/manager-issues.mts'
 import { useServices } from '../../app/services.tsx'
+import type { ManagerIssueOrigin } from '../issue-v2/origin.ts'
 
 export interface ManagerIssuesState extends ManagerIssuesView {
   /** true：设备支持 issue；false：设备服务旧，控制台照旧是四类；null：看板还没到 */
@@ -73,6 +74,7 @@ export interface IssueCommands {
       title?: string
       body?: string
       status?: ManagerOrdinaryStatus
+      origin?: ManagerIssueOrigin
       discussionOpened?: true
     }
     why: string

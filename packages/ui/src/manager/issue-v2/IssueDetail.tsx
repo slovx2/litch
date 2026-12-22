@@ -1,6 +1,6 @@
 // issue 详情（71 号 8.3）：返回 → 标题行（状态、⋯ 菜单）→ 现状（过时标记）→ 需要你（条目页同一套卡片）
 // → 时间线与评论 → 工作线、报告、经理待办、外部、相关。数据来自核心的 issuesV2.details[X-n]，打开时登记观察。
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import type { ManagerIssueNumber } from '../../../../core/src/model-manager-issue-v2.mts'
 import { managerIssueRowBadge } from '../../../../core/src/projection/manager-issue-v2-list.mts'
 import type { ManagerIssueNeed } from '../../../../protocol/src/manager-issue-v2.mts'
@@ -8,8 +8,9 @@ import type { ManagerIssueKind } from '../../../../protocol/src/manager-issues.m
 import { requestOpenSession } from '../../app/actions.ts'
 import { useT } from '../../app/appearance.ts'
 import { useCloseLayer } from '../../app/close-layer.ts'
+import { reasonOf } from '../../app/errors.ts'
 import { ago } from '../../app/format.ts'
-import { Icon } from '../../app/icons.tsx'
+import { Caret, Check, Icon } from '../../app/icons.tsx'
 import { IssueExternal } from '../../external/IssueExternal.tsx'
 import { ExternalLink } from '../../transcript/ExternalLink.tsx'
 import { BoardError } from '../BoardError.tsx'
@@ -19,10 +20,152 @@ import { useIssueV2, useIssueV2Watch } from './data.ts'
 import { IssueMenu } from './IssueMenu.tsx'
 import { IssueTimeline } from './IssueTimeline.tsx'
 import { IssueLineCard } from './LineCard.tsx'
+import { usePop } from './ListToolbar.tsx'
+import {
+  isExcludedByListFilter,
+  isManagerProxyOrigin,
+  issueOriginOf,
+  MANAGER_ISSUE_ORIGINS,
+  type ManagerIssueOrigin,
+} from './origin.ts'
 import { StateChip, StateDot } from './parts.tsx'
-import { eventText, eventWho, issueBadgeText } from './text.ts'
+import { eventText, eventWho, issueBadgeText, issueOriginText } from './text.ts'
 
 const NEED_KINDS: ManagerIssueKind[] = ['decision', 'request', 'suggestion', 'report']
+
+/** 详情头部单一来源编辑：保留原外部绑定与作者，失败时原值不变且可恢复重试 */
+function IssueOriginRow({
+  id,
+  issue,
+  issueCommands,
+}: {
+  id: ManagerIssueNumber
+  issue: NonNullable<ReturnType<typeof useIssueV2>['view']>['details'][string]['issue']
+  issueCommands: IssueCommands
+}) {
+  const t = useT()
+  const { view, commands, disabled, reason } = useIssueV2()
+  const { open, setOpen, root } = usePop()
+  const [busy, setBusy] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState('')
+  const origin = issueOriginOf(issue)
+  const proxy = isManagerProxyOrigin(issue)
+  const writing = (view?.writing.includes(id) ?? false) || busy
+  const excluded = isExcludedByListFilter(issue, view?.list.filter)
+
+  const pick = (next: ManagerIssueOrigin) => {
+    setOpen(false)
+    if (next === origin || disabled || writing) return
+    setBusy(true)
+    setError('')
+    setSaved(false)
+    void issueCommands
+      .update({
+        id,
+        revision: issue.revision,
+        patch: { origin: next },
+        why: t('iv2.origin.edit.why'),
+      })
+      .then(
+        () => {
+          setBusy(false)
+          setSaved(true)
+          // 触发列表按当前筛选刷新，确保返回列表即见联动结果
+          void commands.query().catch(() => {})
+        },
+        (cause) => {
+          setBusy(false)
+          setError(reasonOf(cause, t))
+        },
+      )
+  }
+
+  return (
+    <div className="iv2-head-meta" data-iv2-origin-row>
+      <span className="dim">{t('iv2.filter.source')}</span>
+      <span className="iv2-pick" ref={root}>
+        <button
+          type="button"
+          className="iv2-origin-trigger"
+          data-act="iv2-origin-edit"
+          data-origin={origin ?? 'unset'}
+          disabled={disabled || writing}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          title={disabled ? reason : t('iv2.origin.edit.tip')}
+          onClick={() => {
+            setError('')
+            setOpen(!open)
+          }}
+        >
+          <span data-iv2-origin-label>
+            {origin ? issueOriginText(t, origin) : t('iv2.origin.unset')}
+          </span>
+          <Caret />
+        </button>
+        {open ? (
+          <div
+            className="pick-pop down iv2-origin-edit-pop"
+            role="listbox"
+            aria-label={t('iv2.origin.edit.tip')}
+            data-iv2-origin-menu
+          >
+            <div className="pick-list">
+              {MANAGER_ISSUE_ORIGINS.map((one) => {
+                const selected = origin === one
+                return (
+                  <button
+                    type="button"
+                    role="option"
+                    key={one}
+                    className="pick-opt iv2-origin-opt"
+                    data-act="iv2-origin-pick"
+                    data-origin={one}
+                    aria-selected={selected}
+                    onClick={() => pick(one)}
+                  >
+                    <span className="iv2-origin-mark" aria-hidden="true">
+                      {selected ? <Check /> : null}
+                    </span>
+                    <span className="iv2-origin-main">
+                      <b>{issueOriginText(t, one)}</b>
+                      <span className="iv2-opt-sub">{t(`iv2.origin.${one}.desc`)}</span>
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ) : null}
+      </span>
+      {proxy ? (
+        <span className="iv2-tag" data-proxy="true" title={t('iv2.origin.proxy.tip')}>
+          {t('iv2.origin.proxy')}
+        </span>
+      ) : null}
+      {saved && !error ? (
+        <span className="iv2-origin-saved" data-iv2-origin-saved>
+          {t('iv2.origin.saved')}
+        </span>
+      ) : null}
+      {excluded ? (
+        <span
+          className="iv2-origin-excluded"
+          data-iv2-origin-excluded
+          title={t('iv2.origin.excluded.tip')}
+        >
+          {t('iv2.origin.excluded')}
+        </span>
+      ) : null}
+      {error ? (
+        <p className="err iv2-origin-err" role="alert" data-iv2-origin-error>
+          {error}
+        </p>
+      ) : null}
+    </div>
+  )
+}
 
 export function IssueDetail({
   id,
@@ -115,6 +258,7 @@ export function IssueDetail({
           />
           <IssueMenu id={id} issue={issue} issueCommands={issueCommands} />
         </div>
+        <IssueOriginRow id={id} issue={issue} issueCommands={issueCommands} />
         {issue.summary ? (
           <p className="iv2-now" data-stale={issue.summary.stale || undefined}>
             <span>{issue.summary.text}</span>{' '}

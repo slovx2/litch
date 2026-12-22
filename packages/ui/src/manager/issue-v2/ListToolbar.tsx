@@ -1,17 +1,25 @@
-// issue 列表的筛选栏（71 号 8.2）：只占一行，搜索框在左伸缩，右边紧凑的筛选按钮（状态、需要你、来源、相关）；
-// 放不下时收成一个“筛选”按钮（带已生效数量），点开是同样几项的竖排面板。已生效的筛选在下面排成可逐个去掉的标签。
-// 整块吸在看板滚动区顶上。状态单选（协议是数组，界面只传一个），各项带该状态的 issue 数。
+// issue 列表的筛选栏（71 号 8.2 / X-37）：只占一行，搜索框在左伸缩，右边紧凑的筛选按钮（状态单选、来源多选）；
+// 放不下时收成一个“筛选”按钮（带已生效数量），点开是同样两项的竖排面板。已生效的筛选在下面排成可逐个去掉的标签。
+// 整块吸在看板滚动区顶上。状态单选带计数；来源多选不关菜单，按 counts.byOrigin 展示计数，未返回时不伪造数字。
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type {
   ManagerIssueFilter,
   ManagerIssueListCounts,
 } from '../../../../core/src/model-manager-issue-v2.mts'
-import { activeIssueFilterCount } from '../../../../core/src/projection/manager-issue-v2-list.mts'
 import type { ManagerIssueOpenState } from '../../../../protocol/src/manager-issue-v2.mts'
 import { useT } from '../../app/appearance.ts'
-import { Caret } from '../../app/icons.tsx'
-import { useIssueV2 } from './data.ts'
-import { IssuePicker, pickText } from './IssuePicker.tsx'
+import { Caret, Check } from '../../app/icons.tsx'
+import {
+  activeV2FilterCount,
+  type IssueOriginCounts,
+  MANAGER_ISSUE_ORIGINS,
+  type ManagerIssueOrigin,
+  patchIssueListFilter,
+  readFilterOrigins,
+  readOriginCounts,
+  toggleOriginSelection,
+} from './origin.ts'
+import { issueOriginText } from './text.ts'
 
 /** 搜索框停多久再查 */
 const SEARCH_DELAY = 300
@@ -152,23 +160,148 @@ export function Options<V extends string>({
 }
 
 type StateChoice = ManagerIssueOpenState | 'any'
-type NeedsChoice = NonNullable<ManagerIssueFilter['needs']> | 'all'
-type SourceChoice = 'any' | 'external' | 'github' | 'feishu' | 'none'
 
 const stateOf = (filter: ManagerIssueFilter): StateChoice =>
   filter.states?.length === 1 ? (filter.states[0] ?? 'any') : 'any'
-/** “外部”是 GitHub 与飞书合起来的选项（核心发给设备时展开） */
-const sourceOf = (filter: ManagerIssueFilter): SourceChoice =>
-  filter.externalSources ? 'external' : (filter.sources?.[0] ?? 'any')
 
 /** 改筛选的补丁：值为 undefined 的键是去掉这一项 */
-type FilterPatch = { [K in keyof ManagerIssueFilter]?: ManagerIssueFilter[K] | undefined }
+type FilterPatch = Parameters<typeof patchIssueListFilter>[1]
 
-/** 去掉值为 undefined 的键（筛选按规范化后的形状记忆和比较） */
-function patched(filter: ManagerIssueFilter, patch: FilterPatch) {
-  const next: Record<string, unknown> = { ...filter, ...patch }
-  for (const key of Object.keys(next)) if (next[key] === undefined) delete next[key]
-  return next as ManagerIssueFilter
+/** 来源多选：工具栏里是“来源 [N] ▾”按钮加不关菜单的复选浮层；收起面板里是一行复选按钮 */
+function OriginPicker({
+  selected,
+  counts,
+  inline,
+  onChange,
+}: {
+  selected: readonly ManagerIssueOrigin[]
+  counts: IssueOriginCounts | null
+  inline?: boolean | undefined
+  onChange(next: ManagerIssueOrigin[]): void
+}) {
+  const t = useT()
+  const { open, setOpen, root } = usePop()
+  const active = selected.length > 0
+  if (inline)
+    return (
+      <div className="iv2-filter-row" data-origin-inline>
+        <span className="dim">{t('iv2.filter.source')}</span>
+        <fieldset className="iv2-origin-inline" aria-label={t('iv2.filter.source')}>
+          <button
+            type="button"
+            className="iv2-origin-chip"
+            data-act="iv2-origin-all"
+            aria-pressed={!active}
+            onClick={() => onChange([])}
+          >
+            <span>{t('iv2.filter.source.any')}</span>
+            {counts ? <span className="iv2-opt-num">{counts.all}</span> : null}
+          </button>
+          {MANAGER_ISSUE_ORIGINS.map((origin) => {
+            const checked = selected.includes(origin)
+            return (
+              // biome-ignore lint/a11y/useSemanticElements: 自定义方框复选按钮与皮肤一致
+              <button
+                type="button"
+                role="checkbox"
+                key={origin}
+                className="iv2-origin-chip"
+                data-act="iv2-origin-toggle"
+                data-origin={origin}
+                aria-checked={checked}
+                title={t(`iv2.origin.${origin}.desc`)}
+                onClick={() => onChange(toggleOriginSelection(selected, origin))}
+              >
+                <span className="iv2-origin-box" aria-hidden="true">
+                  {checked ? <Check /> : null}
+                </span>
+                <span>{issueOriginText(t, origin)}</span>
+                {counts ? <span className="iv2-opt-num">{counts.byOrigin[origin]}</span> : null}
+              </button>
+            )
+          })}
+        </fieldset>
+      </div>
+    )
+  return (
+    <span className="iv2-pick" ref={root}>
+      <button
+        type="button"
+        className="iv2-filter-btn"
+        data-act="iv2-filter-source"
+        data-active={active || undefined}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={t('iv2.filter.source.tip')}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="ell">{t('iv2.filter.source')}</span>
+        {active ? (
+          <span className="iv2-filter-count" data-origin-count>
+            {selected.length}
+          </span>
+        ) : null}
+        <Caret />
+      </button>
+      {open ? (
+        <div
+          className="pick-pop down iv2-filter-pop iv2-origin-pop"
+          role="dialog"
+          aria-label={t('iv2.filter.source')}
+          data-origin-menu
+        >
+          <div className="pick-list">
+            <button
+              type="button"
+              className="pick-opt iv2-origin-opt"
+              data-act="iv2-origin-all"
+              aria-pressed={!active}
+              onClick={() => onChange([])}
+            >
+              <span className="iv2-origin-mark" aria-hidden="true">
+                {!active ? <Check /> : null}
+              </span>
+              <span className="iv2-origin-main">
+                <b>{t('iv2.filter.source.any')}</b>
+              </span>
+              {counts ? <span className="iv2-opt-num">{counts.all}</span> : null}
+            </button>
+            <hr className="iv2-pop-sep" />
+            {MANAGER_ISSUE_ORIGINS.map((origin) => {
+              const checked = selected.includes(origin)
+              return (
+                // biome-ignore lint/a11y/useSemanticElements: 浮层内带方框的多选项
+                <button
+                  type="button"
+                  role="checkbox"
+                  key={origin}
+                  className="pick-opt iv2-origin-opt"
+                  data-act="iv2-origin-toggle"
+                  data-origin={origin}
+                  aria-checked={checked}
+                  title={t(`iv2.origin.${origin}.desc`)}
+                  onClick={() => onChange(toggleOriginSelection(selected, origin))}
+                >
+                  <span className="iv2-origin-box" aria-hidden="true">
+                    {checked ? <Check /> : null}
+                  </span>
+                  <span className="iv2-origin-main">
+                    <span className="iv2-origin-line">
+                      <b>{issueOriginText(t, origin)}</b>
+                      {origin === 'user' ? (
+                        <span className="iv2-opt-sub">{t('iv2.origin.user.short')}</span>
+                      ) : null}
+                    </span>
+                  </span>
+                  {counts ? <span className="iv2-opt-num">{counts.byOrigin[origin]}</span> : null}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      ) : null}
+    </span>
+  )
 }
 
 function Filters({
@@ -183,33 +316,9 @@ function Filters({
   counts: ManagerIssueListCounts | null
 }) {
   const t = useT()
-  // 设备有对话归纳扩展才有“外部”这一项
-  const { chat } = useIssueV2()
   const n = (state: ManagerIssueOpenState) => (counts ? ` ${counts[state]}` : '')
-  const related = (
-    <IssuePicker
-      value={filter.relatedTo ?? null}
-      onChange={(id) => set({ relatedTo: id && id !== 'none' ? id : undefined })}
-      label={t('iv2.filter.related')}
-      allText={t('iv2.filter.related')}
-      prefix={t('iv2.filter.related')}
-      act="iv2-filter-related"
-    />
-  )
-  // 待整理：单独一个开关按钮（与来源可以同时选）
-  const untriaged = (
-    <button
-      type="button"
-      className="iv2-filter-btn iv2-untriaged"
-      data-act="iv2-untriaged"
-      data-active={filter.untriaged || undefined}
-      aria-pressed={!!filter.untriaged}
-      title={t('iv2.filter.untriaged.tip')}
-      onClick={() => set({ untriaged: filter.untriaged ? undefined : true })}
-    >
-      {t('iv2.untriaged')}
-    </button>
-  )
+  const origins = readFilterOrigins(filter)
+  const originCounts = readOriginCounts(counts)
   return (
     <>
       <Options<StateChoice>
@@ -225,61 +334,17 @@ function Filters({
         ]}
         onChange={(state) => set({ states: state === 'any' ? undefined : [state] })}
       />
-      <Options<NeedsChoice>
-        name={t('iv2.filter.needs')}
-        value={filter.needs ?? 'all'}
+      <OriginPicker
+        selected={origins}
+        counts={originCounts}
         inline={inline}
-        act="iv2-filter-needs"
-        choices={[
-          ['all', t('iv2.filter.needs.all')],
-          ['any', t('iv2.filter.needs.any')],
-          ['owned', t('iv2.filter.needs.owned')],
-          ['relatedOnly', t('iv2.filter.needs.relatedOnly')],
-        ]}
-        onChange={(needs) => set({ needs: needs === 'all' ? undefined : needs })}
+        onChange={(next) => set({ origins: next.length ? next : undefined })}
       />
-      <Options<SourceChoice>
-        name={t('iv2.filter.source')}
-        value={sourceOf(filter)}
-        inline={inline}
-        act="iv2-filter-source"
-        choices={[
-          ['any', t('iv2.filter.source.any')],
-          ...(chat ? [['external', t('iv2.source.external')] as [SourceChoice, string]] : []),
-          ['github', t('iv2.source.github')],
-          ['feishu', t('iv2.source.feishu')],
-          ['none', t('iv2.source.none')],
-        ]}
-        onChange={(source) =>
-          set(
-            source === 'external'
-              ? { externalSources: true, sources: undefined }
-              : { externalSources: undefined, sources: source === 'any' ? undefined : [source] },
-          )
-        }
-      />
-      {inline ? (
-        <>
-          <div className="iv2-filter-row">
-            <span className="dim">{t('iv2.filter.related')}</span>
-            {related}
-          </div>
-          <div className="iv2-filter-row">
-            <span className="dim">{t('iv2.untriaged')}</span>
-            {untriaged}
-          </div>
-        </>
-      ) : (
-        <>
-          {related}
-          {untriaged}
-        </>
-      )}
     </>
   )
 }
 
-/** 已生效的筛选：一枚一枚的小标签，末尾“清除全部” */
+/** 已生效的筛选：一枚一枚的小标签（不重复堆叠），紧跟“清除筛选” */
 function Chips({
   filter,
   set,
@@ -298,27 +363,15 @@ function Chips({
       text: `${t('iv2.filter.state')}${t('iv2.colon')}${t(`iv2.state.${state}`)}`,
       clear: { states: undefined },
     })
-  if (filter.needs)
+  const origins = readFilterOrigins(filter)
+  for (const origin of origins) {
+    const rest = origins.filter((item) => item !== origin)
     chips.push({
-      key: 'needs',
-      text: t(`iv2.filter.needs.${filter.needs}`),
-      clear: { needs: undefined },
+      key: `origin:${origin}`,
+      text: `${t('iv2.filter.source')}${t('iv2.colon')}${issueOriginText(t, origin)}`,
+      clear: { origins: rest.length ? rest : undefined },
     })
-  const source = sourceOf(filter)
-  if (source !== 'any')
-    chips.push({
-      key: 'source',
-      text: `${t('iv2.filter.source')}${t('iv2.colon')}${t(source === 'none' ? 'iv2.source.none' : `iv2.source.${source}`)}`,
-      clear: { sources: undefined, externalSources: undefined },
-    })
-  if (filter.untriaged)
-    chips.push({ key: 'untriaged', text: t('iv2.untriaged'), clear: { untriaged: undefined } })
-  if (filter.relatedTo)
-    chips.push({
-      key: 'related',
-      text: pickText(t, filter.relatedTo, '', t('iv2.filter.related'), null).text,
-      clear: { relatedTo: undefined },
-    })
+  }
   if (!chips.length) return null
   return (
     <div className="iv2-chips" data-iv2-chips>
@@ -335,7 +388,6 @@ function Chips({
           </button>
         </span>
       ))}
-      <span className="grow" />
       <button type="button" className="iv2-chips-clear" data-act="iv2-filter-clear" onClick={clear}>
         {t('iv2.filter.clear')}
       </button>
@@ -365,14 +417,13 @@ export function ListToolbar({
   useEffect(() => {
     if (text === (latest.current.text ?? '')) return
     const timer = setTimeout(
-      () => onFilter(patched(latest.current, { text: text || undefined })),
+      () => onFilter(patchIssueListFilter(latest.current, { text: text || undefined })),
       SEARCH_DELAY,
     )
     return () => clearTimeout(timer)
   }, [text, onFilter])
-  const set = (patch: FilterPatch) => onFilter(patched(filter, patch))
-  const { text: _text, ...rest } = filter
-  const count = activeIssueFilterCount(rest)
+  const set = (patch: FilterPatch) => onFilter(patchIssueListFilter(filter, patch))
+  const count = activeV2FilterCount(filter)
   return (
     <div className="iv2-sticky" data-iv2-toolbar="issues">
       <div className="iv2-toolbar" ref={bar} data-compact={compact || undefined}>

@@ -284,6 +284,7 @@ fieldset.iv2-seg {
 }
 .iv2-chips-clear {
   padding: 0 4px;
+  margin-left: 4px;
   color: var(--ink-3);
   font-size: calc(11px * var(--fs));
 }
@@ -786,8 +787,9 @@ button.iv2-none-main {
 }
 .iv2-timeline > li > time {
   flex: none;
-  width: 3.4em;
+  min-width: 3.4em;
   text-align: right;
+  white-space: nowrap;
 }
 .iv2-tl-dot {
   flex: none;
@@ -1182,4 +1184,215 @@ textarea.iv2-capture-text {
 /* 看板顶上有出错条时，吸顶栏不再往上贴边（否则把出错条压住半截） */
 .mg-body:has(> .mg-load-error) .iv2-sticky:first-child {
   margin-top: 0;
+}
+
+/* ---------- 来源多选下拉、详情来源编辑与标签（X-37，全用皮肤变量） ---------- */
+.pick-pop.iv2-origin-pop {
+  min-width: 224px;
+}
+.pick-pop.iv2-origin-edit-pop {
+  left: 0;
+  right: auto;
+  z-index: 25;
+  min-width: 244px;
+}
+.iv2-pop-sep {
+  height: 1px;
+  margin: 4px 2px;
+  border: 0;
+  background: var(--line-1);
+}
+.pick-opt.iv2-origin-opt {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.pick-opt.iv2-origin-opt b {
+  color: var(--ink);
+}
+.pick-opt.iv2-origin-opt:is([aria-selected="true"], [aria-pressed="true"]) {
+  background: var(--sel);
+  color: var(--accent);
+}
+.pick-opt.iv2-origin-opt:is([aria-selected="true"], [aria-pressed="true"]) b {
+  color: var(--accent);
+}
+.pick-opt.iv2-origin-opt[aria-checked="true"] {
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+.pick-opt.iv2-origin-opt[aria-checked="true"]:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.iv2-origin-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 1px;
+}
+.iv2-origin-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.iv2-opt-sub {
+  color: var(--ink-3);
+  font-size: calc(11px * var(--fs));
+  line-height: 1.35;
+}
+.pick-opt.iv2-origin-opt .iv2-opt-num {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: calc(11px * var(--fs));
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.pick-opt.iv2-origin-opt:is([aria-checked="true"], [aria-selected="true"], [aria-pressed="true"])
+  .iv2-opt-num {
+  color: var(--accent);
+}
+.pick-opt.iv2-origin-opt .iv2-origin-box,
+.iv2-origin-chip .iv2-origin-box {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: calc(14px * var(--fs));
+  height: calc(14px * var(--fs));
+  border: 1px solid var(--line-3);
+  border-radius: min(var(--r1), 3px);
+  background: var(--sunken);
+  color: var(--on-accent);
+}
+.iv2-origin-box svg.ic,
+.iv2-origin-mark svg.ic {
+  width: calc(11px * var(--fs));
+  height: calc(11px * var(--fs));
+  stroke-width: 2;
+}
+.pick-opt.iv2-origin-opt[aria-checked="true"] .iv2-origin-box,
+.iv2-origin-chip[aria-checked="true"] .iv2-origin-box {
+  border-color: var(--accent-solid);
+  background: var(--accent-solid);
+  color: var(--on-accent);
+}
+.pick-opt.iv2-origin-opt .iv2-origin-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: calc(14px * var(--fs));
+  height: calc(14px * var(--fs));
+  color: var(--accent);
+}
+
+/* 窄屏收起“筛选”浮层里的来源多选行 */
+.iv2-origin-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+.iv2-origin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: calc(24px * var(--fs));
+  padding: 0 7px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r1);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: calc(11.5px * var(--fs));
+  white-space: nowrap;
+}
+.iv2-origin-chip:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.iv2-origin-chip:is([aria-checked="true"], [aria-pressed="true"]) {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line-2));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--ink);
+}
+.iv2-origin-chip .iv2-opt-num {
+  margin-left: 2px;
+}
+
+/* 行内来源标签与经理代建标签 */
+.iv2-tag[data-origin] {
+  color: var(--ink-2);
+}
+.iv2-tag[data-origin="other"] {
+  color: var(--ink-3);
+}
+.iv2-tag[data-proxy="true"] {
+  border-style: dashed;
+  color: var(--ink-3);
+  cursor: help;
+}
+
+/* 详情头部来源编辑行 */
+.iv2-head-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: calc(12px * var(--fs));
+}
+.iv2-origin-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: calc(24px * var(--fs));
+  padding: 0 7px 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--raised);
+  color: var(--ink);
+  font-size: calc(12px * var(--fs));
+  white-space: nowrap;
+}
+.iv2-origin-trigger:hover:not(:disabled) {
+  border-color: var(--line-3);
+  background: var(--overlay);
+}
+.iv2-origin-trigger:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.iv2-origin-trigger[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--line-2));
+  color: var(--accent);
+}
+.iv2-origin-trigger > .caret-ic {
+  transform: none;
+  color: var(--ink-3);
+}
+.iv2-origin-saved {
+  color: var(--ok);
+  font-size: calc(11px * var(--fs));
+}
+.iv2-origin-excluded {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: var(--r1);
+  background: color-mix(in srgb, var(--wait) 14%, transparent);
+  color: var(--wait);
+  font-size: calc(11px * var(--fs));
+  line-height: round(calc(18px * var(--fs)), 1px);
+  cursor: help;
+}
+.iv2-origin-err {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: calc(12px * var(--fs));
+}
+.iv2-timeline > li[data-edited-origin="true"] > .iv2-tl-dot {
+  border-color: var(--accent);
+  background: var(--accent);
 }

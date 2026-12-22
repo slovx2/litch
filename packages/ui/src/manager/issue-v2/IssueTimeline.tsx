@@ -119,9 +119,12 @@ function EventRow({
       </li>
     )
   const expandable = event.kind === 'item_resolved' && discussed
+  const originEdited =
+    event.kind === 'edited' && (event.body.fields.includes('origin') || Boolean(event.body.origin))
   return (
     <li
       data-kind={event.kind}
+      data-edited-origin={originEdited || undefined}
       data-via={event.via ? 'other' : undefined}
       data-open={open || undefined}
     >

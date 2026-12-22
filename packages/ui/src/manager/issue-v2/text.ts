@@ -15,6 +15,12 @@ import type {
   ManagerIssueWait,
 } from '../../../../protocol/src/manager-issue-v2.mts'
 import type { Translator } from '../../i18n/index.ts'
+import { isManagerIssueOrigin, type ManagerIssueOrigin } from './origin.ts'
+
+/** 来源名称 */
+export function issueOriginText(t: Translator, origin: ManagerIssueOrigin): string {
+  return t(`iv2.origin.${origin}`)
+}
 
 /** 状态的短名：已结束写结果（已完成、已放弃、已并入） */
 export function issueStateText(
@@ -93,11 +99,26 @@ const place = (t: Translator, value: ManagerIssuePlace) =>
 export function eventText(t: Translator, event: ManagerIssueEvent): string {
   switch (event.kind) {
     case 'created':
+      if (event.actor.kind === 'manager' && event.body.origin === 'user')
+        return t('iv2.ev.created.proxy')
       return t(`iv2.ev.created.${event.body.via}`)
-    case 'edited':
+    case 'edited': {
+      const origin = event.body.origin
+      if (origin && isManagerIssueOrigin(origin.from) && isManagerIssueOrigin(origin.to)) {
+        const originChange = t('iv2.ev.origin', {
+          from: issueOriginText(t, origin.from),
+          to: issueOriginText(t, origin.to),
+        })
+        const others = event.body.fields.filter((field) => field !== 'origin')
+        if (!others.length) return originChange
+        return `${t('iv2.ev.edited', {
+          fields: others.map((field) => t(`iv2.field.${field}`)).join(t('iv2.list.join')),
+        })} · ${originChange}`
+      }
       return t('iv2.ev.edited', {
         fields: event.body.fields.map((field) => t(`iv2.field.${field}`)).join(t('iv2.list.join')),
       })
+    }
     case 'summary':
       return t('iv2.ev.summary', { text: event.body.text })
     case 'comment':
