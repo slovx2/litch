@@ -427,17 +427,28 @@ export class ManagerResets {
     this.tick(id)
   }
   /**
-   * 设备发现经理缺了该有的工具（如刚绑上飞书应用）时自动排一次原地刷新，和用户手动重置走同一条路：
-   * 等经理空下来再换，不打断在跑的回合。只有 Claude Code 自动做；agy 原地刷新会使前缀缓存失效，
-   * 换新会话接班会丢上下文，均留待用户在界面明确确认后执行。pending：刷新在排队或进行中，调用方等它结束再投递。
-   * 上次重置失败的不自动重试，留给用户处理。
+   * 设备发现经理缺了该有的工具（如刚绑上钉钉/飞书应用）时自动排一次刷新或安全接班，和用户手动重置走同一条路：
+   * 等经理空下来再换，不打断在跑的回合。默认仅 Claude Code 自动做（agy 原地刷新会使前缀缓存失效，
+   * 换新会话接班默认留待用户确认）；显式开启 allowOverlay / allowReplace 时，空底座 agy 可原地刷新，
+   * Codex 等需换线程的引擎也可在空闲满足 safe() 边界时自动重建带新工具的线程并交接上下文。
+   * pending：刷新在排队或进行中，调用方等它结束再投递。上次重置失败的不自动重试，留给用户处理。
    */
-  autoRefresh(id: string): 'pending' | 'unavailable' {
+  autoRefresh(
+    id: string,
+    options: { allowOverlay?: boolean; allowReplace?: boolean } = {},
+  ): 'pending' | 'unavailable' {
     const manager = this.owner.store.manager(id)
     if (this.closed || !manager || manager.status !== 'active') return 'unavailable'
-    const phase = this.owner.store.reset(id)?.phase ?? 'idle'
+    const record = this.owner.store.reset(id)
+    const phase = record?.phase ?? 'idle'
     if (this.held(manager.threadId)) return 'pending'
-    if (manager.harness !== 'claude-code') return 'unavailable'
+    if (manager.harness === 'claude-code') {
+      // Claude Code 原地刷新始终允许自动执行。
+    } else if (this.isAgyOverlay(manager, record)) {
+      if (!options.allowOverlay) return 'unavailable'
+    } else if (!options.allowReplace) {
+      return 'unavailable'
+    }
     if (phase === 'failed' || phase === 'summaryFailed') return 'unavailable'
     try {
       this.request(id, false)
