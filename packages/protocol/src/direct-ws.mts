@@ -22,6 +22,10 @@ export interface DirectWsPrincipal {
   readonly jti: string
   readonly iat: number
   readonly exp: number
+  /** 可选会话模式（例如 'restricted'）；受限会话通道绝不可获得设备管理员权限 */
+  readonly session_mode?: string
+  /** 可选受限通道标记；为 true 时绝不可获得设备管理员权限 */
+  readonly restricted?: boolean
 }
 
 /** 只读设备直连端点信息（本地网卡候选 IP，不做局域网扫描） */

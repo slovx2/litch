@@ -17,8 +17,10 @@ import {
   type DirectWsAuthOptions,
   type DirectWsIdentity,
   DirectWsTokenVerifier,
+  formatAuditScopes,
   listLocalCandidateIps,
   loadOrCreateDirectWsIdentity,
+  maskPrincipalSub,
 } from './direct-ws-auth.mjs'
 import type { Listener } from './sockets.mjs'
 import { isObject, type Wire, type WireHandlers } from './wire.mjs'
@@ -36,8 +38,8 @@ export interface DirectWsServerOptions {
   readonly firstFrameTimeoutMs?: number
   /** 心跳保活（与 SSH 代理入口保持一致） */
   readonly heartbeat?: { everyMs: number; timeoutMs: number }
-  /** 将已核验连接接入设备 JSON-RPC 聚合面 */
-  readonly attach: (wire: Wire, principal: DirectWsPrincipal) => WireHandlers
+  /** 将已核验连接接入设备 JSON-RPC 聚合面（deviceAdmin 仅在配置 adminScopes 且主体满足 owner + scope 时为 true） */
+  readonly attach: (wire: Wire, principal: DirectWsPrincipal, deviceAdmin: boolean) => WireHandlers
   readonly log?: (line: string) => void
 }
 
@@ -172,7 +174,13 @@ export async function listenDirectWs(options: DirectWsServerOptions): Promise<Di
   const shutdown = websocketShutdown(server, wss)
 
   const attachVerified = (ws: WebSocket, principal: DirectWsPrincipal) => {
-    const handlers = options.attach(wireOf(ws), principal)
+    const grant = verifier.evaluateDeviceAdmin(principal)
+    if (grant.deviceAdmin) {
+      options.log?.(
+        `WSS 直连鉴权授予远端拥有者管理员权限：remote=true sub=${maskPrincipalSub(principal.sub)} role=${principal.role} scopes=${formatAuditScopes(grant.matchedScopes)}`,
+      )
+    }
+    const handlers = options.attach(wireOf(ws), principal, grant.deviceAdmin)
     ws.on('message', (data) => handlers.message(textOf(data)))
     let failure: string | null = null
     let deadline: NodeJS.Timeout | undefined
