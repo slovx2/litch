@@ -31,7 +31,13 @@ import {
   type ManagerSubmittedRequest,
 } from '../../../protocol/src/manager.mjs'
 import {
+  isManagerIssueNumber,
+  type ManagerIssueNumber,
+} from '../../../protocol/src/manager-issue-v2.mjs'
+import {
+  MANAGER_ISSUE_METHOD,
   MANAGER_ISSUE_NOTIFICATION,
+  type ManagerIssueDetail,
   type ManagerIssueRequests,
 } from '../../../protocol/src/manager-issues.mjs'
 import {
@@ -655,7 +661,17 @@ export function createManagers(host: ManagersHost) {
         entry.view = { ...entry.view, issues }
         publishBoard(entry)
       })
-      return guarded(() => entry.issues!.call(method, params, options))
+      const result = await guarded(() => entry.issues!.call(method, params, options))
+      if (
+        method === MANAGER_ISSUE_METHOD.update &&
+        host.features().issueV2 &&
+        'id' in params &&
+        isManagerIssueNumber(params.id) &&
+        'issue' in result
+      ) {
+        entry.issuesV2?.applyDetail(params.id as ManagerIssueNumber, result as ManagerIssueDetail)
+      }
+      return result
     },
     /** 界面报告正看着哪些 issue 页和详情，见 ManagerIssueCache.watch；设备不支持 issue 时什么也不做 */
     watchIssues(

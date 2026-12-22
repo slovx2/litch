@@ -6,11 +6,13 @@ import type { ManagerQuestion } from '../../../protocol/src/manager.mjs'
 import { MANAGER_ISSUE_CHAT_METHOD } from '../../../protocol/src/manager-issue-chat.mjs'
 import {
   isManagerIssueNumber,
+  isManagerIssueOrigin,
   type ManagerIssueCaptureParams,
   type ManagerIssueCloseParams,
   type ManagerIssueMergeParams,
   type ManagerIssueMoveParams,
   type ManagerIssueNumber,
+  type ManagerIssueOrigin,
   type ManagerIssueRelateParams,
   type ManagerIssueReopenParams,
   MANAGER_ISSUE_V2_METHOD as METHOD,
@@ -228,7 +230,12 @@ export class MockIssueV2 {
     entry?.cache.notify({ managerId, issueId, change: 'commented', revision: 0 })
   }
 
-  private sync(entry: Entry, managerId: string, created: string[] = []) {
+  private sync(
+    entry: Entry,
+    managerId: string,
+    created: string[] = [],
+    change: ManagerIssueChangedNotification['change'] = 'state',
+  ) {
     for (const issue of entry.device.issues.values()) {
       const head = entry.device.head(issue)
       const json = JSON.stringify(head)
@@ -238,7 +245,7 @@ export class MockIssueV2 {
         managerId,
         issueId: issue.id,
         revision: issue.revision,
-        change: created.includes(issue.id) ? 'created' : 'state',
+        change: created.includes(issue.id) ? 'created' : change,
         head: copy(head),
       }
       void Promise.resolve().then(() => entry.cache.notify(event))
@@ -312,8 +319,22 @@ export class MockIssueV2 {
           )
         }, 2500)
     } else if (name === 'managers.issue.update') {
-      const patch = params.patch as { title?: string; body?: string }
-      const fields: ('title' | 'body')[] = []
+      const patch = params.patch as { title?: string; body?: string; origin?: unknown }
+      const fields: ('title' | 'body' | 'origin')[] = []
+      let originChange: { from: ManagerIssueOrigin; to: ManagerIssueOrigin } | undefined
+      if (patch.origin !== undefined) {
+        if (!isManagerIssueOrigin(patch.origin))
+          this.reject(
+            'invalid',
+            '来源只能是飞书、GitHub、由我创建、经理自主或其他',
+            'origin must be one of feishu, github, user, manager or other.',
+          )
+        if (patch.origin !== issue.origin) {
+          originChange = { from: issue.origin, to: patch.origin }
+          issue.origin = patch.origin
+          fields.push('origin')
+        }
+      }
       if (typeof patch.title === 'string' && patch.title.trim()) {
         issue.title = patch.title.trim()
         fields.push('title')
@@ -322,14 +343,22 @@ export class MockIssueV2 {
         issue.body = patch.body
         fields.push('body')
       }
-      if (fields.length) entry.device.record(issue, 'edited', { kind: 'user' }, { fields })
-      this.sync(entry, managerId)
+      if (fields.length)
+        entry.device.record(
+          issue,
+          'edited',
+          { kind: 'user' },
+          { fields, ...(originChange ? { origin: originChange } : {}) },
+        )
+      this.sync(entry, managerId, [], 'updated')
     }
     const read = entry.device.read(issue.id)
-    return copy({
+    const projected = copy({
       issue: projectIssueV2Fields(projectManagerIssue(read.issue)),
       contents: projectIssueContents(read.contents),
     })
+    if (name === 'managers.issue.update') entry.cache.applyDetail(issue.id, projected)
+    return projected
   }
 
   private comment(
@@ -476,6 +505,7 @@ export class MockIssueV2 {
       title,
       body,
       author: 'user',
+      origin: 'user',
       createdAt: at,
       capture: { raw: p.text, from: p.from, at, triaged: false },
       facts: { manager: true },
@@ -489,7 +519,12 @@ export class MockIssueV2 {
       comments: [],
     }
     device.issues.set(id, issue)
-    device.record(issue, 'created', { kind: 'user' }, { title, via: 'capture', from: p.from })
+    device.record(
+      issue,
+      'created',
+      { kind: 'user' },
+      { title, via: 'capture', from: p.from, origin: 'user' },
+    )
     entry.captures.set(p.idempotencyKey, id)
     // 模拟经理过一会儿整理：写现状、置已整理（先建后整理）
     this.host.clock.setTimer(() => {

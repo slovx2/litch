@@ -385,12 +385,29 @@ export type * from './model-limits.mjs'
 export type * from './model-machine.mjs'
 export type * from './model-manage.mjs'
 export type * from './model-manager.mjs'
-export type {
-  ManagerChatMark,
-  ManagerChatMarksView,
-  ManagerChatMessageRef,
-  ManagerChatTarget,
-  ManagerIssueDiscussionRow,
+export {
+  isManagerIssueOrigin,
+  MANAGER_ISSUE_ORIGINS,
+  type ManagerChatMark,
+  type ManagerChatMarksView,
+  type ManagerChatMessageRef,
+  type ManagerChatTarget,
+  type ManagerIssueDetailView,
+  type ManagerIssueDiscussionRow,
+  type ManagerIssueFilter,
+  type ManagerIssueGroup,
+  type ManagerIssueGroupView,
+  type ManagerIssueHeadV2,
+  type ManagerIssueListCounts,
+  type ManagerIssueListView,
+  type ManagerIssueNumber,
+  type ManagerIssueOpenState,
+  type ManagerIssueOrigin,
+  type ManagerIssueOutcome,
+  type ManagerIssueSource,
+  type ManagerIssueState,
+  type ManagerIssueStateWhy,
+  type ManagerIssueV2View,
 } from './model-manager-issue-v2.mjs'
 export * from './model-manager-issues.mjs'
 export type * from './model-pairing.mjs'
@@ -635,6 +652,27 @@ export {
   managerChatMarksByItem,
   resolveManagerChatMessage,
 } from './projection/manager-issue-chat.mjs'
+export {
+  activeIssueFilterCount,
+  hasLegacyIssueFilters,
+  isExternalIssue,
+  isManagerProxyIssue,
+  issueFilterKey,
+  issueFilterMatch,
+  issueListParams,
+  issueOriginTotal,
+  issueSearchText,
+  managerIssueRowBadge,
+  managerIssueRowNote,
+  managerIssueRowTags,
+  managerIssueRowTime,
+  normalizeIssueFilter,
+  normalizeIssueOrigins,
+  placeIssueHead,
+  sanitizeIssueListFilter,
+  splitExternalIssues,
+  visibleOpenGroups,
+} from './projection/manager-issue-v2-list.mjs'
 export { expandManagerIssueDiscussion } from './projection/manager-issue-v2-rows.mjs'
 export {
   DEFAULT_MANAGER_ISSUE_ORDER,

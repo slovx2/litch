@@ -631,6 +631,29 @@ export class ManagerIssueV2Cache {
     return gone.length > 0
   }
 
+  /** 第一版写入（如 update 改 origin/title/body）回包已带最新详情：立即落进缓存，避免通知到达前出现旧 revision。 */
+  applyDetail(
+    id: ManagerIssueNumber,
+    detail: {
+      issue: ManagerIssue
+      contents?: import('../../../protocol/src/manager-issue-v2.mjs').ManagerIssueContents
+    },
+  ) {
+    const current = this.details[id]
+    if (!current || detail.issue.revision < current.issue.revision) return
+    this.details = {
+      ...this.details,
+      [id]: {
+        issue: detail.issue,
+        contents: detail.contents ?? current.contents,
+        stale: false,
+      },
+    }
+    if (detail.contents) this.mergeTimeline(id, 'all', detail.contents.timeline, false)
+    this.touch(id)
+    this.emit()
+  }
+
   readDetail(id: ManagerIssueNumber, manual = false): Promise<void> {
     const token = `detail:${id}`
     const pending = this.loading.get(token)
@@ -1072,6 +1095,7 @@ const HEAD_FIELDS = [
   'state',
   'stateWhy',
   'stateSince',
+  'origin',
   'summary',
   'latest',
   'needs',

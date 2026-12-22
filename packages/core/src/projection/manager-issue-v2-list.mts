@@ -1,6 +1,8 @@
 // issue 第二版列表的纯函数：筛选规范化与查询参数、行落在哪个分组、通知带来的新列表头就地挪动，
 // 以及列表行、时间线折叠、条目页按 issue 分组这些界面共用的显示数据。核心缓存、模拟核心和两端界面共用。
 import {
+  isManagerIssueOrigin,
+  MANAGER_ISSUE_ORIGINS,
   MANAGER_ISSUE_SEARCH_MAX,
   MANAGER_ISSUE_SEARCH_MIN,
   type ManagerIssueEvent,
@@ -9,6 +11,7 @@ import {
   type ManagerIssueListScope,
   type ManagerIssueNumber,
   type ManagerIssueOpenState,
+  type ManagerIssueOrigin,
   type ManagerIssueOutcome,
   type ManagerIssueStateWhy,
   type ManagerIssueWait,
@@ -27,21 +30,57 @@ type GroupKey = ManagerIssueOpenState | 'ended' | 'external'
 const GROUP_KEYS: readonly GroupKey[] = ['waiting', 'stuck', 'active', 'ended', 'external']
 
 const issueSources = (filter: ManagerIssueFilter): ManagerIssueListParams['sources'] =>
-  filter.externalSources ? ['github', 'feishu'] : filter.sources
+  !('origins' in filter) && filter.externalSources ? ['github', 'feishu'] : filter.sources
 
-/** 规范化：数组按固定次序去重、空的去掉、搜索去首尾空白；缓存与记忆都按它的结果算键。 */
+/** 来源筛选规范化：按固定五类顺序去重，未选或全选五类均归一为空数组（表示不限）。 */
+export function normalizeIssueOrigins(origins?: readonly unknown[]): ManagerIssueOrigin[] {
+  if (!origins?.length) return []
+  const picked = MANAGER_ISSUE_ORIGINS.filter((origin) => origins.includes(origin))
+  return picked.length === MANAGER_ISSUE_ORIGINS.length ? [] : picked
+}
+
+/** 是否含已从主工具栏移除的旧筛选字段（仅程序化调用仍可使用）。 */
+export function hasLegacyIssueFilters(filter?: ManagerIssueFilter): boolean {
+  if (!filter) return false
+  return Boolean(
+    filter.needs ||
+      filter.sources?.length ||
+      filter.externalSources ||
+      filter.relatedTo ||
+      filter.untriaged,
+  )
+}
+
+/** 清理已下线的旧工具栏筛选字段，只保留新工具栏可见的 text/states/origins/order。 */
+export function sanitizeIssueListFilter(filter: ManagerIssueFilter = {}): ManagerIssueFilter {
+  return normalizeIssueFilter({
+    ...(filter.states ? { states: filter.states } : {}),
+    ...(filter.origins ? { origins: filter.origins } : {}),
+    ...(filter.text ? { text: filter.text } : {}),
+    ...(filter.order ? { order: filter.order } : {}),
+  })
+}
+
+/** 规范化：数组按固定次序去重、全选等于不限、空的去掉、搜索去首尾空白；缓存与记忆都按它的结果算键。 */
 export function normalizeIssueFilter(filter: ManagerIssueFilter = {}): ManagerIssueFilter {
   const states = OPEN.filter((state) => filter.states?.includes(state))
+  const hasOrigins = 'origins' in filter
+  const origins = normalizeIssueOrigins(filter.origins)
   const sources = SOURCES.filter((source) => filter.sources?.includes(source))
   const text = filter.text?.trim().slice(0, MANAGER_ISSUE_SEARCH_MAX)
   return {
     ...(states.length && states.length < OPEN.length ? { states } : {}),
+    ...(origins.length ? { origins } : {}),
     ...(filter.needs && NEEDS.includes(filter.needs) ? { needs: filter.needs } : {}),
-    ...(filter.externalSources
-      ? { externalSources: true as const }
-      : sources.length
+    ...(hasOrigins
+      ? sources.length
         ? { sources }
-        : {}),
+        : {}
+      : filter.externalSources
+        ? { externalSources: true as const }
+        : sources.length
+          ? { sources }
+          : {}),
     ...(filter.relatedTo ? { relatedTo: filter.relatedTo } : {}),
     ...(filter.untriaged ? { untriaged: true as const } : {}),
     ...(text ? { text } : {}),
@@ -53,9 +92,12 @@ export function normalizeIssueFilter(filter: ManagerIssueFilter = {}): ManagerIs
 export const issueSearchText = (filter: ManagerIssueFilter): string | null =>
   filter.text && [...filter.text].length >= MANAGER_ISSUE_SEARCH_MIN ? filter.text : null
 
-/** 用户在主动找东西时不把匹配的行折进外部组。 */
+/** 用户在主动找东西或按来源筛选时不把匹配的行折进外部组。 */
 export const splitExternalIssues = (filter: ManagerIssueFilter): boolean =>
-  !issueSources(filter)?.length && !filter.relatedTo && !issueSearchText(filter)
+  !normalizeIssueOrigins(filter.origins).length &&
+  !issueSources(filter)?.length &&
+  !filter.relatedTo &&
+  !issueSearchText(filter)
 
 export const isExternalIssue = (
   head: Pick<ManagerIssueHeadV2, 'sources' | 'state' | 'userInvolved'>,
@@ -67,10 +109,13 @@ export const isExternalIssue = (
 
 /** 已生效的筛选个数（窄宽度“筛选 2”、清除全部）；排序不算 */
 export function activeIssueFilterCount(filter: ManagerIssueFilter): number {
+  const states = OPEN.filter((state) => filter.states?.includes(state))
+  const origins = normalizeIssueOrigins(filter.origins)
   return (
-    Number(!!filter.states?.length) +
+    Number(states.length > 0 && states.length < OPEN.length) +
+    Number(origins.length > 0) +
     Number(!!filter.needs) +
-    Number(!!issueSources(filter)?.length) +
+    Number(!!(origins.length ? filter.sources?.length : issueSources(filter)?.length)) +
     Number(!!filter.relatedTo) +
     Number(!!filter.untriaged) +
     Number(!!issueSearchText(filter))
@@ -94,7 +139,9 @@ export function issueListParams(
 ): ManagerIssueListParams {
   const scope: ManagerIssueListScope = group === 'ended' ? 'ended' : 'open'
   const text = issueSearchText(filter)
-  const sources = issueSources(filter)
+  const origins = normalizeIssueOrigins(filter.origins)
+  const sources = origins.length ? filter.sources : issueSources(filter)
+  const useSplit = split && !origins.length
   return {
     managerId,
     scope,
@@ -102,7 +149,8 @@ export function issueListParams(
       ? { audience: 'external', ...(filter.states?.length ? { states: filter.states } : {}) }
       : group === 'ended'
         ? {}
-        : { states: [group], ...(split ? { audience: 'mine' } : {}) }),
+        : { states: [group], ...(useSplit ? { audience: 'mine' } : {}) }),
+    ...(origins.length ? { origins } : {}),
     ...(filter.needs ? { needs: filter.needs } : {}),
     ...(sources?.length ? { sources } : {}),
     ...(filter.relatedTo ? { relatedTo: filter.relatedTo } : {}),
@@ -122,16 +170,14 @@ export const managerIssueGroupOf = (head: Pick<ManagerIssueHeadV2, 'state'>) => 
 
 const untriaged = (head: ManagerIssueHeadV2) => !!head.capture && !head.capture.triaged
 
-/**
- * 这一行还在不在当前筛选里（状态以外的条件）。true/false 是确定的；null 是客户端判不了
- * （搜索可能命中正文前段，相关要查成员表），由调用方决定保留旧行还是重读。
- */
-export function issueFilterMatch(
+/** 除状态与 origins 外的筛选条件：counts.byOrigin 聚合和 issueFilterMatch 共用。 */
+function issueBaseFilterMatch(
   head: ManagerIssueHeadV2,
   filter: ManagerIssueFilter,
 ): boolean | null {
   if (filter.untriaged && !untriaged(head)) return false
-  const sources = issueSources(filter)
+  const origins = normalizeIssueOrigins(filter.origins)
+  const sources = origins.length ? filter.sources : issueSources(filter)
   if (sources?.length) {
     const hit = head.sources.length
       ? head.sources.some((source) => sources.includes(source))
@@ -153,6 +199,47 @@ export function issueFilterMatch(
     return own.includes(text) || number ? true : null
   }
   return true
+}
+
+/**
+ * 这一行还在不在当前筛选里（状态以外的条件）。true/false 是确定的；null 是客户端判不了
+ * （搜索可能命中正文前段、相关要查成员表、或旧设备未返回 origin），由调用方决定保留旧行还是重读。
+ */
+export function issueFilterMatch(
+  head: ManagerIssueHeadV2,
+  filter: ManagerIssueFilter,
+): boolean | null {
+  const origins = normalizeIssueOrigins(filter.origins)
+  if (origins.length) {
+    if (!isManagerIssueOrigin(head.origin)) return null
+    if (!origins.includes(head.origin)) return false
+  }
+  return issueBaseFilterMatch(head, filter)
+}
+
+/** 就地同步 counts.byOrigin：只在设备已经返回 byOrigin 且基础条件可判定时调整，绝不伪造。 */
+function nextByOrigin(
+  current: Record<ManagerIssueOrigin, number> | undefined,
+  previous: ManagerIssueHeadV2 | null,
+  head: ManagerIssueHeadV2,
+  created: boolean,
+  filter: ManagerIssueFilter,
+): Record<ManagerIssueOrigin, number> | undefined {
+  if (!current) return undefined
+  const prevBase = !created && previous ? issueBaseFilterMatch(previous, filter) : false
+  const headBase = issueBaseFilterMatch(head, filter)
+  if (prevBase === null || headBase === null) return current
+  const prevOrigin =
+    prevBase && previous && previous.state !== 'ended' && isManagerIssueOrigin(previous.origin)
+      ? previous.origin
+      : null
+  const headOrigin =
+    headBase && head.state !== 'ended' && isManagerIssueOrigin(head.origin) ? head.origin : null
+  if (prevOrigin === headOrigin) return current
+  const next = { ...current }
+  if (prevOrigin) next[prevOrigin] = Math.max(0, next[prevOrigin] - 1)
+  if (headOrigin) next[headOrigin] = next[headOrigin] + 1
+  return next
 }
 
 /** 组内次序（与设备的键集合排序同义），平局按编号大的在前 */
@@ -221,6 +308,8 @@ export function placeIssueHead(
   if (!loaded && match === null) return null
   const keep = match !== false
   const target = groupOf(head)
+  const prior = previous ?? (created ? null : (known ?? null))
+  const byOrigin = nextByOrigin(list.counts?.byOrigin, prior, head, created, list.filter)
   if (loaded && keep && from === target && shown(target, head) && target !== 'external')
     return {
       ...list,
@@ -233,10 +322,11 @@ export function placeIssueHead(
       },
       counts: list.counts && {
         ...list.counts,
+        ...(byOrigin ? { byOrigin } : {}),
         untriaged: list.counts.untriaged + Number(untriaged(head)) - Number(untriaged(previous!)),
       },
     }
-  const counts = list.counts && { ...list.counts }
+  const counts = list.counts && { ...list.counts, ...(byOrigin ? { byOrigin } : {}) }
   if (from && previous) {
     const group = issueGroupView(list, from)!
     if (shown(from, previous))
@@ -318,9 +408,45 @@ export function managerIssueRowBadge(head: ManagerIssueHeadV2, now: number): Man
   return { kind: 'why', why: head.stateWhy, wait, overdue: !!wait && wait.checkAt <= now }
 }
 
-/** 标题后的小标签：外部来源、待在原帖回复、待整理 */
+/** 经理代用户创建：原作者为 manager 且单一来源为 user。 */
+export function isManagerProxyIssue(
+  item:
+    | {
+        author: 'user' | 'manager' | { kind: 'user' | 'manager' }
+        origin?: ManagerIssueOrigin | undefined
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!item || item.origin !== 'user') return false
+  return typeof item.author === 'string'
+    ? item.author === 'manager'
+    : item.author.kind === 'manager'
+}
+
+/** 计算 byOrigin 五类合计；设备未返回或字段不完整时返回 null，不臆造数字。 */
+export function issueOriginTotal(
+  byOrigin: Partial<Record<ManagerIssueOrigin, number>> | null | undefined,
+): number | null {
+  if (!byOrigin) return null
+  let total = 0
+  for (const origin of MANAGER_ISSUE_ORIGINS) {
+    const count = byOrigin[origin]
+    if (typeof count !== 'number' || !Number.isFinite(count) || count < 0) return null
+    total += count
+  }
+  return total
+}
+
+/** 标题后的小标签：单一来源、经理代建标记、外部关联、待在原帖回复、待整理 */
 export function managerIssueRowTags(head: ManagerIssueHeadV2) {
-  return { sources: head.sources, replyOwed: head.replyOwed, untriaged: untriaged(head) }
+  return {
+    origin: isManagerIssueOrigin(head.origin) ? head.origin : null,
+    createdByManagerForUser: isManagerProxyIssue(head),
+    sources: head.sources,
+    replyOwed: head.replyOwed,
+    untriaged: untriaged(head),
+  }
 }
 
 /** 行上显示的时间：已结束显示结束时间，其余显示最近动静 */

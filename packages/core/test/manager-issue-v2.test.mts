@@ -354,3 +354,88 @@ test('组头编号：没见过的一拍内按 ids 一次取，超过上限分批
   await f.settle()
   assert.notEqual(f.view().refs['X-8']?.state, 'ended')
 })
+
+test('来源筛选、byOrigin 全量未结束计数、经理代建样例与修改来源实时同步', async () => {
+  const f = fixture()
+  await f.run('managers.issues.query')
+  await f.settle()
+  const baseCounts = f.view().list.counts!
+  assert.ok(baseCounts.byOrigin)
+  // 五类来源在未结束样例里均有覆盖
+  for (const origin of ['feishu', 'github', 'user', 'manager', 'other'] as const)
+    assert.ok(baseCounts.byOrigin[origin] > 0, origin)
+  const openTotal = baseCounts.waiting + baseCounts.stuck + baseCounts.active
+  const originSum = Object.values(baseCounts.byOrigin).reduce((a, b) => a + b, 0)
+  assert.equal(originSum, openTotal)
+
+  // X-16 是经理代用户创建（author=manager, origin=user）；X-9 是经理自主但关联 GitHub PR
+  const x16 = f.view().list.groups.waiting.entries.find((one) => one.id === 'X-16')!
+  assert.equal(x16.author, 'manager')
+  assert.equal(x16.origin, 'user')
+  const x9 = f.view().list.groups.stuck.entries.find((one) => one.id === 'X-9')!
+  assert.equal(x9.origin, 'manager')
+  assert.deepEqual(x9.sources, ['github'])
+
+  // 单态筛选、来源多选、分页都不改变 byOrigin（全量未结束口径）
+  await f.run('managers.issues.query', { filter: { states: ['waiting'] } })
+  assert.deepEqual(f.view().list.counts?.byOrigin, baseCounts.byOrigin)
+
+  await f.run('managers.issues.query', { filter: { origins: ['feishu', 'github'] } })
+  assert.deepEqual(f.view().list.filter.origins, ['feishu', 'github'])
+  assert.deepEqual(f.view().list.counts?.byOrigin, baseCounts.byOrigin)
+  assert.deepEqual(new Set(ids(f.view(), 'waiting')), new Set(['X-12', 'X-15']))
+  // X-9 虽有 sources:['github'] 但 origin='manager'，不应命中 origins:['feishu','github']
+  assert.deepEqual(ids(f.view(), 'stuck'), [])
+
+  // 搜索条件应作用于 byOrigin（例如搜“缓存”）
+  await f.run('managers.issues.query', { filter: { text: '缓存', origins: ['user'] } })
+  const searchByOrigin = f.view().list.counts!.byOrigin!
+  const searchSum = Object.values(searchByOrigin).reduce((a, b) => a + b, 0)
+  assert.ok(searchSum > 0 && searchSum < openTotal)
+
+  // 回到 origins:['feishu']，打开 X-15 详情并修改来源为 user：
+  // 立即从 feishu 筛选移出、byOrigin 同步、详情 origin 与时间线更新，且原有飞书外部关联保留
+  await f.run('managers.issues.query', { filter: { origins: ['feishu'] } })
+  await f.run('managers.issue.watch', { watcher: 'detail', ids: ['X-15'] })
+  await f.settle()
+  assert.ok(ids(f.view(), 'waiting').includes('X-15'))
+  const beforeFeishu = f.view().list.counts!.byOrigin!.feishu
+  const beforeUser = f.view().list.counts!.byOrigin!.user
+  const detailBefore = f.view().details['X-15']!
+  assert.equal(detailBefore.issue.origin, 'feishu')
+  assert.equal(detailBefore.contents?.feishuThreads.length, 1)
+
+  await f.run('managers.issue.update', {
+    id: 'X-15',
+    revision: detailBefore.issue.revision,
+    patch: { origin: 'user' },
+    why: '修正来源',
+  })
+  await f.settle()
+  assert.ok(!ids(f.view(), 'waiting').includes('X-15'))
+  assert.equal(f.view().list.counts!.byOrigin!.feishu, beforeFeishu - 1)
+  assert.equal(f.view().list.counts!.byOrigin!.user, beforeUser + 1)
+  const detailAfter = f.view().details['X-15']!
+  assert.equal(detailAfter.issue.origin, 'user')
+  // 原有飞书绑定与作者均不变
+  assert.equal(detailAfter.issue.author.kind, 'manager')
+  assert.equal(detailAfter.contents?.feishuThreads.length, 1)
+  const edited = f.view().timelines['X-15']?.all?.entries[0]
+  assert.equal(edited?.kind, 'edited')
+  assert.deepEqual(edited?.body, {
+    fields: ['origin'],
+    origin: { from: 'feishu', to: 'user' },
+  })
+
+  // 非法来源被拒，原值不变
+  await assert.rejects(
+    f.run('managers.issue.update', {
+      id: 'X-15',
+      revision: detailAfter.issue.revision,
+      patch: { origin: 'unknown' },
+      why: '非法来源',
+    }),
+    /origin/,
+  )
+  assert.equal(f.view().details['X-15']?.issue.origin, 'user')
+})

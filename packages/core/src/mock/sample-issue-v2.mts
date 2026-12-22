@@ -9,19 +9,21 @@ import type {
   ManagerChatMark,
   ManagerChatOriginal,
 } from '../../../protocol/src/manager-issue-chat.mjs'
-import type {
-  ManagerChatMessageRef,
-  ManagerFeishuThreadBinding,
-  ManagerIssueEvent,
-  ManagerIssueEventActor,
-  ManagerIssueEventBodies,
-  ManagerIssueEventKind,
-  ManagerIssueLine,
-  ManagerIssueNumber,
-  ManagerIssueOutcome,
-  ManagerIssueSource,
-  ManagerIssueWait,
-  ManagerTodo,
+import {
+  MANAGER_ISSUE_ORIGINS,
+  type ManagerChatMessageRef,
+  type ManagerFeishuThreadBinding,
+  type ManagerIssueEvent,
+  type ManagerIssueEventActor,
+  type ManagerIssueEventBodies,
+  type ManagerIssueEventKind,
+  type ManagerIssueLine,
+  type ManagerIssueNumber,
+  type ManagerIssueOrigin,
+  type ManagerIssueOutcome,
+  type ManagerIssueSource,
+  type ManagerIssueWait,
+  type ManagerTodo,
 } from '../../../protocol/src/manager-issue-v2.mjs'
 import { managerIssueV2Samples } from '../../../protocol/src/manager-issue-v2-samples.mjs'
 import type { ManagerIssueComment } from '../../../protocol/src/manager-issues.mjs'
@@ -51,6 +53,7 @@ export interface IssueV2SeedIssue {
   title: string
   body: string
   author: 'user' | 'manager'
+  origin: ManagerIssueOrigin
   userInvolved?: boolean
   createdAt: number
   summary?: { text: string; at: number }
@@ -314,26 +317,37 @@ export function sampleIssueV2(now: number, lang: SampleLang, issueChat = false):
     updatedAt: ago(minutes),
     ...(state === 'open' ? {} : { closedAt: ago(minutes - 1) }),
   })
+  const defaultOrigin = (extra: Partial<IssueV2SeedIssue>): ManagerIssueOrigin => {
+    if (extra.origin) return extra.origin
+    if (extra.capture || extra.author === 'user') return 'user'
+    if (extra.sources?.includes('feishu')) return 'feishu'
+    if (extra.sources?.includes('github')) return 'github'
+    return 'manager'
+  }
   const base = (
     id: ManagerIssueNumber,
     title: string,
     minutes: number,
     extra: Partial<IssueV2SeedIssue> = {},
-  ): IssueV2SeedIssue => ({
-    id,
-    title,
-    body: '',
-    author: 'manager',
-    createdAt: ago(minutes),
-    facts: {},
-    lines: [],
-    sources: [],
-    replyOwed: false,
-    todos: [],
-    related: [],
-    events: [ev('created', minutes, manager, { title, via: 'manager' })],
-    ...extra,
-  })
+  ): IssueV2SeedIssue => {
+    const origin = defaultOrigin(extra)
+    return {
+      id,
+      title,
+      body: '',
+      author: 'manager',
+      origin,
+      createdAt: ago(minutes),
+      facts: {},
+      lines: [],
+      sources: [],
+      replyOwed: false,
+      todos: [],
+      related: [],
+      events: [ev('created', minutes, manager, { title, via: 'manager', origin })],
+      ...extra,
+    }
+  }
   const githubRef = (
     issueId: ManagerIssueNumber,
     number: string,
@@ -619,16 +633,18 @@ export function sampleIssueV2(now: number, lang: SampleLang, issueChat = false):
         ),
       ],
     }),
-    // 等你：只有相关条目（D-15 属于 X-12、相关到 X-16）
+    // 等你：只有相关条目（D-15 属于 X-12、相关到 X-16）；经理代用户创建样例
     base('X-16', t('登录态在多窗口间不同步', 'Login state differs across windows'), 600, {
+      origin: 'user',
       summary: {
         text: t('与 X-12 的回跳策略一起定', 'Decide together with the X-12 redirect'),
         at: ago(500),
       },
       related: ['X-12'],
     }),
-    // 卡住：等 CI（设备观察）
+    // 卡住：等 CI（设备观察）；经理自主发起并关联 GitHub PR，验证 origin 与 sources 独立
     base('X-9', t('发版 0.54', 'Release 0.54'), 2000, {
+      origin: 'manager',
       summary: {
         text: t('PR #640 合并前等 CI', 'Waiting for CI before merging PR #640'),
         at: ago(30),
@@ -720,13 +736,15 @@ export function sampleIssueV2(now: number, lang: SampleLang, issueChat = false):
         }),
       ],
     }),
-    // 卡住：闲置（3 天没动静）
+    // 卡住：闲置（3 天没动静）；历史无依据来源归 other
     base('X-23', t('旧设置项迁移', 'Migrate old settings'), 6000, {
+      origin: 'other',
       summary: { text: t('先观察一周再定', 'Observe for a week first'), at: ago(4400) },
       events: [
         ev('created', 6000, manager, {
           title: t('旧设置项迁移', 'Migrate old settings'),
           via: 'manager',
+          origin: 'other',
         }),
         ev('summary', 4400, manager, { text: t('先观察一周再定', 'Observe for a week first') }),
       ],
@@ -753,8 +771,9 @@ export function sampleIssueV2(now: number, lang: SampleLang, issueChat = false):
         }),
       ],
     }),
-    // 进行中：两条线在跑
+    // 进行中：两条线在跑（经理代用户创建）
     base('X-14', t('设备离线重连', 'Device offline reconnect'), 400, {
+      origin: 'user',
       summary: {
         text: t('两条线分别修 SSH 与桌面端重试', 'Two lines fix SSH and desktop retry'),
         at: ago(40),
@@ -787,11 +806,14 @@ export function sampleIssueV2(now: number, lang: SampleLang, issueChat = false):
     }),
     // 已结束：完成、放弃、并入
     base('X-8', t('设置页滚动卡顿', 'Settings page scroll jank'), 9000, {
+      author: 'user',
+      origin: 'user',
       outcome: 'done',
       ended: { at: ago(300), by: 'user', reason: null },
       summary: { text: t('已随 0.53.2 发布', 'Shipped in 0.53.2'), at: ago(310) },
     }),
     base('X-7', t('支持旧版 Windows 7', 'Support legacy Windows 7'), 12000, {
+      origin: 'other',
       outcome: 'dropped',
       ended: {
         at: ago(2000),
@@ -800,6 +822,7 @@ export function sampleIssueV2(now: number, lang: SampleLang, issueChat = false):
       },
     }),
     base('X-10', t('0.54 发布说明', '0.54 release notes'), 2100, {
+      origin: 'manager',
       outcome: 'merged',
       mergedInto: 'X-9',
       ended: { at: ago(20), by: 'manager', reason: t('与 X-9 重复', 'Duplicate of X-9') },
@@ -821,14 +844,24 @@ export function sampleIssueV2(now: number, lang: SampleLang, issueChat = false):
           'notifications',
           'search',
         ]
+  const activeFillerOrigins: readonly ManagerIssueOrigin[] = [
+    'manager',
+    'user',
+    'other',
+    'manager',
+    'user',
+  ]
   for (let i = 0; i < 40; i++) {
     const topic = topics[i % topics.length]!
+    const origin = activeFillerOrigins[i % activeFillerOrigins.length]!
     issues.push(
       base(
         `X-${30 + i}`,
         t(`${topic}：小问题 ${i + 1}`, `${topic}: small issue ${i + 1}`),
         30 + i * 20,
         {
+          author: i % 5 === 1 ? 'user' : 'manager',
+          origin,
           summary: { text: t(`在看${topic}`, `Looking at ${topic}`), at: ago(20 + i * 20) },
         },
       ),
@@ -836,12 +869,15 @@ export function sampleIssueV2(now: number, lang: SampleLang, issueChat = false):
   }
   for (let i = 0; i < 36; i++) {
     const topic = topics[(i + 3) % topics.length]!
+    const origin = MANAGER_ISSUE_ORIGINS[i % MANAGER_ISSUE_ORIGINS.length]!
     issues.push(
       base(
         `X-${100 + i}`,
         t(`${topic}：已处理 ${i + 1}`, `${topic}: handled ${i + 1}`),
         10000 + i * 60,
         {
+          author: origin === 'user' ? 'user' : 'manager',
+          origin,
           outcome: i % 5 === 4 ? 'dropped' : 'done',
           ended: {
             at: ago(3000 + i * 60),

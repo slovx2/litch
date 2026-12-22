@@ -484,3 +484,128 @@ test('issue/changed 带列表头：已加载的行就地换掉，不重读列表
     before,
   )
 })
+
+test('外部组场景：byOrigin 含外部、不受分块与 origins 筛选影响；origins 生效时不拆外部组', async () => {
+  const f = fixture({ issues: true, issueV2: true, issueChat: true })
+  f.managers.openBoard('m1', f.sink('m1'))
+  await f.managers.issueList('m1')
+  const counts = f.view()!.list.counts!
+  assert.ok(counts.byOrigin)
+  // byOrigin 聚合全部未结束 issue（含我的三组 + 外部折叠组）
+  const openAll = counts.waiting + counts.stuck + counts.active + (counts.external ?? 0)
+  const byOriginSum = Object.values(counts.byOrigin).reduce((a, b) => a + b, 0)
+  assert.equal(byOriginSum, openAll)
+
+  // 展开外部组和已结束组不改变 byOrigin
+  await f.managers.issueMore('m1', 'external')
+  await f.managers.issueMore('m1', 'ended')
+  assert.deepEqual(f.view()!.list.counts?.byOrigin, counts.byOrigin)
+
+  // 按 origins 筛选时：不拆外部组，不传 audience，且 byOrigin 仍反映全部未结束分布
+  await f.managers.issueList('m1', { origins: ['github'] })
+  assert.equal(f.view()!.list.external, null)
+  const lastQuery = f.requests.filter(({ method }) => method === M.query).at(-1)!
+    .params as ManagerIssueListParams
+  assert.deepEqual(lastQuery.origins, ['github'])
+  assert.equal(lastQuery.audience, undefined)
+  assert.deepEqual(f.view()!.list.counts?.byOrigin, counts.byOrigin)
+})
+
+test('旧设备未返回 byOrigin 时不伪造计数；新设备 update 改 origin 立即同步详情与列表', async () => {
+  const time = fakeClock()
+  const now = () => Math.floor(time.clock.now() / 1000)
+  const device = new FakeIssueDevice(sampleIssueV2(now(), 'zh-CN'), () => null, now)
+  let omitOriginCounts = true
+  const host: ManagersHost = {
+    clock: time.clock,
+    deviceId: 'local',
+    online: () => true,
+    supported: () => true,
+    features: () => ({ feedback: true, posts: true, ignore: true, issues: true, issueV2: true }),
+    request: (async (method: string, params: any) => {
+      if (method === M.query) {
+        const res = structuredClone(device.query(params as ManagerIssueListParams))
+        if (omitOriginCounts) delete res.counts.byOrigin
+        return res
+      }
+      if (method === MANAGER_ISSUE_METHOD.read) return structuredClone(device.read(params.id))
+      if (method === MANAGER_ISSUE_METHOD.update) {
+        const issue = device.issue(params.id)
+        const prev = issue.origin
+        if (params.patch?.origin) {
+          issue.origin = params.patch.origin
+          device.record(
+            issue,
+            'edited',
+            { kind: 'user' },
+            {
+              fields: ['origin'],
+              origin: { from: prev, to: issue.origin },
+            },
+          )
+        }
+        return structuredClone(device.read(params.id))
+      }
+      if (method === 'litch/manager/board/read')
+        return {
+          board: {
+            managerId: params.managerId,
+            situation: null,
+            decisions: [],
+            items: [],
+            lines: [],
+            activities: [],
+            changes: [],
+          },
+        }
+      throw new Error(`unexpected ${method}`)
+    }) as ManagersHost['request'],
+    fail: (error) => error as never,
+    changed() {},
+    log() {},
+  }
+  const managers = createManagers(host)
+  let view: ManagerBoardTopicView | undefined
+  managers.openBoard('m1', {
+    snapshot: (v: ManagerBoardTopicView) => {
+      view = v
+    },
+    delta: (ops: { view: ManagerBoardTopicView }[]) => {
+      for (const op of ops) view = op.view
+    },
+  } as unknown as HostSink)
+
+  const current = () => view
+  // 旧设备：不返回 byOrigin，核心绝不伪造
+  await managers.issueList('m1')
+  assert.equal(current()?.issuesV2?.list.counts?.byOrigin, undefined)
+
+  // 新设备：返回 byOrigin，且 update 改 origin 后详情立即反映最新 origin 与 revision
+  omitOriginCounts = false
+  await managers.issueList('m1', { origins: ['feishu'] }, true)
+  managers.issueWatch('m1', 'detail', ['X-15'])
+  await flush()
+  const before = current()!.issuesV2!.details['X-15']!.issue
+  assert.equal(before.origin, 'feishu')
+  const updated = await managers.issue(MANAGER_ISSUE_METHOD.update, {
+    managerId: 'm1',
+    id: 'X-15',
+    revision: before.revision,
+    patch: { origin: 'other' },
+    why: '归类修正',
+  })
+  assert.equal(updated.issue.origin, 'other')
+  assert.equal(current()!.issuesV2!.details['X-15']!.issue.origin, 'other')
+  assert.equal(current()!.issuesV2!.details['X-15']!.issue.revision, updated.issue.revision)
+  // 设备广播带最新 origin 的 head：X-15 从 feishu 筛选列表就地移出，byOrigin 同步
+  const head = device.head(device.issue('X-15'))
+  managers.notification('litch/manager/issue/changed', {
+    managerId: 'm1',
+    issueId: 'X-15',
+    revision: head.revision,
+    change: 'updated',
+    head,
+  })
+  assert.ok(!current()!.issuesV2!.list.groups.waiting.entries.some((one) => one.id === 'X-15'))
+  assert.ok((current()!.issuesV2!.list.counts?.byOrigin?.other ?? 0) > 0)
+})

@@ -6,12 +6,21 @@ import { emptyIssueList, type ManagerIssueListView } from '../src/model-manager-
 import { managerIssueQueryKey } from '../src/model-manager-issues.mjs'
 import {
   activeIssueFilterCount,
+  hasLegacyIssueFilters,
+  isExternalIssue,
+  isManagerProxyIssue,
   issueFilterKey,
+  issueFilterMatch,
   issueListParams,
+  issueOriginTotal,
   managerIssueRowBadge,
   managerIssueRowNote,
+  managerIssueRowTags,
   normalizeIssueFilter,
+  normalizeIssueOrigins,
   placeIssueHead,
+  sanitizeIssueListFilter,
+  splitExternalIssues,
 } from '../src/projection/manager-issue-v2-list.mjs'
 import {
   foldManagerIssueTimeline,
@@ -349,5 +358,236 @@ test('外部事件的说法：飞书不把原始引用写进句子，GitHub 用 
       'github.ci.pending',
       'github.ci.other',
     ],
+  )
+})
+
+test('来源筛选规范化、旧筛选清理与外部组拆分语义', () => {
+  assert.deepEqual(normalizeIssueOrigins(['other', 'github', 'feishu', 'github']), [
+    'feishu',
+    'github',
+    'other',
+  ])
+  assert.deepEqual(normalizeIssueOrigins(['feishu', 'github', 'user', 'manager', 'other']), [])
+  assert.deepEqual(normalizeIssueOrigins([]), [])
+
+  assert.deepEqual(
+    normalizeIssueFilter({ origins: ['user', 'feishu', 'user'], externalSources: true }),
+    { origins: ['feishu', 'user'], order: 'attention' },
+  )
+  assert.deepEqual(
+    normalizeIssueFilter({
+      origins: ['feishu', 'github', 'user', 'manager', 'other'],
+      externalSources: true,
+    }),
+    { order: 'attention' },
+  )
+  assert.equal(activeIssueFilterCount({ origins: ['feishu', 'github'] }), 1)
+  assert.equal(
+    activeIssueFilterCount({ origins: ['feishu', 'github', 'user', 'manager', 'other'] }),
+    0,
+  )
+  assert.equal(
+    issueFilterKey({ origins: ['user', 'feishu'] }),
+    issueFilterKey({ origins: ['feishu', 'user'] }),
+  )
+  assert.equal(
+    issueFilterKey({ origins: ['feishu', 'github', 'user', 'manager', 'other'] }),
+    issueFilterKey({}),
+  )
+
+  const legacy = {
+    states: ['waiting' as const],
+    origins: ['user' as const, 'feishu' as const],
+    needs: 'owned' as const,
+    sources: ['github' as const],
+    externalSources: true as const,
+    relatedTo: 'X-12' as const,
+    untriaged: true as const,
+    text: '  登录  ',
+    order: 'updated' as const,
+  }
+  assert.equal(hasLegacyIssueFilters(legacy), true)
+  const clean = sanitizeIssueListFilter(legacy)
+  assert.deepEqual(clean, {
+    states: ['waiting'],
+    origins: ['feishu', 'user'],
+    text: '登录',
+    order: 'updated',
+  })
+  assert.equal(hasLegacyIssueFilters(clean), false)
+
+  // origins 生效时不拆外部组，且不传 audience
+  assert.equal(splitExternalIssues({ origins: ['feishu'] }), false)
+  assert.equal(splitExternalIssues({}), true)
+  const params = issueListParams('m', { origins: ['other', 'feishu'] }, 'active', null, 30, true)
+  assert.deepEqual(params.origins, ['feishu', 'other'])
+  assert.equal(params.audience, undefined)
+
+  // isExternalIssue 只看真实外部关联 sources 与 userInvolved，不把 origin 当外部关联
+  assert.equal(
+    isExternalIssue(head('X-1', { origin: 'feishu', sources: [], userInvolved: false })),
+    false,
+  )
+  assert.equal(
+    isExternalIssue(head('X-1', { origin: 'user', sources: ['github'], userInvolved: false })),
+    true,
+  )
+})
+
+test('来源匹配、经理代建、byOrigin 合计与就地更新（旧设备不伪造）', () => {
+  assert.equal(
+    issueFilterMatch(head('X-1', { origin: 'feishu' }), { origins: ['feishu', 'github'] }),
+    true,
+  )
+  assert.equal(issueFilterMatch(head('X-1', { origin: 'user' }), { origins: ['feishu'] }), false)
+  // 旧设备缺省 origin 时返回 null（交给缓存重读），不臆造
+  assert.equal(issueFilterMatch(head('X-1'), { origins: ['other'] }), null)
+
+  assert.equal(isManagerProxyIssue({ author: 'manager', origin: 'user' }), true)
+  assert.equal(isManagerProxyIssue({ author: { kind: 'manager' }, origin: 'user' }), true)
+  assert.equal(isManagerProxyIssue({ author: 'user', origin: 'user' }), false)
+  assert.equal(isManagerProxyIssue({ author: 'manager', origin: 'manager' }), false)
+  const tags = managerIssueRowTags(
+    head('X-1', { author: 'manager', origin: 'user', sources: ['github'] }),
+  )
+  assert.equal(tags.origin, 'user')
+  assert.equal(tags.createdByManagerForUser, true)
+  assert.deepEqual(tags.sources, ['github'])
+
+  assert.equal(issueOriginTotal(undefined), null)
+  assert.equal(issueOriginTotal({ feishu: 1, github: 2 }), null)
+  assert.equal(issueOriginTotal({ feishu: 1, github: 2, user: 3, manager: 4, other: 5 }), 15)
+
+  // 旧设备无 byOrigin 时，placeIssueHead 绝不伪造 byOrigin
+  const legacyMoved = placeIssueHead(list(), head('X-1', { origin: 'user', stateSince: 950 }))!
+  assert.equal(legacyMoved.counts?.byOrigin, undefined)
+
+  // 有 byOrigin 时：改来源在全量列表原地更新，在来源筛选列表进出并同步全量 byOrigin
+  const baseWithOrigin: ManagerIssueListView = {
+    ...list(),
+    groups: {
+      ...list().groups,
+      active: {
+        entries: [
+          head('X-2', { origin: 'manager', stateSince: 900 }),
+          head('X-3', { origin: 'user', stateSince: 800 }),
+        ],
+        total: 2,
+        nextCursor: null,
+        loaded: true,
+      },
+    },
+    counts: {
+      ...counts,
+      active: 2,
+      byOrigin: { feishu: 1, github: 0, user: 1, manager: 1, other: 0 },
+    },
+  }
+  const sameGroup = placeIssueHead(
+    baseWithOrigin,
+    head('X-2', { origin: 'user', stateSince: 900 }),
+  )!
+  assert.equal(sameGroup.groups.active.entries[0]?.origin, 'user')
+  assert.deepEqual(sameGroup.counts?.byOrigin, {
+    feishu: 1,
+    github: 0,
+    user: 2,
+    manager: 0,
+    other: 0,
+  })
+
+  // 在 origins:['manager'] 筛选下改出筛选：移出列表，且 byOrigin 仍准确反映全部未结束
+  const filteredOut = placeIssueHead(
+    {
+      ...baseWithOrigin,
+      filter: { origins: ['manager'], order: 'attention' },
+      groups: {
+        ...baseWithOrigin.groups,
+        active: {
+          entries: [head('X-2', { origin: 'manager', stateSince: 900 })],
+          total: 1,
+          nextCursor: null,
+          loaded: true,
+        },
+      },
+      counts: {
+        ...counts,
+        active: 1,
+        byOrigin: { feishu: 1, github: 0, user: 1, manager: 1, other: 0 },
+      },
+    },
+    head('X-2', { origin: 'other', stateSince: 900 }),
+  )!
+  assert.deepEqual(filteredOut.groups.active.entries, [])
+  assert.equal(filteredOut.counts?.active, 0)
+  assert.deepEqual(filteredOut.counts?.byOrigin, {
+    feishu: 1,
+    github: 0,
+    user: 1,
+    manager: 0,
+    other: 1,
+  })
+
+  // 在 origins:['other'] 筛选下从 known 改入筛选：插入列表并更新 byOrigin
+  const prevX2 = head('X-2', { origin: 'manager', stateSince: 900 })
+  const filteredIn = placeIssueHead(
+    {
+      ...baseWithOrigin,
+      filter: { origins: ['other'], order: 'attention' },
+      groups: {
+        ...baseWithOrigin.groups,
+        active: { entries: [], total: 0, nextCursor: null, loaded: true },
+      },
+      counts: {
+        ...counts,
+        active: 0,
+        byOrigin: { feishu: 1, github: 0, user: 1, manager: 1, other: 0 },
+      },
+    },
+    head('X-2', { origin: 'other', stateSince: 900 }),
+    false,
+    prevX2,
+  )!
+  assert.deepEqual(
+    filteredIn.groups.active.entries.map((one) => one.id),
+    ['X-2'],
+  )
+  assert.equal(filteredIn.counts?.active, 1)
+  assert.deepEqual(filteredIn.counts?.byOrigin, {
+    feishu: 1,
+    github: 0,
+    user: 1,
+    manager: 0,
+    other: 1,
+  })
+
+  // 关闭（open -> ended）扣除 byOrigin，重开（ended -> open）加回 byOrigin
+  const closed = placeIssueHead(
+    baseWithOrigin,
+    head('X-2', { origin: 'manager', state: 'ended', stateWhy: 'done', outcome: 'done' }),
+  )!
+  assert.equal(closed.counts?.byOrigin?.manager, 0)
+  const reopened = placeIssueHead(
+    closed,
+    head('X-2', { origin: 'manager', state: 'active', stateWhy: 'recent', stateSince: 2000 }),
+    false,
+    head('X-2', { origin: 'manager', state: 'ended', stateWhy: 'done', outcome: 'done' }),
+  )!
+  assert.equal(reopened.counts?.byOrigin?.manager, 1)
+})
+
+test('时间线折叠：含 origin 的 edited 单独呈现，不并入 minor 折叠', () => {
+  const rows = foldManagerIssueTimeline([
+    event(6, 'edited', { fields: ['title'] }),
+    event(5, 'edited', { fields: ['body'] }),
+    event(4, 'edited', { fields: ['origin'], origin: { from: 'manager', to: 'user' } }),
+    event(3, 'edited', { fields: ['title'] }),
+    event(2, 'related_changed'),
+  ])
+  assert.deepEqual(
+    rows.map((row) =>
+      row.kind === 'event' ? `event:${row.event.seq}` : `${row.kind}:${row.events.length}`,
+    ),
+    ['minor:2', 'event:4', 'minor:2'],
   )
 })

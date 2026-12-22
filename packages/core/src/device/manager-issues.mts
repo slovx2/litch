@@ -6,6 +6,7 @@ import {
 } from '../../../protocol/src/manager-issues.mjs'
 import type { ManagerIssuesView } from '../model-manager-issues.mjs'
 import { managerIssueQueryKey } from '../model-manager-issues.mjs'
+import { projectIssueContents, projectIssueV2Fields } from '../projection/manager-issue-v2.mjs'
 import {
   projectManagerIssue,
   projectManagerIssuePage,
@@ -320,12 +321,16 @@ export class ManagerIssueCache {
       this.publish(this.view)
       return { page } as ManagerIssueRequests[M]['result']
     }
-    const issue = projectManagerIssue(result.issue)
+    const issue = result.issue.state
+      ? projectIssueV2Fields(projectManagerIssue(result.issue))
+      : projectManagerIssue(result.issue)
+    const contents = result.contents ? projectIssueContents(result.contents) : undefined
+    const detail = { issue, ...(contents ? { contents } : {}) } as ManagerIssueRequests[M]['result']
     if (mine !== this.epoch) {
       if (method !== METHOD.read && method !== METHOD.seen) {
         void this.refresh().catch((error) => this.host.log(String(error)))
       }
-      return { issue } as ManagerIssueRequests[M]['result']
+      return detail
     }
     this.view = { ...this.view, details: { ...this.view.details, [issue.id]: issue } }
     this.stale.ids.delete(issue.id)
@@ -334,6 +339,6 @@ export class ManagerIssueCache {
     this.publish(this.view)
     if (method !== METHOD.read && method !== METHOD.seen)
       void this.refresh().catch((error) => this.host.log(String(error)))
-    return { issue } as ManagerIssueRequests[M]['result']
+    return detail
   }
 }

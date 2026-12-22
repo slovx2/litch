@@ -18,6 +18,7 @@ import type {
   ManagerIssueMoveParams,
   ManagerIssueNumber,
   ManagerIssueOpenState,
+  ManagerIssueOrigin,
   ManagerIssueRelateParams,
   ManagerIssueReopenParams,
   ManagerIssueSource,
@@ -34,28 +35,31 @@ import type {
 import type { ManagerPostId } from '../../protocol/src/manager-posts.mjs'
 
 export type { ManagerChatMark, ManagerChatTarget } from '../../protocol/src/manager-issue-chat.mjs'
-export type {
-  ManagerChatMessageRef,
-  ManagerIssueCaptureMark,
-  ManagerIssueContents,
-  ManagerIssueEvent,
-  ManagerIssueEventKind,
-  ManagerIssueHeadV2,
-  ManagerIssueLine,
-  ManagerIssueListCounts,
-  ManagerIssueListOrder,
-  ManagerIssueMembership,
-  ManagerIssueNeed,
-  ManagerIssueNumber,
-  ManagerIssueOpenState,
-  ManagerIssueOutcome,
-  ManagerIssueSource,
-  ManagerIssueState,
-  ManagerIssueStateWhy,
-  ManagerIssueTimelinePage,
-  ManagerIssueUnassignedEntry,
-  ManagerIssueWait,
-  ManagerTodo,
+export {
+  isManagerIssueOrigin,
+  MANAGER_ISSUE_ORIGINS,
+  type ManagerChatMessageRef,
+  type ManagerIssueCaptureMark,
+  type ManagerIssueContents,
+  type ManagerIssueEvent,
+  type ManagerIssueEventKind,
+  type ManagerIssueHeadV2,
+  type ManagerIssueLine,
+  type ManagerIssueListCounts,
+  type ManagerIssueListOrder,
+  type ManagerIssueMembership,
+  type ManagerIssueNeed,
+  type ManagerIssueNumber,
+  type ManagerIssueOpenState,
+  type ManagerIssueOrigin,
+  type ManagerIssueOutcome,
+  type ManagerIssueSource,
+  type ManagerIssueState,
+  type ManagerIssueStateWhy,
+  type ManagerIssueTimelinePage,
+  type ManagerIssueUnassignedEntry,
+  type ManagerIssueWait,
+  type ManagerTodo,
 } from '../../protocol/src/manager-issue-v2.mjs'
 
 /** 列表的分组，顺序即显示顺序（外部待分拣由外部来源的话题给）。 */
@@ -77,12 +81,16 @@ export const MANAGER_ISSUE_OPEN_GROUPS: readonly ManagerIssueOpenState[] = [
 /**
  * 列表筛选（按设备 + 经理记住，见 managers.issues.query）。字段与 issues/query 同义：
  * states 只作用于三个未结束分组（已结束组照常显示）；其余筛选对未结束、已结束都生效。
+ * 新工具栏只保留 text、states、origins、order；needs/sources/externalSources/relatedTo/untriaged
+ * 仅保留给程序化筛选，UI 读写时应使用 sanitizeIssueListFilter 清理旧记忆字段。
  */
 export interface ManagerIssueFilter {
   states?: ManagerIssueOpenState[]
+  /** 单一来源多选（OR）；空数组或全选五类等价于不限。 */
+  origins?: ManagerIssueOrigin[]
   needs?: 'any' | 'owned' | 'relatedOnly'
   sources?: (ManagerIssueSource | 'none')[]
-  /** “外部”来源选项；发给设备时展开为 GitHub 和飞书。 */
+  /** 旧“外部”来源选项；发给设备时展开为 GitHub 和飞书，已由 origins 替代。 */
   externalSources?: true
   relatedTo?: ManagerIssueNumber
   untriaged?: true

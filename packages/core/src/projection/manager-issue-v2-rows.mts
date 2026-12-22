@@ -29,7 +29,9 @@ export type ManagerIssueTimelineRow =
       events: DiscussionEvent[]
     }
 
-const MINOR = new Set(['edited', 'related_changed'])
+const isMinorEvent = (event: ManagerIssueEvent): boolean =>
+  event.kind === 'related_changed' ||
+  (event.kind === 'edited' && !event.body.fields.includes('origin'))
 const TODOS = new Set(['todo_added', 'todo_closed'])
 
 /** 按给定次序（时间线分页是新在前）折叠；不改变事件先后 */
@@ -81,10 +83,14 @@ export function foldManagerIssueTimeline(
         at = end
         continue
       }
-    } else if (MINOR.has(event.kind) || TODOS.has(event.kind)) {
-      const set = MINOR.has(event.kind) ? MINOR : TODOS
-      while (end < events.length && set.has(events[end]!.kind)) end++
-      if (set === TODOS) {
+    } else if (isMinorEvent(event) || TODOS.has(event.kind)) {
+      const todos = TODOS.has(event.kind)
+      while (
+        end < events.length &&
+        (todos ? TODOS.has(events[end]!.kind) : isMinorEvent(events[end]!))
+      )
+        end++
+      if (todos) {
         rows.push({ kind: 'todos', events: events.slice(at, end) })
         at = end
         continue

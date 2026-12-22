@@ -7,6 +7,7 @@ import { managerRequestStatus } from '../../../protocol/src/manager.mjs'
 import {
   ISSUE_IDLE_SECONDS,
   isManagerIssueNumber,
+  isManagerIssueOrigin,
   legacyIssueStatus,
   MANAGER_ISSUE_CAPTURE_TITLE_LIMIT,
   MANAGER_ISSUE_DETAIL_EVENTS,
@@ -26,6 +27,7 @@ import {
   type ManagerIssueMembership,
   type ManagerIssueNumber,
   type ManagerIssueOpenState,
+  type ManagerIssueOrigin,
   type ManagerIssueStateWhy,
   type ManagerIssueUnassignedEntry,
   parseManagerIssueChatTimelineCursor,
@@ -36,7 +38,7 @@ import type { ManagerPostId } from '../../../protocol/src/manager-posts.mjs'
 import { ChannelError } from '../channel/protocol.mjs'
 import type { ManagerBoardView } from '../model-manager.mjs'
 import { compareManagerIssueEvents } from '../projection/manager-issue-chat.mjs'
-import { isExternalIssue } from '../projection/manager-issue-v2-list.mjs'
+import { isExternalIssue, normalizeIssueOrigins } from '../projection/manager-issue-v2-list.mjs'
 import { type IssueV2Seed, type IssueV2SeedIssue, seedEvents } from './sample-issue-v2.mjs'
 
 export interface FakeIssue extends Omit<IssueV2SeedIssue, 'events'> {
@@ -247,6 +249,7 @@ export class FakeIssueDevice {
       id: issue.id,
       title: issue.title,
       author: issue.author,
+      origin: issue.origin,
       revision: issue.revision,
       createdAt: issue.createdAt,
       updatedAt: this.lastActivity(issue),
@@ -281,7 +284,7 @@ export class FakeIssueDevice {
 
   // ---------- 列表 ----------
 
-  private matches(head: ManagerIssueHeadV2, issue: FakeIssue, p: ManagerIssueListParams) {
+  private matchesBase(head: ManagerIssueHeadV2, issue: FakeIssue, p: ManagerIssueListParams) {
     if (p.needs === 'any' && !head.needs.count) return false
     if (p.needs === 'owned' && head.needs.count === head.needs.related) return false
     if (p.needs === 'relatedOnly' && (!head.needs.related || head.needs.related < head.needs.count))
@@ -308,10 +311,28 @@ export class FakeIssueDevice {
   }
 
   query(p: ManagerIssueListParams) {
+    if (
+      p.origins !== undefined &&
+      (!Array.isArray(p.origins) || !p.origins.every(isManagerIssueOrigin))
+    )
+      throw new ChannelError('invalid', 'Invalid origins.')
+    const origins = normalizeIssueOrigins(p.origins)
     const now = this.now()
-    const rows = [...this.issues.values()]
+    const baseRows = [...this.issues.values()]
       .map((issue) => ({ issue, head: this.head(issue, now) }))
-      .filter(({ head, issue }) => this.matches(head, issue, p))
+      .filter(({ head, issue }) => this.matchesBase(head, issue, p))
+    const byOrigin: Record<ManagerIssueOrigin, number> = {
+      feishu: 0,
+      github: 0,
+      user: 0,
+      manager: 0,
+      other: 0,
+    }
+    for (const { head } of baseRows)
+      if (head.state !== 'ended' && head.origin) byOrigin[head.origin]++
+    const rows = origins.length
+      ? baseRows.filter(({ issue }) => origins.includes(issue.origin))
+      : baseRows
     const unassigned = this.unassignedEntries()
     const counts: ManagerIssueListCounts = {
       waiting: 0,
@@ -323,9 +344,18 @@ export class FakeIssueDevice {
         .length,
       untriaged: 0,
       needsYou: this.needsYou(),
+      byOrigin,
       ...(this.issueChat ? { external: 0 } : {}),
     }
-    const audience = this.issueChat && p.scope === 'open' ? p.audience : undefined
+    const audience =
+      this.issueChat &&
+      p.scope === 'open' &&
+      !origins.length &&
+      !p.sources?.length &&
+      !p.relatedTo &&
+      !p.text
+        ? p.audience
+        : undefined
     const matchesAudience = (head: ManagerIssueHeadV2) =>
       !audience || (audience === 'mine' ? !isExternalIssue(head) : isExternalIssue(head))
     for (const { head } of rows) {

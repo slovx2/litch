@@ -7,8 +7,18 @@ import type {
   ManagerIssuePage,
   ManagerRequestIssueStatus,
 } from '../../protocol/src/manager-issues.mjs'
-import { createMockCore } from '../src/mock/mock-core.mjs'
-import type { ManagerBoardTopicView } from '../src/model-manager.mjs'
+import {
+  createMockCore,
+  isManagerIssueOrigin,
+  isManagerProxyIssue,
+  issueOriginTotal,
+  MANAGER_ISSUE_ORIGINS,
+  type ManagerBoardTopicView,
+  type ManagerIssueFilter,
+  type ManagerIssueOrigin,
+  normalizeIssueFilter,
+  sanitizeIssueListFilter,
+} from '../src/index.mjs'
 import { fakeClock } from './helpers.mjs'
 
 const flush = async () => {
@@ -211,6 +221,51 @@ test('详情的外部一节与对话里的编号：X-12 带 GitHub 引用与接�
       ids: ['X-12', 'X-999', 'D-15'],
     })) as { ids: string[] }
     assert.deepEqual(resolved.ids, ['X-12', 'D-15'])
+  } finally {
+    f.stop()
+  }
+})
+
+test('@litch/core 导出来源契约与通道 update(patch.origin) 端到端联动', async () => {
+  assert.deepEqual(MANAGER_ISSUE_ORIGINS, ['feishu', 'github', 'user', 'manager', 'other'])
+  assert.equal(isManagerIssueOrigin('feishu'), true)
+  assert.equal(isManagerIssueOrigin('invalid'), false)
+  const filter: ManagerIssueFilter = sanitizeIssueListFilter({
+    origins: ['user', 'feishu'],
+    externalSources: true,
+    untriaged: true,
+  })
+  assert.deepEqual(normalizeIssueFilter(filter), {
+    origins: ['feishu', 'user'],
+    order: 'attention',
+  })
+
+  const f = open(true)
+  try {
+    await f.run('managers.issues.query', { filter: { origins: ['user'] } })
+    await flush()
+    const list = f.board()?.issuesV2?.list
+    assert.ok(list?.counts?.byOrigin)
+    const total = issueOriginTotal(list.counts.byOrigin)
+    assert.ok(total !== null && total > 0)
+    const x16 = list.groups.waiting.entries.find((one) => one.id === 'X-16')!
+    assert.equal(x16.origin, 'user')
+    assert.equal(isManagerProxyIssue(x16), true)
+
+    await f.run('managers.issue.watch', { watcher: 'w', ids: ['X-16'] })
+    await flush()
+    const detail = f.board()?.issuesV2?.details['X-16']
+    assert.ok(detail)
+    const nextOrigin: ManagerIssueOrigin = 'other'
+    await f.run('managers.issue.update', {
+      id: 'X-16',
+      revision: detail.issue.revision,
+      patch: { origin: nextOrigin },
+      why: '改来源测试',
+    })
+    await flush()
+    assert.equal(f.board()?.issuesV2?.details['X-16']?.issue.origin, 'other')
+    assert.ok(!f.board()?.issuesV2?.list.groups.waiting.entries.some((one) => one.id === 'X-16'))
   } finally {
     f.stop()
   }
