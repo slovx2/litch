@@ -72,8 +72,90 @@ export interface DirectWsAuthOptions {
   readonly maxTtlSec?: number
   /** 必须包含的最小 scopes */
   readonly requiredScopes?: readonly string[]
+  /**
+   * 允许赋予远端拥有者设备管理员权限（deviceAdmin = true）的 scope 白名单。
+   * 默认为空数组（fail-closed）：未显式配置时，任何直连 WSS 连接一律保持 deviceAdmin = false。
+   */
+  readonly adminScopes?: readonly string[]
   /** 测试用时钟（毫秒） */
   readonly now?: () => number
+}
+
+/** 直连 WSS 连接的设备管理员授权判定结果 */
+export interface DirectWsAdminGrant {
+  readonly deviceAdmin: boolean
+  readonly matchedScopes: readonly string[]
+}
+
+/** 判断单个 scope 是否属于受限会话通道（受限通道绝不可获得设备管理员权限） */
+export function isRestrictedDirectWsScope(scope: string): boolean {
+  const normalized = scope.trim().toLowerCase()
+  return (
+    normalized === 'restricted' ||
+    normalized.startsWith('restricted:') ||
+    normalized.endsWith(':restricted')
+  )
+}
+
+/** 规范化配置的 adminScopes（支持逗号分隔、去空白、去重、过滤空项） */
+export function normalizeDirectWsAdminScopes(scopes?: readonly string[]): string[] {
+  if (!scopes || scopes.length === 0) return []
+  const seen = new Set<string>()
+  const normalized: string[] = []
+  for (const raw of scopes) {
+    for (const part of raw.split(',')) {
+      const scope = part.trim()
+      if (!scope || seen.has(scope)) continue
+      seen.add(scope)
+      normalized.push(scope)
+    }
+  }
+  return normalized
+}
+
+/**
+ * 判定已验签的直连 WSS 主体是否可获得设备管理员权限（fail-closed）：
+ * 1. adminScopes 非空（未显式配置时一律拒绝）；
+ * 2. 连接不属于受限会话通道（restricted/session_mode/受限 scope 一律拒绝）；
+ * 3. 主体 role 严格为 'owner'；
+ * 4. 主体 scopes 包含至少一个已配置的非受限 adminScope。
+ */
+export function evaluateDirectWsDeviceAdmin(
+  principal: DirectWsPrincipal,
+  adminScopes?: readonly string[],
+): DirectWsAdminGrant {
+  const configured = normalizeDirectWsAdminScopes(adminScopes).filter(
+    (scope) => !isRestrictedDirectWsScope(scope),
+  )
+  if (configured.length === 0) return { deviceAdmin: false, matchedScopes: [] }
+  if (
+    principal.restricted === true ||
+    principal.session_mode?.trim().toLowerCase() === 'restricted' ||
+    principal.scopes.some(isRestrictedDirectWsScope)
+  ) {
+    return { deviceAdmin: false, matchedScopes: [] }
+  }
+  if (principal.role !== 'owner') return { deviceAdmin: false, matchedScopes: [] }
+  const matchedScopes = configured.filter((scope) => principal.scopes.includes(scope))
+  if (matchedScopes.length === 0) return { deviceAdmin: false, matchedScopes: [] }
+  return { deviceAdmin: true, matchedScopes }
+}
+
+/** 审计日志中对 principal.sub / userId 脱敏，并剥离控制字符防止日志注入 */
+export function maskPrincipalSub(sub: string): string {
+  const clean = sub.replace(/[\x00-\x1f\x7f]+/g, '').trim()
+  if (!clean || clean.length <= 2) return '***'
+  if (clean.length <= 6) return `${clean[0]}***${clean[clean.length - 1]}`
+  return `${clean.slice(0, 3)}***${clean.slice(-3)}`
+}
+
+/** 格式化审计日志中的 scope 列表（仅输出清洗后的能力名，绝不含令牌或密钥） */
+export function formatAuditScopes(scopes: readonly string[]): string {
+  const clean = scopes
+    .map((scope) => scope.replace(/[\x00-\x1f\x7f]+/g, '').trim())
+    .filter(Boolean)
+    .slice(0, 16)
+  return clean.length > 0 ? clean.join(',') : '(none)'
 }
 
 export class DirectWsAuthError extends Error {
@@ -500,6 +582,7 @@ export class DirectWsTokenVerifier {
   private jwksKeys: ResolvedIssuerKey[] = []
   private readonly allowedIssuers: ReadonlySet<string> | null
   private readonly requiredScopes: readonly string[]
+  private readonly adminScopes: readonly string[]
   private readonly jwksUrl: string | undefined
   private readonly fetchJwks: ((signal: AbortSignal) => Promise<unknown>) | undefined
   private readonly jwksCooldownMs: number
@@ -525,6 +608,9 @@ export class DirectWsTokenVerifier {
         ? new Set(options.allowedIssuers)
         : null
     this.requiredScopes = options.requiredScopes ?? []
+    this.adminScopes = normalizeDirectWsAdminScopes(options.adminScopes).filter(
+      (scope) => !isRestrictedDirectWsScope(scope),
+    )
     this.jwksUrl = options.jwksUrl
     this.fetchJwks = options.fetchJwks
     this.jwksCooldownMs = options.jwksRefreshMinIntervalMs ?? 30_000
@@ -540,6 +626,11 @@ export class DirectWsTokenVerifier {
 
   private allKeys(): ResolvedIssuerKey[] {
     return [...this.staticKeys, ...this.jwksKeys]
+  }
+
+  /** 按当前配置的 adminScopes 判定已验签主体是否获得设备管理员权限（默认关闭） */
+  evaluateDeviceAdmin(principal: DirectWsPrincipal): DirectWsAdminGrant {
+    return evaluateDirectWsDeviceAdmin(principal, this.adminScopes)
   }
 
   private candidatesFor(kid: string | undefined, iss: string): ResolvedIssuerKey[] {
@@ -639,6 +730,9 @@ export class DirectWsTokenVerifier {
     const iat = payload.iat
     const exp = payload.exp
     const rawScopes = payload.scopes
+    const rawSessionModeSnake = payload.session_mode
+    const rawSessionModeCamel = payload.sessionMode
+    const rawRestricted = payload.restricted
 
     if (!iss || !sub || !tenantId || !aud || !role || !jti || jti.length > 256) {
       throw new DirectWsAuthError(
@@ -646,6 +740,39 @@ export class DirectWsTokenVerifier {
         'Token is missing required claims (iss, sub, tenant_id, aud, role, jti).',
       )
     }
+    if (
+      rawSessionModeSnake !== undefined &&
+      (typeof rawSessionModeSnake !== 'string' || !rawSessionModeSnake.trim())
+    ) {
+      throw new DirectWsAuthError(
+        'invalid_token',
+        'Token session_mode claim must be a non-empty string.',
+      )
+    }
+    if (
+      rawSessionModeCamel !== undefined &&
+      (typeof rawSessionModeCamel !== 'string' || !rawSessionModeCamel.trim())
+    ) {
+      throw new DirectWsAuthError(
+        'invalid_token',
+        'Token sessionMode claim must be a non-empty string.',
+      )
+    }
+    const sessionModeSnake =
+      typeof rawSessionModeSnake === 'string' ? rawSessionModeSnake.trim() : undefined
+    const sessionModeCamel =
+      typeof rawSessionModeCamel === 'string' ? rawSessionModeCamel.trim() : undefined
+    if (sessionModeSnake && sessionModeCamel && sessionModeSnake !== sessionModeCamel) {
+      throw new DirectWsAuthError(
+        'invalid_token',
+        'Token session_mode and sessionMode claims must match.',
+      )
+    }
+    const sessionMode = sessionModeSnake ?? sessionModeCamel
+    if (rawRestricted !== undefined && typeof rawRestricted !== 'boolean') {
+      throw new DirectWsAuthError('invalid_token', 'Token restricted claim must be a boolean.')
+    }
+    const restricted = rawRestricted === true
     if (
       !Array.isArray(rawScopes) ||
       rawScopes.some((item) => typeof item !== 'string' || !item.trim())
@@ -748,6 +875,8 @@ export class DirectWsTokenVerifier {
       jti,
       iat,
       exp,
+      ...(sessionMode ? { session_mode: sessionMode } : {}),
+      ...(restricted ? { restricted: true } : {}),
     }
   }
 }

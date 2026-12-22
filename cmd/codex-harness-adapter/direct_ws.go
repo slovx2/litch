@@ -17,17 +17,18 @@ import (
 // directWsOptions 保存可选直连 WSS/TLS 入口的命令行参数。
 // 默认全部为空，不向设备进程透传任何 --direct-ws-* 参数，保持默认不监听。
 type directWsOptions struct {
-	bindSet    bool
-	bind       string
-	portSet    bool
-	port       int
-	jwksURL    string
-	issuerKeys []string
-	issuers    []string
+	bindSet     bool
+	bind        string
+	portSet     bool
+	port        int
+	jwksURL     string
+	issuerKeys  []string
+	issuers     []string
+	adminScopes []string
 }
 
 func (d directWsOptions) enabled() bool {
-	return d.bindSet || d.portSet || d.jwksURL != "" || len(d.issuerKeys) > 0 || len(d.issuers) > 0
+	return d.bindSet || d.portSet || d.jwksURL != "" || len(d.issuerKeys) > 0 || len(d.issuers) > 0 || len(d.adminScopes) > 0
 }
 
 // arguments 按固定顺序输出显式提供的 --direct-ws-* 参数；未启用时返回 nil。
@@ -52,6 +53,9 @@ func (d directWsOptions) arguments() []string {
 	}
 	for _, issuer := range d.issuers {
 		args = append(args, "--direct-ws-issuer", issuer)
+	}
+	for _, scope := range d.adminScopes {
+		args = append(args, "--direct-ws-admin-scope", scope)
 	}
 	return args
 }
@@ -81,11 +85,12 @@ func (f *directWsListFlag) Set(value string) error {
 }
 
 type directWsFlags struct {
-	bind       directWsStringFlag
-	port       directWsStringFlag
-	jwksURL    directWsStringFlag
-	issuerKeys directWsListFlag
-	issuers    directWsListFlag
+	bind        directWsStringFlag
+	port        directWsStringFlag
+	jwksURL     directWsStringFlag
+	issuerKeys  directWsListFlag
+	issuers     directWsListFlag
+	adminScopes directWsListFlag
 }
 
 func registerDirectWsFlags(flags *flag.FlagSet) *directWsFlags {
@@ -95,11 +100,12 @@ func registerDirectWsFlags(flags *flag.FlagSet) *directWsFlags {
 	flags.Var(&raw.jwksURL, "direct-ws-jwks-url", tr("可选直连 WSS 控制面 JWKS 刷新地址（非回环地址须使用 https）", "optional control-plane JWKS URL for direct WSS (must use https unless loopback)"))
 	flags.Var(&raw.issuerKeys, "direct-ws-issuer-key", tr("可选直连 WSS 静态 Ed25519 公钥（[kid=]base64url，可重复）", "optional static Ed25519 public key for direct WSS ([kid=]base64url, repeatable)"))
 	flags.Var(&raw.issuers, "direct-ws-issuer", tr("可选直连 WSS 允许签发者（可重复）", "optional allowed issuer for direct WSS (repeatable)"))
+	flags.Var(&raw.adminScopes, "direct-ws-admin-scope", tr("可选直连 WSS 远端拥有者管理员 scope（可重复或逗号分隔；默认关闭）", "optional admin scope for remote direct WSS owner connections (repeatable or comma-separated; off by default)"))
 	return raw
 }
 
 func (f *directWsFlags) validate() (directWsOptions, error) {
-	hasAny := f.bind.set || f.port.set || f.jwksURL.set || len(f.issuerKeys.values) > 0 || len(f.issuers.values) > 0
+	hasAny := f.bind.set || f.port.set || f.jwksURL.set || len(f.issuerKeys.values) > 0 || len(f.issuers.values) > 0 || len(f.adminScopes.values) > 0
 	if !hasAny {
 		return directWsOptions{}, nil
 	}
@@ -141,6 +147,20 @@ func (f *directWsFlags) validate() (directWsOptions, error) {
 			return directWsOptions{}, err
 		}
 		out.issuers = append(out.issuers, issuer)
+	}
+	seenAdminScopes := map[string]struct{}{}
+	for _, rawScope := range f.adminScopes.values {
+		scopes, err := validateDirectWsAdminScope(rawScope)
+		if err != nil {
+			return directWsOptions{}, err
+		}
+		for _, scope := range scopes {
+			if _, exists := seenAdminScopes[scope]; exists {
+				continue
+			}
+			seenAdminScopes[scope] = struct{}{}
+			out.adminScopes = append(out.adminScopes, scope)
+		}
 	}
 	return out, nil
 }
@@ -334,4 +354,28 @@ func validateDirectWsIssuer(raw string) (string, error) {
 		return "", fmt.Errorf(tr("--direct-ws-issuer 无效: %q", "--direct-ws-issuer is invalid: %q"), raw)
 	}
 	return value, nil
+}
+
+func isRestrictedDirectWsScope(scope string) bool {
+	lower := strings.ToLower(strings.TrimSpace(scope))
+	return lower == "restricted" || strings.HasPrefix(lower, "restricted:") || strings.HasSuffix(lower, ":restricted")
+}
+
+func validateDirectWsAdminScope(raw string) ([]string, error) {
+	if hasControlChar(raw) || strings.TrimSpace(raw) == "" {
+		return nil, fmt.Errorf(tr("--direct-ws-admin-scope 无效: %q", "--direct-ws-admin-scope is invalid: %q"), raw)
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		scope := strings.TrimSpace(part)
+		if scope == "" || hasControlOrSpace(scope) {
+			return nil, fmt.Errorf(tr("--direct-ws-admin-scope 包含无效 scope: %q", "--direct-ws-admin-scope contains an invalid scope: %q"), raw)
+		}
+		if isRestrictedDirectWsScope(scope) {
+			return nil, fmt.Errorf(tr("--direct-ws-admin-scope 不能使用受限会话 scope: %q", "--direct-ws-admin-scope must not use a restricted scope: %q"), scope)
+		}
+		out = append(out, scope)
+	}
+	return out, nil
 }

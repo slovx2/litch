@@ -26,6 +26,7 @@ func TestDeviceStartForwardsDirectWsOptionsToDeviceAndRestart(t *testing.T) {
 		"--direct-ws-issuer-key", "k1=" + key1,
 		"--direct-ws-issuer-key", key2,
 		"--direct-ws-issuer", "https://cp.example.com",
+		"--direct-ws-admin-scope", "device:admin",
 	}
 	args := deviceStartArguments(cfg, append([]string{"--ssh=off"}, directArgs...)...)
 

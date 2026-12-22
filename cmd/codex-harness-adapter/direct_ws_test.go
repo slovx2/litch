@@ -86,6 +86,8 @@ func TestDirectWsParsingOrderAndCommandForwarding(t *testing.T) {
 		"--direct-ws-bind", "0.0.0.0",
 		"--direct-ws-issuer-key", key2,
 		"--direct-ws-issuer", "https://cp-b.example.com",
+		"--direct-ws-admin-scope", "device:admin,ops:admin",
+		"--direct-ws-admin-scope", "device:admin",
 	})
 	if err != nil {
 		t.Fatalf("合法直连 WSS 参数解析失败: %v", err)
@@ -98,6 +100,8 @@ func TestDirectWsParsingOrderAndCommandForwarding(t *testing.T) {
 		"--direct-ws-issuer-key", key2,
 		"--direct-ws-issuer", "https://cp-a.example.com",
 		"--direct-ws-issuer", "https://cp-b.example.com",
+		"--direct-ws-admin-scope", "device:admin",
+		"--direct-ws-admin-scope", "ops:admin",
 	}
 	if got := cfg.directWs.arguments(); !reflect.DeepEqual(got, wantDirect) {
 		t.Fatalf("直连 WSS 透传参数顺序或值不对:\n得到 %q\n应为 %q", got, wantDirect)
@@ -194,6 +198,14 @@ func TestDirectWsRejectsInvalidOptions(t *testing.T) {
 		{"非 Ed25519 PEM 公钥", []string{"--direct-ws-port", "0", "--direct-ws-issuer-key", p256PEM}},
 		{"空 issuer", []string{"--direct-ws-port", "0", "--direct-ws-issuer", "   "}},
 		{"含控制字符 issuer", []string{"--direct-ws-port", "0", "--direct-ws-issuer", "https://cp.example.com\n"}},
+		{"仅给 admin-scope 缺 port", []string{"--direct-ws-admin-scope", "device:admin"}},
+		{"空 admin-scope", []string{"--direct-ws-port", "0", "--direct-ws-admin-scope", "   "}},
+		{"尾随逗号 admin-scope", []string{"--direct-ws-port", "0", "--direct-ws-admin-scope", "device:admin,"}},
+		{"含空格 admin-scope", []string{"--direct-ws-port", "0", "--direct-ws-admin-scope", "device admin"}},
+		{"含控制字符 admin-scope", []string{"--direct-ws-port", "0", "--direct-ws-admin-scope", "device:admin\n"}},
+		{"受限 restricted admin-scope", []string{"--direct-ws-port", "0", "--direct-ws-admin-scope", "restricted"}},
+		{"受限前缀 admin-scope", []string{"--direct-ws-port", "0", "--direct-ws-admin-scope", "restricted:session"}},
+		{"受限后缀 admin-scope", []string{"--direct-ws-port", "0", "--direct-ws-admin-scope", "session:restricted"}},
 	}
 
 	for _, tc := range cases {

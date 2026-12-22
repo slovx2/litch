@@ -28,7 +28,10 @@ import {
   type HarnessInfo,
   type HarnessUnavailable,
 } from '../../protocol/src/device.mjs'
-import { DEVICE_AUTOSTART_EXTENSION } from '../../protocol/src/device-autostart.mjs'
+import {
+  DEVICE_AUTOSTART_EXTENSION,
+  DEVICE_AUTOSTART_METHOD,
+} from '../../protocol/src/device-autostart.mjs'
 import {
   DEVICE_COMPUTER_USE_CONFIGURE,
   DEVICE_COMPUTER_USE_OPEN_SETTINGS,
@@ -114,6 +117,7 @@ import type { DeviceAutostart, DeviceAutostartReply } from './device-autostart.m
 import type { DeviceComputerUseRuntime } from './device-computer-use-runtime.mjs'
 import { DeviceCalls, type DeviceLayer } from './device-layer.mjs'
 import { type DeviceTools, declareDeviceTools } from './device-tools.mjs'
+import { formatAuditScopes, maskPrincipalSub } from './direct-ws-auth.mjs'
 import type { DeviceExternalRpc } from './external/device-rpc.mjs'
 import type { DeviceFeishuRpc } from './feishu/rpc.mjs'
 import {
@@ -395,6 +399,20 @@ export class ClientSession implements ClientToolPeer {
     this.wire = wire
     this.deviceAdmin = deviceAdmin
     this.principal = principal
+    if (this.deviceAdmin && this.principal) {
+      const sub = maskPrincipalSub(this.principal.sub)
+      const scopes = formatAuditScopes(this.principal.scopes)
+      host.log(
+        `${this.tag} 远端直连授予设备管理员权限：remote=true sub=${sub} role=${this.principal.role} scopes=${scopes}`,
+      )
+      host.trace?.('audit.remoteAdmin.grant', {
+        conn: this.id.slice(0, 8),
+        remote: true,
+        sub,
+        role: this.principal.role,
+        scopes: [...this.principal.scopes],
+      })
+    }
     this.relay = new Relay({
       prepareMedia: async (link, frame, request) => {
         if (frame.id != null && typeof frame.method === 'string') return false
@@ -718,21 +736,47 @@ export class ClientSession implements ClientToolPeer {
     return this.deviceAdmin && this.principal === null && this.wire.localDeviceSocket === true
   }
 
+  /** 直连 WSS 非管理员连接调用设备管理类 RPC 时 fail-closed 拒绝 */
+  private requireRemoteAdmin(message: string): void {
+    if (this.principal !== null && !this.deviceAdmin)
+      throw new DeviceError('deviceAdminRequired', message)
+  }
+
+  /** 远端直连拥有者调用管理员 RPC 时记录脱敏审计日志（绝不打印令牌、密钥或参数正文） */
+  private auditRemoteAdmin(method: string): void {
+    if (!this.deviceAdmin || !this.principal) return
+    const sub = maskPrincipalSub(this.principal.sub)
+    const scopes = formatAuditScopes(this.principal.scopes)
+    this.host.log(
+      `${this.tag} 远端管理员审计：remote=true method=${method} sub=${sub} role=${this.principal.role} scopes=${scopes}`,
+    )
+    this.host.trace?.('audit.remoteAdmin', {
+      conn: this.id.slice(0, 8),
+      remote: true,
+      method,
+      sub,
+      role: this.principal.role,
+      scopes: [...this.principal.scopes],
+    })
+  }
+
   private dispatch(id: RpcId, method: string, frame: Frame, raw: string): unknown {
     if (method === 'litch/internal/power/activity')
       throw new ProtocolError(-32601, 'Method not found')
     if (method === 'initialize') return this.initialize(id, frame.params)
     if (
       method === CLIENT_TOOL_METHOD.invoke &&
-      !this.deviceAdmin &&
       this.host.computerUse &&
       isObject(frame.params) &&
       frame.params.namespace === 'litch_computer'
-    )
-      throw new DeviceError(
-        'deviceAdminRequired',
-        'Computer Use requires an authorized desktop turn.',
-      )
+    ) {
+      if (!this.deviceAdmin)
+        throw new DeviceError(
+          'deviceAdminRequired',
+          'Computer Use requires an authorized desktop turn.',
+        )
+      this.auditRemoteAdmin(method)
+    }
     // 命令行（litch-machine）的两个方法不用握手：握手要为它连一遍每个 harness 的运行时
     if (method === CLIENT_TOOL_METHOD.desktops && this.state !== 'closed')
       return this.host.clientInvoke.desktops()
@@ -756,6 +800,8 @@ export class ClientSession implements ClientToolPeer {
       })
     // 扫码绑定手机的方法也不用握手：设备上的命令行 pair、pair-enroll 直接连 device.sock 调
     if (method.startsWith(PAIR_PREFIX) && this.state !== 'closed') {
+      this.requireRemoteAdmin('Device pairing requires a device administrator.')
+      this.auditRemoteAdmin(method)
       if (!this.host.pairing)
         throw new PairingError(DEVICE_PAIR_ERROR.unsupported, '这台设备不支持扫码绑定手机')
       const result = this.host.pairing.call(method, frame.params)
@@ -857,6 +903,8 @@ export class ClientSession implements ClientToolPeer {
         if (method.startsWith('litch/device/autostart/')) {
           if (!this.host.autostart)
             throw new DeviceError('unsupported', 'System autostart is unavailable')
+          if (method !== DEVICE_AUTOSTART_METHOD.get && this.deviceAdmin)
+            this.auditRemoteAdmin(method)
           return this.host.autostart.call(method, frame.params, {
             declared: this.declared.has(DEVICE_AUTOSTART_EXTENSION),
             canRead: true,
@@ -866,6 +914,7 @@ export class ClientSession implements ClientToolPeer {
         if (method.startsWith('litch/external/')) {
           if (!this.host.external)
             throw new DeviceError('unsupported', 'External sources are unavailable')
+          if (this.deviceAdmin) this.auditRemoteAdmin(method)
           return this.host.external.call(method, frame.params, {
             declared: this.declared.has(EXTERNAL_SOURCES_EXTENSION),
             admin: this.deviceAdmin,
@@ -873,6 +922,7 @@ export class ClientSession implements ClientToolPeer {
         }
         if (method.startsWith('litch/dingtalk/')) {
           if (!this.host.dingtalk) throw new DeviceError('unsupported', 'DingTalk is unavailable')
+          if (this.deviceAdmin) this.auditRemoteAdmin(method)
           return this.host.dingtalk.call(method, frame.params, {
             declared: this.declared.has(DINGTALK_EXTENSION),
             admin: this.deviceAdmin,
@@ -880,15 +930,19 @@ export class ClientSession implements ClientToolPeer {
         }
         if (method.startsWith('litch/feishu/')) {
           if (!this.host.feishu) throw new DeviceError('unsupported', 'Feishu is unavailable')
+          if (this.deviceAdmin) this.auditRemoteAdmin(method)
           return this.host.feishu.call(method, frame.params, {
             declared: this.declared.has(FEISHU_EXTENSION),
             admin: this.deviceAdmin,
           })
         }
-        if (method.startsWith('litch/machineApproval/'))
+        if (method.startsWith('litch/machineApproval/')) {
+          if (this.deviceAdmin) this.auditRemoteAdmin(method)
           return this.host.machineApprovals.call(this, this.deviceAdmin, method, frame.params)
+        }
         if (method.startsWith('litch/reviews/')) {
           if (!this.host.reviews) throw new DeviceError('unsupported', 'Reviews are unavailable')
+          if (this.deviceAdmin) this.auditRemoteAdmin(method)
           return this.host.reviews.call(method, frame.params, {
             declared: this.declared.has(REVIEWS_EXTENSION),
             admin: this.deviceAdmin,
@@ -897,8 +951,13 @@ export class ClientSession implements ClientToolPeer {
         if (method.startsWith(REMOTE_CHROME_PREFIX)) {
           if (!this.remoteChrome)
             throw new DeviceError('extensionRequired', 'remoteChrome must be declared')
-          if (method === REMOTE_CHROME_CONFIGURE && this.host.chrome)
-            return this.host.chrome.configure(frame.params)
+          if (method === REMOTE_CHROME_CONFIGURE) {
+            this.requireRemoteAdmin('Device Chrome configuration requires a device administrator.')
+            if (this.host.chrome) {
+              this.auditRemoteAdmin(method)
+              return this.host.chrome.configure(frame.params)
+            }
+          }
           if (method !== REMOTE_CHROME_STATUS || !this.host.chrome)
             throw new DeviceError('unsupported', 'Device Chrome is unavailable')
           const chrome = this.host.chrome
@@ -922,6 +981,7 @@ export class ClientSession implements ClientToolPeer {
               'deviceAdminRequired',
               'Computer Use settings require a device administrator.',
             )
+          if (method !== DEVICE_COMPUTER_USE_STATUS) this.auditRemoteAdmin(method)
           const p = frame.params === undefined ? {} : frame.params
           if (!isObject(p)) throw new ProtocolError(-32602, 'Expected an object')
           const count = Object.keys(p).length
@@ -1041,7 +1101,13 @@ export class ClientSession implements ClientToolPeer {
           return this.host.worktrees.call(method, frame.params)
         }
         // 统一模式（harnessConfig）：只是文件操作，设备进程自己做，不经主进程
-        if (INSTRUCTIONS_METHODS.has(method)) return instructionsCall(method, frame.params)
+        if (INSTRUCTIONS_METHODS.has(method)) {
+          this.requireRemoteAdmin(
+            'Device instructions configuration requires a device administrator.',
+          )
+          this.auditRemoteAdmin(method)
+          return instructionsCall(method, frame.params)
+        }
         if (method === DEVICE_POWER_READ && !this.declared.has(EXTENSION.devicePower))
           throw new DeviceError('extensionRequired', `${method} requires devicePower`)
         if (method.startsWith('litch/device/modelRanking/')) {
@@ -1049,10 +1115,17 @@ export class ClientSession implements ClientToolPeer {
             throw new DeviceError('extensionRequired', 'modelRanking must be declared')
           if (!this.host.modelRanking)
             throw new DeviceError('unsupported', 'Model ranking unavailable')
+          if (method !== 'litch/device/modelRanking/read') {
+            this.requireRemoteAdmin('Model ranking changes require a device administrator.')
+            this.auditRemoteAdmin(method)
+          }
           return this.host.modelRanking.call(method, frame.params)
         }
-        if (method.startsWith(MANAGEMENT_PREFIX))
+        if (method.startsWith(MANAGEMENT_PREFIX)) {
+          this.requireRemoteAdmin('Device management requires a device administrator.')
+          this.auditRemoteAdmin(method)
           return this.host.management.call(method, frame.params)
+        }
         if (
           method === MANAGER_BOARD_TRANSFER_METHOD.export ||
           method === MANAGER_BOARD_TRANSFER_METHOD.import
@@ -1068,6 +1141,7 @@ export class ClientSession implements ClientToolPeer {
               'Board transfer requires a device administrator.',
             )
           if (!this.host.managers) throw new DeviceError('unsupported', 'Managers are unavailable.')
+          this.auditRemoteAdmin(method)
           return this.host.managers.boardTransfer(method, frame.params)
         }
         if (
@@ -1135,8 +1209,11 @@ export class ClientSession implements ClientToolPeer {
           frame.params,
         )
       case 'harness':
-        if (isHarnessConfigMethod(method))
+        if (isHarnessConfigMethod(method)) {
+          this.requireRemoteAdmin('Harness configuration requires a device administrator.')
+          this.auditRemoteAdmin(method)
           return this.harnessConfig(route.harness, id, method, frame, raw)
+        }
         return this.forward(this.link(route.harness), id, method, frame, raw)
       case 'thread': {
         // 归属和置顶归设备层，别的字段还是要到会话所属的引擎：拆开来做
