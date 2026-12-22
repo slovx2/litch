@@ -1,7 +1,22 @@
-// issue V2 单一来源（X-37）：筛选规范化、旧字段清理、计数读取、经理代建判定与双语时间线文案。
+// issue V2 单一来源（X-37）：筛选规范化、旧字段清理、计数读取、经理代建判定、更新回包校验与双语时间线文案。
 // 跑法：npm run test --prefix packages/ui
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { build } from 'esbuild'
+
+const loadUiModule = async (rel) => {
+  const bundle = await build({
+    entryPoints: [new URL(rel, import.meta.url).pathname],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    alias: { '@litch/core': new URL('../../core/src/index.mts', import.meta.url).pathname },
+  })
+  return import(
+    `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
+  )
+}
 
 const {
   MANAGER_ISSUE_ORIGINS,
@@ -10,14 +25,16 @@ const {
   isExcludedByListFilter,
   isManagerProxyOrigin,
   issueOriginOf,
+  isUnsupportedOriginError,
   normalizeOrigins,
   patchIssueListFilter,
   readFilterOrigins,
   readOriginCounts,
   sanitizeIssueListFilter,
   toggleOriginSelection,
-} = await import('../src/manager/issue-v2/origin.ts')
-const { eventText, issueOriginText } = await import('../src/manager/issue-v2/text.ts')
+  verifyIssueOriginUpdate,
+} = await loadUiModule('../src/manager/issue-v2/origin.ts')
+const { eventText, issueOriginText } = await loadUiModule('../src/manager/issue-v2/text.ts')
 const { translator } = await import('../src/i18n/index.ts')
 
 const zh = translator('zh-CN')
@@ -54,13 +71,18 @@ test('清理已下线旧筛选字段，避免旧记忆暗中过滤', () => {
   assert.equal(hasLegacyIssueFilters(legacy), true)
   const clean = sanitizeIssueListFilter(legacy)
   assert.equal(hasLegacyIssueFilters(clean), false)
-  assert.deepEqual(clean, { states: ['waiting'], origins: ['feishu'], text: '回调' })
+  assert.deepEqual(clean, {
+    states: ['waiting'],
+    origins: ['feishu'],
+    text: '回调',
+    order: 'attention',
+  })
   assert.deepEqual(readFilterOrigins(clean), ['feishu'])
   assert.equal(activeV2FilterCount(clean), 2)
   assert.equal(activeV2FilterCount(clean, { includeSearch: true }), 3)
 
   const cleared = patchIssueListFilter(legacy, { origins: undefined, states: undefined })
-  assert.deepEqual(cleared, { text: '回调' })
+  assert.deepEqual(cleared, { text: '回调', order: 'attention' })
   assert.equal(activeV2FilterCount(cleared), 0)
 })
 
@@ -110,11 +132,20 @@ test('readOriginCounts 仅在五项完整时求和，缺失或不全返回 null 
   )
 })
 
-test('详情修改来源后按当前列表筛选准确判定联动状态', () => {
+test('详情修改来源后按当前列表筛选准确判定联动状态，并校验 update 回包防旧设备静默忽略', () => {
   const filter = { origins: ['feishu', 'user'] }
   assert.equal(isExcludedByListFilter({ state: 'waiting', origin: 'user' }, filter), false)
   assert.equal(isExcludedByListFilter({ state: 'waiting', origin: 'manager' }, filter), true)
   assert.equal(isExcludedByListFilter({ state: 'waiting', origin: 'manager' }, {}), false)
+
+  assert.equal(verifyIssueOriginUpdate({ issue: { origin: 'manager' } }, 'manager'), true)
+  assert.equal(verifyIssueOriginUpdate({ issue: { origin: 'user' } }, 'manager'), false)
+  assert.equal(verifyIssueOriginUpdate({ issue: {} }, 'manager'), false)
+  assert.equal(verifyIssueOriginUpdate(null, 'manager'), false)
+
+  assert.equal(isUnsupportedOriginError({ code: 'unsupported' }), true)
+  assert.equal(isUnsupportedOriginError({ code: 'extensionRequired' }), true)
+  assert.equal(isUnsupportedOriginError(new Error('network')), false)
 })
 
 test('时间线双语文案支持来源变更 from→to 与经理代建创建事件', () => {

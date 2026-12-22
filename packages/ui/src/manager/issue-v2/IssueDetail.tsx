@@ -25,8 +25,10 @@ import {
   isExcludedByListFilter,
   isManagerProxyOrigin,
   issueOriginOf,
+  isUnsupportedOriginError,
   MANAGER_ISSUE_ORIGINS,
   type ManagerIssueOrigin,
+  verifyIssueOriginUpdate,
 } from './origin.ts'
 import { StateChip, StateDot } from './parts.tsx'
 import { eventText, eventWho, issueBadgeText, issueOriginText } from './text.ts'
@@ -68,15 +70,21 @@ function IssueOriginRow({
         why: t('iv2.origin.edit.why'),
       })
       .then(
-        () => {
+        (result) => {
           setBusy(false)
+          if (!verifyIssueOriginUpdate(result as { issue?: unknown } | null | undefined, next)) {
+            setError(t('iv2.origin.unsupported'))
+            return
+          }
           setSaved(true)
           // 触发列表按当前筛选刷新，确保返回列表即见联动结果
           void commands.query().catch(() => {})
         },
         (cause) => {
           setBusy(false)
-          setError(reasonOf(cause, t))
+          setError(
+            isUnsupportedOriginError(cause) ? t('iv2.origin.unsupported') : reasonOf(cause, t),
+          )
         },
       )
   }

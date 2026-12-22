@@ -20,6 +20,7 @@ import { MANAGER_PAGE_SIZE } from '../../../protocol/src/manager-paging.mjs'
 import type {
   ManagerIssueFilter,
   ManagerIssueGroupView,
+  ManagerIssueListCounts,
   ManagerIssueListView,
 } from '../model-manager-issue-v2.mjs'
 
@@ -37,6 +38,24 @@ export function normalizeIssueOrigins(origins?: readonly unknown[]): ManagerIssu
   if (!origins?.length) return []
   const picked = MANAGER_ISSUE_ORIGINS.filter((origin) => origins.includes(origin))
   return picked.length === MANAGER_ISSUE_ORIGINS.length ? [] : picked
+}
+
+/** 切换单项来源筛选：选满五类或取消最后一项时自动归一为空数组（不限）。 */
+export function toggleIssueOrigin(
+  current: readonly ManagerIssueOrigin[],
+  origin: ManagerIssueOrigin,
+): ManagerIssueOrigin[] {
+  const next = current.includes(origin)
+    ? current.filter((item) => item !== origin)
+    : [...current, origin]
+  return normalizeIssueOrigins(next)
+}
+
+/** 读取 issue 或列表头上的单一来源；缺失或非法返回 null，绝不从外部绑定 sources 推断。 */
+export function issueOriginOf(item: unknown): ManagerIssueOrigin | null {
+  if (!item || typeof item !== 'object') return null
+  const value = (item as { origin?: unknown }).origin
+  return isManagerIssueOrigin(value) ? value : null
 }
 
 /** 是否含已从主工具栏移除的旧筛选字段（仅程序化调用仍可使用）。 */
@@ -59,6 +78,25 @@ export function sanitizeIssueListFilter(filter: ManagerIssueFilter = {}): Manage
     ...(filter.text ? { text: filter.text } : {}),
     ...(filter.order ? { order: filter.order } : {}),
   })
+}
+
+export type IssueListFilterPatch = {
+  [K in 'states' | 'origins' | 'text' | 'order']?: ManagerIssueFilter[K] | undefined
+}
+
+/** 基于当前筛选应用新工具栏补丁并清理旧筛选字段；值为 undefined 的键会被移除。 */
+export function patchIssueListFilter(
+  filter: ManagerIssueFilter,
+  patch: IssueListFilterPatch,
+): ManagerIssueFilter {
+  const merged: Record<string, unknown> = {
+    ...sanitizeIssueListFilter(filter),
+    ...patch,
+  }
+  for (const key of Object.keys(merged)) {
+    if (merged[key] === undefined) delete merged[key]
+  }
+  return sanitizeIssueListFilter(merged as ManagerIssueFilter)
 }
 
 /** 规范化：数组按固定次序去重、全选等于不限、空的去掉、搜索去首尾空白；缓存与记忆都按它的结果算键。 */
@@ -436,6 +474,60 @@ export function issueOriginTotal(
     total += count
   }
   return total
+}
+
+export interface IssueOriginCounts {
+  byOrigin: Record<ManagerIssueOrigin, number>
+  all: number
+}
+
+/** 读取设备返回的 byOrigin 聚合计数与五类合计；缺失或不完整时返回 null，不按当前页伪造。 */
+export function readIssueOriginCounts(
+  counts: Pick<ManagerIssueListCounts, 'byOrigin'> | null | undefined,
+): IssueOriginCounts | null {
+  const raw = counts?.byOrigin
+  const all = issueOriginTotal(raw)
+  if (all === null || !raw) return null
+  const byOrigin = {} as Record<ManagerIssueOrigin, number>
+  for (const origin of MANAGER_ISSUE_ORIGINS) byOrigin[origin] = raw[origin]
+  return { byOrigin, all }
+}
+
+/** 详情中判断当前 issue 是否已不在列表生效筛选（状态/来源）内，用于联动提示。 */
+export function isIssueExcludedByListFilter(
+  issue: { state?: string | undefined; origin?: unknown },
+  filter: ManagerIssueFilter | undefined,
+): boolean {
+  if (!filter) return false
+  const origins = normalizeIssueOrigins(filter.origins)
+  if (origins.length) {
+    const origin = issueOriginOf(issue)
+    if (origin && !origins.includes(origin)) return true
+  }
+  if (
+    filter.states?.length &&
+    issue.state &&
+    issue.state !== 'ended' &&
+    !filter.states.includes(issue.state as ManagerIssueOpenState)
+  ) {
+    return true
+  }
+  return false
+}
+
+/** 校验 update 回包是否实际写入目标来源；旧设备静默忽略 patch.origin 时返回 false。 */
+export function verifyIssueOriginUpdate(
+  detail: { issue?: unknown } | null | undefined,
+  expected: ManagerIssueOrigin,
+): boolean {
+  return issueOriginOf(detail?.issue) === expected
+}
+
+/** 判断更新错误是否属于旧设备不支持或协议拒绝 origin 字段。 */
+export function isUnsupportedOriginError(cause: unknown): boolean {
+  if (!cause || typeof cause !== 'object') return false
+  const code = (cause as { code?: unknown }).code
+  return code === 'unsupported' || code === 'extensionRequired'
 }
 
 /** 标题后的小标签：单一来源、经理代建标记、外部关联、待在原帖回复、待整理 */

@@ -8,19 +8,26 @@ import {
   activeIssueFilterCount,
   hasLegacyIssueFilters,
   isExternalIssue,
+  isIssueExcludedByListFilter,
   isManagerProxyIssue,
   issueFilterKey,
   issueFilterMatch,
   issueListParams,
+  issueOriginOf,
   issueOriginTotal,
+  isUnsupportedOriginError,
   managerIssueRowBadge,
   managerIssueRowNote,
   managerIssueRowTags,
   normalizeIssueFilter,
   normalizeIssueOrigins,
+  patchIssueListFilter,
   placeIssueHead,
+  readIssueOriginCounts,
   sanitizeIssueListFilter,
   splitExternalIssues,
+  toggleIssueOrigin,
+  verifyIssueOriginUpdate,
 } from '../src/projection/manager-issue-v2-list.mjs'
 import {
   foldManagerIssueTimeline,
@@ -415,6 +422,32 @@ test('来源筛选规范化、旧筛选清理与外部组拆分语义', () => {
     order: 'updated',
   })
   assert.equal(hasLegacyIssueFilters(clean), false)
+
+  assert.deepEqual(toggleIssueOrigin([], 'user'), ['user'])
+  assert.deepEqual(toggleIssueOrigin(['feishu', 'github', 'user', 'manager'], 'other'), [])
+  assert.deepEqual(toggleIssueOrigin(['feishu'], 'feishu'), [])
+  assert.equal(issueOriginOf({ sources: ['feishu'] }), null)
+  assert.equal(issueOriginOf({ origin: 'github' }), 'github')
+  assert.deepEqual(patchIssueListFilter(legacy, { origins: undefined, states: undefined }), {
+    text: '登录',
+    order: 'updated',
+  })
+  assert.deepEqual(
+    readIssueOriginCounts({
+      byOrigin: { feishu: 1, github: 1, user: 1, manager: 0, other: 0 },
+    }),
+    { byOrigin: { feishu: 1, github: 1, user: 1, manager: 0, other: 0 }, all: 3 },
+  )
+  assert.equal(readIssueOriginCounts({}), null)
+  assert.equal(
+    isIssueExcludedByListFilter({ state: 'waiting', origin: 'manager' }, { origins: ['feishu'] }),
+    true,
+  )
+  assert.equal(verifyIssueOriginUpdate({ issue: { origin: 'feishu' } }, 'feishu'), true)
+  assert.equal(verifyIssueOriginUpdate({ issue: { origin: 'other' } }, 'feishu'), false)
+  assert.equal(isUnsupportedOriginError({ code: 'unsupported' }), true)
+  assert.equal(isUnsupportedOriginError({ code: 'extensionRequired' }), true)
+  assert.equal(isUnsupportedOriginError(new Error('other')), false)
 
   // origins 生效时不拆外部组，且不传 audience
   assert.equal(splitExternalIssues({ origins: ['feishu'] }), false)

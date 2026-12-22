@@ -162,6 +162,7 @@ export const zhManagerIssueV2 = {
   'iv2.origin.edit.tip': '修改来源',
   'iv2.origin.edit.why': '用户在详情中修改了来源',
   'iv2.origin.saved': '已更新',
+  'iv2.origin.unsupported': '当前设备版本不支持修改来源',
   'iv2.origin.excluded': '不在当前列表筛选中',
   'iv2.origin.excluded.tip': '不符合当前列表筛选，返回列表后将自动移出',
   'iv2.source.none': '无外部来源',

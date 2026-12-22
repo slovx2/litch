@@ -161,6 +161,7 @@ export const enManagerIssueV2 = {
   'iv2.origin.edit.tip': 'Change source',
   'iv2.origin.edit.why': 'The user changed the issue source',
   'iv2.origin.saved': 'Updated',
+  'iv2.origin.unsupported': 'This device version does not support changing the source',
   'iv2.origin.excluded': 'Hidden by current filters',
   'iv2.origin.excluded.tip':
     'No longer matches the active list filters; it will move out when you return to the list',

@@ -536,12 +536,15 @@ const replica = createReplica(channel)
 
 function Fixture() {
   const [items, setItems] = useState<SeedIssue[]>(() => createSeedIssues())
+  const itemsRef = useRef(items)
+  itemsRef.current = items
   const [filter, setFilter] = useState<ManagerIssueFilter>({})
   const [includeByOrigin, setIncludeByOrigin] = useState(true)
   const [endedLoaded, setEndedLoaded] = useState(false)
   const [tab, setTab] = useState<IssueBoardTab>('issues')
   const [detail, setDetail] = useState<ManagerIssueNumber | null>(null)
   const nextFailRef = useRef<string | null>(null)
+  const ignoreNextOriginRef = useRef(false)
   const lastQueryFilterRef = useRef<ManagerIssueFilter>({})
   const lastUpdatePatchRef = useRef<unknown>(null)
 
@@ -597,29 +600,34 @@ function Fixture() {
           nextFailRef.current = null
           throw new Error(message)
         }
+        const current = itemsRef.current.find((item) => item.id === id)
+        if (!current) return {}
+        if (ignoreNextOriginRef.current) {
+          ignoreNextOriginRef.current = false
+          // 模拟旧设备静默忽略 patch.origin，回包仍带原来源
+          return toDetail(current)
+        }
         if (patch.origin) {
           const nextOrigin = patch.origin
-          setItems((prev) =>
-            prev.map((item) => {
-              if (item.id !== id) return item
-              const from = item.origin
-              if (from === nextOrigin) return item
-              return {
-                ...item,
-                origin: nextOrigin,
-                updatedAt: Date.now(),
-                timeline: [
-                  ev(item.id, Date.now(), { kind: 'user' }, 'edited', {
-                    fields: ['origin'],
-                    origin: { from, to: nextOrigin },
-                  }),
-                  ...item.timeline,
-                ],
-              }
-            }),
-          )
+          const updated: SeedIssue =
+            current.origin === nextOrigin
+              ? current
+              : {
+                  ...current,
+                  origin: nextOrigin,
+                  updatedAt: Date.now(),
+                  timeline: [
+                    ev(current.id, Date.now(), { kind: 'user' }, 'edited', {
+                      fields: ['origin'],
+                      origin: { from: current.origin, to: nextOrigin },
+                    }),
+                    ...current.timeline,
+                  ],
+                }
+          setItems((prev) => prev.map((item) => (item.id === id ? updated : item)))
+          return toDetail(updated)
         }
-        return {}
+        return toDetail(current)
       },
       comment: async ({ id, body }) => {
         setItems((prev) =>
@@ -652,6 +660,9 @@ function Fixture() {
       setIncludeByOrigin,
       failNextUpdate: (msg: string) => {
         nextFailRef.current = msg
+      },
+      ignoreNextOriginUpdate: () => {
+        ignoreNextOriginRef.current = true
       },
       seedLegacyFilter: () =>
         setFilter({

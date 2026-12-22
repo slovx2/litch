@@ -124,7 +124,7 @@ void app.whenReady().then(async () => {
     await wait(q('[data-iv2-origin-menu]'), 'detail origin menu')
     await shot('desktop-02-detail-edit')
 
-    // 6. 校验失败可恢复：先模拟 update 报错，原来源不变；再重新选「由经理创建」成功
+    // 6. 校验失败与旧设备静默忽略均可恢复：先模拟 update 报错，再模拟旧设备忽略 patch.origin 返回旧值，最后成功改为「由经理创建」
     await run(`window.__issueOriginFixture.failNextUpdate('来源校验失败：版本冲突，请重试')`)
     await click('[data-act="iv2-origin-pick"][data-origin="manager"]')
     await wait(q('[data-iv2-origin-error]'), 'origin update error')
@@ -132,6 +132,28 @@ void app.whenReady().then(async () => {
       await run(`document.querySelector('[data-iv2-origin-label]').textContent`),
       '由我创建',
       '失败后原来源不得损坏',
+    )
+
+    await run('window.__issueOriginFixture.ignoreNextOriginUpdate()')
+    await click('[data-act="iv2-origin-edit"]')
+    await wait(q('[data-iv2-origin-menu]'), 'reopen detail origin menu for legacy device check')
+    await click('[data-act="iv2-origin-pick"][data-origin="manager"]')
+    await wait(q('[data-iv2-origin-error]'), 'old device ignoring patch.origin must report error')
+    assert.equal(
+      await run(`Boolean(${q('[data-iv2-origin-saved]')})`),
+      false,
+      '旧设备忽略来源修改时不得提示已更新',
+    )
+    assert.ok(
+      await run(
+        `document.querySelector('[data-iv2-origin-error]').innerText.includes('不支持修改来源')`,
+      ),
+      '旧设备忽略来源修改应明确提示不支持',
+    )
+    assert.equal(
+      await run(`document.querySelector('[data-iv2-origin-label]').textContent`),
+      '由我创建',
+      '旧设备忽略后原来源保持不变',
     )
 
     await click('[data-act="iv2-origin-edit"]')

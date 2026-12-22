@@ -1,9 +1,20 @@
 // issue 时间线里对话归纳的两种新事件怎么说（manager/issue-v2/text.ts）：条目上的讨论、经理归纳的用户发言。
-// 跑法：npm run test --prefix packages/ui（Node 直接读 .ts，不用先构建）。
+// 跑法：npm run test --prefix packages/ui
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { build } from 'esbuild'
 
-const { eventText, eventWho, noteText } = await import('../src/manager/issue-v2/text.ts')
+const bundle = await build({
+  entryPoints: [new URL('../src/manager/issue-v2/text.ts', import.meta.url).pathname],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'node',
+  alias: { '@litch/core': new URL('../../core/src/index.mts', import.meta.url).pathname },
+})
+const { eventText, eventWho, noteText } = await import(
+  `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
+)
 const { translator } = await import('../src/i18n/index.ts')
 
 const zh = translator('zh-CN')

@@ -65,9 +65,10 @@ export function StateChip({
 export function HeadTags({
   head,
 }: {
-  head: Pick<ManagerIssueHeadV2, 'sources' | 'replyOwed' | 'capture' | 'state' | 'author'> & {
-    origin?: unknown
-  }
+  head: Pick<
+    ManagerIssueHeadV2,
+    'sources' | 'replyOwed' | 'capture' | 'state' | 'author' | 'origin'
+  >
 }) {
   const t = useT()
   const origin = issueOriginOf(head)
