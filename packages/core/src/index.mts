@@ -9,6 +9,12 @@ export {
   type RankedModel,
 } from '../../protocol/src/model-ranking.mjs'
 export {
+  RESTRICTED_AUTHORIZER_EXTENSION,
+  RESTRICTED_AUTHORIZER_METHOD,
+  type TurnAuthorization,
+  type TurnAuthorizationRequest,
+} from '../../protocol/src/restricted-authorizer.mjs'
+export {
   type ModelLimitContext,
   modelLimitPreview,
   modelLimitView,

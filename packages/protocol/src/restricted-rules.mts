@@ -15,6 +15,7 @@ export interface ImServiceConfig {
   harness: string
   cwd: string
   enabled: boolean
+  requireExternalAuthorizer?: boolean
   rules?: string
   skillDirs?: readonly string[]
   isolateUserSkills?: boolean

@@ -8,6 +8,8 @@ import {
 
 /** 一条连接的发送端。客户端连进来的那条、设备进程连到上游的那条，都是它 */
 export interface Wire {
+  /** 仅由设备的本机监听入口设置；SSH 代理虽然也是管理员，但不是本机连接。 */
+  readonly localDeviceSocket?: true
   /** flushed：这一帧（连同排在它前面的）已经交给系统了。只有设备层的流量控制用，连接断了不会调用 */
   send(text: string, flushed?: () => void): void
   close(): void

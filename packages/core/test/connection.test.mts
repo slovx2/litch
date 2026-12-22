@@ -1,18 +1,79 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  RESTRICTED_AUTHORIZER_METHOD as AUTH,
   ConnectError,
   createCore,
   createLink,
   createRpc,
   createTransportPair,
   type LinkState,
+  RESTRICTED_AUTHORIZER_EXTENSION,
   type Text,
 } from '../src/index.mjs'
 import { fakeOpener, INIT, RpcFailure, serveFake } from './fake-server.mjs'
 import { fakeClock, settle } from './helpers.mjs'
 
 const CLIENT = { name: 'litch-test', title: null, version: '0.0.0' }
+
+test('显式注册逐回合鉴权：冻结身份、拒绝非法请求、撤回和断开均取消回调', async () => {
+  const peer = fakeOpener({ [AUTH.register]: () => ({}), [AUTH.unregister]: () => ({}) })
+  const aborted: string[] = []
+  const link = createLink({
+    open: peer.open,
+    clock: fakeClock().clock,
+    clientInfo: CLIENT,
+    state() {},
+    notification() {},
+    async authorizeTurn(request, signal) {
+      assert.ok(Object.isFrozen(request))
+      if (request.senderOpenId === 'ok') return { allowed: true, rules: 'rule' }
+      if (request.senderOpenId === 'error') throw new Error('private')
+      return new Promise((resolve) =>
+        signal.addEventListener('abort', () => {
+          aborted.push(request.senderOpenId)
+          resolve({ allowed: true })
+        }),
+      )
+    },
+  })
+  link.start()
+  await settle()
+  const server = peer.last()
+  const init = server.seen.find((v) => v.method === 'initialize')?.params as {
+    capabilities: { litchExtensions: string[] }
+  }
+  assert.ok(init.capabilities.litchExtensions.includes(RESTRICTED_AUTHORIZER_EXTENSION))
+  await link.request(AUTH.register, {})
+  const ask = (senderOpenId: string) =>
+    server.ask(
+      AUTH.authorizeTurn,
+      {
+        platform: 'feishu',
+        serviceId: 'svc',
+        botId: 'bot',
+        chatKind: 'p2p',
+        chatId: 'dm',
+        senderOpenId,
+      },
+      senderOpenId,
+    )
+  assert.deepEqual(await ask('ok'), { id: 'ok', result: { allowed: true, rules: 'rule' } })
+  assert.deepEqual(await ask('error'), { id: 'error', result: { allowed: false } })
+  assert.deepEqual(await server.ask(AUTH.authorizeTurn, {}, 'bad'), {
+    id: 'bad',
+    result: { allowed: false },
+  })
+  void ask('cancel')
+  void ask('close')
+  await settle()
+  server.notify('serverRequest/resolved', { requestId: 'cancel', threadId: null })
+  await settle()
+  assert.deepEqual(aborted, ['cancel'])
+  await link.request(AUTH.unregister, {})
+  link.stop()
+  assert.deepEqual(aborted, ['cancel', 'close'])
+})
 
 function rpcSetup(handlers: Parameters<typeof serveFake>[1]) {
   const time = fakeClock()

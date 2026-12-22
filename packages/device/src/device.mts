@@ -19,6 +19,7 @@ import { RestrictedImDispatcher } from './im-dual-mode.mjs'
 import type { ImWakeHost } from './im-wake-policy.mjs'
 import { DeviceModelRanking } from './model-ranking.mjs'
 import type { AuthorizeTurn } from './restricted-authorization.mjs'
+import { RestrictedAuthorizer } from './restricted-authorizer.mjs'
 import { ResumeTools } from './resume-tools.mjs'
 import { reserveSessionWork } from './session-capacity.mjs'
 import { prepareSessionTools } from './session-client-tools.mjs'
@@ -836,7 +837,9 @@ export class DeviceServer {
     this.turnPolicies = new TurnPrincipalRegistry()
     this.sessionTree.restricted = this.restrictedSessions
     this.sessionTree.turnPolicies = this.turnPolicies
+    const restrictedAuthorizer = new RestrictedAuthorizer()
     this.restrictedIm = new RestrictedImDispatcher({
+      externalAuthorizer: () => restrictedAuthorizer.current,
       ...(options.authorizeTurn ? { authorizeTurn: options.authorizeTurn } : {}),
       restrictedSessions: this.restrictedSessions,
       turnPolicies: this.turnPolicies,
@@ -1262,6 +1265,7 @@ export class DeviceServer {
       resumeTools: this.resumeTools,
       clientTools: router,
       clientInvoke,
+      restrictedAuthorizer,
       tasks: this.tasks,
       managers: this.managers,
       ...(this.external ? { external: new DeviceExternalRpc(this.external, autostart) } : {}),

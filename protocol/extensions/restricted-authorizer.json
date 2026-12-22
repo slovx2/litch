@@ -1,0 +1,73 @@
+{
+  "extension": "restrictedAuthorizer",
+  "description": "受限服务逐回合鉴权，仅向在本机管理员套接字或命名管道上主动注册的连接发送。",
+  "declaration": {
+    "where": "initialize.params.capabilities.litchExtensions",
+    "schema": { "type": "array", "contains": { "const": "restrictedAuthorizer" } }
+  },
+  "rules": [
+    "SSH 代理、直连 WebSocket 和非管理员不能注册或注销。最后注册的连接取代旧连接；注销只影响自身。断开即注销，重连须重新注册。",
+    "注册期间所有受限消息均须通过本机鉴权及已有进程内鉴权。服务 requireExternalAuthorizer 默认为 false；设为 true 时没有鉴权连接也拒绝办理。",
+    "请求只含当前消息的路由和发起人标识。默认 5 秒超时，撤回时发送 serverRequest/resolved。拒绝、错误、无效应答或断开均拒绝本回合（IM_TURN_DENIED）。",
+    "仅 allowed=true 时应用本次返回的规则、版本和技能目录，不复用上次授权。目录须为工作区及个人技能目录之外可读、非链接的绝对路径。"
+  ],
+  "parts": [
+    {
+      "kind": "Method",
+      "name": "litch/restricted/authorizer/register",
+      "params": { "$ref": "#/definitions/Empty" },
+      "result": { "$ref": "#/definitions/Empty" }
+    },
+    {
+      "kind": "Method",
+      "name": "litch/restricted/authorizer/unregister",
+      "params": { "$ref": "#/definitions/Empty" },
+      "result": { "$ref": "#/definitions/Empty" }
+    },
+    {
+      "kind": "ServerRequest",
+      "name": "litch/restricted/authorizeTurn",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["platform", "botId", "serviceId", "chatId", "chatKind", "senderOpenId"],
+        "properties": {
+          "platform": { "enum": ["feishu", "dingtalk"] },
+          "chatKind": { "enum": ["p2p", "group"] },
+          "botId": { "$ref": "#/definitions/Id" },
+          "serviceId": { "$ref": "#/definitions/Id" },
+          "chatId": { "$ref": "#/definitions/Id" },
+          "senderOpenId": { "$ref": "#/definitions/Id" },
+          "tenantKey": { "$ref": "#/definitions/Id" },
+          "senderUnionId": { "$ref": "#/definitions/Id" },
+          "senderUserId": { "$ref": "#/definitions/Id" },
+          "corpId": { "$ref": "#/definitions/Id" },
+          "unionId": { "$ref": "#/definitions/Id" },
+          "staffId": { "$ref": "#/definitions/Id" }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["allowed"],
+        "properties": {
+          "allowed": { "type": "boolean" },
+          "denialMessage": { "type": "string", "maxLength": 4000 },
+          "rules": { "type": "string", "maxLength": 65536 },
+          "revision": { "type": ["string", "number"] },
+          "skillDirs": {
+            "type": "array", "maxItems": 32, "uniqueItems": true,
+            "items": {
+              "type": "string", "maxLength": 4096,
+              "pattern": "^(?!.*[\\\\/]\\.\\.(?:[\\\\/]|$))(?:/|[A-Za-z]:[\\\\/])[^\\x00-\\x1f]*$"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "Empty": { "type": "object", "additionalProperties": false },
+    "Id": { "type": "string", "pattern": "\\S" }
+  }
+}

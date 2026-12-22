@@ -3,6 +3,10 @@ import { mkdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { type FeishuServiceConfig, FEISHU_METHOD as M } from '../../protocol/src/feishu.mjs'
+import {
+  RESTRICTED_AUTHORIZER_METHOD as AUTH,
+  RESTRICTED_AUTHORIZER_EXTENSION,
+} from '../../protocol/src/restricted-authorizer.mjs'
 import { RESTRICTED_IM_TOOLS_NAMESPACE as im } from '../src/restricted-session.mjs'
 import { FakeEngine, failureOf, resultOf } from './fake-engine.mjs'
 import { FeishuFakeHarness } from './feishu-harness.mjs'
@@ -61,6 +65,40 @@ async function setup(t: TestContext) {
   }
   return { pi, h, admin, fake, app, env, feishu, service, dm, route, register }
 }
+
+test('飞书服务注册要求外置鉴权：离线拒绝，注册后按本条私聊身份办理', async (t) => {
+  const { h, env, service, register, dm, feishu, pi } = await setup(t)
+  service.requireExternalAuthorizer = true
+  await register()
+  const failures: string[] = []
+  feishu.onRestrictedUnhandled = (f) => {
+    failures.push(f.code)
+  }
+  await dm(alice)
+  await h.until(() => failures.length === 1)
+  assert.deepEqual(failures, ['IM_TURN_DENIED'])
+  assert.equal(pi.sent('thread/start').length, 0)
+  const client = new TestClient((wire) =>
+    env.device.attach({ ...wire, localDeviceSocket: true }, true),
+  )
+  t.after(() => client.close())
+  await client.initialize(['harness', RESTRICTED_AUTHORIZER_EXTENSION])
+  await client.call(AUTH.register, {})
+  await dm(alice)
+  const frame = await client.waitFor((f) => f.method === AUTH.authorizeTurn)
+  assert.partialDeepStrictEqual(frame.params, {
+    platform: 'feishu',
+    botId: appId,
+    serviceId,
+    senderOpenId: alice,
+    chatKind: 'p2p',
+  })
+  client.answer(frame.id, { allowed: true, rules: 'live-policy' })
+  const { threadId } = await h.until(() => pi.sent('turn/start')[0])
+  assert.match(JSON.stringify(pi.sent('thread/start')[0]), /live-policy/)
+  pi.end(threadId)
+  await env.device.restrictedIm.queue.drainIdle()
+})
 
 test('品牌配对：按确认时的私聊目标和成员范围显示名称', async (t) => {
   const { admin, fake, feishu, dm, service, env } = await setup(t)

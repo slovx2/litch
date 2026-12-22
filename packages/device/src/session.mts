@@ -1,5 +1,11 @@
 import { DINGTALK_EXTENSION } from '../../protocol/src/dingtalk.mjs'
+import {
+  isRestrictedAuthorizerParams,
+  RESTRICTED_AUTHORIZER_EXTENSION,
+  RESTRICTED_AUTHORIZER_METHOD,
+} from '../../protocol/src/restricted-authorizer.mjs'
 import type { DeviceDingTalkService } from './dingtalk/service.mjs'
+import type { RestrictedAuthorizer } from './restricted-authorizer.mjs'
 // 聚合面上的一条客户端连接：握手、路由、它专属的那一组上游连接。
 
 import { randomUUID } from 'node:crypto'
@@ -282,6 +288,7 @@ export interface SessionHost {
   external?: DeviceExternalRpc
   feishu?: DeviceFeishuRpc
   dingtalk?: DeviceDingTalkService
+  restrictedAuthorizer: RestrictedAuthorizer
   reviews?: DeviceReviewsRpc
   /** 由设备进程自己执行的 litch_ 命名空间：替每条上游连接声明，调用落到哪条上就在那里拦（device-tools.mts） */
   deviceTools: DeviceTools
@@ -544,6 +551,7 @@ export class ClientSession implements ClientToolPeer {
     if (this.state === 'closed') return
     const greeted = this.state === 'ready'
     this.state = 'closed'
+    this.host.restrictedAuthorizer.unregister(this.relay)
     for (const link of this.links.values()) link.stop()
     for (const translator of this.translators.values()) translator.close()
     this.translators.clear()
@@ -706,6 +714,10 @@ export class ClientSession implements ClientToolPeer {
     }, fail)
   }
 
+  private get localAdmin(): boolean {
+    return this.deviceAdmin && this.principal === null && this.wire.localDeviceSocket === true
+  }
+
   private dispatch(id: RpcId, method: string, frame: Frame, raw: string): unknown {
     if (method === 'litch/internal/power/activity')
       throw new ProtocolError(-32601, 'Method not found')
@@ -825,6 +837,23 @@ export class ClientSession implements ClientToolPeer {
     switch (route.kind) {
       case 'device':
         if (method === 'runtime/info') return this.runtimeInfo()
+        if (method.startsWith('litch/restricted/')) {
+          if (!this.localAdmin)
+            throw new DeviceError('deviceAdminRequired', 'Local device administrator required')
+          if (!this.declared.has(RESTRICTED_AUTHORIZER_EXTENSION))
+            throw new DeviceError(
+              'extensionRequired',
+              `${method} requires ${RESTRICTED_AUTHORIZER_EXTENSION}`,
+            )
+          if (!isRestrictedAuthorizerParams(frame.params))
+            throw new ProtocolError(-32602, 'Invalid authorizer parameters')
+          if (method === RESTRICTED_AUTHORIZER_METHOD.register)
+            this.host.restrictedAuthorizer.register(this.relay)
+          else if (method === RESTRICTED_AUTHORIZER_METHOD.unregister)
+            this.host.restrictedAuthorizer.unregister(this.relay)
+          else throw new ProtocolError(-32601, 'Method not found')
+          return {}
+        }
         if (method.startsWith('litch/device/autostart/')) {
           if (!this.host.autostart)
             throw new DeviceError('unsupported', 'System autostart is unavailable')
@@ -2065,6 +2094,8 @@ export class ClientSession implements ClientToolPeer {
     if (!this.deviceComputerUse) hidden.add(EXTENSION.deviceComputerUse)
     if (!this.declared.has(EXTENSION.directWs) || !directWsEnabled) hidden.add(EXTENSION.directWs)
     const baseExtensions = advertised.extensions.filter((name) => !hidden.has(name))
+    if (this.localAdmin && this.declared.has(RESTRICTED_AUTHORIZER_EXTENSION))
+      baseExtensions.push(RESTRICTED_AUTHORIZER_EXTENSION)
     if (
       directWsEnabled &&
       this.declared.has(EXTENSION.directWs) &&
