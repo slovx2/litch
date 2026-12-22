@@ -47,6 +47,7 @@ async function fixture(t: TestContext, harness = 'pi') {
   await fake.start()
   t.after(() => fake.close())
   const pi = new FakeEngine(harness)
+  pi.handlers['thread/name/set'] = () => ({})
   let now = Date.now()
   const options = {
     dingtalk: {
@@ -96,8 +97,9 @@ async function fixture(t: TestContext, harness = 'pi') {
   await admin.call(DINGTALK_UPDATE, { action: 'member', userId: EMPLOYEE, name: '示例成员' })
   const allow = (mode = 'free') =>
     admin.call(DINGTALK_UPDATE, { action: 'group', id: GROUP, name: '示例项目群', mode })
+  const currentThreadId = () => env.device.managers.manager(manager.id).threadId
   const tool = async (name: string, args: unknown = {}) => {
-    const found = await pi.callTool(threadId, DINGTALK_TOOLS_NAMESPACE, name, args)
+    const found = await pi.callTool(currentThreadId(), DINGTALK_TOOLS_NAMESPACE, name, args)
     assert.ok(found)
     return resultOf(found.answer)
   }
@@ -268,6 +270,15 @@ test('无客户端时私聊与群 @ 成批进入经理；引用附件按需下�
 
 test('审批和临时回传过期后走主动 API；结果不明及入箱重启恢复', async (t) => {
   const h = await fixture(t)
+  // 结束绑定前开启的首回合，让非 Claude 经理自动换绑并安装 litch_dingtalk 工具后再调用回复。
+  h.pi.end(h.threadId)
+  await until(
+    () => h.env.device.managers.manager(h.manager.id).reset?.phase === 'ready',
+    '经理自动安装钉钉工具',
+    5000,
+  )
+  const activeThreadId = h.env.device.managers.manager(h.manager.id).threadId
+  await until(() => h.pi.running(activeThreadId), '新经理接班回合')
   await h.allow('approval')
   const old = h.group('expiring', {
     sessionWebhook: `${h.fake.origin}/robot/sendBySession?session=expired`,

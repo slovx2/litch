@@ -476,7 +476,13 @@ export class DeviceDingTalkService {
       ...(validated ? { binding: validated } : {}),
     }
     try {
-      this.store.saveBot(record)
+      this.store.managers.transaction(() => {
+        this.store.saveBot(record)
+        if (existing && existing.scope !== scope) {
+          if (same) this.migrateBotScope(existing.scope, scope)
+          else this.speech.removePrefix(DINGTALK_PROVIDER, `${existing.scope}/`)
+        }
+      })
     } catch (error) {
       this.removeCredential(credential)
       throw error
@@ -500,9 +506,50 @@ export class DeviceDingTalkService {
       }
       this.store.saveBot({ ...config, enabled })
       if (this.started) this.activateBot(botId)
+      if (enabled && config.binding?.targetKind === 'manager')
+        this.managerBound(config.binding.managerId)
       this.changed()
     }
     return this.botState(botId, true)
+  }
+
+  /** 同身份机器人切换目标换 scope 时，保留已登记成员、准入群、发言策略和在线覆盖记录；旧请求、工作线授权与待发回复留原 scope 隔离。 */
+  private migrateBotScope(oldScope: string, newScope: string): void {
+    if (!oldScope || oldScope === newScope) return
+    const db = this.store.db
+    for (const member of this.store.members(oldScope)) {
+      db.prepare('INSERT OR REPLACE INTO dt_members VALUES(?,?,?)').run(
+        newScope,
+        member.userId,
+        JSON.stringify({
+          userId: member.userId,
+          name: member.name,
+          grant: randomUUID(),
+        }),
+      )
+    }
+    db.prepare('DELETE FROM dt_members WHERE scope=?').run(oldScope)
+    for (const group of this.store.groups(oldScope)) {
+      const existingSpeech = this.speech.get(DINGTALK_PROVIDER, `${oldScope}/${group.id}`)
+      db.prepare('INSERT OR REPLACE INTO dt_groups VALUES(?,?,?)').run(
+        newScope,
+        group.id,
+        JSON.stringify({
+          id: group.id,
+          name: group.name,
+          mode: group.mode,
+          grant: randomUUID(),
+        }),
+      )
+      this.speech.set(DINGTALK_PROVIDER, `${newScope}/${group.id}`, {
+        mode: existingSpeech?.mode ?? group.mode,
+        updatedAt: existingSpeech?.updatedAt ?? this.seconds,
+      })
+    }
+    db.prepare('DELETE FROM dt_groups WHERE scope=?').run(oldScope)
+    this.speech.removePrefix(DINGTALK_PROVIDER, `${oldScope}/`)
+    db.prepare('UPDATE dt_coverage SET scope=? WHERE scope=?').run(newScope, oldScope)
+    db.prepare('UPDATE dt_gaps SET scope=? WHERE scope=?').run(newScope, oldScope)
   }
 
   /** 变更机器人绑定目标：停止旧受限待发队列，不迁移上下文或重放旧消息。 */
@@ -514,9 +561,13 @@ export class DeviceDingTalkService {
     const updated: DingTalkBotConfig = { ...config, managerId }
     if (validated) updated.binding = validated
     else delete updated.binding
-    // 经理变更时隔离旧请求、工作线授权和待发回复。
+    const oldScope = config.scope
+    // 经理变更时隔离旧请求、工作线授权和待发回复，同时保留同机器人已登记成员与准入群。
     if (config.managerId !== managerId) updated.scope = randomUUID()
-    this.store.saveBot(updated)
+    this.store.managers.transaction(() => {
+      this.store.saveBot(updated)
+      if (updated.scope !== oldScope) this.migrateBotScope(oldScope, updated.scope)
+    })
     this.restrictedDispatcher?.clearPendingByPrefix(`dingtalk:${botId}:`)
     if (validated?.targetKind === 'manager') this.managerBound(validated.managerId)
     this.changed()
