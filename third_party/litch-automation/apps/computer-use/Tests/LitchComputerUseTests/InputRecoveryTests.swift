@@ -6,14 +6,22 @@ import LitchComputerUseCore
 final class InputRecoveryTests: XCTestCase {
   func testPhysicalPointerEdgesStaySeparateFromHeldStateAndMotion() {
     let original = UserActivity.pointerRevision
-    UserActivity.note(.move, pid: 123456)
-    UserActivity.note(.scroll, pid: 123456)
+    let originalMotion = UserActivity.pointerMotionRevision
+    let originalKeyboard = UserActivity.keyboardRevision
+    UserActivity.note(.move, pid: 123456, uptime: 100)
+    UserActivity.note(.scroll, pid: 123456, uptime: 100.2)
+    XCTAssertEqual(UserActivity.pointerMotionRevision, originalMotion + 2)
+    XCTAssertEqual(UserActivity.pointerIdleSeconds(now: 100.5), 0.3, accuracy: 0.001)
+    XCTAssertEqual(UserActivity.keyboardRevision, originalKeyboard)
     _ = UserActivity.heldInput(keyDown: { _ in false }, buttonDown: { $0 == 0 })
     XCTAssertEqual(UserActivity.pointerRevision, original)
-    UserActivity.note(.mouseDown, pid: 654321)
+    UserActivity.note(.keyDown, pid: 654321, code: 0, uptime: 101.0)
+    XCTAssertEqual(UserActivity.keyboardRevision, originalKeyboard + 1)
+    XCTAssertEqual(UserActivity.keyboardIdleSeconds(now: 101.2), 0.2, accuracy: 0.001)
+    UserActivity.note(.mouseDown, pid: 654321, uptime: 101.5)
     XCTAssertNotEqual(UserActivity.pointerRevision, original)
     let down = UserActivity.pointerRevision
-    UserActivity.note(.mouseUp, pid: 654321)
+    UserActivity.note(.mouseUp, pid: 654321, uptime: 101.6)
     XCTAssertNotEqual(UserActivity.pointerRevision, down)
     _ = UserActivity.heldInput(keyDown: { _ in false }, buttonDown: { _ in false })
   }

@@ -11,6 +11,14 @@ enum Input {
   private static let source = CGEventSource(stateID: .privateState)
   private static let lock = NSLock()
   private static var lastPosted = Date.distantPast
+  private static var mouseEventSequence: Int64 = 100
+
+  static func nextMouseEventNumber() -> Int64 {
+    lock.lock()
+    defer { lock.unlock() }
+    mouseEventSequence &+= 1
+    return mouseEventSequence
+  }
 
   /// 最近一次发事件的时间（屏幕提示判断“用户在动”时，紧跟在我们事件后面的系统回声不算）
   static var lastPostedAt: Date {
@@ -81,6 +89,8 @@ enum Input {
           mouseEventSource: source, mouseType: type, mouseCursorPosition: point,
           mouseButton: button.cg)
         event?.setIntegerValueField(.mouseEventClickState, value: Int64(click))
+        event?.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button.cg.rawValue))
+        event?.setIntegerValueField(.mouseEventNumber, value: nextMouseEventNumber())
         event?.flags = CGEventFlags(rawValue: flags)
         if type == button.types.down { try check() }
         if let window, let event {

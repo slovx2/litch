@@ -15,8 +15,12 @@
 LITCH_SIGN_IDENTITY=- node apps/computer-use/probes/background/build.mjs
 LITCH_SIGN_IDENTITY='<原有探针签名身份>' node apps/computer-use/probes/integration/build.mjs
 node --import tsx apps/computer-use/probes/integration/focus-check.mts /绝对路径/after.json
-# 只在探针内注入一次活动版本变化，不发送全局键鼠事件：
+# 仅在探针内注入一次活动版本变化，不发送全局键鼠事件：
 LITCH_CU_PROBE_INTERRUPT_SELFTEST=1 node --import tsx apps/computer-use/probes/integration/focus-check.mts /绝对路径/retry.json
+# 自有 Electron 窗口（showInactive，不抢当前前台焦点）语义后台点击、窗口定向点击、聚焦与清理回归
+# （注：公开 AXPress 不抬窗；窗口定向坐标点击不切前台不移光标，但 AppKit 处理点击时可能同层置前）：
+node --import tsx apps/computer-use/probes/integration/electron-focus-check.mts /绝对路径/electron-normal.json
+LITCH_CU_PROBE_NO_PRIVATE=1 node --import tsx apps/computer-use/probes/integration/electron-focus-check.mts /绝对路径/electron-noprivate.json
 ```
 
 矩阵包含观察、元素/坐标单击、双击、右击、输入、普通键、Command 菜单快捷键、

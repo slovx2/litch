@@ -30,7 +30,7 @@ extension Engine {
       InputOwnership.shared.release(token)
       if !actionAllowed(actionId, session: session, epoch: epoch) { InputOwnership.shared.end(prefix: owner) }
     }
-    let context = ActionContext(session: session, app: app, key: key, actionId: actionId,
+    let context = ActionContext(session: session, ownerKey: owner, app: app, key: key, actionId: actionId,
       check: {
         guard self.actionAllowed(actionId, session: session, epoch: epoch), InputOwnership.shared.valid(pid: app.processIdentifier, owner: owner, token: token) else {
           throw RPCError(.stopped, "The action was cancelled or its input ownership ended.")
@@ -170,30 +170,44 @@ extension Engine {
     let button = Input.Button(rawValue: params["button"]?.stringValue ?? "left") ?? .left
     let count = params["count"]?.intValue ?? 1
     let flags = try modifiers(params)
-    if let index = params["element"]?.intValue, count == 1, flags == 0, !context.chromium {
+    if let index = params["element"]?.intValue, count == 1, flags == 0 {
       let (element, line) = try element(context, index)
       let point = try? center(element, line)
       try context.check()
-      if button == .left, let row = AXReader.selectableRow(containing: element),
-        AXUIElementSetAttributeValue(row, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success {
-        context.notice("dispatched", "semantic", point, false)
-        return "Selected the row containing [\(line.index)] \(line.content)."
-      }
-      let action = button == .right ? kAXShowMenuAction : kAXPressAction
-      if button != .middle,
-        AXUIElementPerformAction(element, action as CFString) == .success
-      {
-        context.notice("dispatched", "semantic", point, false)
-        return "Pressed [\(line.index)] \(line.content)."
-      }
       let role: String? = AXReader.copy(element, kAXRoleAttribute as String)
-      if context.window == nil, button == .left, [kAXMenuBarItemRole, kAXMenuItemRole].contains(role ?? "") {
-        try context.inForeground(kind: "semantic") {
-          guard AXUIElementPerformAction(element, kAXPressAction as CFString) == .success else {
-            throw RPCError(.failed, "This menu item could not be pressed. Use its keyboard shortcut instead.")
+      if context.chromium {
+        if button == .left, let target = AXReader.chromiumPressableTarget(for: element) {
+          let result = AXUIElementPerformAction(target, kAXPressAction as CFString)
+          if result == .success {
+            context.notice("dispatched", "semantic", point, false)
+            return "Pressed [\(line.index)] \(line.content)."
+          }
+          // 既已通过动作列表筛选并发出 AXPress，超时或任何不确定错误都禁止补发鼠标点击，防止重复副作用。
+          if !InputPolicy.dispatchedAXPressAllowsMouseFallback(axError: result.rawValue) {
+            throw RPCError(.failed, "Pressing [\(line.index)] returned AX error \(result.rawValue); it may have executed, so no mouse click was sent. Call get_app_state before continuing.")
           }
         }
-        return "Pressed menu [\(line.index)] \(line.content)."
+      } else {
+        if button == .left, let row = AXReader.selectableRow(containing: element),
+          AXUIElementSetAttributeValue(row, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success {
+          context.notice("dispatched", "semantic", point, false)
+          return "Selected the row containing [\(line.index)] \(line.content)."
+        }
+        let action = button == .right ? kAXShowMenuAction : kAXPressAction
+        if button != .middle,
+          AXUIElementPerformAction(element, action as CFString) == .success
+        {
+          context.notice("dispatched", "semantic", point, false)
+          return "Pressed [\(line.index)] \(line.content)."
+        }
+        if context.window == nil, button == .left, [kAXMenuBarItemRole, kAXMenuItemRole].contains(role ?? "") {
+          try context.inForeground(kind: "semantic") {
+            guard AXUIElementPerformAction(element, kAXPressAction as CFString) == .success else {
+              throw RPCError(.failed, "This menu item could not be pressed. Use its keyboard shortcut instead.")
+            }
+          }
+          return "Pressed menu [\(line.index)] \(line.content)."
+        }
       }
     }
     guard context.window != nil else { throw RPCError(.stale, "There is no screenshot window for mouse input. Use press_key or an accessible menu element.") }
@@ -210,10 +224,18 @@ extension Engine {
     guard let text = params["text"]?.stringValue else { throw RPCError(.invalid, "text is required") }
     if let index = params["element"]?.intValue {
       let (element, _) = try element(context, index)
-      let focused = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-      Thread.sleep(forTimeInterval: 0.1)
-      let current: AXUIElement? = AXReader.copy(AXReader.appElement(context.pid), kAXFocusedUIElementAttribute as String)
-      if focused != .success || current.map({ !CFEqual($0, element) }) != false {
+      func tryFocusInBackground() -> Bool {
+        let focused = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        Thread.sleep(forTimeInterval: 0.1)
+        let current: AXUIElement? = AXReader.copy(AXReader.appElement(context.pid), kAXFocusedUIElementAttribute as String)
+        return focused == .success && current.map({ CFEqual($0, element) }) == true
+      }
+      var backgroundFocused = tryFocusInBackground()
+      // Chromium 后台未激活时 kAXFocusedUIElement 可能为 nil；先尝试无副作用合成激活再复核。
+      if !backgroundFocused, try context.ensureBackgroundFocus() {
+        backgroundFocused = tryFocusInBackground()
+      }
+      if !backgroundFocused {
         try context.inForeground(kind: "semantic") {
           guard AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else {
             throw RPCError(.failed, "Could not focus the requested text element; no text was sent.")

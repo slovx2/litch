@@ -61,7 +61,12 @@ final class Engine: ConnectionHandler {
       throw RPCError(.unauthorized, "say hello first")
     }
     switch method {
-    case "backgroundCapabilities": return ["mouse": .string(BackgroundMouse.status), "sipEnabledVerified": false]
+    case "backgroundCapabilities":
+      return [
+        "mouse": .string(BackgroundMouse.status),
+        "syntheticFocus": .string(BackgroundMouse.syntheticFocusStatus),
+        "sipEnabledVerified": false,
+      ]
     case "cancelAction":
       lock.lock(); cancelled.insert(params["actionId"]?.stringValue ?? ""); lock.unlock()
       return [:]
@@ -83,6 +88,7 @@ final class Engine: ConnectionHandler {
       let target = preview.target(session)
       lock.lock(); stopped[session, default: []].insert("*"); epochs[session, default: 0] += 1; lock.unlock()
       InputOwnership.shared.end(prefix: ownerPrefix(session))
+      BackgroundMouse.deactivateSyntheticFocus(session: ownerPrefix(session))
       preview.end(session)
       Activity.shared.end(engine: self, session: session)
       // 接管是用户明确请求；先撤输入所有权，随后才可激活窗口。
@@ -128,6 +134,7 @@ final class Engine: ConnectionHandler {
       epochs[session, default: 0] += 1
       // 交还输入不结束回合，也不清掉观察或用户停止标记。正在投递的动作先收到撤销，再等待退出。
       InputOwnership.shared.end(prefix: ownerPrefix(session))
+      BackgroundMouse.deactivateSyntheticFocus(session: ownerPrefix(session))
       lock.unlock()
       try InputOwnership.shared.waitUntilIdle(prefix: ownerPrefix(session))
       return [:]
@@ -142,6 +149,7 @@ final class Engine: ConnectionHandler {
       apps[session] = nil
       stopped[session] = nil
       InputOwnership.shared.end(prefix: ownerPrefix(session))
+      BackgroundMouse.deactivateSyntheticFocus(session: ownerPrefix(session))
       preview.end(session)
       Activity.shared.end(engine: self, session: session)
       lock.unlock()
@@ -157,6 +165,7 @@ final class Engine: ConnectionHandler {
 
   func closed() {
     InputOwnership.shared.end(prefix: "\(ObjectIdentifier(self))|")
+    BackgroundMouse.deactivateSyntheticFocus(prefix: "\(ObjectIdentifier(self))|")
     preview.close()
     Activity.shared.endAll(engine: self)
   }

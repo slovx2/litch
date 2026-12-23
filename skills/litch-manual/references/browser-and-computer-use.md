@@ -302,8 +302,9 @@ litch config operation: enable Computer Use with tools set and use its tool inte
 ### Background control and preview (macOS)
 
 Litch prefers background actions, which are not blocked by user activity. Where foreground is needed,
-it briefly activates the target, performs the action and restores previous focus. It waits up to
-eight seconds only for held buttons/keys or a reported IME composition, not for global inactivity.
+it briefly activates the target, performs the action and restores previous focus. Before entering the
+foreground, it waits up to eight seconds for held buttons/keys, a reported IME composition, or a brief
+pause in ongoing continuous keyboard or pointer activity (rather than global inactivity).
 Opening the target to look at it, moving the pointer and scrolling do not stop the agent. If input
 overlaps during a foreground step, only that step fails: inspect the state and retry its unfinished
 part. The session remains usable. Esc and the explicit Stop button still stop control for the turn.
@@ -315,24 +316,37 @@ Pointer conflicts follow the window that received the click; overlapping or clic
 On Windows, UI Automation actions also ignore user activity; mouse and keyboard fallback uses a
 temporary foreground visit with the same step-scoped conflict rule. IME detection depends on the
 target exposing its composition range through accessibility; some applications do not expose it.
-The preview indicates foreground visits. Chromium/Electron clicks still need foreground fallback;
-macOS text input uses per-character background events when the focused control accepts them.
+The preview indicates foreground visits. On macOS, Chromium/Electron element clicks on explicitly
+supported semantic controls (`AXButton`, `AXLink`, `AXCheckBox`, `AXRadioButton`, `AXMenuItem`, `AXTab`)
+use background accessibility `AXPress`, which keeps foreground focus, pointer position and window
+stacking order unchanged; once `AXPress` is dispatched, an error or timeout stops without sending a
+second mouse click. Other clicks and text-field focusing in regular Chromium/Electron windows use
+window-targeted input with verified synthetic focus when self-test passes, releasing that synthetic
+focus when the turn ends, stops or hands off control. Window-targeted coordinate clicks keep system
+foreground focus and the physical pointer untouched, but AppKit may raise the target window's Z-order
+within its window layer when handling the click, so it is not completely hidden behind overlapping
+windows. Floating Chromium overlays, drags, and windows that do not confirm synthetic focus still fall
+back to a protected foreground visit without sending speculative duplicate clicks. macOS text input
+uses per-character background events when the focused control accepts them.
 
-macOS 拖拽仍使用受保护的前台路径；代理按住鼠标期间，真实用户按下或松开鼠标会中止当前步骤。
+macOS 优先后台执行：Chromium/Electron 中显式声明 `AXPress` 的语义控件（按钮、链接、复选框、单选框、菜单项、标签页）直接走公开辅助功能后台点击，不切系统前台、不移真实光标、不抬高窗口层级；`AXPress` 一旦发出，遇超时或错误会直接报错要求重新观察，不再补发鼠标点击。普通 Chromium/Electron 窗口内的其余单击、双击、右击、修饰键点击与元素聚焦在自测通过后走窗口定向输入（发目标点击前先核对合成焦点到位，未到位则安全转前台，不盲目重发；回合结束、停止、接管或交还输入时自动清理非真前台应用的合成焦点）；窗口定向坐标点击不抢系统前台、不移动真实光标，但 AppKit 处理点击时可能将目标窗口在同层 Z-order 置前，不等同于被遮挡时完全不抬窗的后台操作。Chromium 浮动层、拖拽、跨进程系统面板以及无法确认后台焦点的窗口仍使用受保护的前台路径；代理按住鼠标期间，真实用户按下或松开鼠标会中止当前步骤。
+确需短暂切前台前，最多等待 8 秒以避开物理按住、IME 组字及正在进行的连续键鼠活动；恢复时若用户已切到别处、点击或按键则直接让行，用户已移动真实指针时不拉回光标。
 单次 Command 快捷键能唯一对应到可用的应用菜单项时，直接执行该菜单动作；没有匹配项、
 重复按键或跨进程的系统面板仍使用受保护的前台路径。工具结果会说明是否短暂用了前台，
 以及恢复已确认、因用户接管而让行，或无法确认恢复；输入已派发不等于业务成功。
-后台鼠标自测若被用户活动干扰会在下一次鼠标动作重测，重测未完成时不发送输入，
+后台鼠标与合成焦点自测若被用户活动干扰会在下一次鼠标动作重测，重测未完成时不发送输入，
 不会把鼠标移动误判成后台能力永久失效。Windows 输入后的界面稳定等待在恢复前台后进行。
 
-On macOS, drags still use protected foreground input; a physical mouse press or release interrupts
-the current drag. A single Command shortcut invokes a uniquely matching enabled menu item
-through accessibility; unmatched shortcuts, repeated keys and cross-process system panels keep
-the protected foreground path. Results report foreground use and whether restoration succeeded,
-yielded to user activity or could not be confirmed. Dispatch does not confirm business success.
-Mouse self-tests interrupted by user activity are retried before mouse input; an unfinished retry
-sends no input instead of permanently disabling background control. On Windows, the post-input
-settling delay runs after focus restoration.
+On macOS, drags, floating Chromium overlays and windows that do not confirm background focus still
+use protected foreground input; a physical mouse press or release interrupts the current drag. When
+restoring from a foreground step, Litch yields if the user switched apps, clicked or typed, and leaves
+the physical pointer untouched if the user moved it. A single Command shortcut invokes a uniquely
+matching enabled menu item through accessibility; unmatched shortcuts, repeated keys and cross-process
+system panels keep the protected foreground path. Results report foreground use and whether restoration
+succeeded, yielded to user activity or could not be confirmed. Dispatch does not confirm business success.
+Background mouse and synthetic-focus self-tests interrupted by user activity are retried before mouse
+input; an unfinished retry sends no input instead of permanently disabling background control. On
+Windows, the post-input settling delay runs after focus restoration.
 
 Screen Recording's toggle can be on while first capture still needs a separate system confirmation.
 If macOS asks for screen/window access, the user clicks Allow; retry after handling it. Litch reports

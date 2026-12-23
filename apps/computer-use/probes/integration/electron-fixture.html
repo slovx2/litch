@@ -1,0 +1,104 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Litch Electron Background Click Fixture</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font: 13px system-ui; background: #fafafa; color: #111; height: 100vh; position: relative; padding: 36px 12px 12px; }
+#corner-trap { position: fixed; top: 0; left: 0; width: 32px; height: 32px; background: #fee; border: 1px solid #c33; font-size: 10px; }
+.row { display: flex; gap: 8px; margin-bottom: 10px; align-items: center; }
+button, a, .item { padding: 6px 10px; border: 1px solid #777; background: #fff; color: #111; text-decoration: none; cursor: pointer; }
+#dropdown { display: none; border: 1px solid #333; background: #eef; padding: 6px; margin-bottom: 8px; }
+#dropdown.open { display: block; }
+#scroll-box { height: 72px; overflow: auto; border: 1px solid #666; padding: 4px; margin-bottom: 8px; }
+#canvas { border: 1px solid #333; background: #efe; }
+input[type="text"] { border: 1px solid #777; padding: 4px 6px; width: 180px; }
+</style>
+<button type="button" id="corner-trap">0,0</button>
+<div class="row">
+  <button type="button" id="btn-top">顶部按钮</button>
+  <a id="link-top" href="#clicked">测试链接</a>
+  <label><input type="checkbox" id="chk">复选开关</label>
+  <button type="button" id="btn-menu">打开菜单</button>
+</div>
+<div id="dropdown">
+  <div id="menu-opt-1" class="item">菜单选项一</div>
+</div>
+<div class="row">
+  <div id="div-plain" class="item">普通容器</div>
+  <canvas id="canvas" width="160" height="44"></canvas>
+  <input id="txt" type="text" aria-label="输入测试" placeholder="输入测试">
+</div>
+<div id="scroll-box"></div>
+<div class="row">
+  <button type="button" id="btn-mod">修饰按钮</button>
+  <button type="button" id="btn-bottom">底部按钮</button>
+</div>
+<script>
+const ids = ['corner-trap','btn-top','link-top','chk','btn-menu','menu-opt-1','div-plain','canvas','txt','scroll-box','btn-mod','btn-bottom']
+const els = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]))
+const dropdown = document.getElementById('dropdown')
+els['scroll-box'].innerText = Array.from({ length: 40 }, (_, i) => `滚动行 ${i + 1} · electron background check`).join('\n')
+
+let counts = {}
+let blurCount = 0
+let lastMod = {}
+let lastCommandId = ''
+const bump = (key) => { counts[key] = (counts[key] || 0) + 1 }
+
+els['corner-trap'].addEventListener('mousedown', () => bump('corner-trap-down'))
+els['corner-trap'].addEventListener('click', () => bump('corner-trap-click'))
+els['btn-top'].addEventListener('click', () => bump('btn-top'))
+els['btn-bottom'].addEventListener('click', () => bump('btn-bottom'))
+els['link-top'].addEventListener('click', (e) => { e.preventDefault(); bump('link-top') })
+els['chk'].addEventListener('change', () => bump('chk-change'))
+els['btn-menu'].addEventListener('click', () => { bump('btn-menu'); dropdown.classList.add('open') })
+els['menu-opt-1'].addEventListener('click', () => { bump('menu-opt-1'); dropdown.classList.remove('open') })
+els['div-plain'].addEventListener('pointerdown', () => bump('div-plain-pdown'))
+els['div-plain'].addEventListener('click', () => bump('div-plain-click'))
+els['canvas'].addEventListener('click', () => bump('canvas-click'))
+els['canvas'].addEventListener('dblclick', () => bump('canvas-dblclick'))
+els['canvas'].addEventListener('contextmenu', (e) => { e.preventDefault(); bump('canvas-rclick') })
+els['btn-mod'].addEventListener('click', (e) => {
+  bump('btn-mod')
+  lastMod = { shift: e.shiftKey, meta: e.metaKey, alt: e.altKey, ctrl: e.ctrlKey }
+})
+window.addEventListener('blur', () => { blurCount++; dropdown.classList.remove('open') })
+
+function report() {
+  const rects = Object.fromEntries(ids.map((id) => {
+    const r = els[id].getBoundingClientRect()
+    return [id, { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height }]
+  }))
+  window.fixture.report({
+    counts,
+    blurCount,
+    checked: els['chk'].checked,
+    menuOpen: dropdown.classList.contains('open'),
+    text: els['txt'].value,
+    scrollY: els['scroll-box'].scrollTop,
+    activeElement: document.activeElement?.id || '',
+    lastMod,
+    rects,
+    lastCommandId,
+  })
+}
+
+window.fixture.onCommand((cmd) => {
+  const action = typeof cmd === 'string' ? cmd : cmd.action
+  lastCommandId = typeof cmd === 'string' ? '' : (cmd.id || '')
+  if (action === 'reset') {
+    counts = {}
+    blurCount = 0
+    lastMod = {}
+    els['chk'].checked = false
+    els['txt'].value = ''
+    els['scroll-box'].scrollTop = 0
+    dropdown.classList.remove('open')
+    if (document.activeElement?.blur) document.activeElement.blur()
+  }
+  report()
+})
+setInterval(report, 40)
+report()
+</script>

@@ -44,12 +44,29 @@ final class InputPolicyTests: XCTestCase {
   }
   func testMouseCoverage() {
     XCTAssertTrue(InputPolicy.needsForeground(action: "click", chromium: true, mouseReady: true))
+    XCTAssertFalse(InputPolicy.needsForeground(action: "click", chromium: true, mouseReady: true, syntheticFocusReady: true))
+    XCTAssertTrue(InputPolicy.needsForeground(action: "click", chromium: true, mouseReady: true, syntheticFocusReady: true, isOverlay: true))
+    XCTAssertTrue(InputPolicy.needsForeground(action: "click", chromium: true, mouseReady: false, syntheticFocusReady: true))
     XCTAssertFalse(InputPolicy.needsForeground(action: "scroll", chromium: true, mouseReady: true))
     XCTAssertTrue(InputPolicy.needsForeground(action: "scroll", chromium: false, mouseReady: false))
     XCTAssertFalse(InputPolicy.needsForeground(action: "click", chromium: false, mouseReady: true))
     XCTAssertTrue(InputPolicy.needsForeground(action: "drag", chromium: false, mouseReady: true))
-    XCTAssertTrue(InputPolicy.needsForeground(action: "drag", chromium: true, mouseReady: true))
+    XCTAssertTrue(InputPolicy.needsForeground(action: "drag", chromium: true, mouseReady: true, syntheticFocusReady: true))
     XCTAssertTrue(InputPolicy.needsForeground(action: "drag", chromium: false, mouseReady: false))
+  }
+  func testChromiumAXPressWhitelist() {
+    for role in ["AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXTab"] {
+      XCTAssertTrue(InputPolicy.canUseAXPress(chromium: true, role: role, actions: ["AXPress", "AXShowMenu"]))
+      XCTAssertFalse(InputPolicy.canUseAXPress(chromium: true, role: role, actions: ["AXShowMenu"]))
+    }
+    for role in ["AXTextArea", "AXGroup", "AXImage", "AXStaticText", "AXWebArea", nil] as [String?] {
+      XCTAssertFalse(InputPolicy.canUseAXPress(chromium: true, role: role, actions: ["AXPress"]))
+    }
+    XCTAssertTrue(InputPolicy.canUseAXPress(chromium: false, role: "AXGroup", actions: []))
+    // 已发出的 AXPress 无论返回超时(-25204)、失败(-25200)还是动作不支持(-25206)，都禁止再补发鼠标点击。
+    for code in [Int32(-25204), -25200, -25205, -25206, -25208, -1] {
+      XCTAssertFalse(InputPolicy.dispatchedAXPressAllowsMouseFallback(axError: code))
+    }
   }
   func testUserActivityMakesMouseSelfTestRetryable() {
     XCTAssertEqual(InputPolicy.mouseSelfTestResult(clicked: true, scrolled: true,
@@ -60,6 +77,34 @@ final class InputPolicyTests: XCTestCase {
       frontStable: true, cursorStable: true, userActive: false), "available")
     XCTAssertEqual(InputPolicy.mouseSelfTestResult(clicked: true, scrolled: true,
       frontStable: true, cursorStable: false, userActive: false), "unavailable")
+  }
+  func testSyntheticFocusSelfTestRequiresInactiveAppAndStableDesktop() {
+    XCTAssertEqual(InputPolicy.syntheticFocusSelfTestResult(
+      clicked: true, appRemainedInactive: true, frontStable: true, cursorStable: true, userActive: false), "available")
+    XCTAssertEqual(InputPolicy.syntheticFocusSelfTestResult(
+      clicked: true, appRemainedInactive: false, frontStable: true, cursorStable: true, userActive: false), "unavailable")
+    XCTAssertEqual(InputPolicy.syntheticFocusSelfTestResult(
+      clicked: false, appRemainedInactive: true, frontStable: true, cursorStable: true, userActive: false), "unavailable")
+    XCTAssertEqual(InputPolicy.syntheticFocusSelfTestResult(
+      clicked: false, appRemainedInactive: false, frontStable: false, cursorStable: false, userActive: true), "interrupted")
+  }
+  func testForegroundBurstQuietWindowAndSafeRestoration() {
+    XCTAssertEqual(InputPolicy.foregroundBlockReason(held: true, composing: false, keyboardIdle: 5, pointerIdle: 5), "held")
+    XCTAssertEqual(InputPolicy.foregroundBlockReason(held: false, composing: true, keyboardIdle: 5, pointerIdle: 5), "composing")
+    XCTAssertEqual(InputPolicy.foregroundBlockReason(held: false, composing: false, keyboardIdle: 0.2, pointerIdle: 5), "typing")
+    XCTAssertEqual(InputPolicy.foregroundBlockReason(held: false, composing: false, keyboardIdle: 5, pointerIdle: 0.3), "pointer")
+    XCTAssertNil(InputPolicy.foregroundBlockReason(held: false, composing: false, keyboardIdle: 0.6, pointerIdle: 0.6))
+
+    XCTAssertTrue(InputPolicy.shouldRestoreForeground(raised: true, targetStillFrontmost: true, targetCollided: false, userTyped: false, userClicked: false))
+    XCTAssertFalse(InputPolicy.shouldRestoreForeground(raised: false, targetStillFrontmost: true, targetCollided: false, userTyped: false, userClicked: false))
+    XCTAssertFalse(InputPolicy.shouldRestoreForeground(raised: true, targetStillFrontmost: false, targetCollided: false, userTyped: false, userClicked: false))
+    XCTAssertFalse(InputPolicy.shouldRestoreForeground(raised: true, targetStillFrontmost: true, targetCollided: true, userTyped: false, userClicked: false))
+    XCTAssertFalse(InputPolicy.shouldRestoreForeground(raised: true, targetStillFrontmost: true, targetCollided: false, userTyped: true, userClicked: false))
+    XCTAssertFalse(InputPolicy.shouldRestoreForeground(raised: true, targetStillFrontmost: true, targetCollided: false, userTyped: false, userClicked: true))
+
+    XCTAssertTrue(InputPolicy.shouldRestoreCursor(userMovedPointer: false, userClicked: false))
+    XCTAssertFalse(InputPolicy.shouldRestoreCursor(userMovedPointer: true, userClicked: false))
+    XCTAssertFalse(InputPolicy.shouldRestoreCursor(userMovedPointer: false, userClicked: true))
   }
   func testBoundedIdleAndCancellation() {
     XCTAssertEqual(InputPolicy.waitResult(elapsed: 1, blocked: true, cancelled: false), "waiting")

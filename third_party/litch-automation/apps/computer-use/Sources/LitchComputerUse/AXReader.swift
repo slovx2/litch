@@ -63,6 +63,34 @@ final class AXReader {
     return value as? T
   }
 
+  static func actions(of element: AXUIElement) -> [String] {
+    var names: CFArray?
+    guard AXUIElementCopyActionNames(element, &names) == .success,
+      let list = names as? [String]
+    else { return [] }
+    return list
+  }
+
+  /// Chromium 链接或按钮内的纯文字节点本身常不含 AXPress；仅对 AXStaticText 向上找最多两层白名单语义父节点。
+  static func chromiumPressableTarget(for element: AXUIElement) -> AXUIElement? {
+    let role: String? = copy(element, kAXRoleAttribute as String)
+    if InputPolicy.canUseAXPress(chromium: true, role: role, actions: actions(of: element)) {
+      return element
+    }
+    guard role == kAXStaticTextRole as String else { return nil }
+    var current: AXUIElement? = copy(element, kAXParentAttribute as String)
+    for _ in 0..<2 {
+      guard let node = current else { return nil }
+      let parentRole: String? = copy(node, kAXRoleAttribute as String)
+      if parentRole == "AXWebArea" || parentRole == kAXWindowRole as String { return nil }
+      if InputPolicy.canUseAXPress(chromium: true, role: parentRole, actions: actions(of: node)) {
+        return node
+      }
+      current = copy(node, kAXParentAttribute as String)
+    }
+    return nil
+  }
+
   /// 原生列表中的文字可能声称支持 AXPress，却不改变选中行；优先使用行自己的选择属性。
   static func selectableRow(containing element: AXUIElement) -> AXUIElement? {
     var current: AXUIElement? = element

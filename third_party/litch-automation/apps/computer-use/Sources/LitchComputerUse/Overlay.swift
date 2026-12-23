@@ -12,14 +12,26 @@ import LitchComputerUseCore
 enum UserActivity {
   private static let lock = NSLock()
   private static var sequence: UInt64 = 0
+  private static var keyboardSequence: UInt64 = 0
   private static var pointerSequence: UInt64 = 0
+  private static var pointerMotionSequence: UInt64 = 0
   private static var state = InputConflict()
   private static var lastAt = Date.distantPast
+  private static var lastKeyboardUptime: TimeInterval = -.infinity
+  private static var lastPointerUptime: TimeInterval = -.infinity
 
-  // 全局版本仅供修饰键和光标收尾使用，不作为动作冲突判据。
+  // 全局版本仅供修饰键和自测干扰判断使用，不作为动作冲突判据。
   static var revision: UInt64 { lock.withLock { sequence } }
+  static var keyboardRevision: UInt64 { lock.withLock { keyboardSequence } }
   static var pointerRevision: UInt64 { lock.withLock { pointerSequence } }
+  static var pointerMotionRevision: UInt64 { lock.withLock { pointerMotionSequence } }
   static var idleSeconds: TimeInterval { lock.withLock { Date().timeIntervalSince(lastAt) } }
+  static func keyboardIdleSeconds(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval {
+    lock.withLock { lastKeyboardUptime.isFinite ? max(0, now - lastKeyboardUptime) : .infinity }
+  }
+  static func pointerIdleSeconds(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval {
+    lock.withLock { lastPointerUptime.isFinite ? max(0, now - lastPointerUptime) : .infinity }
+  }
   static func seed() {
     _ = heldInput()
   }
@@ -48,10 +60,26 @@ enum UserActivity {
     return AXUIElementCopyAttributeValue(focus, "AXTextInputMarkedTextMarkerRange" as CFString, &value) == .success && value != nil
   }
 
-  static func note(_ kind: InputConflict.Kind, pid: pid_t, code: Int = 0) {
+  static func note(_ kind: InputConflict.Kind, pid: pid_t, code: Int = 0,
+    uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
     lock.withLock {
       sequence &+= 1
-      if kind == .mouseDown || kind == .mouseUp { pointerSequence &+= 1 }
+      switch kind {
+      case .keyDown:
+        keyboardSequence &+= 1
+        lastKeyboardUptime = uptime
+      case .keyUp:
+        lastKeyboardUptime = uptime
+      case .mouseDown, .mouseUp:
+        pointerSequence &+= 1
+        pointerMotionSequence &+= 1
+        lastPointerUptime = uptime
+      case .move, .scroll:
+        pointerMotionSequence &+= 1
+        lastPointerUptime = uptime
+      case .activate:
+        break
+      }
       lastAt = Date()
       state.note(kind, pid: pid, code: code)
     }
@@ -241,6 +269,12 @@ final class Overlay {
 
   private func observe(_ event: NSEvent) {
     if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Input.marker { return }
+    // 激活窗口时系统可能合成零位移 mouseMoved；不将其算作用户移动光标，避免破坏恢复判断。
+    if event.type == .mouseMoved,
+      event.cgEvent?.getIntegerValueField(.mouseEventDeltaX) == 0,
+      event.cgEvent?.getIntegerValueField(.mouseEventDeltaY) == 0 {
+      return
+    }
     if event.type == .keyDown, event.keyCode == 53 {
       onStop?()
       return

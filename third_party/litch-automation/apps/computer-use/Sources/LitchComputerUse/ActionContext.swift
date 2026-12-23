@@ -4,6 +4,7 @@ import LitchComputerUseCore
 
 final class ActionContext {
   let session: String
+  let ownerKey: String
   let app: NSRunningApplication
   let key: String
   let actionId: String
@@ -26,9 +27,9 @@ final class ActionContext {
   var accessibleWindow: AXUIElement?
   var pid: pid_t { app.processIdentifier }
 
-  init(session: String, app: NSRunningApplication, key: String, actionId: String,
+  init(session: String, ownerKey: String? = nil, app: NSRunningApplication, key: String, actionId: String,
     check: @escaping () throws -> Void, notice: @escaping (String, String, CGPoint?, Bool) -> Void) {
-    self.session = session; self.app = app; self.key = key; self.actionId = actionId
+    self.session = session; self.ownerKey = ownerKey ?? session; self.app = app; self.key = key; self.actionId = actionId
     self.checkLease = check; self.notice = notice
   }
 
@@ -88,6 +89,13 @@ final class ActionContext {
       }
   }
 
+  func ensureBackgroundFocus() throws -> Bool {
+    guard chromium, let window, !window.isOverlay else { return false }
+    try BackgroundMouse.waitForSelfTest { try self.checkBase() }
+    guard BackgroundMouse.syntheticFocusAvailable else { return false }
+    return try BackgroundMouse.ensureSyntheticFocus(pid: pid, window: window, session: ownerKey, check: check)
+  }
+
   func mouse(kind: String, point: CGPoint, body: (NativeWindow?) throws -> Void) throws {
     try checkBase()
     try BackgroundMouse.waitForSelfTest { try self.checkBase() }
@@ -97,7 +105,16 @@ final class ActionContext {
     }
     try check()
     notice("planned", kind, point, false)
-    if InputPolicy.needsForeground(action: kind, chromium: chromium, mouseReady: BackgroundMouse.available) {
+    var useForeground = InputPolicy.needsForeground(
+      action: kind, chromium: chromium, mouseReady: BackgroundMouse.available,
+      syntheticFocusReady: BackgroundMouse.syntheticFocusAvailable, isOverlay: window.isOverlay)
+    if !useForeground, chromium, kind == "click" {
+      // 在发送目标点击前校验合成激活到位；未确认到位则安全回退前台，绝不重复点击。
+      let focused = try BackgroundMouse.ensureSyntheticFocus(
+        pid: pid, window: window, session: ownerKey, check: check)
+      if !focused { useForeground = true }
+    }
+    if useForeground {
       // 不在真实目标上试点后再盲目重发；在派发前选路，防止重复副作用。
       notice("fallback", kind, point, false)
       try inForeground(kind: kind, point: point) { try body(nil) }
