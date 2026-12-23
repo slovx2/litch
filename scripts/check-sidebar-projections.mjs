@@ -1247,35 +1247,57 @@ try {
   }
   const alignment = () =>
     run(() => {
-      const head = document.querySelector('[data-shortcuts=pins] .ws-row .dev-tick')
+      const head = document.querySelector('[data-shortcuts=pins] .ws-row')
+      const wsTick = head.querySelector('.dev-tick').getBoundingClientRect().x
+      const wsTitle = head.querySelector('.name').getBoundingClientRect().x
+      const wsKid = document.querySelector(
+        '[data-shortcuts=pins] .sc-ws > .tree-kids > .tree-node[data-depth="0"] > .row-line .ss-row',
+      )
       return {
-        project: head.getBoundingClientRect().x,
+        project: wsTick,
+        projectTitle: wsTitle,
+        projectKidTitle: wsKid ? wsKid.querySelector('.title').getBoundingClientRect().x : null,
+        projectKidHasTick: wsKid ? !!wsKid.querySelector('.dev-tick') : null,
         groups: [
           '[data-shortcuts=pins]',
           '[data-projection=recent]',
           '[data-projection=unread]',
-        ].map((s) => ({
-          group: s,
-          ticks: [
+        ].map((s) => {
+          const rows = [
             ...document.querySelectorAll(
-              s + ' .tree-node[data-depth="0"] > .row-line .ss-row > .dev-tick',
+              s === '[data-shortcuts=pins]'
+                ? `${s} .sc-item > .tree-node[data-depth="0"] > .row-line .ss-row.ticked`
+                : `${s} .projection-block.ticked > .tree-node[data-depth="0"] > .row-line .ss-row.ticked`,
             ),
-          ].map((e) => e.getBoundingClientRect().x),
-        })),
+          ]
+          return {
+            group: s,
+            ticks: rows.map((e) => e.querySelector('.dev-tick').getBoundingClientRect().x),
+            titles: rows.map((e) => e.querySelector('.title').getBoundingClientRect().x),
+          }
+        }),
       }
     })
-  // 临时还原旧的会话树缩进，直接记录旧布局的偏差；不改产品数据。
+  // 在置顶区再置顶一个普通会话，与置顶项目同级混排对齐验证
+  await click('.dev-group[data-device=local] [data-session=s7] .row-more button')
+  await click('.pick-pop [data-action=pin]')
+  await until(
+    () =>
+      run(() => !!document.querySelector('[data-shortcuts=pins] [data-session=s7] .ss-row.ticked')),
+    '置顶同级普通会话',
+  )
+  // 临时还原旧的会话行偏移，直接记录旧布局下色条与标题错位；不改产品数据。
   await run(() => {
     const style = document.createElement('style')
     style.id = 'old-shortcut-layout'
     style.textContent =
-      '.sc-item > .tree-node,.sc-ws > .tree-node,.projection-block.ticked > .tree-node{padding-inline-start:0;--tick-at:-5px}'
+      '.sc-item > .tree-node,.projection-block.ticked > .tree-node{padding-inline-start:0}.ss-row.ticked{padding-inline-start:4px}'
     document.head.append(style)
   })
   report.beforeAlignment = await alignment()
   assert.ok(
     report.beforeAlignment.groups.every(
-      (g) => g.ticks.length && g.ticks.some((x) => report.beforeAlignment.project - x > 20),
+      (g) => g.ticks.length && g.ticks.some((x) => report.beforeAlignment.project - x > 10),
     ),
   )
   await screenshot('sidebar-groups-before.png')
@@ -1288,9 +1310,18 @@ try {
       const measured = await alignment()
       assert.ok(
         measured.groups.every(
-          (g) => g.ticks.length && g.ticks.every((x) => Math.abs(x - measured.project) < 1),
+          (g) =>
+            g.ticks.length &&
+            g.ticks.every((x) => Math.abs(x - measured.project) < 1) &&
+            g.titles.every((x) => Math.abs(x - measured.projectTitle) < 1),
         ),
         JSON.stringify({ skin, theme, measured }),
+      )
+      assert.equal(measured.projectKidHasTick, false, '项目展开子项不重复画设备色条')
+      assert.ok(
+        measured.projectKidTitle !== null &&
+          Math.abs(measured.projectKidTitle - measured.projectTitle - 18) < 1,
+        `项目展开子项相对项目标题多缩进一层(18px)：${JSON.stringify(measured)}`,
       )
       assert.ok(
         await run(() =>

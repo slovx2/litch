@@ -146,7 +146,7 @@ try {
             child = row(pin, 's2'),
             grand = row(pin, 's4')
           const kids = parent.closest('.tree-node').querySelector(':scope > .tree-kids')
-          const point = rect(parent.querySelector('.st'))
+          const caret = rect(parent.closest('.row-line').querySelector(':scope > .tree-fold'))
           return {
             columns,
             indent: [child, grand].map(
@@ -154,7 +154,7 @@ try {
                 rect(e.querySelector('.title')).left - rect(parent.querySelector('.title')).left,
             ),
             guide: rect(kids).left + parseFloat(getComputedStyle(kids, '::before').left),
-            point: point.left + point.width / 2,
+            caretMid: caret.left + caret.width / 2,
             rows: [
               ...document.querySelectorAll(
                 '.sc-body .row-line:has(> .tree-fold):has(> .ss-row > .dev-tick)',
@@ -173,10 +173,10 @@ try {
         assert.ok(seen.rows.length >= 3, '覆盖置顶普通父会话、经理及本机分组')
         for (const row of seen.rows) {
           assert.ok(
-            row.tick.right <= row.fold.left,
-            `${skin}/${theme}/${width} 色条覆盖箭头：${JSON.stringify(row)}`,
+            row.fold.right <= row.tick.left,
+            `${skin}/${theme}/${width} 箭头与色条重叠或顺序错误：${JSON.stringify(row)}`,
           )
-          assert.ok(row.tick.left >= 0, '色条仍在窗口内')
+          assert.ok(row.fold.left >= 0 && row.tick.left >= 0, '箭头与色条仍在窗口内')
           assert.ok(row.fold.width >= 12 && row.fold.height >= 18 && row.hit, '箭头热区完整可点击')
         }
         assert.ok(
@@ -184,7 +184,7 @@ try {
           '带箭头与不带箭头的标题同列',
         )
         assert.deepEqual(seen.indent, [18, 36], '子孙缩进保持一致')
-        assert.ok(Math.abs(seen.guide - seen.point) <= 1, '父状态点与子树竖线对齐')
+        assert.ok(Math.abs(seen.guide - seen.caretMid) <= 1, '父箭头中心与子树竖线对齐')
         if (process.env.LITCH_CARET_SHOTS) {
           const shot = await call('Page.captureScreenshot', {
             format: 'png',
@@ -241,7 +241,7 @@ try {
     console.log('置顶项目分页：前 5 个、显示更多、收起、外部定位露出')
   }
 
-  /** 箭头与记号共用一列：设备树里箭头在项目缩进之内，聚合区不留空列、选中行不画分接线、“N 个子会话”对齐 */
+  /** 统一左侧箭头槽、设备色条槽、标志槽与标题起点；折叠数量收进本行、无额外汇总假层级行 */
   async function treeColumns() {
     await call('Page.navigate', { url: `${base}/test/sidebar-tree-fixture.html?lang=zh-CN` })
     await until(
@@ -264,30 +264,37 @@ try {
         const seen = await run(() => {
           const box = (e) => e.getBoundingClientRect()
           const mid = (e) => box(e).left + box(e).width / 2
-          const folds = [...document.querySelectorAll('.row-line:has(> .tree-fold)')].map((e) => ({
-            id: e.dataset.session,
-            offset: mid(e.querySelector(':scope > .tree-fold')) - mid(e.querySelector('.st')),
-          }))
+          const folds = [...document.querySelectorAll('.row-line:has(> .tree-fold)')].map((e) => {
+            const fold = box(e.querySelector(':scope > .tree-fold'))
+            const st = box(e.querySelector('.st'))
+            const tick = e.querySelector('.dev-tick')
+            return {
+              id: e.dataset.session,
+              foldRight: fold.right,
+              stLeft: st.left,
+              tickLeft: tick ? box(tick).left : null,
+              opacity: getComputedStyle(e.querySelector(':scope > .tree-fold')).opacity,
+            }
+          })
           const local = '.dev-group[data-device="local"]'
           const project = Math.max(
             ...[...document.querySelectorAll(`${local} .ws-row .caret-ic`)].map(
               (e) => box(e).right,
             ),
           )
-          // 会话箭头图标的中心在项目箭头图标的右边
+          // 项目内会话的箭头图标中心在项目箭头图标的右边
           const deviceFolds = [
-            ...document.querySelectorAll(`${local} .row-line > .tree-fold .caret-ic`),
+            ...document.querySelectorAll(`${local} .ws-block .row-line > .tree-fold .caret-ic`),
           ].map(mid)
           const tops = [
             ...document.querySelectorAll(
-              '[data-projection] .tree-node[data-depth="0"] > .row-line > .ss-row, [data-shortcuts] .tree-node[data-depth="0"] > .row-line > .ss-row',
+              '[data-projection] .tree-node[data-depth="0"] > .row-line > .ss-row.ticked, [data-shortcuts] .sc-item > .tree-node[data-depth="0"] > .row-line > .ss-row.ticked',
             ),
           ].map((row) => ({
             tick: box(row.querySelector('.dev-tick')).left,
             tickEnd: box(row.querySelector('.dev-tick')).right,
             st: box(row.querySelector('.st')).left,
             title: box(row.querySelector('.title')).left,
-            // 经理框（::after）居中画在记号列里：量出框的左右边
             frame: row.querySelector('.st.mgr')
               ? (() => {
                   const st = box(row.querySelector('.st'))
@@ -304,20 +311,20 @@ try {
           const parent = document.querySelector('[data-projection=recent] [data-session="s4"]')
           const kid = parent
             .closest('.tree-node')
-            .querySelector('.tree-kids .tree-node:has(> .tree-kids > .tree-sum)')
-          const sum = kid.querySelector(':scope > .tree-kids > .tree-sum')
-          const kidRow = kid.querySelector(':scope > .row-line > .ss-row')
+            .querySelector('.tree-kids .tree-node:has(.tree-count)')
+          const kidCount = kid?.querySelector(':scope > .row-line .tree-count')
+          const kidRow = kid?.querySelector(':scope > .row-line > .ss-row')
           const parentRow = parent.closest('.row-line').querySelector(':scope > .ss-row')
           // 设备树项目下的顶层会话：标题同列；子会话记号落在父标题那一列
           const deviceTops = [
             ...document.querySelectorAll(
-              `${local} .tree-node[data-depth="0"] > .row-line > .ss-row`,
+              `${local} .ws-block > .tree-kids > .tree-node[data-depth="0"] > .row-line > .ss-row`,
             ),
           ].map((row) => box(row.querySelector('.title')).left)
           const deviceParent = document.querySelector(`${local} [data-session="s4"] > .ss-row`)
           const deviceKid = deviceParent
             .closest('.tree-node')
-            .querySelector('.tree-kids .tree-node > .row-line > .ss-row')
+            .querySelector(':scope > .tree-kids > .tree-node > .row-line > .ss-row')
           const selected = (area) =>
             getComputedStyle(document.querySelector(`${area} .ss-row.sel`), '::before').content
           return {
@@ -325,84 +332,112 @@ try {
             project,
             deviceFolds,
             tops,
-            sum: sum && {
-              caret: mid(sum.querySelector('.caret-ic')) - (mid(kidRow.querySelector('.st')) + 18),
-              text:
-                box(sum.querySelector('.ell')).left -
-                (box(kidRow.querySelector('.title')).left + 18),
-            },
+            sumCount: document.querySelectorAll('.sb-scroll[data-sidebar-tree="chat"] .tree-sum')
+              .length,
+            inlineCount: kidCount
+              ? {
+                  text: kidCount.textContent?.trim(),
+                  foldedKids: kidCount.getAttribute('data-folded-kids'),
+                  title: kidCount.getAttribute('title'),
+                }
+              : null,
             recentSel: selected('[data-projection=recent]'),
             deviceTops,
             kidUnderTitle: [
-              [parentRow, kidRow],
-              [deviceParent, deviceKid],
-            ].map(
-              ([up, down]) =>
-                box(down.querySelector('.st')).left - box(up.querySelector('.title')).left,
-            ),
+              ['recent', parentRow, kidRow],
+              ['device', deviceParent, deviceKid],
+            ].map(([where, up, down]) => ({
+              where,
+              upSt: box(up.querySelector('.st')).left,
+              upTitle: box(up.querySelector('.title')).left,
+              downSt: box(down.querySelector('.st')).left,
+              downTitle: box(down.querySelector('.title')).left,
+              offset: box(down.querySelector('.st')).left - box(up.querySelector('.title')).left,
+            })),
             gap: box(kidRow.querySelector('.title')).left - box(kidRow.querySelector('.st')).right,
           }
         })
         const tag = `${skin}/${theme}`
         assert.ok(seen.folds.length >= 4, `${tag} 覆盖带子会话的行`)
-        for (const fold of seen.folds)
-          assert.ok(Math.abs(fold.offset) <= 1, `${tag} 箭头和记号同一列：${JSON.stringify(fold)}`)
+        for (const fold of seen.folds) {
+          assert.equal(fold.opacity, '1', `${tag} 展开箭头常驻可见：${JSON.stringify(fold)}`)
+          assert.ok(
+            fold.foldRight < fold.stLeft,
+            `${tag} 箭头独立在标志槽左侧：${JSON.stringify(fold)}`,
+          )
+          if (fold.tickLeft !== null)
+            assert.ok(
+              fold.foldRight <= fold.tickLeft,
+              `${tag} 箭头在色条左侧：${JSON.stringify(fold)}`,
+            )
+        }
         assert.ok(seen.deviceFolds.length >= 2, `${tag} 设备树项目里有带箭头的会话`)
         for (const left of seen.deviceFolds)
           assert.ok(
             left >= seen.project,
-            `${tag} 设备树箭头在项目缩进之内：${left} < ${seen.project}`,
+            `${tag} 设备树项目内会话箭头在项目箭头右边：${left} < ${seen.project}`,
           )
         const title = seen.tops[0].title
         for (const top of seen.tops) {
           assert.ok(Math.abs(top.title - title) < 1, `${tag} 聚合区标题同列`)
           assert.ok(top.tickEnd <= top.st, `${tag} 色条不压记号：${JSON.stringify(top)}`)
-          assert.ok(top.title - top.tick <= 23, `${tag} 色条到标题不留空列：${JSON.stringify(top)}`)
+          assert.ok(
+            top.title - top.tick <= 24.5,
+            `${tag} 色条到标题紧凑对齐：${JSON.stringify(top)}`,
+          )
         }
         const framed = seen.tops.filter((top) => top.frame)
         assert.ok(framed.length >= 1, `${tag} 覆盖带框记号的行`)
         for (const top of framed) {
           assert.ok(
-            top.frame.left - top.tickEnd >= 2.5,
+            top.frame.left - top.tickEnd >= 3,
             `${tag} 框和色条留空：${JSON.stringify(top)}`,
           )
-          assert.ok(
-            top.title - top.frame.right >= 2.5,
-            `${tag} 框和标题留空：${JSON.stringify(top)}`,
-          )
+          assert.ok(top.title - top.frame.right >= 3, `${tag} 框和标题留空：${JSON.stringify(top)}`)
         }
-        assert.ok(seen.sum, `${tag} 有收起的子会话行`)
-        assert.ok(Math.abs(seen.sum.caret) <= 1, `${tag} “N 个子会话”箭头在记号列`)
-        assert.ok(Math.abs(seen.sum.text) <= 1, `${tag} “N 个子会话”文字在标题列`)
+        assert.equal(seen.sumCount, 0, `${tag} 桌面对话树不再渲染下一行独立 tree-sum`)
+        assert.equal(seen.inlineCount?.text, '1', `${tag} 收起子会话数量收进本行`)
+        assert.equal(seen.inlineCount?.foldedKids, '1', `${tag} 折叠计数属性准确`)
         assert.equal(seen.recentSel, 'none', `${tag} 聚合区选中行不画分接线`)
         assert.ok(
           seen.deviceTops.every((x) => Math.abs(x - seen.deviceTops[0]) < 1),
-          `${tag} 设备树顶层会话标题同列`,
+          `${tag} 设备树项目内顶层会话标题同列`,
         )
-        for (const offset of seen.kidUnderTitle)
-          assert.ok(Math.abs(offset) <= 1, `${tag} 子会话记号在父标题列：${offset}`)
+        for (const item of seen.kidUnderTitle)
+          assert.ok(
+            Math.abs(item.offset) <= 1,
+            `${tag} 子会话记号在父标题列：${JSON.stringify(item)}`,
+          )
         assert.ok(Math.abs(seen.gap - 4) <= 0.5, `${tag} 记号到标题 4px：${seen.gap}`)
       }
-    // 有记号的父会话：平时露记号，鼠标停上去换成箭头
+    // 有记号的父会话：平时箭头与记号同时可见，悬停时两者均不隐藏、标题与记号不跳位
     const marked = `${recent} [data-session="s1"]`
     const state = () =>
       run((s) => {
         const line = document.querySelector(s)
+        const fold = line.querySelector(':scope > .tree-fold')
+        const st = line.querySelector('.st')
+        const title = line.querySelector('.title')
         return {
-          fold: getComputedStyle(line.querySelector(':scope > .tree-fold')).opacity,
-          st: getComputedStyle(line.querySelector('.st')).visibility,
+          fold: getComputedStyle(fold).opacity,
+          st: getComputedStyle(st).visibility,
+          foldX: Math.round(fold.getBoundingClientRect().left * 10) / 10,
+          stX: Math.round(st.getBoundingClientRect().left * 10) / 10,
+          titleX: Math.round(title.getBoundingClientRect().left * 10) / 10,
         }
       }, marked)
     await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1200, y: 800 })
-    assert.deepEqual(await state(), { fold: '0', st: 'visible' }, '平时露记号')
+    const idle = await state()
+    assert.equal(idle.fold, '1', '有记号父会话平时常驻展开箭头')
+    assert.equal(idle.st, 'visible', '有记号父会话平时保留记号')
     const point = await run((s) => {
       const r = document.querySelector(`${s} .title`).getBoundingClientRect()
       return { x: r.left + 10, y: r.top + r.height / 2 }
     }, marked)
     await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
-    await until(async () => (await state()).fold === '1', '悬停换出箭头')
-    assert.equal((await state()).st, 'hidden', '悬停时记号让位')
-    console.log('箭头与记号同列、设备树箭头在项目缩进内、聚合区无空列与分接线、子会话汇总行对齐')
+    const hovered = await state()
+    assert.deepEqual(hovered, idle, '悬停时不隐藏记号、不跳位')
+    console.log('统一左侧箭头/色条/标志/标题槽、本行折叠计数、悬停不跳位验收通过')
   }
 } finally {
   cdp?.ws.close()

@@ -70,6 +70,10 @@
   border: 1px solid currentColor;
   line-height: round(calc(14px * var(--fs)), 1px);
 }
+[data-skin="retro"] .tree-count {
+  background: none;
+  border: 1px solid var(--line-2);
+}
 [data-skin="retro"] .mini:hover {
   background: var(--sel);
 }
@@ -92,6 +96,13 @@
 /* 改名时那一行也是反白的：输入框不另铺底色，字和边框跟着反过来的墨色走（否则深色字压在深色底上看不见） */
 [data-skin="retro"] .ss-row.sel .ss-name {
   background: transparent;
+}
+/* 选中行反白时，叠在行首槽里的展开箭头同步反白，避免低对比度 */
+[data-skin="retro"] .row-line:has(> .ss-row.sel) > .tree-fold {
+  color: var(--inv-fg);
+}
+[data-skin="retro"] .row-line:has(> .ss-row.sel) > .tree-fold:hover {
+  background: var(--inv-line);
 }
 
 /* 状态记号：闪烁的光标块、?、*、! */

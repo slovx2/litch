@@ -30,9 +30,9 @@
 /* 设备连线色块：3 像素宽的竖条。离线画成虚的，设备没了是中性色 */
 .dev-tick {
   flex: none;
-  width: 3px;
+  width: var(--tree-tick, 3px);
   height: calc(12px * var(--fs));
-  margin-inline-start: -6px;
+  margin-inline: 0;
   border-radius: 1px;
   background: var(--wire);
 }
@@ -42,29 +42,42 @@
 .dev-tick.none {
   background: var(--line-2);
 }
+/* 顶层聚合行（项目、普通对话、经理、占位行）共享同一色条列与色条后间距（--tree-tick-gap） */
 .ws-row > .dev-tick {
-  margin-inline-start: 0;
+  margin-inline: 0 calc(var(--tree-tick-gap, 3px) - var(--tree-gap, 4px));
 }
-/* 色块不参与行内排版：有无色块都不改变状态点、标题和父子缩进的位置。
-   默认画在行外，聚合区与经理一节画在行首内边距里、状态记号前面。 */
 .ss-row > .dev-tick {
-  position: absolute;
-  inset-inline-start: var(--tick-at, -5px);
-  margin-inline: 0;
+  margin-inline: 0 calc(var(--tree-tick-gap, 3px) - 6px);
 }
-/* 项目色条在 4px 内边距、12px 箭头和 6px 间距之后（x = 18 + 12·fs）。会话树缩进到行首 5px 的色块
-   正好落在这一列；行首内边距收到 10，色块和记号（展开箭头共用这一列，tree.css 的 .tree-fold）之间只隔 2px。 */
-.sc-item > .tree-node,
-.sc-ws > .tree-node,
-.mg-sidebar-manager > .tree-node,
-.projection-block.ticked > .tree-node {
-  --tick-at: 5px;
-  --row-lead: 10px;
-  padding-inline-start: calc(5px + 12px * var(--fs));
+/* 聚合区顶层展开真子项（父级有设备色条、子级无色条）：多补出一条色条加间距的宽度，
+   使子项标志落在父标题列、子项标题相对父标题精确多缩进 18px。 */
+.sc-item > .tree-node > .tree-kids,
+.sc-ws > .tree-kids,
+.projection-block.ticked > .tree-node > .tree-kids,
+.projection-block.ticked > .tree-kids {
+  padding-inline-start: calc(18px + var(--tree-tick, 3px) + var(--tree-tick-gap, 3px));
 }
-/* 置顶项目的“显示更多”：和设备树里一样，起点在会话标题左边 2px（树缩进 + 行首 10 + 记号 14 + 4 − 2） */
-.sc-ws > .ss-more {
-  padding-inline-start: calc(5px + 12px * var(--fs) + 26px);
+/* 聚合区混排里的项目行标题与同级对话、经理保持平等视觉权重，避免项目行像分组大标题把下方同级压成子项 */
+.sc-body .ws-row .name,
+.projection-block .ws-row .name {
+  color: var(--ink-2);
+}
+.sc-body .head-line:hover .ws-row .name,
+.projection-block .head-line:hover .ws-row .name {
+  color: var(--ink);
+}
+/* 投影区最外层“显示更多”对齐聚合区顶层标题左缘 */
+.projection-body > .ss-more {
+  padding-inline-start: calc(
+    var(--tree-pad, 4px) +
+    var(--tree-caret, calc(14px * var(--fs))) +
+    var(--tree-gap, 4px) +
+    var(--tree-tick, 3px) +
+    var(--tree-tick-gap, 3px) +
+    var(--tree-mark, calc(14px * var(--fs))) +
+    var(--tree-mark-gap, 4px) -
+    2px
+  );
 }
 /* 聚合区和经理一节没有设备竖线：选中行不画连到竖线的分接线，免得和色块叠成十字 */
 .sc-body .ss-row.sel::before,
@@ -72,20 +85,50 @@
 .mg-sidebar-manager .ss-row.sel::before {
   content: none;
 }
+/* 经理侧栏（ManagerSidebar.tsx）：不改经理页结构与交互，左侧槽位对齐对话树顶层（行8/箭头12/色条30/标志36/标题54） */
+.mg-sidebar-manager > .tree-node {
+  --row-lead: calc(
+    var(--tree-pad, 4px) +
+    var(--tree-caret, calc(14px * var(--fs))) +
+    var(--tree-gap, 4px) +
+    var(--tree-tick, 3px) +
+    var(--tree-tick-gap, 3px)
+  );
+  padding-inline-start: 0;
+}
+.mg-sidebar-manager .ss-row {
+  padding: 0 6px 0 var(--row-lead);
+}
+.mg-sidebar-manager .ss-row > .dev-tick {
+  position: absolute;
+  inset-inline-start: calc(
+    var(--tree-pad, 4px) +
+    var(--tree-caret, calc(14px * var(--fs))) +
+    var(--tree-gap, 4px)
+  );
+  margin-inline: 0;
+}
+.mg-sidebar-manager .tree-fold {
+  left: var(--tree-pad, 4px);
+}
+.mg-sidebar-manager .tree-kids::before {
+  left: calc(var(--tree-pad, 4px) + var(--tree-caret, calc(14px * var(--fs))) / 2);
+}
 /* 本机组里另有几个在置顶区：一行淡字，不占按钮 */
 .sc-note {
-  padding: 2px 6px 4px 28px;
+  padding: 2px 6px 4px
+    calc(
+      var(--tree-pad, 4px) +
+      var(--tree-caret, calc(14px * var(--fs))) +
+      var(--tree-gap, 4px) +
+      var(--tree-tick, 3px) +
+      var(--tree-tick-gap, 3px) +
+      var(--tree-mark, calc(14px * var(--fs))) +
+      var(--tree-mark-gap, 4px)
+    );
   font-size: calc(11px * var(--fs));
 }
-/* 画不了的成员（未加载、已删除、设备没了）：一行占位，只能移出 */
-/* 没有状态记号，标题照样让出记号列，和别的会话行同列 */
-.sc-item > .sc-ghost {
-  --tick-at: 5px;
-  padding-inline-start: calc(5px + 12px * var(--fs));
-}
-.sc-item > .sc-ghost > .ss-row {
-  padding-inline-start: calc(14px + 14px * var(--fs));
-}
+/* 画不了的成员（未加载、已删除、设备没了）：一行占位，只能移出。与同级行共用槽位 */
 .sc-ghost .ss-row:disabled {
   cursor: default;
   opacity: 1;

@@ -694,23 +694,28 @@ button.sysm-from {
 }
 
 /* ---------- 侧栏里的嵌套 ---------- */
-/* 子会话往里缩一个记号加间距（和 Sidebar.tsx、Shortcuts.tsx 的 INDENT 一致）：子会话的记号落在父会话标题那一列 */
+/* 真子项往里缩一层（和 Sidebar.tsx、Shortcuts.tsx 的 INDENT 一致）：子项标志落在父标题那一列 */
 .tree-kids {
   position: relative;
-  padding-left: 18px;
+  padding-inline-start: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
-/* 一根竖线从父会话的状态点下面拉下来，把子会话和父会话连起来。用实线、深一档，淡了分不清层级 */
+.tree-kids:empty {
+  display: none;
+}
+/* 一根竖线从父项展开箭头中心正下方拉下来，把真子项和父项连起来。用实线、深一档，淡了分不清层级 */
 .tree-kids::before {
   content: "";
   position: absolute;
-  left: calc(var(--row-lead, 12px) + 7px * var(--fs));
+  left: calc(var(--tree-pad, 4px) + var(--tree-caret, calc(14px * var(--fs))) / 2);
   top: 0;
   bottom: 6px;
   border-left: 1px solid var(--ink-3);
   opacity: 0.7;
 }
-/* 收起了的父会话下面那一行：还有几个子会话收着，点一下展开。画在竖线里面，
-   它后面平级的会话就不会被看成这个父会话的子会话 */
+/* 收起了的父会话下面那一行（仅经理侧栏保留使用，桌面对话树已收进本行 .tree-count） */
 .tree-sum {
   display: flex;
   align-items: center;
@@ -740,18 +745,21 @@ button.sysm-from {
 }
 /* 选中的子会话：连到设备竖线上的那一小段跨过缩进 */
 .tree-kids .ss-row.sel::before {
-  left: calc(-10px - var(--indent, 0px));
-  width: calc(10px + var(--indent, 0px));
+  left: calc(-4px - var(--indent, 0px));
+  width: calc(4px + var(--indent, 0px));
 }
-/* 父会话的小箭头：收起、展开下面的子会话。和状态记号共用记号列（.ss-row 行首内边距 --row-lead 之后那一格），
-   行首不另留一列：有无箭头、有无记号，标题都在同一列；设备树里箭头落在项目缩进之内。
-   没有记号的父会话一直画箭头；有记号的平时画记号，鼠标停在这一行或键盘落在箭头上时换成箭头 */
+/* 设备目录内项目展开的子会话适当收紧一层缩进（12px），在 240px 窄侧栏留出足够标题与异目录图标空间 */
+.dev-body .ws-block > .tree-kids {
+  padding-inline-start: 12px;
+}
+/* 父会话的展开箭头：固定在左侧箭头槽（--tree-pad 起，宽 --tree-caret），和同级项目行箭头对齐，
+   始终可见且独立于状态/经理标志槽，悬停、选中、展开收起均不跳位。 */
 .tree-fold {
   position: absolute;
-  left: var(--row-lead, 12px);
+  left: var(--tree-pad, 4px);
   top: 50%;
   transform: translateY(-50%);
-  width: calc(14px * var(--fs));
+  width: var(--tree-caret, calc(14px * var(--fs)));
   height: calc(18px * var(--fs));
   padding: 0;
   display: grid;
@@ -770,18 +778,23 @@ button.sysm-from {
   width: calc(10px * var(--fs));
   height: calc(10px * var(--fs));
 }
-.row-line:has(> .ss-row > .st:is(.run, .wait, .err, .bg, .unread, .mgr)) > .tree-fold {
-  opacity: 0;
+/* 桌面对话树中折叠子项数量收进本行，避免在下一行另起展开入口造成假层级 */
+.tree-count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: calc(16px * var(--fs));
+  height: round(calc(16px * var(--fs)), 1px);
+  padding: 0 4px;
+  border-radius: var(--r1);
+  background: var(--hover);
+  color: var(--ink-3);
+  font: 500 calc(10.5px * var(--fs)) / 1 var(--mono);
+  font-variant-numeric: tabular-nums;
 }
-.row-line:has(> .ss-row > .st:is(.run, .wait, .err, .bg, .unread, .mgr)):is(
-    :hover,
-    :has(> .tree-fold:focus-visible)
-  )
-  > .tree-fold {
-  opacity: 1;
-}
-:where(.row-line:has(> .tree-fold):is(:hover, :has(> .tree-fold:focus-visible))) > .ss-row > .st {
-  visibility: hidden;
+.ss-row.sel .tree-count {
+  color: var(--ink-2);
 }
 
 /* ---------- 派一个子会话 ---------- */

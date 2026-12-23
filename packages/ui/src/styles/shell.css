@@ -641,10 +641,13 @@
 }
 .dev-body {
   position: relative;
-  padding: 0 6px 0 26px;
+  padding: 0 6px 0 20px;
   display: flex;
   flex-direction: column;
   gap: 1px;
+  --tree-pad: 2px;
+  --tree-caret: calc(12px * var(--fs));
+  --tree-gap: 2px;
 }
 /* 设备的线色：一根竖线贯穿它下面的所有内容 */
 .dev-body::before {
@@ -674,13 +677,24 @@
   font-size: calc(12px * var(--fs));
   line-height: 1.5;
 }
+/* 桌面对话树统一槽位尺度：同级项目行、普通对话行、经理行与占位行共享同一套左侧几何，
+   只有真子项（.tree-kids）往右多缩进一层。 */
+.sb-scroll {
+  --tree-pad: 4px;
+  --tree-caret: calc(14px * var(--fs));
+  --tree-gap: 4px;
+  --tree-tick: 3px;
+  --tree-tick-gap: 3px;
+  --tree-mark: calc(14px * var(--fs));
+  --tree-mark-gap: 4px;
+}
 .ws-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--tree-gap, 4px);
   width: 100%;
   height: var(--row-h);
-  padding: 0 4px;
+  padding: 0 4px 0 var(--tree-pad, 4px);
   border-radius: var(--r1);
   color: var(--ink-2);
   text-align: left;
@@ -692,6 +706,33 @@
 .ws-row .name {
   font-weight: 500;
   color: var(--ink);
+}
+.tree-caret-slot {
+  flex: none;
+  width: var(--tree-caret, calc(14px * var(--fs)));
+  height: calc(18px * var(--fs));
+  display: grid;
+  place-items: center;
+  color: var(--ink-3);
+}
+.tree-caret-slot > .caret-ic {
+  width: calc(10px * var(--fs));
+  height: calc(10px * var(--fs));
+}
+.head-line:hover .tree-caret-slot {
+  color: var(--ink);
+}
+.ws-mark {
+  flex: none;
+  width: var(--tree-mark, calc(14px * var(--fs)));
+  height: var(--tree-mark, calc(14px * var(--fs)));
+  display: grid;
+  place-items: center;
+  color: var(--ink-3);
+}
+.ws-mark > svg.ic {
+  width: calc(12px * var(--fs));
+  height: calc(12px * var(--fs));
 }
 /* 收起的工作区、设备：行尾汇总里面的状况。在等人的是和会话行上一样的小标，
    在跑的、没看过的是和会话行上一样的小记号（方块、圆点，各皮肤有各自的画法）。不写数目，数目在信息卡里 */
@@ -731,8 +772,8 @@
   color: var(--ink-3);
   letter-spacing: 0.06em;
 }
-/* 行首内边距 --row-lead：状态记号（及父会话的展开箭头，tree.css 的 .tree-fold）从这里起。
-   设备树 12，聚合区 10（shortcuts.css）；子树竖线、“N 个子会话”都跟着它走 */
+/* 行首为左侧展开箭头槽留出等宽空位：有子项时 .tree-fold 落在槽里，叶子行留等宽空位，
+   同级项目、普通对话、经理和占位行的箭头、设备色条、标志槽与标题起点完全对齐。 */
 .ss-row {
   position: relative;
   display: flex;
@@ -740,24 +781,34 @@
   gap: 6px;
   width: 100%;
   height: var(--row-h);
-  padding: 0 6px 0 var(--row-lead, 12px);
+  padding: 0 6px 0
+    calc(var(--tree-pad, 4px) + var(--tree-caret, calc(14px * var(--fs))) + var(--tree-gap, 4px));
   border-radius: var(--r1);
   text-align: left;
 }
-/* 记号到标题只隔 4px（其余各项之间仍是 6px）：子会话缩进 18 = 记号 14 + 4，子会话记号正好落在父标题那一列 */
+/* 记号到标题保持 --tree-mark-gap（默认 4px），其余各项之间仍是 6px；
+   子会话缩进 18px = 记号 14 + 4，子会话标志正好落在父标题那一列 */
 .ss-row > .st {
-  margin-inline-end: -2px;
+  margin-inline-end: calc(var(--tree-mark-gap, 4px) - 6px);
 }
 .ss-row:hover {
   background: var(--hover);
 }
-/* 会话多的工作区：只露出前几个，这一行放“展示更多”和“收起” */
+/* 会话多的工作区：只露出前几个，这一行放“展示更多”和“收起”，对齐同级会话标题左缘 */
 .ss-more {
   display: flex;
   align-items: center;
   gap: 6px;
   min-height: var(--row-h);
-  padding: 0 6px 0 28px;
+  padding: 0 6px 0
+    calc(
+      var(--tree-pad, 4px) +
+      var(--tree-caret, calc(14px * var(--fs))) +
+      var(--tree-gap, 4px) +
+      var(--tree-mark, calc(14px * var(--fs))) +
+      var(--tree-mark-gap, 4px) -
+      2px
+    );
   font-size: calc(11px * var(--fs));
 }
 .ss-more .mini {
@@ -819,13 +870,13 @@
 .ss-row.sel .time {
   color: var(--ink-2);
 }
-/* 选中的会话有一小段“分接线”连到设备的竖线上 */
+/* 选中的会话有一小段“分接线”连到设备的竖线上（竖线中心 x=16，.dev-body 左内边距 20） */
 .ss-row.sel::before {
   content: "";
   position: absolute;
-  left: -10px;
+  left: -4px;
   top: 50%;
-  width: 10px;
+  width: 4px;
   height: 2px;
   margin-top: -1px;
   background: var(--wire);

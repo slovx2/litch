@@ -56,7 +56,6 @@ import { useSidebarReveal } from './reveal-context.ts'
 import { organize, useCovers, useLocalLayout, useMergedPins, useOrganizer } from './shortcuts.ts'
 import { toggleSidebarFold, useSidebarFolds } from './state.ts'
 import { TallyView } from './TallyMarks.tsx'
-import { TreeSum } from './TreeSum.tsx'
 import { tallySummaries } from './tally.ts'
 import { MAX_DEPTH } from './tree.ts'
 
@@ -74,8 +73,11 @@ export interface ShortcutRowProps {
   /** 置顶区的行和设备树的行不会同时出现，算作 tree；本地分组的行另算，免得和设备目录里那一行一起高亮 */
   source: 'tree' | 'local'
   nested: boolean
+  /** 位于项目快捷行内部：属于项目真子项，不重复画设备色条 */
+  inWorkspace?: boolean
   kids: number
   folded: boolean
+  tucked: number
   onFold(): void
   place?: ShortcutPlace | undefined
   origin: DragOrigin
@@ -140,6 +142,7 @@ function SessionTree({
   source,
   origin,
   place,
+  inWorkspace = false,
   render,
   excluded,
 }: {
@@ -149,13 +152,15 @@ function SessionTree({
   source: 'tree' | 'local'
   origin: DragOrigin
   place?: ShortcutPlace | undefined
+  inWorkspace?: boolean
   render: ShortcutsProps['renderSession']
   excluded?: ReadonlySet<string> | undefined
 }): ReactNode {
   const children = useKey<SessionChildren>(keys.children(deviceId)) ?? NO_CHILDREN
   const folds = useSidebarFolds(SCOPE)
   if (depth > MAX_DEPTH || excluded?.has(sessionId)) return null
-  const kids = (children[sessionId] ?? NO_IDS).filter((id) => !excluded?.has(id))
+  const kids =
+    depth < MAX_DEPTH ? (children[sessionId] ?? NO_IDS).filter((id) => !excluded?.has(id)) : NO_IDS
   const id = `${deviceId}\n${sessionId}`
   const shut = !folds.folded.includes(id)
   const fold = () => toggleSidebarFold(SCOPE, 'folded', id)
@@ -171,31 +176,29 @@ function SessionTree({
         sessionId,
         source,
         nested: depth > 0,
+        inWorkspace,
         kids: kids.length,
         folded: shut,
+        tucked: shut ? kids.length : 0,
         onFold: fold,
         place,
         origin,
       })}
-      {kids.length > 0 ? (
+      {!shut && kids.length > 0 ? (
         <div className="tree-kids">
-          {shut ? (
-            // 和设备目录、“最近 / 未读”同一行“› N 个子会话”（经理的工作线也这样收着）
-            <TreeSum kids={kids.length} tucked={kids.length} onUnfold={fold} />
-          ) : (
-            kids.map((kid) => (
-              <SessionTree
-                key={kid}
-                deviceId={deviceId}
-                sessionId={kid}
-                depth={depth + 1}
-                source={source}
-                origin={origin}
-                render={render}
-                excluded={excluded}
-              />
-            ))
-          )}
+          {kids.map((kid) => (
+            <SessionTree
+              key={kid}
+              deviceId={deviceId}
+              sessionId={kid}
+              depth={depth + 1}
+              source={source}
+              origin={origin}
+              inWorkspace={inWorkspace}
+              render={render}
+              excluded={excluded}
+            />
+          ))}
         </div>
       ) : null}
     </div>
@@ -500,8 +503,8 @@ function PinnedWorkspace({
         place,
         origin,
       })}
-      {expanded ? (
-        <>
+      {expanded && (page.visible.length > 0 || page.hidden > 0 || page.shrinkable) ? (
+        <div className="tree-kids">
           {page.visible.map((id) => (
             <SessionTree
               key={id}
@@ -510,6 +513,7 @@ function PinnedWorkspace({
               depth={0}
               source={origin.kind === 'group' ? 'local' : 'tree'}
               origin={origin}
+              inWorkspace
               render={renderSession}
               excluded={tree?.excluded}
             />
@@ -519,7 +523,7 @@ function PinnedWorkspace({
             onMore={() => setMore(more + MORE_ROWS)}
             onLess={() => setMore(0)}
           />
-        </>
+        </div>
       ) : null}
     </div>
   )
@@ -887,6 +891,7 @@ function SessionMemberEntry({
         onClick={() => onPage('archived')}
       >
         <i className={device ? 'dev-tick off' : 'dev-tick none'} aria-hidden="true" />
+        <i className="st" aria-hidden="true" />
         <span className="title ell grow">{title ? t.text(title) : said}</span>
         {title ? <span className="pill mute">{said}</span> : null}
         <span className="projection-device ell dim">{name}</span>
@@ -974,6 +979,7 @@ function WorkspaceMemberEntry({
     >
       <span className="ss-row">
         <i className="dev-tick off" aria-hidden="true" />
+        <i className="st" aria-hidden="true" />
         <span className="title ell grow">
           {t(!device ? 'local.member.unconfigured' : 'local.workspace.missing')}
         </span>

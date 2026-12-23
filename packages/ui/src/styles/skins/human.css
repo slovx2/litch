@@ -61,6 +61,10 @@
   border-radius: 999px;
   padding: 0 8px;
 }
+[data-skin="human"] .tree-count {
+  border-radius: 999px;
+  padding: 0 5px;
+}
 [data-skin="human"] :is(.chip, .md code) {
   border-radius: 5px;
 }

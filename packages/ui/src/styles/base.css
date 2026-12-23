@@ -79,7 +79,8 @@ svg.ic.s14 {
   stroke-width: 1.5;
   transition: transform 0.12s;
 }
-[aria-expanded="false"] > .caret-ic {
+[aria-expanded="false"] > .caret-ic,
+[aria-expanded="false"] > .tree-caret-slot > .caret-ic {
   transform: rotate(-90deg);
 }
 

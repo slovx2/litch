@@ -173,6 +173,10 @@ interface RowProps {
   /** 下面挂着几个子会话。有的话行首左边一个收起、展开的小箭头 */
   kids?: number
   folded?: boolean
+  /** 折叠状态下尚未露出的子会话数量（桌面对话树直接收进本行显示，不再另起一行） */
+  tucked?: number
+  /** 折叠状态下已有部分子会话露出（未读、待处理、选中）：本行计数写成 +N */
+  tuckedMore?: boolean
   onFold?(): void
   projectionTime?: { kind: 'recent' | 'unread'; at: number } | undefined
   deviceLabel?: string | undefined
@@ -197,6 +201,8 @@ const SessionRow = memo(function SessionRow({
   nested = false,
   kids = 0,
   folded = false,
+  tucked = 0,
+  tuckedMore = false,
   onFold,
   projectionTime,
   deviceLabel,
@@ -345,7 +351,13 @@ const SessionRow = memo(function SessionRow({
   const down = downHarness(device, summary.harness)
   // 带设备色块的行（快捷区、最近、未读）里设备离线
   const offline = tick && device?.connection !== 'online'
-  const classes = ['ss-row', selected ? 'sel' : '', unread ? 'is-unread' : '', down ? 'down' : '']
+  const classes = [
+    'ss-row',
+    selected ? 'sel' : '',
+    unread ? 'is-unread' : '',
+    down ? 'down' : '',
+    tick ? 'ticked' : '',
+  ]
   // 改名、归档、删除、换工作区都要够得着它所属的 harness：设备没连着、或者那个 harness 用不了，都不出。
   // 它声明了自己不会的那几样也不出（没有声明的照旧都出）
   const can = abilitiesForSession(device, summary)
@@ -592,6 +604,16 @@ const SessionRow = memo(function SessionRow({
             </span>
           ) : null}
           {summary.task ? <span className="task-mark-slot" aria-hidden="true" /> : null}
+          {surface === 'chat' && folded && tucked > 0 ? (
+            <span
+              className="tree-count"
+              data-folded-kids={tucked}
+              title={t(tuckedMore ? 'tree.tuckedMore' : 'tree.tucked', { n: tucked })}
+              aria-hidden="true"
+            >
+              {tuckedMore ? `+${tucked}` : tucked}
+            </span>
+          ) : null}
           {summary.machineApproval ? (
             <span className="pill wait" data-machine-approval>
               {t('sidebar.waitApproval')}
@@ -809,7 +831,13 @@ function HeadLine(props: HeadProps) {
         onClick={onToggle}
         {...card?.anchor}
       >
-        <Caret />
+        {props.toggleClass === 'ws-row' ? (
+          <span className="tree-caret-slot" aria-hidden="true">
+            <Caret />
+          </span>
+        ) : (
+          <Caret />
+        )}
         {label}
       </button>
       {onFocus ? (
@@ -884,7 +912,13 @@ function WorkspaceHead(props: WorkspaceHeadProps) {
               aria-hidden="true"
             />
           ) : null}
-          {workspace.color ? <i className="ws-dot" style={wireStyle(workspace.color)} /> : null}
+          <span className="ws-mark" aria-hidden="true">
+            {workspace.color ? (
+              <i className="ws-dot" style={wireStyle(workspace.color)} />
+            ) : (
+              <Icon name="folder" />
+            )}
+          </span>
           <span className="name ell">{workspace.name}</span>
           {props.deviceLabel ? (
             <span className="projection-device project ell dim" title={props.deviceLabel}>
@@ -925,6 +959,8 @@ const NO_CHILDREN: SessionChildren = {}
 const NO_GROUPS: SessionGroups = {}
 /** 子会话每一层往里缩多少像素（和 tree.css 的 .tree-kids 一致） */
 const INDENT = 18
+/** 设备目录内项目展开后的第一层缩进（和 tree.css 的 .dev-body .ws-block > .tree-kids 一致） */
+const WS_INDENT = 12
 
 /** 一处放东西的地方（置顶、组、“项目”、工作区、无项目）接拖放的那几个事件 */
 interface Zone {
@@ -1015,7 +1051,7 @@ function ProjectedDeviceBlock({
     ) : null
   const tree = (sessionId: string, depth: number, at?: number): ReactNode => {
     if (depth > MAX_DEPTH) return null
-    const kids = children[sessionId] ?? NO_IDS
+    const kids = depth < MAX_DEPTH ? (children[sessionId] ?? NO_IDS) : NO_IDS
     // 投影默认收起子树；用户显式展开后才挂载后代。
     const shut = !folds.folded.includes(sessionId)
     const fold = () => toggleSidebarFold(scope, 'folded', sessionId)
@@ -1039,19 +1075,14 @@ function ProjectedDeviceBlock({
           nested={depth > 0}
           kids={kids.length}
           folded={shut}
+          tucked={shut ? kids.length : 0}
           onFold={fold}
           projectionTime={at === undefined ? undefined : { kind, at }}
-          tick={depth === 0}
+          tick={depth === 0 && !byProject}
           deviceLabel={depth === 0 ? deviceLabel : undefined}
         />
-        {kids.length > 0 ? (
-          <div className="tree-kids">
-            {shut ? (
-              <TreeSum kids={kids.length} tucked={kids.length} onUnfold={fold} />
-            ) : (
-              kids.map((id) => tree(id, depth + 1))
-            )}
-          </div>
+        {!shut && kids.length > 0 ? (
+          <div className="tree-kids">{kids.map((id) => tree(id, depth + 1))}</div>
         ) : null}
       </div>
     )
@@ -1095,6 +1126,9 @@ function ProjectedDeviceBlock({
                   style={wireStyle(device.wire)}
                   aria-hidden="true"
                 />
+                <span className="ws-mark" aria-hidden="true">
+                  <Icon name="folder" />
+                </span>
                 <span className="name ell">{t('workspace.none')}</span>
                 {deviceLabel ? (
                   <span className="projection-device project ell dim" title={deviceLabel}>
@@ -1112,7 +1146,13 @@ function ProjectedDeviceBlock({
           />
         )
       ) : null}
-      {expanded ? block.rows.map((row) => tree(row.sessionId, 0, row.at)) : null}
+      {expanded && block.rows.length > 0 ? (
+        byProject ? (
+          <div className="tree-kids">{block.rows.map((row) => tree(row.sessionId, 0, row.at))}</div>
+        ) : (
+          block.rows.map((row) => tree(row.sessionId, 0, row.at))
+        )
+      ) : null}
       {editing ? (
         <WorkspaceDialog deviceId={deviceId} workspace={editing} onClose={() => setEditing(null)} />
       ) : null}
@@ -1167,8 +1207,9 @@ function ShortcutSession({
       nested={props.nested}
       kids={props.kids}
       folded={props.folded}
+      tucked={props.tucked}
       onFold={props.onFold}
-      tick={!props.nested}
+      tick={!props.nested && !props.inWorkspace}
       deviceLabel={props.nested ? undefined : deviceLabel}
       place={props.place}
       dragOrigin={props.origin}
@@ -1469,22 +1510,24 @@ function DeviceGroup(props: GroupProps) {
   })
   if (!device) return null
   const fold = (id: string) => toggleSidebarFold(deviceId, 'folded', id)
-  /** 一行会话，和挂在它下面的子会话（一层套一层）。收起了的父会话下面只露出折不住的，再加一行还收着几个 */
-  const tree = (sessionId: string, depth: number): ReactNode => {
+  /** 一行会话，和挂在它下面的子会话（一层套一层）。收起了的父会话下面只露出折不住的，其余数量收进本行 */
+  const tree = (sessionId: string, depth: number, baseIndent = 0): ReactNode => {
     // 父子关系由设备进程保证不成环；万一对面给错了，也不至于一直套下去
     if (depth > MAX_DEPTH) return null
-    const kids = kidsOf(sessionId)
+    const kids = depth < MAX_DEPTH ? kidsOf(sessionId) : NO_IDS
     const shut = folded.has(sessionId)
     const visible = kidsShown(kids, shut, unfolded)
     /** 收起时还收着几个：露出来的（选中的、等人的、未读的）不算 */
     const tucked = kids.length - visible.length
+    const indent = baseIndent + depth * INDENT
+    const showSum = Boolean(props.managerRoot) && tucked > 0
     return (
       <div
         key={sessionId}
         className="tree-node"
         data-depth={depth}
         // 选中那一行连到设备竖线上的“分接线”要跨过缩进（tree.css）
-        style={depth > 0 ? ({ '--indent': `${depth * INDENT}px` } as CSSProperties) : undefined}
+        style={indent > 0 ? ({ '--indent': `${indent}px` } as CSSProperties) : undefined}
       >
         <SessionRow
           deviceId={deviceId}
@@ -1494,12 +1537,14 @@ function DeviceGroup(props: GroupProps) {
           nested={depth > 0}
           kids={kids.length}
           folded={shut}
+          tucked={shut ? tucked : 0}
+          tuckedMore={visible.length > 0}
           onFold={() => fold(sessionId)}
         />
-        {visible.length > 0 || tucked > 0 ? (
+        {visible.length > 0 || showSum ? (
           <div className="tree-kids">
-            {visible.map((id) => tree(id, depth + 1))}
-            {tucked > 0 ? (
+            {visible.map((id) => tree(id, depth + 1, baseIndent))}
+            {showSum ? (
               <TreeSum
                 kids={kids.length}
                 tucked={tucked}
@@ -1525,14 +1570,14 @@ function DeviceGroup(props: GroupProps) {
    * 一组里的会话。多的时候只露出最近的几个，其余的收在“展示更多”后面，
    * 点一次多露出一批。折不住的照样露出来（见上面的 unfolded）。
    */
-  const rows = (all: readonly string[], groupId: string, first = FIRST_ROWS) => {
+  const rows = (all: readonly string[], groupId: string, first = FIRST_ROWS, baseIndent = 0) => {
     // 挂在父会话下面的不在组里单独占一行
     const list = all.filter((id) => !nested.has(id))
     const more = extra[groupId] ?? 0
     const page = pageRows(list, more, first, unfolded)
     return (
       <>
-        {page.visible.map((sessionId) => tree(sessionId, 0))}
+        {page.visible.map((sessionId) => tree(sessionId, 0, baseIndent))}
         <MoreRows
           page={page}
           onMore={() => setExtra({ ...extra, [groupId]: more + MORE_ROWS })}
@@ -1749,11 +1794,11 @@ function DeviceGroup(props: GroupProps) {
           menu={workspaceMenu(workspace)}
           drop={into(name)}
         />
-        {expanded ? (
-          <>
-            {rows(shown(workspace.id), workspace.id)}
+        {expanded && (shown(workspace.id).length > 0 || filteredOut(workspace.id) > 0) ? (
+          <div className="tree-kids">
+            {rows(shown(workspace.id), workspace.id, FIRST_ROWS, WS_INDENT)}
             {filteredNote(workspace.id)}
-          </>
+          </div>
         ) : null}
       </div>
     )
@@ -2396,6 +2441,7 @@ export function Sidebar(props: SidebarProps) {
         {/* biome-ignore lint/a11y/noStaticElementInteractions: 空白处右键是“+”菜单的快捷方式，键盘走顶上的按钮 */}
         <div
           className="sb-scroll"
+          data-sidebar-tree={props.mode}
           onContextMenu={(event) => {
             // 只认空白处：点在条目（会话、分组、设备、提示）上的右键照旧归各自的菜单
             if (props.mode !== 'chat' || !blankSpot(event.target)) return

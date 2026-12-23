@@ -184,18 +184,20 @@ export async function treeProbe(): Promise<TreeSeen> {
   const fold = $(`.row-line[data-session="${PARENT}"]:not(.projection-group *) .tree-fold`)
   fold?.click()
   await sleep(150)
-  // 收起之后父会话下面一行写着还收着几个，画在竖线里面
-  const tucked = node?.querySelector<HTMLElement>(':scope > .tree-kids > .tree-sum')
+  // 收起之后折叠数量收进父行本行，不再另起一行单独的展开入口
+  const tucked = node?.querySelector<HTMLElement>(':scope > .row-line .tree-count')
   const folded =
     kids().length === 0 &&
+    node?.querySelector(':scope > .tree-kids') === null &&
     fold?.getAttribute('aria-expanded') === 'false' &&
     (fold.getAttribute('aria-label') ?? '').includes('2') &&
-    (tucked?.textContent ?? '').includes('2')
-  seen.fold = `${fold?.getAttribute('aria-label') ?? '没有箭头'} / ${tucked?.textContent ?? '没有摘要行'}`
-  // 点那一行展开回来
-  tucked?.click()
+    tucked?.textContent?.trim() === '2'
+  seen.fold = `${fold?.getAttribute('aria-label') ?? '没有箭头'} / ${tucked?.textContent?.trim() ?? '没有折叠计数'}`
+  // 点左侧箭头展开回来
+  fold?.click()
   await sleep(150)
-  const unfolded = kids().length === 2 && node?.querySelector('.tree-sum') === null
+  const unfolded =
+    kids().length === 2 && node?.querySelector(':scope > .row-line .tree-count') === null
 
   // 唤醒：两个子会话都停下之后父会话被唤醒。唤醒回合跑完后收进它自己的“已处理 … · N 条回报”块里（RunHead），
   // 先等它跑完，再展开最后那个块看唤醒提示条（跑着时看到的那一条，回合结束就收起来了）
@@ -956,8 +958,8 @@ export async function treeLooks(parent: string): Promise<TreeLooks> {
 const LABELS: Record<Exclude<keyof TreeSeen, 'seen'>, string> = {
   nested: '派出的两个子会话挂在父会话下面',
   bareRows: '子会话行显示状态、名字与 harness，省略时间',
-  folded: '收起之后子会话不见了，箭头和下面一行都写着几个',
-  unfolded: '点那一行展开回来',
+  folded: '收起之后子会话不见了，箭头和本行计数写着收起个数且无独立摘要行',
+  unfolded: '点左侧箭头展开回来',
   spawnCards: '对话里两张派出卡片',
   jumped: '点派出卡片跳到子会话',
   lineageBar: '子会话最上面一行写着由父会话派出',
