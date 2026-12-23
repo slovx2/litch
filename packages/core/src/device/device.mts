@@ -58,7 +58,6 @@ import {
   UI_LANGUAGE_FIELD,
   type UiLanguage,
   type UiLanguageSelection,
-  withToolSummaryLanguage,
 } from '../../../protocol/src/tool-summary-language.mjs'
 import { assertArchiveChildrenStopped } from '../archive.mjs'
 import type { TitleSearchResult } from '../search/model.mjs'
@@ -341,7 +340,7 @@ export interface DeviceOptions {
    * 只有远程设备给；platform 是 null（手机端）时只显示“比应用旧”
    */
   remoteUpgrade?: { version: string; platform: RemoteUpgradePlatform | null }
-  /** 界面当前生效语言（桌面与手机外壳注入，用于按需附带 litchUiLanguage）。 */
+  /** 仅桌面端提供当前生效语言，用于在握手与新建会话请求上附带 litchUiLanguage。 */
   uiLanguage?(): UiLanguage | null
   log?(line: string): void
   /** 摘要：对这台设备的请求、它发来的请求、连接状态的变化。每条都添上设备的标识 */
@@ -722,7 +721,6 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
   const peeks = createPeekCache()
   let readStateSupported = false
   let uiLanguageSupported = false
-  const singleAgyLangs = new Map<string, UiLanguage>()
   const uiLanguageField = (): UiLanguageSelection => {
     if (!uiLanguageSupported) return {}
     const lang = normalizeUiLanguage(options.uiLanguage?.())
@@ -2205,7 +2203,6 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     turnNotices = false
     readStateSupported = false
     uiLanguageSupported = false
-    singleAgyLangs.clear()
     readStates.clear()
     pathsSupported = false
     if (info) {
@@ -2566,6 +2563,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       const desktop = options.machine?.desktop ?? (options.config ? options.desktop : undefined)
       return desktop ? { hostname: desktop.hostname, name: desktop.name ?? desktop.hostname } : null
     },
+    ...(options.uiLanguage ? { uiLanguage: options.uiLanguage } : {}),
     state: onState,
     busy(next) {
       if (busy === next) return
@@ -2843,47 +2841,6 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     },
     interrupting: (sessionId) => toolCalls.interrupted(sessionId),
     uiLanguageField,
-    async syncSingleAgyLanguage(threadId: string, harness: HarnessId | null, created = false) {
-      if (mode !== 'single' || harness !== 'agy') return
-      const lang = normalizeUiLanguage(options.uiLanguage?.()) ?? 'en'
-      if (created) {
-        singleAgyLangs.set(threadId, lang)
-        return
-      }
-      if (singleAgyLangs.get(threadId) === lang) return
-      const declared = terms.get(harness)
-      if (declared && !declared.extensions.includes(EXTENSION.clientTools)) return
-      const base = sessionClientTools(
-        clientToolSpecs(
-          [
-            ...toolNamespaces(),
-            ...(schedulable ? [CLIENT_TOOL_NAMESPACE.tasks] : []),
-            ...(sessionTree ? [CLIENT_TOOL_NAMESPACE.sessions] : []),
-          ],
-          { machine: machineSpec() },
-        ),
-        harness,
-        switchesOf(harness),
-        {
-          machine: machineSpec(),
-          desktopPlatform: options.tools?.platform?.() ?? null,
-          computerActions: true,
-          browserActions: true,
-        },
-        deviceMachineEnabled(toolSettings?.snapshot.values),
-      )
-      const dynamicTools = withToolSummaryLanguage(base, lang)
-      try {
-        await link.request('thread/resume', {
-          threadId,
-          excludeTurns: true,
-          dynamicTools,
-        } as never)
-        singleAgyLangs.set(threadId, lang)
-      } catch {
-        // 存量固化底座或旧入口不支持原地覆写时不打断发送。
-      }
-    },
     dynamicTools(harness) {
       // 按声明给：引擎在 runtime/info 的 extensions 里报了 clientTools 才带（dsh 不认这个参数；
       // 还没接上客户端工具的引擎也不报）。没有声明的是更早的适配器，那时只有 dsh 不认
@@ -2897,7 +2854,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       // litch_manager 只由设备在建经理时注入，普通会话和子线不能继承。
       // 最后是呈现风格（不带工具，只有 instructions；原生 codex 不带，client-tools-presentation.mts）
       // 内置浏览器、Computer Use 在这个 harness 上关着的不带（模型看不到，也省提示词）；调用时还会再查一次
-      const assembled = sessionClientTools(
+      return sessionClientTools(
         clientToolSpecs(
           [
             ...toolNamespaces(),
@@ -2915,12 +2872,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
           browserActions: true,
         },
         deviceMachineEnabled(toolSettings?.snapshot.values),
-      )
-      const finalTools =
-        mode === 'single' && harness === 'agy'
-          ? withToolSummaryLanguage(assembled, normalizeUiLanguage(options.uiLanguage?.()))
-          : assembled
-      return finalTools as import('../../../protocol/src/client-tools.mjs').ClientToolNamespaceSpec[]
+      ) as import('../../../protocol/src/client-tools.mjs').ClientToolNamespaceSpec[]
     },
     sessionTree: () => sessionTree,
     turnDiff: (sessionId, turnId, diff) => diffs.turnDiff(sessionId, turnId, diff),

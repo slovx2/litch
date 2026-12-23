@@ -252,10 +252,10 @@ Antigravity 接回会话发生 MCP 工具清单重试时，还会记录 `acp.att
 可从已完成的回合分叉。新会话保留到所选回合为止的对话和步骤清单。若旧记录没有回合结束标识，
 或无法核对分叉位置，请改选其他已完成的回合。API key 后端不支持分叉。
 
-**工具摘要语言**：Antigravity 空底座会话会按当前 Litch 界面生效语言（含手机端解析后的系统语言）
-经会话覆盖指令控制工具调用摘要（`toolSummary`）语言：简体中文注入简短中文摘要要求，英文或未知语言不注入，
-切回英文后移除旧指令。仅在新建或用户实际发送（含排队）时作用于对应会话，不改动只读打开的他人会话、
-受限通道或无人值守定时任务；存量固化底座旧会话自动跳过且不打断发送。
+**工具摘要语言**：设备服务在内存中记录桌面端当前界面语言（桌面连上或新建会话、经理、工作线时更新，
+手机端语言不覆盖）。新创建的非受限 Antigravity 会话在桌面为简体中文时自动注入简短中文工具摘要
+（`toolSummary`）指令，英文、未知或未设置时不注入；切换语言后仅影响之后新开的对话，已有老会话保持原样，
+受限通道与非 Antigravity 引擎不受影响。
 
 **MCP 工具清单接回重试**：Antigravity 订阅会话在发消息、后台唤醒或定时触发前接回会话时，
 若 agy 未在时限内读取 Litch 的 MCP 工具清单，Litch 会在发出消息前撤销旧桥并轮换新服务名，
@@ -268,13 +268,12 @@ or later when it supports forking and history replay. The new session keeps the 
 plans through that turn. If the turn has no saved end marker or the fork point cannot be verified,
 choose another completed turn. The API key backend does not support forks.
 
-**Tool summary language:** Empty-base Antigravity sessions follow the active Litch UI language
-(including mobile’s resolved system language) via the session overlay to set only tool-call summary
-(`toolSummary`) language: Simplified Chinese injects a short instruction, while English or unknown
-languages inject nothing and remove any previous instruction when switching back to English. Changes
-apply only on creation or user-initiated sends (including queued turns), leaving read-only views,
-restricted channels, and unattended scheduled tasks untouched; legacy fixed-base sessions skip in-place
-updates without failing.
+**Tool summary language:** The device service remembers the desktop UI language in memory (updated
+when desktop connects or starts a new session, manager, or workline; mobile language does not
+override it). New non-restricted Antigravity sessions inject a short instruction for Simplified
+Chinese tool-call summaries (`toolSummary`) when desktop is set to Simplified Chinese, and inject
+nothing for English, unknown, or unset languages. Language changes apply only to subsequent new
+sessions, leaving existing sessions, restricted channels, and other harnesses untouched.
 
 **MCP tool-list attach retries:** Before sending a message, background wake, or scheduled turn to
 an Antigravity subscription session, if agy does not read Litch’s MCP tool list in time, Litch

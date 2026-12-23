@@ -139,7 +139,7 @@ test('真实 agy：规矩进系统提示且只一份，换进程接回仍在；L
   }
 })
 
-test('真实 agy：toolSummary 系统提示英文无、中文精确一次、切模型保持、反复切换不叠加、切回英文清除并保留其他规则（含无工具会话）', async () => {
+test('真实 agy：新建英文无注入、新建中文精确一次并保留其他规则（含无工具会话），接回老中文会话保持原样', async () => {
   const isolated = await isolate({ CHA_ACP_AGENT: 'agy' })
   const mains: { system: string }[] = []
   const http = createServer(async (request, response) => {
@@ -201,81 +201,40 @@ test('真实 agy：toolSummary 系统提示英文无、中文精确一次、切�
     const agent = await server.runtime.agent()
     await server.ask(agent, 'authenticate', { methodId: 'gemini-api-key' })
 
-    // 场景 1：带规则与工具的会话 —— 英文无 -> 中文 1 次 -> 切模型仍 1 次 -> 切回英文无 -> 再中文 1 次 -> 切回英文无
-    const started = await desktop.call('thread/start', {
+    // 1. 新建英文会话（不带 litch_tool_summary）：0 次，其他规则完整保留
+    const enSession = await desktop.call('thread/start', {
       cwd: isolated.cwd,
       dynamicTools: [RULES_SPEC, PRESENTATION_SPEC],
     })
-    const id = started.thread.id
-    assert.equal((await run(id, 'turn-en-1')).status, 'completed')
-    assert.equal(count(TOOL_SUMMARY_ZH_CN), 0)
-    assert.equal(count(MARK), 1)
-    assert.equal(count(PRESENTATION_RULES), 1)
-
-    await desktop.call('thread/resume', {
-      threadId: id,
-      excludeTurns: true,
-      dynamicTools: [RULES_SPEC, PRESENTATION_SPEC, zhSpec],
-    })
-    assert.equal((await run(id, 'turn-zh-1')).status, 'completed')
-    assert.equal(count(TOOL_SUMMARY_ZH_CN), 1)
-    assert.equal(count(MARK), 1)
-    assert.equal(count(PRESENTATION_RULES), 1)
-
-    // 切模型后下轮保持
-    const listed = await desktop.call('model/list', {})
-    const otherModel = listed.data.find((entry: any) => entry.id !== started.model)?.id
-    if (otherModel) {
-      await desktop.call('thread/settings/update', { threadId: id, model: otherModel })
-      assert.equal((await run(id, 'turn-zh-model')).status, 'completed')
-      assert.equal(count(TOOL_SUMMARY_ZH_CN), 1)
-      assert.equal(count(MARK), 1)
-    }
-
-    // 切回英文：彻底清除且保留其他规则
-    await desktop.call('thread/resume', {
-      threadId: id,
-      excludeTurns: true,
-      dynamicTools: [RULES_SPEC, PRESENTATION_SPEC],
-    })
-    assert.equal((await run(id, 'turn-en-2')).status, 'completed')
+    assert.equal((await run(enSession.thread.id, 'turn-en')).status, 'completed')
     assert.equal(count(TOOL_SUMMARY_ZH_CN), 0)
     assert.equal(count(TOOL_SUMMARY_NAMESPACE), 0)
     assert.equal(count(MARK), 1)
     assert.equal(count(PRESENTATION_RULES), 1)
 
-    // 再次切中文并切回英文：不叠加
-    await desktop.call('thread/resume', {
-      threadId: id,
-      excludeTurns: true,
+    // 2. 新建中文会话（带 litch_tool_summary）：精确 1 次，其他规则完整保留
+    const zhSession = await desktop.call('thread/start', {
+      cwd: isolated.cwd,
       dynamicTools: [RULES_SPEC, PRESENTATION_SPEC, zhSpec],
     })
-    assert.equal((await run(id, 'turn-zh-2')).status, 'completed')
+    assert.equal((await run(zhSession.thread.id, 'turn-zh')).status, 'completed')
     assert.equal(count(TOOL_SUMMARY_ZH_CN), 1)
-    await desktop.call('thread/resume', {
-      threadId: id,
-      excludeTurns: true,
-      dynamicTools: [RULES_SPEC, PRESENTATION_SPEC],
-    })
-    assert.equal((await run(id, 'turn-en-3')).status, 'completed')
-    assert.equal(count(TOOL_SUMMARY_ZH_CN), 0)
+    assert.equal(count(MARK), 1)
+    assert.equal(count(PRESENTATION_RULES), 1)
+
+    // 3. 接回中文老会话：保持原样 1 次
+    await desktop.call('thread/resume', { threadId: zhSession.thread.id })
+    assert.equal((await run(zhSession.thread.id, 'turn-zh-resumed')).status, 'completed')
+    assert.equal(count(TOOL_SUMMARY_ZH_CN), 1)
     assert.equal(count(MARK), 1)
 
-    // 场景 2：无工具会话（仅无工具命名空间）—— 中文 1 次 -> 切回英文 0 次，保留其他规则
-    const plain = await desktop.call('thread/start', {
+    // 4. 无工具新会话（仅无工具命名空间）：中文精确 1 次且保留其他规则
+    const plainZh = await desktop.call('thread/start', {
       cwd: isolated.cwd,
       dynamicTools: [PRESENTATION_SPEC, zhSpec],
     })
-    assert.equal((await run(plain.thread.id, 'plain-zh')).status, 'completed')
+    assert.equal((await run(plainZh.thread.id, 'plain-zh')).status, 'completed')
     assert.equal(count(TOOL_SUMMARY_ZH_CN), 1)
-    assert.equal(count(PRESENTATION_RULES), 1)
-    await desktop.call('thread/resume', {
-      threadId: plain.thread.id,
-      excludeTurns: true,
-      dynamicTools: [PRESENTATION_SPEC],
-    })
-    assert.equal((await run(plain.thread.id, 'plain-en')).status, 'completed')
-    assert.equal(count(TOOL_SUMMARY_ZH_CN), 0)
     assert.equal(count(PRESENTATION_RULES), 1)
     assert.deepEqual([...violations], [])
   } finally {

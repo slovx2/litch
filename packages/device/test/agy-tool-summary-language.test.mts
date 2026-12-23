@@ -1,23 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { PRESENTATION_SPEC } from '../../protocol/src/client-tools-presentation.mjs'
-import { SESSION_TOOLS } from '../../protocol/src/client-tools-sessions.mjs'
 import { EXTENSION } from '../../protocol/src/device.mjs'
-import { RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
 import {
   isToolSummarySpec,
-  TOOL_SUMMARY_NAMESPACE,
   TOOL_SUMMARY_ZH_CN,
-  toolSummaryLanguageFromTools,
   toolSummarySpec,
   UI_LANGUAGE_FIELD,
 } from '../../protocol/src/tool-summary-language.mjs'
 import { RESTRICTED_SESSION_FIELD } from '../src/restricted-session.mjs'
 import { FakeEngine, resultOf } from './fake-engine.mjs'
 import { rig } from './helpers.mjs'
-import { brief, ECHO_SPEC, text } from './tree-kit.mjs'
+import { brief, ECHO_SPEC } from './tree-kit.mjs'
 
-const EXTENSIONS = [
+const DESKTOP_EXTENSIONS = [
   'harness',
   'deviceWorkspaces',
   'sessionTree',
@@ -26,24 +21,17 @@ const EXTENSIONS = [
   EXTENSION.uiLanguage,
 ]
 
-function agyRig() {
-  const agy = new FakeEngine('agy')
-  const claude = new FakeEngine('claude-code')
-  const legacyThreads = new Set<string>()
-  const baseRead = agy.handlers[RESUME_TOOLS_READ]
-  assert.ok(baseRead)
-  agy.handlers[RESUME_TOOLS_READ] = (params, connection) => {
-    const result = baseRead(params, connection) as Record<string, unknown>
-    const overlay = !legacyThreads.has(String(params.threadId))
-    return { ...result, overlay, restricted: !overlay }
-  }
-  agy.handlers['thread/queue/add'] = (params) => {
-    agy.thread(params.threadId)
-    return { queued: true }
-  }
-  const env = rig({ agy, 'claude-code': claude })
-  return { ...env, agy, claude, legacyThreads }
-}
+const hasZhToolSummary = (tools: unknown): boolean =>
+  Array.isArray(tools) &&
+  tools.filter(isToolSummarySpec).length === 1 &&
+  tools.some(
+    (spec) =>
+      isToolSummarySpec(spec) &&
+      (spec as { instructions?: unknown }).instructions === TOOL_SUMMARY_ZH_CN,
+  )
+
+const hasNoToolSummary = (tools: unknown): boolean =>
+  !Array.isArray(tools) || tools.every((spec) => !isToolSummarySpec(spec))
 
 const rawSentTo = (engine: FakeEngine, method: string) =>
   engine.connections
@@ -51,153 +39,96 @@ const rawSentTo = (engine: FakeEngine, method: string) =>
     .map((line) => JSON.parse(line))
     .filter((frame) => frame.method === method)
 
-test('新会话与已有会话发送（含排队）：中文注入、英文清除、只读打开不覆盖、旧固化底座不报错、绝不透传语言字段', async () => {
-  const env = agyRig()
+test('默认与未知不注入；桌面握手记中文、手机不覆盖；桌面切英文后老中文接回保持原样、新英文无注入', async () => {
+  const agy = new FakeEngine('agy')
+  const claude = new FakeEngine('claude-code')
+  const env = rig({ agy, 'claude-code': claude })
   try {
-    const zhClient = env.connect()
-    await zhClient.initialize(EXTENSIONS, { litchClientTools: { namespaces: ['litch_echo'] } })
-    const enClient = env.connect()
-    await enClient.initialize(EXTENSIONS, { litchClientTools: { namespaces: ['litch_echo'] } })
-    const oldClient = env.connect()
-    await oldClient.initialize(['harness', 'clientTools'])
+    // 1. 未连过桌面前（内存语言为 null）：默认不注入；未声明 uiLanguage 或未知语言、手搓 litch_tool_summary 均不生效
+    const undeclared = env.connect()
+    await undeclared.initialize(['harness', 'clientTools'], {
+      [UI_LANGUAGE_FIELD]: 'zh-CN',
+    })
+    const forgedZh = toolSummarySpec('zh-CN')
+    assert.ok(forgedZh)
+    const { thread: beforeDesktop } = await undeclared.call('thread/start', {
+      harness: 'agy',
+      cwd: '/work/app',
+      dynamicTools: [ECHO_SPEC, forgedZh],
+      [UI_LANGUAGE_FIELD]: 'zh-CN',
+    })
+    assert.equal(hasNoToolSummary(agy.thread(beforeDesktop.id).dynamicTools), true)
 
-    const info = await zhClient.call('runtime/info')
+    // 2. 桌面握手携带 zh-CN：设备内存记住 zh-CN，且剥离不透传给上游引擎
+    const desktop = env.connect()
+    await desktop.initialize(DESKTOP_EXTENSIONS, {
+      [UI_LANGUAGE_FIELD]: 'zh-CN',
+      litchClientTools: { namespaces: ['litch_echo'] },
+    })
+    const info = await desktop.call('runtime/info')
     assert.ok(info.device.extensions.includes(EXTENSION.uiLanguage))
+    assert.ok(
+      rawSentTo(agy, 'initialize').every(
+        (frame) => !(UI_LANGUAGE_FIELD in (frame.params?.capabilities ?? {})),
+      ),
+      'initialize 中的 litchUiLanguage 绝不能透传给上游引擎',
+    )
 
-    // 1. 中文新建 agy 会话：注入精确 1 份，且不透传 litchUiLanguage 给引擎
-    const { thread: zhThread } = await zhClient.call('thread/start', {
+    // 手机端连接（不带 litchUiLanguage）不覆盖桌面已记中文，新开 agy 会话吃到桌面中文
+    const mobile = env.connect()
+    await mobile.initialize(DESKTOP_EXTENSIONS)
+    const { thread: mobileZh } = await mobile.call('thread/start', {
+      harness: 'agy',
+      cwd: '/work/app',
+    })
+    assert.equal(hasZhToolSummary(agy.thread(mobileZh.id).dynamicTools), true)
+
+    // 桌面新建中文 agy 会话（含未知语言字段不覆盖桌面中文）
+    const { thread: oldZh } = await desktop.call('thread/start', {
       harness: 'agy',
       cwd: '/work/app',
       dynamicTools: [ECHO_SPEC],
-      [UI_LANGUAGE_FIELD]: 'zh-CN',
-    })
-    assert.equal(toolSummaryLanguageFromTools(env.agy.thread(zhThread.id).dynamicTools), 'zh-CN')
-    assert.equal(
-      (env.agy.thread(zhThread.id).dynamicTools as unknown[]).filter(isToolSummarySpec).length,
-      1,
-    )
-    assert.ok(
-      rawSentTo(env.agy, 'thread/start').every((frame) => !(UI_LANGUAGE_FIELD in frame.params)),
-      'litchUiLanguage 绝不能透传给引擎',
-    )
-
-    // 2. 英文客户端只读打开/恢复该会话：不覆盖别人的中文设置
-    await enClient.call('thread/resume', { threadId: zhThread.id })
-    assert.equal(toolSummaryLanguageFromTools(env.agy.thread(zhThread.id).dynamicTools), 'zh-CN')
-
-    // 3. 未声明 uiLanguage 的旧客户端、或传入未知语言：即使手搓 litch_tool_summary 也不透传
-    const forgedZh = toolSummarySpec('zh-CN')
-    assert.ok(forgedZh)
-    const { thread: unverified } = await oldClient.call('thread/start', {
-      harness: 'agy',
-      cwd: '/work/app',
-      dynamicTools: [forgedZh],
-      [UI_LANGUAGE_FIELD]: 'zh-CN',
-    })
-    assert.equal(toolSummaryLanguageFromTools(env.agy.thread(unverified.id).dynamicTools), 'en')
-    const { thread: unknownLang } = await zhClient.call('thread/start', {
-      harness: 'agy',
-      cwd: '/work/app',
-      dynamicTools: [forgedZh],
       [UI_LANGUAGE_FIELD]: 'ja-JP',
     })
-    assert.equal(toolSummaryLanguageFromTools(env.agy.thread(unknownLang.id).dynamicTools), 'en')
+    assert.equal(hasZhToolSummary(agy.thread(oldZh.id).dynamicTools), true)
 
-    // 4. 英文客户端实际发送下一轮：清除旧中文指令且保留其他工具；再次英文发送 0 次额外 thread/resume
-    await enClient.call('turn/start', {
-      threadId: zhThread.id,
-      input: text('run check'),
-      [UI_LANGUAGE_FIELD]: 'en',
-    })
-    assert.equal(toolSummaryLanguageFromTools(env.agy.thread(zhThread.id).dynamicTools), 'en')
-    assert.ok(
-      (env.agy.thread(zhThread.id).dynamicTools as { name?: string }[]).some(
-        (spec) => spec.name === 'litch_echo',
-      ),
-    )
-    assert.ok(
-      rawSentTo(env.agy, 'turn/start').every((frame) => !(UI_LANGUAGE_FIELD in frame.params)),
-    )
-    env.agy.end(zhThread.id, 'completed', 'done')
-
-    const resumesBeforeSame = rawSentTo(env.agy, 'thread/resume').length
-    await enClient.call('turn/start', {
-      threadId: zhThread.id,
-      input: text('still english'),
-      [UI_LANGUAGE_FIELD]: 'en',
-    })
-    assert.equal(
-      rawSentTo(env.agy, 'thread/resume').length,
-      resumesBeforeSame,
-      '语言未变时不得多发 thread/resume',
-    )
-
-    // 5. 回合进行中经排队发送切回中文：排队消息会触发待生效更新，回合结束后自动写入中文且仅 1 份
-    await zhClient.call('thread/queue/add', {
-      threadId: zhThread.id,
-      input: text('排队切中文'),
-      [UI_LANGUAGE_FIELD]: 'zh-CN',
-    })
-    assert.ok(
-      rawSentTo(env.agy, 'thread/queue/add').every((frame) => !(UI_LANGUAGE_FIELD in frame.params)),
-    )
-    env.agy.end(zhThread.id, 'completed', 'done')
-    assert.equal(toolSummaryLanguageFromTools(env.agy.thread(zhThread.id).dynamicTools), 'zh-CN')
-    assert.equal(
-      (env.agy.thread(zhThread.id).dynamicTools as unknown[]).filter(isToolSummarySpec).length,
-      1,
-    )
-
-    // 6. 存量固化底座（overlay: false）：切语言发送不报错、不打断
-    const { thread: legacy } = await enClient.call('thread/start', {
+    // 3. 桌面切英文后开新对话：更新设备内存为 en，新英文会话无注入，且绝不透传 litchUiLanguage
+    const { thread: newEn } = await desktop.call('thread/start', {
       harness: 'agy',
       cwd: '/work/app',
+      dynamicTools: [ECHO_SPEC],
       [UI_LANGUAGE_FIELD]: 'en',
     })
-    env.legacyThreads.add(legacy.id)
-    const legacyTurn = await zhClient.call('turn/start', {
-      threadId: legacy.id,
-      input: text('legacy ok'),
-      [UI_LANGUAGE_FIELD]: 'zh-CN',
+    assert.equal(hasNoToolSummary(agy.thread(newEn.id).dynamicTools), true)
+    assert.ok(
+      rawSentTo(agy, 'thread/start').every((frame) => !(UI_LANGUAGE_FIELD in frame.params)),
+      'thread/start 中的 litchUiLanguage 绝不能透传给上游引擎',
+    )
+
+    // 4. 关键回归：桌面已切英文后，接回旧中文会话并继续发消息仍保持原样（不被移除）
+    await desktop.call('thread/resume', { threadId: oldZh.id })
+    assert.equal(hasZhToolSummary(agy.thread(oldZh.id).dynamicTools), true)
+    await desktop.call('turn/start', {
+      threadId: oldZh.id,
+      input: [{ type: 'text', text: '继续' }],
     })
-    assert.ok(legacyTurn.turn.id)
-    assert.equal(toolSummaryLanguageFromTools(env.agy.thread(legacy.id).dynamicTools), 'en')
-  } finally {
-    await env.close()
-  }
-})
+    assert.equal(hasZhToolSummary(agy.thread(oldZh.id).dynamicTools), true)
 
-test('非 agy 引擎零污染、受限会话硬边界、经理及工作线（含非 agy 经理派 agy 线）按规则生效', async () => {
-  const env = agyRig()
-  try {
-    const client = env.connect()
-    await client.initialize(EXTENSIONS, { litchClientTools: { namespaces: ['litch_echo'] } })
+    // 手机端在桌面切英文后新开 agy 会话：同样无注入
+    const { thread: mobileEn } = await mobile.call('thread/start', {
+      harness: 'agy',
+      cwd: '/work/app',
+    })
+    assert.equal(hasNoToolSummary(agy.thread(mobileEn.id).dynamicTools), true)
 
-    // 1. Claude 新建与发送：不注入 litch_tool_summary，也不透传 litchUiLanguage
-    const { thread: claudeThread } = await client.call('thread/start', {
+    // 5. 受限会话与非 agy 引擎即使桌面切回中文也绝不注入
+    const { thread: claudeZh } = await desktop.call('thread/start', {
       harness: 'claude-code',
       cwd: '/work/app',
-      dynamicTools: [PRESENTATION_SPEC, SESSION_TOOLS],
       [UI_LANGUAGE_FIELD]: 'zh-CN',
     })
-    assert.equal(
-      toolSummaryLanguageFromTools(env.claude.thread(claudeThread.id).dynamicTools),
-      'en',
-    )
-    await client.call('turn/start', {
-      threadId: claudeThread.id,
-      input: text('hi'),
-      [UI_LANGUAGE_FIELD]: 'zh-CN',
-    })
-    assert.ok(
-      rawSentTo(env.claude, 'thread/start').every((frame) => !(UI_LANGUAGE_FIELD in frame.params)),
-    )
-    assert.ok(
-      rawSentTo(env.claude, 'turn/start').every((frame) => !(UI_LANGUAGE_FIELD in frame.params)),
-    )
-
-    // 2. 受限 agy 会话：即使客户端传 zh-CN，也不注入 litch_tool_summary
-    const { thread: restricted } = await client.call('thread/start', {
+    assert.equal(hasNoToolSummary(claude.thread(claudeZh.id).dynamicTools), true)
+    const { thread: restricted } = await desktop.call('thread/start', {
       harness: 'agy',
       cwd: '/work/app',
       [RESTRICTED_SESSION_FIELD]: {
@@ -207,13 +138,27 @@ test('非 agy 引擎零污染、受限会话硬边界、经理及工作线（含
       },
       [UI_LANGUAGE_FIELD]: 'zh-CN',
     })
-    assert.equal(toolSummaryLanguageFromTools(env.agy.thread(restricted.id).dynamicTools), 'en')
+    assert.equal(hasNoToolSummary(agy.thread(restricted.id).dynamicTools), true)
+  } finally {
+    await env.close()
+  }
+})
 
-    // 3. 中文新建 agy 经理：经理带中文 toolSummary 且不影响重置过期状态；手动英文派 agy 子会话为英文
-    const agyManager = await client.call('litch/manager/create', {
-      name: 'AGY 经理',
-      cwd: env.stateDir,
+test('同路径经理新建、手动派工作线与开始任务卡随桌面语言生效；桌面切英文后新工作线不继承老父会话中文', async () => {
+  const agy = new FakeEngine('agy')
+  const env = rig({ agy })
+  try {
+    const desktop = env.connect()
+    await desktop.initialize(DESKTOP_EXTENSIONS, {
+      [UI_LANGUAGE_FIELD]: 'zh-CN',
+      litchClientTools: { namespaces: ['litch_echo'] },
+    })
+
+    // 中文下新建 agy 经理：自动注入中文 toolSummary
+    const created = await desktop.call('litch/manager/create', {
+      name: '中文经理',
       harness: 'agy',
+      cwd: env.stateDir,
       model: null,
       effort: null,
       permission: ':workspace',
@@ -229,76 +174,48 @@ test('非 agy 引擎零污染、受限会话硬边界、经理及工作线（含
         worktree: false,
         merge: 'manager',
       },
-      contact: { desktopNotification: false, unanswered: 'wait' },
+      contact: { desktopNotification: true, unanswered: 'wait' },
       [UI_LANGUAGE_FIELD]: 'zh-CN',
     })
-    assert.equal(
-      toolSummaryLanguageFromTools(env.agy.thread(agyManager.threadId).dynamicTools),
-      'zh-CN',
-    )
-    assert.equal(agyManager.manager.reset?.outdated, false)
+    const managerThreadId = String(created.manager.threadId)
+    assert.equal(hasZhToolSummary(agy.thread(managerThreadId).dynamicTools), true)
 
-    // 4. 中文新建 Claude 经理：Claude 经理自身不带，但自动派出的 agy 工作线继承中文，派出的 Claude 工作线不带
-    const claudeManager = await client.call('litch/manager/create', {
-      name: 'Claude 经理',
-      cwd: env.stateDir,
-      harness: 'claude-code',
-      model: null,
-      effort: null,
-      permission: ':workspace',
-      scope: '',
-      rules: '',
-      firstTask: '',
-      template: 'blank',
-      dispatch: {
-        harness: 'agy',
-        model: null,
-        effort: null,
-        maxRunningLines: 2,
-        worktree: false,
-        merge: 'manager',
-      },
-      contact: { desktopNotification: false, unanswered: 'wait' },
-      [UI_LANGUAGE_FIELD]: 'zh-CN',
-    })
-    assert.equal(
-      toolSummaryLanguageFromTools(env.claude.thread(claudeManager.threadId).dynamicTools),
-      'en',
-    )
-    if (!env.claude.running(claudeManager.threadId))
-      await client.call('turn/start', {
-        threadId: claudeManager.threadId,
-        input: text('派一条 agy 线'),
-        [UI_LANGUAGE_FIELD]: 'zh-CN',
-      })
-    const spawned = await env.claude.callTool(claudeManager.threadId, 'litch_sessions', 'start', {
-      initiation: 'user_asked',
-      title: 'agy 线',
-      harness: 'agy',
-      worktree: false,
-      newIssue: { title: '查日志' },
-      ...brief('查一下日志'),
-    })
-    assert.ok(spawned)
-    const spawnedId = resultOf(spawned.answer).thread_id as string
-    assert.equal(toolSummaryLanguageFromTools(env.agy.thread(spawnedId).dynamicTools), 'zh-CN')
-    const agySpec = (
-      env.agy.thread(spawnedId).dynamicTools as { name?: string; instructions?: string }[]
-    ).find((spec) => spec.name === TOOL_SUMMARY_NAMESPACE)
-    assert.equal(agySpec?.instructions, TOOL_SUMMARY_ZH_CN)
-
-    // 5. 用户手动以英文在中文经理下派 agy 工作线：以发起者英文为准（不注入）
-    const manualEn = await client.call('litch/session/start', {
-      parentThreadId: agyManager.threadId,
+    // 桌面切英文后，从老中文经理派新工作线：更新内存为 en，新工作线不继承老中文、无注入；老经理保持中文
+    const enLine = await desktop.call('litch/session/start', {
+      parentThreadId: managerThreadId,
       harness: 'agy',
       kind: 'fresh',
-      title: 'english line',
-      prompt: 'do check',
+      cwd: env.stateDir,
+      title: 'English line',
+      prompt: 'check',
       wakeParent: false,
-      worktree: false,
       [UI_LANGUAGE_FIELD]: 'en',
     })
-    assert.equal(toolSummaryLanguageFromTools(env.agy.thread(manualEn.threadId).dynamicTools), 'en')
+    assert.equal(hasNoToolSummary(agy.thread(enLine.threadId).dynamicTools), true)
+    assert.equal(hasZhToolSummary(agy.thread(managerThreadId).dynamicTools), true)
+
+    // 桌面切回中文后，经任务卡（proposal）开始新工作线：更新内存为 zh-CN 并注入中文 toolSummary
+    if (!agy.running(managerThreadId))
+      await desktop.call('turn/start', {
+        threadId: managerThreadId,
+        input: [{ type: 'text', text: '提一个任务卡' }],
+      })
+    const proposedCall = await agy.callTool(managerThreadId, 'litch_sessions', 'start', {
+      initiation: 'propose',
+      title: '中文任务卡',
+      harness: 'agy',
+      newIssue: { title: '查日志' },
+      ...brief('work'),
+      worktree: false,
+    })
+    assert.ok(proposedCall)
+    const proposed = resultOf(proposedCall.answer)
+    const accepted = await desktop.call('litch/sessionProposal/accept', {
+      proposalId: proposed.proposal_id,
+      threadId: managerThreadId,
+      [UI_LANGUAGE_FIELD]: 'zh-CN',
+    })
+    assert.equal(hasZhToolSummary(agy.thread(accepted.threadId).dynamicTools), true)
   } finally {
     await env.close()
   }

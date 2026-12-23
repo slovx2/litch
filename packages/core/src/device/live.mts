@@ -155,19 +155,13 @@ export interface LiveHost {
   turnEnded?(sessionId: string, turnId: string): void
   /** 用户在这边打断了这个会话的回合（请求发出去之前）。客户端工具据此当场取消正在执行的调用 */
   interrupting?(sessionId: string): void
+  /** 建会话时附带的桌面界面语言字段（仅桌面端且设备声明 uiLanguage 扩展时返回） */
+  uiLanguageField?(): import('../../../protocol/src/tool-summary-language.mjs').UiLanguageSelection
   /**
    * 建会话时带上的客户端工具定义（thread/start.dynamicTools）。harness 是建在哪个上，不知道是 null。
    * 返回 null 或空的就不带这个参数
    */
   dynamicTools?(harness: HarnessId | null): unknown[] | null
-  /** 仅当设备声明 uiLanguage 扩展时，返回当前界面生效语言字段。 */
-  uiLanguageField?(): import('../../../protocol/src/tool-summary-language.mjs').UiLanguageSelection
-  /** 仅直连单引擎 agy 时：按当前界面生效语言在发送前同步 litch_tool_summary。 */
-  syncSingleAgyLanguage?(
-    threadId: string,
-    harness: HarnessId | null,
-    created?: boolean,
-  ): Promise<void>
   /** 对面给了这个回合到现在为止的差异（整份）。工作目录不是 git 仓库时，差异面板只有它可看 */
   turnDiff?(sessionId: string, turnId: string, diff: string): void
   /** 设备服务声明了会话树（sessionTree）：载入会话时顺带取它上面等着的提案 */
@@ -1765,7 +1759,6 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
     const declared = live.view ? presetsOf(live.view.harness, live.id) !== null : false
     const overrides = turnOverrides(sent, declared, live.view?.settings)
     try {
-      await host.syncSingleAgyLanguage?.(live.id, ownerOf(live))
       const { turn } = await withSpeed(
         'turn/start',
         {
@@ -1775,7 +1768,6 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
             : toInput(message, mentions),
           ...overrides,
           ...(clientId ? { clientUserMessageId: clientId } : {}),
-          ...(host.uiLanguageField?.() ?? {}),
         },
         { timeoutMs: LOAD_TIMEOUT },
       )
@@ -2745,7 +2737,6 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
       const { thread } = started
       const live = blank(thread.id)
       const owner = host.harnessFor(thread)
-      await host.syncSingleAgyLanguage?.(thread.id, owner, true)
       host.rememberCapabilities?.(thread)
       const actual = projectSettings(started, presetsOf(owner, thread.id))
       live.pending = settingsDiff(settings, actual)

@@ -11,7 +11,7 @@ import { MANAGER_NOTIFICATION } from '../../protocol/src/manager.mjs'
 import { MODEL_RANKING_ENABLED } from '../../protocol/src/model-ranking.mjs'
 import { PATH_PICKER_EXTENSION } from '../../protocol/src/path-picker.mjs'
 import { THREAD_READ_STATE } from '../../protocol/src/thread-read-state.mjs'
-import type { UiLanguage } from '../../protocol/src/tool-summary-language.mjs'
+import { normalizeUiLanguage, type UiLanguage } from '../../protocol/src/tool-summary-language.mjs'
 import { protectedAttachmentOwners } from './attachment-active.mjs'
 import { AttachmentRetention } from './attachment-retention.mjs'
 import { registerAutomationGuide } from './automation-guide.mjs'
@@ -336,6 +336,14 @@ export class DeviceServer {
     () =>
       this.computerUse?.status.enabled === true && this.computerUse.status.helperPresent === true,
   )
+  /** 设备内存中记录的桌面界面语言（仅桌面连接握手与新建请求更新，不落盘、不广播、手机不覆盖）。 */
+  private desktopUiLanguage: UiLanguage | null = null
+
+  private rememberDesktopLanguage(raw: unknown): void {
+    const language = normalizeUiLanguage(raw)
+    if (language) this.desktopUiLanguage = language
+  }
+
   private prepareSession(
     params: Record<string, unknown>,
     harness: string,
@@ -344,7 +352,6 @@ export class DeviceServer {
     chromeRouting = true,
     computerRouting = true,
     restricted = false,
-    uiLanguage?: UiLanguage | null,
   ): Record<string, unknown> {
     const values = this.control?.state?.snapshot.values ?? this.options.clientToolSettings
     return prepareSessionTools(params, harness, runtime, native, values, {
@@ -355,7 +362,7 @@ export class DeviceServer {
         this.computerUse?.status.enabled === true &&
         this.computerUse.status.helperPresent === true,
       restricted,
-      ...(uiLanguage !== undefined ? { uiLanguage } : {}),
+      uiLanguage: this.desktopUiLanguage,
       desktopNamespaces: restricted
         ? []
         : this.host.clientTools.executors(null).flatMap((peer) => [...peer.clientToolNamespaces]),
@@ -1263,7 +1270,6 @@ export class DeviceServer {
         chromeRouting,
         computerRouting,
         restricted,
-        uiLanguage,
       ) =>
         this.prepareSession(
           params,
@@ -1273,8 +1279,8 @@ export class DeviceServer {
           chromeRouting,
           computerRouting,
           restricted,
-          uiLanguage,
         ),
+      rememberDesktopLanguage: (raw) => this.rememberDesktopLanguage(raw),
       restrictedSessions: this.restrictedSessions,
       turnPolicies: this.turnPolicies,
       resumeTools: this.resumeTools,

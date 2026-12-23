@@ -1,26 +1,24 @@
 {
   "extension": "uiLanguage",
-  "declaration": "设备 runtime/info.device.extensions 声明；客户端 initialize.capabilities.litchExtensions 声明后，可在发给设备的发起动作请求上附带可选的 litchUiLanguage 字段。引擎扩展清单不变。",
+  "declaration": "设备 runtime/info.device.extensions 声明；客户端 initialize.capabilities.litchExtensions 声明后，仅桌面端可在握手 capabilities 与新建会话请求上附带可选的 litchUiLanguage 字段。引擎扩展清单不变。",
   "fields": {
     "litchUiLanguage": {
       "on": [
+        "initialize (capabilities.litchUiLanguage)",
         "thread/start",
-        "turn/start",
-        "thread/queue/add",
-        "thread/queue/start",
         "litch/manager/create",
         "litch/session/start",
         "litch/sessionProposal/accept"
       ],
       "type": "'zh-CN' | 'en'",
-      "description": "仅白名单语言码，由设备进程消费并剥离，绝不透传给任何引擎。"
+      "description": "仅白名单语言码，由设备进程消费并立即剥离，绝不透传给任何引擎。"
     }
   },
   "semantics": [
-    "零新增 RPC 方法，不写入设备全局设置，不向其他连接广播，也不重连会话。",
-    "仅在用户实际发起动作（新建会话、实际发送含排队、新建经理、手动派子会话、开始任务卡）时携带并生效；普通只读打开/恢复（thread/resume、thread/read）绝不覆盖已有会话语言。",
-    "仅作用于 Antigravity（agy）非受限会话的 TurnOverlay 系统提示：zh-CN 注入固定简体中文 toolSummary 短句，en 仅清除此前注入的中文短句，未知或缺失按缺省不注入。",
-    "绝不接受客户端自由文本拼进系统提示；存量固化底座的旧 agy 会话跳过原地更新且不报错、不打断发送；非 agy 引擎、受限会话（含飞书/钉钉托管会话）及无人值守定时任务不注入本项提示。",
-    "客户端未声明或旧设备未列出本扩展时，不附带该字段；不影响标准协议和官方桌面端连接。"
+    "零新增 RPC 方法，不落盘、不写入设备设置、不广播，也不重连会话；设备进程仅在内存中记录最近一次桌面端提供的白名单语言。",
+    "仅桌面端携带，手机端既不发送也不覆盖设备内存中的桌面语言；未连过桌面、默认或未知语言按不注入处理。",
+    "仅作用于之后新建的 Antigravity（agy）非受限会话（含经理与新工作线）：zh-CN 注入固定简体中文 toolSummary 短句，en 或未设置不注入。",
+    "绝不接受客户端自由文本拼进系统提示；已有老会话（含接回或继续发消息）保持原样不热更新；非 agy 引擎及受限会话（含飞书/钉钉托管会话）不注入本项提示。",
+    "客户端未声明或旧设备未列出本扩展时，不在新建请求附带该字段；不影响标准协议和官方桌面端连接。"
   ]
 }

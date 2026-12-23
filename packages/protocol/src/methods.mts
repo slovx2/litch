@@ -417,7 +417,7 @@ export interface ClientRequests extends AcpControlsRequests {
   }
   /** 手动压缩上下文。应答只表示受理了，压缩本身是随后的一个回合 */
   'thread/compact/start': { params: ThreadCompactStartParams; result: ThreadCompactStartResponse }
-  'turn/start': { params: TurnStartParams & UiLanguageSelection; result: TurnStartResponse }
+  'turn/start': { params: TurnStartParams; result: TurnStartResponse }
   'turn/interrupt': { params: TurnInterruptParams; result: Record<string, never> }
   /** 往正在进行的回合里插一句话 */
   'turn/steer': { params: TurnSteerParams; result: TurnSteerResponse }

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { PRESENTATION_SPEC } from '../src/client-tools-presentation.mjs'
-import { sessionClientTools } from '../src/client-tools-session.mjs'
 import {
   isToolSummarySpec,
   isValidToolSummarySpec,
@@ -9,7 +8,6 @@ import {
   TOOL_SUMMARY_NAMESPACE,
   TOOL_SUMMARY_ZH_CN,
   toolSummaryInstruction,
-  toolSummaryLanguageFromTools,
   toolSummarySpec,
   withoutToolSummarySpec,
   withToolSummaryLanguage,
@@ -57,35 +55,19 @@ test('拒绝伪造或带任意自由文本、带工具的 litch_tool_summary', (
   assert.equal(isToolSummarySpec(customText), true)
   assert.equal(isValidToolSummarySpec(customText), false)
   assert.equal(isValidToolSummarySpec(withTool), false)
-  assert.equal(toolSummaryLanguageFromTools([customText, withTool]), 'en')
 })
 
-test('反复中英切换不叠加，切回英文彻底移除；非 agy 引擎在 sessionClientTools 中剔除', () => {
+test('重复写入不叠加，英文与未知语言彻底移除旧项', () => {
   const base = [PRESENTATION_SPEC]
   const zh1 = withToolSummaryLanguage(base, 'zh-CN')
   const zh2 = withToolSummaryLanguage(zh1, 'zh-CN')
   assert.equal(zh2.filter(isToolSummarySpec).length, 1)
-  assert.equal(toolSummaryLanguageFromTools(zh2), 'zh-CN')
 
   const en1 = withToolSummaryLanguage(zh2, 'en')
   assert.equal(en1.filter(isToolSummarySpec).length, 0)
   assert.deepEqual(en1, base)
-  assert.equal(toolSummaryLanguageFromTools(en1), 'en')
 
-  const zh3 = withToolSummaryLanguage(en1, 'zh-CN')
-  const unknownCleared = withToolSummaryLanguage(zh3, 'de-DE')
+  const unknownCleared = withToolSummaryLanguage(zh2, 'de-DE')
   assert.deepEqual(unknownCleared, base)
-  assert.deepEqual(withoutToolSummarySpec(zh3), base)
-
-  const switches = { browser: false, computer: false }
-  const forAgy = sessionClientTools(zh3, 'agy', switches)
-  assert.equal(forAgy.filter(isToolSummarySpec).length, 1)
-  for (const other of ['claude-code', 'codex', 'pi', 'dsh', 'opencode', 'acp']) {
-    const assembled = sessionClientTools(zh3, other, switches)
-    assert.equal(
-      assembled.filter(isToolSummarySpec).length,
-      0,
-      `${other} 不应携带 litch_tool_summary`,
-    )
-  }
+  assert.deepEqual(withoutToolSummarySpec(zh2), base)
 })

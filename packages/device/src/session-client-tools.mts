@@ -88,7 +88,7 @@ export function prepareSessionTools(
     deviceComputerUse?: boolean
     /** 受限会话：彻底硬裁剪 litch_sessions、litch_manager、litch_machine 及全局 IM 工具。 */
     restricted?: boolean
-    /** 仅 agy 非受限新会话：按发起客户端生效语言设置/清除 litch_tool_summary。 */
+    /** 仅 agy 非受限新会话：按设备内存记录的桌面语言决定是否注入 litch_tool_summary。 */
     uiLanguage?: UiLanguage | null
   },
 ): Record<string, unknown> {
@@ -153,9 +153,9 @@ export function prepareSessionTools(
     deviceMachineEnabled(values),
   )
   const dynamicTools =
-    !native && harness === 'agy' && options.uiLanguage != null
+    !native && harness === 'agy'
       ? withToolSummaryLanguage(assembled, options.uiLanguage)
-      : assembled
+      : withoutToolSummarySpec(assembled)
   const { dynamicTools: _given, ...rest } = params
   if (dynamicTools.some(isAutomationSpec)) installSharedAutomationSkills()
   if (!dynamicTools.length) return rest

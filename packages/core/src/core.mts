@@ -406,8 +406,9 @@ export function createCore(options: CoreOptions): Core {
       ...(config.kind === 'ssh'
         ? { remoteUpgrade: { version: options.version, platform: remote?.upgrade ?? null } }
         : {}),
-      // litch config 只从本机的 harness 来：只有本机设备的连接声明它
+      // 仅桌面端（传了 config）向设备同步当前生效语言；移动端与测试不传，不覆盖设备记录的桌面语言
       ...(options.config ? { uiLanguage: options.config.lang } : {}),
+      // litch config 只从本机的 harness 来：只有本机设备的连接声明它
       ...(options.config && config.kind === 'local'
         ? {
             config: (input) => executor().run(input.arguments, input),

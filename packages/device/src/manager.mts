@@ -45,10 +45,6 @@ import {
   type SessionProposal,
 } from '../../protocol/src/session-tree.mjs'
 import { proposalSummary, shortObjectId } from '../../protocol/src/suggestion-summary.mjs'
-import {
-  type UiLanguage,
-  withToolSummaryLanguage,
-} from '../../protocol/src/tool-summary-language.mjs'
 import { AGY_MANAGED_SHELL_FIELD } from '../../shared/src/device-github-environment.mjs'
 import type { DeviceToolCall } from './device-tools.mjs'
 import { DEVICE_EXTERNAL_MANAGER_TOOLS } from './external/device-manager-tools.mjs'
@@ -257,14 +253,6 @@ export class DeviceManagers {
       if (this.closed) return
       for (const manager of this.store.managers()) this.resets.tick(manager.id)
     })
-  }
-  /** 纯内存记录当前进程内各经理最近一次用户界面语言（不落盘），供派 agy 工作线继承。 */
-  private readonly uiLanguages = new Map<string, UiLanguage>()
-  noteUiLanguage(managerId: string, language: UiLanguage): void {
-    this.uiLanguages.set(managerId, language)
-  }
-  uiLanguageOf(managerId: string): UiLanguage | null {
-    return this.uiLanguages.get(managerId) ?? null
   }
   manager(id: string): Manager {
     const saved = this.store.manager(id)
@@ -554,7 +542,6 @@ export class DeviceManagers {
     resetTargetDeclared = false,
     issueWaitingDeclared = false,
     issueV2Declared = false,
-    uiLanguage: UiLanguage | null = null,
   ): Promise<unknown> {
     const v2Required = () =>
       new DeviceError('extensionRequired', `${method} requires litchManagerIssueV2.`, {
@@ -633,7 +620,7 @@ export class DeviceManagers {
         `${method} requires litchManager. Declare it in capabilities.litchExtensions.`,
         { method, required: [EXTENSION.manager] },
       )
-    if (method === MANAGER_METHOD.create) return this.create(given, uiLanguage)
+    if (method === MANAGER_METHOD.create) return this.create(given)
     if ((Object.values(MANAGER_PAGING_METHOD) as string[]).includes(method)) {
       if (!pagingDeclared)
         throw new DeviceError('extensionRequired', `${method} requires litchManagerPaging.`, {
@@ -958,7 +945,7 @@ export class DeviceManagers {
         throw new ManagerError('methodNotFound', `Unknown manager method: ${method}.`)
     }
   }
-  private async create(given: unknown, uiLanguage: UiLanguage | null = null): Promise<unknown> {
+  private async create(given: unknown): Promise<unknown> {
     const params = validateCreate(given)
     for (const [field, harness] of [
       ['harness', params.harness],
@@ -1004,12 +991,7 @@ export class DeviceManagers {
       }
       manager.permission = permission
     }
-    const baseTools = this.bundle(manager, link.native)
-    const tools =
-      params.harness === 'agy' && uiLanguage
-        ? withToolSummaryLanguage(baseTools, uiLanguage)
-        : baseTools
-    if (uiLanguage) this.uiLanguages.set(manager.id, uiLanguage)
+    const tools = this.bundle(manager, link.native)
     const created = await link.request('thread/start', {
       cwd: params.cwd,
       ...(params.harness === 'agy' ? { [AGY_MANAGED_SHELL_FIELD]: true } : {}),
@@ -1045,7 +1027,7 @@ export class DeviceManagers {
         managerId: manager.id,
         oldThreadId: manager.threadId,
         phase: 'idle',
-        applied: managerFingerprint(baseTools),
+        applied: managerFingerprint(tools),
         ...(agyOverlay ? { agyOverlay: true } : {}),
       })
       this.store.record(manager.id, 'manager', 'user', null, manager, 'Manager created')

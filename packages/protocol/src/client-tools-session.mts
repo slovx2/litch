@@ -3,11 +3,6 @@ import { portableComputerTools } from './client-tools-computer-portable.mjs'
 import { presentationSpec } from './client-tools-presentation.mjs'
 import type { ToolSwitches } from './client-tools-settings.mjs'
 import { type ClientToolSpecContext, clientToolSpecs } from './client-tools-specs.mjs'
-import {
-  TOOL_SUMMARY_NAMESPACE,
-  toolSummaryLanguageFromTools,
-  toolSummarySpec,
-} from './tool-summary-language.mjs'
 
 /** 普通会话、经理、子会话及定时新会话共用；执行端能力不参与常驻工具的注入。 */
 export function sessionClientTools(
@@ -21,7 +16,6 @@ export function sessionClientTools(
     CLIENT_TOOL_NAMESPACE.browser,
     CLIENT_TOOL_NAMESPACE.computer,
     'litch_presentation',
-    TOOL_SUMMARY_NAMESPACE,
   ])
   const seen = new Set<string>()
   switched.add(CLIENT_TOOL_NAMESPACE.machine)
@@ -33,8 +27,6 @@ export function sessionClientTools(
     return true
   })
   const presentation = presentationSpec(harness)
-  const toolSummary =
-    harness === 'agy' ? toolSummarySpec(toolSummaryLanguageFromTools(given)) : null
   return [
     ...kept,
     ...(machineEnabled === true ? clientToolSpecs([CLIENT_TOOL_NAMESPACE.machine], context) : []),
@@ -47,6 +39,5 @@ export function sessionClientTools(
     ),
     ...(switches.computer && !context?.desktopPlatform ? [portableComputerTools()] : []),
     ...(presentation ? [presentation] : []),
-    ...(toolSummary ? [toolSummary] : []),
   ]
 }

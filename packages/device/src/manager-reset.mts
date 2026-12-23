@@ -13,11 +13,6 @@ import type {
 import { questionsOfHistory } from '../../protocol/src/pending-history.mjs'
 import { RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
 import { parseSessionEvent } from '../../protocol/src/session-tree.mjs'
-import {
-  TOOL_SUMMARY_NAMESPACE,
-  toolSummaryLanguageFromTools,
-  withToolSummaryLanguage,
-} from '../../protocol/src/tool-summary-language.mjs'
 import { AGY_MANAGED_SHELL_FIELD } from '../../shared/src/device-github-environment.mjs'
 import type { DeviceManagers } from './manager.mjs'
 import {
@@ -581,24 +576,16 @@ export class ManagerResets {
     const bundle = this.owner.bundle(targetManager, targetLink.native)
     const names = new Set(bundle.map((spec) => spec.name))
     const known = new Set<string>(Object.values(CLIENT_TOOL_NAMESPACE))
-    if (targetHarness === 'agy') known.add(TOOL_SUMMARY_NAMESPACE)
-    const existingTools = tree.store.tools(manager.threadId) ?? []
     // 重置与恢复按同一份设备设置补齐或移除常驻工具；回滚仍原样恢复旧定义。
-    const baseTools = tree.host.refreshClientTools(targetHarness, [
-      ...(targetHarness === manager.harness ? existingTools : []).filter(
+    const tools = tree.host.refreshClientTools(targetHarness, [
+      ...(targetHarness === manager.harness
+        ? (tree.store.tools(manager.threadId) ?? [])
+        : []
+      ).filter(
         (spec) => isObject(spec) && known.has(String(spec.name)) && !names.has(String(spec.name)),
       ),
       ...bundle,
     ])
-    const inheritedLang =
-      targetHarness === 'agy'
-        ? (this.owner.uiLanguageOf(manager.id) ??
-          (manager.harness === 'agy' ? toolSummaryLanguageFromTools(existingTools) : null))
-        : null
-    const tools =
-      targetHarness === 'agy' && inheritedLang
-        ? withToolSummaryLanguage(baseTools, inheritedLang)
-        : baseTools
     const expected = managerFingerprint(bundle)
     const confirmedFingerprint = (snapshot: readonly unknown[] | null): string => {
       const actual = snapshot && managerFingerprint(installedManagerBundle(bundle, snapshot))

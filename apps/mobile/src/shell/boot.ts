@@ -78,11 +78,7 @@ function serve(
 const log = (line: string) => console.log(`[核心] ${line}`)
 const trace = connectionTrace((line) => native.connectionDiagnostic(line))
 
-export async function boot(
-  mode: BootMode,
-  lang: 'zh-CN' | 'en',
-  uiLanguage: () => 'zh-CN' | 'en' = () => lang,
-): Promise<Booted> {
+export async function boot(mode: BootMode, lang: 'zh-CN' | 'en'): Promise<Booted> {
   if (!devToolsEnabled()) mode = 'stored'
   if (mode === 'mock') {
     const controlled = testScenario.controlled ? createTestClock(Date.now()) : null
@@ -127,7 +123,6 @@ export async function boot(
       clock,
       version: VERSION,
       devices: [device],
-      config: { lang: uiLanguage },
       organizer: organizerStore(mode),
       log,
       trace,
@@ -145,7 +140,6 @@ export async function boot(
     clock,
     version: VERSION,
     devices: [],
-    config: { lang: uiLanguage },
     organizer: organizerStore(mode),
     ...(platform.remote ? { remote: platform.remote } : {}),
     ...(platform.store ? { store: platform.store } : {}),

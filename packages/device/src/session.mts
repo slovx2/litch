@@ -77,12 +77,7 @@ import {
   MANAGER_TIMED_APPROVALS_EXTENSION,
   TIMED_APPROVALS_EXTENSION,
 } from '../../protocol/src/timed-approvals.mjs'
-import {
-  normalizeUiLanguage,
-  toolSummaryLanguageFromTools,
-  UI_LANGUAGE_FIELD,
-  type UiLanguage,
-} from '../../protocol/src/tool-summary-language.mjs'
+import { UI_LANGUAGE_FIELD } from '../../protocol/src/tool-summary-language.mjs'
 import {
   RECOVERY_CONTINUE,
   RECOVERY_DISMISS,
@@ -236,8 +231,8 @@ export interface SessionHost {
     chromeRouting: boolean,
     computerRouting?: boolean,
     restricted?: boolean,
-    uiLanguage?: UiLanguage | null,
   ): Record<string, unknown>
+  rememberDesktopLanguage?(raw: unknown): void
   restrictedSessions?: RestrictedSessionRegistry
   turnPolicies?: TurnPrincipalRegistry
 
@@ -1009,14 +1004,16 @@ export class ClientSession implements ClientToolPeer {
           method.startsWith('litch/sessionProposal/') ||
           method === SESSION_TREE_METHOD.queuedNotesDeliver
         ) {
-          const { clean, uiLanguage } = this.takeUiLanguage(frame.params)
+          const clean = this.consumeUiLanguage(
+            frame.params,
+            method === SESSION_TREE_METHOD.start || method === SESSION_TREE_METHOD.proposalAccept,
+          )
           return sessionTreeCall(
             this.host.sessionTree,
             this.host.sessionTreeOn(),
             method,
             clean,
             this.declared.has(EXTENSION.sessionTree),
-            uiLanguage,
           )
         }
         if (method.startsWith(APPROVAL_PREFIX))
@@ -1075,7 +1072,7 @@ export class ClientSession implements ClientToolPeer {
           return this.host.managers?.issues.chat.read(method, frame.params)
         }
         if (method.startsWith('litch/manager/')) {
-          const { clean, uiLanguage } = this.takeUiLanguage(frame.params)
+          const clean = this.consumeUiLanguage(frame.params, method === 'litch/manager/create')
           return this.host.managers
             ?.call(
               method,
@@ -1089,7 +1086,6 @@ export class ClientSession implements ClientToolPeer {
               this.declared.has(EXTENSION.managerResetTarget),
               this.declared.has(EXTENSION.managerIssueWaiting),
               this.declared.has(EXTENSION.managerIssueV2),
-              uiLanguage,
             )
             .then((result) => this.managerPayload(result, clean))
         }
@@ -1274,10 +1270,8 @@ export class ClientSession implements ClientToolPeer {
     const hasTurnPolicyField =
       method === 'turn/start' && fields !== null && TURN_PRINCIPAL_POLICY_FIELD in fields
     const hasUiLanguageField = fields !== null && UI_LANGUAGE_FIELD in fields
-    const uiLanguage =
-      hasUiLanguageField && this.declared.has(EXTENSION.uiLanguage)
-        ? normalizeUiLanguage(fields[UI_LANGUAGE_FIELD])
-        : null
+    if (method === 'thread/start' && hasUiLanguageField && this.declared.has(EXTENSION.uiLanguage))
+      this.host.rememberDesktopLanguage?.(fields[UI_LANGUAGE_FIELD])
     let restrictedSpec: RestrictedSessionSpec | null = null
     if (hasRestrictedField) {
       try {
@@ -1520,7 +1514,6 @@ export class ClientSession implements ClientToolPeer {
         this.remoteChrome,
         this.deviceComputerUse,
         restrictedSpec !== null,
-        method === 'thread/start' ? (uiLanguage ?? 'en') : undefined,
       )
     // 应答回来之后要记的（一个请求只有一个 after）；没成时要收拾的
     const afterwards: ((result: unknown) => void)[] = []
@@ -1906,36 +1899,6 @@ export class ClientSession implements ClientToolPeer {
       // 重新打开工作树已经删了的会话：先把目录建回来，引擎恢复会话要那个目录在
       if (method === 'thread/resume' && life && subject && life.waiting(subject))
         return life.reopen(subject).then(() => proceed(params))
-      if (
-        params &&
-        uiLanguage !== null &&
-        typeof params.threadId === 'string' &&
-        (method === 'turn/start' ||
-          method === 'thread/queue/add' ||
-          method === 'thread/queue/start')
-      ) {
-        const manager = this.host.managers?.store.forThread(params.threadId)
-        if (manager && manager.status === 'active')
-          this.host.managers?.noteUiLanguage(manager.id, uiLanguage)
-        if (
-          link.harness === 'agy' &&
-          !link.dialect.clientToolsByDevice &&
-          !this.host.restrictedSessions?.isRestricted(params.threadId) &&
-          !this.host.managers?.resets.refusal(params.threadId) &&
-          !this.host.managers?.resets.held(params.threadId)
-        ) {
-          const knownTools = this.host.sessionTree.store.tools(params.threadId)
-          if (knownTools === null || toolSummaryLanguageFromTools(knownTools) !== uiLanguage) {
-            const targetParams = params
-            const targetThreadId = params.threadId
-            return this.host.resumeTools
-              .syncToolSummary(link.harness, targetThreadId, uiLanguage, (asked, value) =>
-                this.query(link, asked, value, Number.POSITIVE_INFINITY),
-              )
-              .then(() => proceed(targetParams))
-          }
-        }
-      }
       return proceed(params)
     }
     const ask = isObject(fields.litchWorktree) ? fields.litchWorktree : {}
@@ -2298,14 +2261,11 @@ export class ClientSession implements ClientToolPeer {
     }
   }
 
-  private takeUiLanguage(params: unknown): { clean: unknown; uiLanguage: UiLanguage | null } {
-    if (!isObject(params) || !(UI_LANGUAGE_FIELD in params))
-      return { clean: params, uiLanguage: null }
+  private consumeUiLanguage(params: unknown, accept: boolean): unknown {
+    if (!isObject(params) || !(UI_LANGUAGE_FIELD in params)) return params
     const { [UI_LANGUAGE_FIELD]: raw, ...rest } = params
-    return {
-      clean: rest,
-      uiLanguage: this.declared.has(EXTENSION.uiLanguage) ? normalizeUiLanguage(raw) : null,
-    }
+    if (accept && this.declared.has(EXTENSION.uiLanguage)) this.host.rememberDesktopLanguage?.(raw)
+    return rest
   }
 
   private managerChatDeclared(): boolean {
@@ -2445,7 +2405,18 @@ export class ClientSession implements ClientToolPeer {
       )
     this.state = 'initializing'
     this.declared = new Set(declared)
-    this.initializeParams = params
+    if (this.declared.has(EXTENSION.uiLanguage) && UI_LANGUAGE_FIELD in capabilities)
+      this.host.rememberDesktopLanguage?.(capabilities[UI_LANGUAGE_FIELD])
+    if (
+      isObject(params) &&
+      isObject(params.capabilities) &&
+      UI_LANGUAGE_FIELD in params.capabilities
+    ) {
+      const { [UI_LANGUAGE_FIELD]: _ignored, ...restCapabilities } = params.capabilities
+      this.initializeParams = { ...params, capabilities: restCapabilities }
+    } else {
+      this.initializeParams = params
+    }
     this.remoteChrome = this.declared.has(EXTENSION.remoteChrome)
     this.deviceComputerUse = this.declared.has(EXTENSION.deviceComputerUse)
     this.clientToolNamespaces = clientToolNamespaces(params)

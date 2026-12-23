@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { CONFIG_NAMESPACE } from '../../protocol/src/client-tools-config.mjs'
 import { EXTENSION } from '../../protocol/src/device.mjs'
-import {
-  toolSummaryLanguageFromTools,
-  UI_LANGUAGE_FIELD,
-} from '../../protocol/src/tool-summary-language.mjs'
+import { MANAGER_DEFAULT_CONTACT, MANAGER_DEFAULT_DISPATCH } from '../../protocol/src/manager.mjs'
+import { UI_LANGUAGE_FIELD } from '../../protocol/src/tool-summary-language.mjs'
 import { connectChannel, createCore, createPortPair, serveChannel } from '../src/index.mjs'
 import { fakeDevice, harness } from './fake-device.mjs'
 import { fakeOpener, type Handler } from './fake-server.mjs'
@@ -12,20 +11,23 @@ import { thread, turn } from './fixtures.mjs'
 import { fakeClock, settle } from './helpers.mjs'
 import { watchSession } from './wire.mjs'
 
-function bootCore(handlers: Record<string, Handler>, getLang: () => 'zh-CN' | 'en') {
+function bootCore(
+  handlers: Record<string, Handler>,
+  options: { kind?: 'local' | 'ssh'; desktopLang?: () => 'zh-CN' | 'en' } = {},
+) {
   const { clock } = fakeClock()
   const server = fakeOpener(handlers)
   let opens = 0
   const core = createCore({
     clock,
     version: '0.61.1',
-    config: { lang: getLang },
+    ...(options.desktopLang ? { config: { lang: options.desktopLang } } : {}),
     devices: [
       {
         id: 'remote',
         name: 'Remote',
         host: 'dev@remote',
-        kind: 'ssh',
+        kind: options.kind ?? 'ssh',
         target: null,
         wire: 'green',
         open(callbacks) {
@@ -53,11 +55,10 @@ function bootCore(handlers: Record<string, Handler>, getLang: () => 'zh-CN' | 'e
   }
 }
 
-test('核心随发起动作（含排队）动态携带 litchUiLanguage 且不重连，旧设备不携带，thread/resume 不携带', async () => {
-  let currentLang: 'zh-CN' | 'en' = 'zh-CN'
-  let uiLangExt = true
-  let turnSeq = 0
-  const recorded: { method: string; params: Record<string, unknown> }[] = []
+test('仅桌面端在握手与新建动作携带 litchUiLanguage 且不重连；发消息/恢复/旧设备/移动端/直连单引擎均不携带', async () => {
+  let lang: 'zh-CN' | 'en' = 'zh-CN'
+  let seq = 0
+  const seen: { method: string; params: Record<string, unknown> }[] = []
   const startedThread = thread({ id: 'agy-1', cwd: '/work/app', turns: [] })
   const { handlers: baseDevice } = fakeDevice([
     harness('agy', {
@@ -68,186 +69,278 @@ test('核心随发起动作（含排队）动态携带 litchUiLanguage 且不重
       },
     }),
   ])
-  const rig = bootCore(
+
+  const withUiLang = (enabled: boolean): Record<string, Handler> => ({
+    ...baseDevice,
+    'runtime/info': (params) => {
+      const info = baseDevice['runtime/info']?.(params) as {
+        device: { extensions: string[] }
+      }
+      return {
+        ...info,
+        device: {
+          ...info.device,
+          extensions: [
+            ...new Set([
+              ...info.device.extensions,
+              EXTENSION.sessionTree,
+              EXTENSION.manager,
+              ...(enabled ? [EXTENSION.uiLanguage] : []),
+            ]),
+          ].filter((name) => enabled || name !== EXTENSION.uiLanguage),
+        },
+      }
+    },
+    'thread/list': () => ({ data: [], nextCursor: null, backwardsCursor: null }),
+    'litch/manager/list': () => ({ managers: [] }),
+  })
+
+  const desktop = bootCore(
     {
-      ...baseDevice,
-      'runtime/info': (params) => {
-        const info = baseDevice['runtime/info']?.(params) as {
-          device: { extensions: string[] }
-        }
-        return {
-          ...info,
-          device: {
-            ...info.device,
-            extensions: [
-              ...new Set([
-                ...info.device.extensions,
-                EXTENSION.sessionTree,
-                EXTENSION.manager,
-                ...(uiLangExt ? [EXTENSION.uiLanguage] : []),
-              ]),
-            ].filter((name) => uiLangExt || name !== EXTENSION.uiLanguage),
-          },
-        }
+      ...withUiLang(true),
+      initialize: (params) => {
+        seen.push({ method: 'initialize', params: params as Record<string, unknown> })
+        return baseDevice.initialize?.(params) ?? { userAgent: 'fake' }
       },
-      'thread/list': () => ({ data: [], nextCursor: null, backwardsCursor: null }),
-      'litch/manager/list': () => ({ managers: [] }),
       'thread/start': (params) => {
-        recorded.push({ method: 'thread/start', params: params as Record<string, unknown> })
-        return { thread: { ...startedThread, harness: 'agy' }, model: 'm', reasoningEffort: null }
+        seen.push({ method: 'thread/start', params: params as Record<string, unknown> })
+        return {
+          thread: { ...startedThread, id: `agy-${++seq}`, harness: 'agy' },
+          model: 'm',
+          reasoningEffort: null,
+        }
       },
       'thread/resume': (params) => {
-        recorded.push({ method: 'thread/resume', params: params as Record<string, unknown> })
+        seen.push({ method: 'thread/resume', params: params as Record<string, unknown> })
         return { thread: { ...startedThread, harness: 'agy' }, model: 'm', reasoningEffort: null }
       },
       'turn/start': (params) => {
-        recorded.push({ method: 'turn/start', params: params as Record<string, unknown> })
-        const id = `t${++turnSeq}`
-        return { turn: turn(id, [], { status: turnSeq === 2 ? 'inProgress' : 'completed' }) }
+        seen.push({ method: 'turn/start', params: params as Record<string, unknown> })
+        return { turn: turn(`t-${++seq}`, [], { status: 'completed' }) }
+      },
+      'litch/manager/create': (params) => {
+        seen.push({ method: 'litch/manager/create', params: params as Record<string, unknown> })
+        return {
+          manager: {
+            id: 'm1',
+            name: 'M',
+            harness: 'agy',
+            cwd: '/work/app',
+            threadId: 't-mgr',
+            status: 'active',
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        }
       },
       'litch/session/start': (params) => {
-        recorded.push({ method: 'litch/session/start', params: params as Record<string, unknown> })
+        seen.push({ method: 'litch/session/start', params: params as Record<string, unknown> })
         return { threadId: 'child-1' }
+      },
+      'litch/sessionProposal/accept': (params) => {
+        seen.push({
+          method: 'litch/sessionProposal/accept',
+          params: params as Record<string, unknown>,
+        })
+        return { threadId: 'prop-1' }
       },
       'thread/read': () => ({
         thread: { ...thread({ id: 'child-1', cwd: '/work/app' }), harness: 'agy' },
       }),
     },
-    () => currentLang,
+    { kind: 'local', desktopLang: () => lang },
   )
+
   try {
     await settle()
-    const connectionsBefore = rig.opens()
+    const initCaps = (seen.find((entry) => entry.method === 'initialize')?.params.capabilities ??
+      {}) as {
+      litchExtensions?: string[]
+      litchClientTools?: { namespaces?: string[] }
+      [UI_LANGUAGE_FIELD]?: string
+    }
+    assert.ok(initCaps.litchExtensions?.includes(EXTENSION.uiLanguage))
+    assert.ok(initCaps.litchClientTools?.namespaces?.includes(CONFIG_NAMESPACE))
+    assert.equal(initCaps[UI_LANGUAGE_FIELD], 'zh-CN')
 
-    await rig.channel.command('session.create', {
+    // 1. 桌面中文新建对话、新建经理均携带 zh-CN；turn/start 不携带
+    await desktop.channel.command('session.create', {
       deviceId: 'remote',
       harness: 'agy',
       cwd: '/work/app',
       text: '你好',
     })
     assert.equal(
-      recorded.find((r) => r.method === 'thread/start')?.params[UI_LANGUAGE_FIELD],
+      seen.filter((entry) => entry.method === 'thread/start').at(-1)?.params[UI_LANGUAGE_FIELD],
       'zh-CN',
     )
     assert.equal(
-      recorded.find((r) => r.method === 'turn/start')?.params[UI_LANGUAGE_FIELD],
-      'zh-CN',
+      UI_LANGUAGE_FIELD in
+        (seen.filter((entry) => entry.method === 'turn/start').at(-1)?.params ?? {}),
+      false,
+      'turn/start 不应携带 litchUiLanguage',
     )
 
-    // 切换语言不重连；打开会话（thread/resume）不带语言；实际发送带英文
-    currentLang = 'en'
-    const watch = watchSession(rig.core, 'remote', 'agy-1')
-    await settle()
-    assert.equal(
-      recorded.find((r) => r.method === 'thread/resume')?.params[UI_LANGUAGE_FIELD],
-      undefined,
-    )
-
-    // 发送一条保持 inProgress 的回合，在其运行期间切换回中文并排队发送下一条
-    await rig.channel.command('session.send', {
+    await desktop.channel.command('managers.create', {
       deviceId: 'remote',
-      sessionId: 'agy-1',
-      text: 'running turn',
+      manager: {
+        name: 'M',
+        harness: 'agy',
+        cwd: '/work/app',
+        model: null,
+        effort: null,
+        scope: '',
+        template: 'blank',
+        dispatch: { ...MANAGER_DEFAULT_DISPATCH },
+        contact: { ...MANAGER_DEFAULT_CONTACT },
+        rules: '',
+        firstTask: '',
+      },
     })
     assert.equal(
-      recorded.filter((r) => r.method === 'turn/start').at(-1)?.params[UI_LANGUAGE_FIELD],
+      seen.filter((entry) => entry.method === 'litch/manager/create').at(-1)?.params[
+        UI_LANGUAGE_FIELD
+      ],
+      'zh-CN',
+    )
+
+    // 2. 桌面切英文：不重连，后续新建对话/子会话/任务卡携带 en；老会话恢复与发消息不携带
+    lang = 'en'
+    await desktop.channel.command('session.create', {
+      deviceId: 'remote',
+      harness: 'agy',
+      cwd: '/work/app',
+      text: 'hello en',
+    })
+    assert.equal(
+      seen.filter((entry) => entry.method === 'thread/start').at(-1)?.params[UI_LANGUAGE_FIELD],
       'en',
     )
-
-    currentLang = 'zh-CN'
-    await rig.channel.command('session.send', {
-      deviceId: 'remote',
-      sessionId: 'agy-1',
-      text: 'queued chinese turn',
-      now: false,
-    })
-    // 结束运行中的回合，队列自动发出下一条并携带最新语言 zh-CN
-    rig.server.last().notify('turn/completed', {
-      threadId: 'agy-1',
-      turn: turn('t2', [], { status: 'completed' }),
-    })
-    await settle()
-    assert.equal(
-      recorded.filter((r) => r.method === 'turn/start').at(-1)?.params[UI_LANGUAGE_FIELD],
-      'zh-CN',
-    )
-    assert.equal(rig.opens(), connectionsBefore, '切换语言不得触发重连')
-
-    await rig.channel.command('session.spawn', {
+    await desktop.channel.command('session.spawn', {
       deviceId: 'remote',
       parentId: 'agy-1',
       kind: 'fresh',
-      title: 'child',
-      prompt: 'check',
+      title: 'sub',
+      prompt: 'do',
       wakeParent: false,
     })
     assert.equal(
-      recorded.find((r) => r.method === 'litch/session/start')?.params[UI_LANGUAGE_FIELD],
-      'zh-CN',
+      seen.filter((entry) => entry.method === 'litch/session/start').at(-1)?.params[
+        UI_LANGUAGE_FIELD
+      ],
+      'en',
     )
+    await desktop.channel.command('session.proposal.accept', {
+      deviceId: 'remote',
+      sessionId: 'agy-1',
+      proposalId: 'p-1',
+    })
+    assert.equal(
+      seen.filter((entry) => entry.method === 'litch/sessionProposal/accept').at(-1)?.params[
+        UI_LANGUAGE_FIELD
+      ],
+      'en',
+    )
+
+    const watch = watchSession(desktop.core, 'remote', 'agy-1')
+    await settle()
+    await desktop.channel.command('session.send', {
+      deviceId: 'remote',
+      sessionId: 'agy-1',
+      text: 'next turn',
+    })
     watch.close()
+    assert.equal(
+      UI_LANGUAGE_FIELD in
+        (seen.filter((entry) => entry.method === 'thread/resume').at(-1)?.params ?? {}),
+      false,
+    )
+    assert.equal(
+      UI_LANGUAGE_FIELD in
+        (seen.filter((entry) => entry.method === 'turn/start').at(-1)?.params ?? {}),
+      false,
+    )
+    assert.equal(desktop.opens(), 1, '切语言不得触发重连')
   } finally {
-    rig.stop()
+    desktop.stop()
   }
 
-  // 模拟旧设备（未声明 uiLanguage）：绝不发送 litchUiLanguage
-  uiLangExt = false
-  recorded.length = 0
-  const oldRig = bootCore(
+  // 3. 移动端（无 config）：握手不带 litchUiLanguage、不声明 litch_config，新建也不带 litchUiLanguage
+  const mobileSeen: { method: string; params: Record<string, unknown> }[] = []
+  const mobile = bootCore(
     {
-      ...baseDevice,
-      'runtime/info': (params) => {
-        const info = baseDevice['runtime/info']?.(params) as {
-          device: { extensions: string[] }
-        }
-        return {
-          ...info,
-          device: {
-            ...info.device,
-            extensions: info.device.extensions.filter((name) => name !== EXTENSION.uiLanguage),
-          },
-        }
+      ...withUiLang(true),
+      initialize: (params) => {
+        mobileSeen.push({ method: 'initialize', params: params as Record<string, unknown> })
+        return baseDevice.initialize?.(params) ?? { userAgent: 'fake' }
       },
-      'thread/list': () => ({ data: [], nextCursor: null, backwardsCursor: null }),
       'thread/start': (params) => {
-        recorded.push({ method: 'thread/start', params: params as Record<string, unknown> })
-        return { thread: { ...startedThread, harness: 'agy' }, model: 'm', reasoningEffort: null }
+        mobileSeen.push({ method: 'thread/start', params: params as Record<string, unknown> })
+        return {
+          thread: { ...startedThread, id: 'mob-1', harness: 'agy' },
+          model: 'm',
+          reasoningEffort: null,
+        }
       },
-      'turn/start': (params) => {
-        recorded.push({ method: 'turn/start', params: params as Record<string, unknown> })
-        return { turn: turn(`t${++turnSeq}`, [], { status: 'completed' }) }
-      },
+      'turn/start': () => ({ turn: turn('turn-mob', [], { status: 'completed' }) }),
     },
-    () => 'zh-CN',
+    { kind: 'local' },
   )
   try {
     await settle()
-    await oldRig.channel.command('session.create', {
+    const mobileCaps = (mobileSeen[0]?.params.capabilities ?? {}) as Record<string, unknown>
+    assert.equal(UI_LANGUAGE_FIELD in mobileCaps, false)
+    assert.equal(mobileCaps.litchClientTools, undefined)
+    await mobile.channel.command('session.create', {
+      deviceId: 'remote',
+      harness: 'agy',
+      cwd: '/work/app',
+      text: 'from mobile',
+    })
+    assert.equal(
+      UI_LANGUAGE_FIELD in
+        (mobileSeen.find((entry) => entry.method === 'thread/start')?.params ?? {}),
+      false,
+    )
+  } finally {
+    mobile.stop()
+  }
+
+  // 4. 旧设备（未声明 uiLanguage）：桌面端新建不附带 litchUiLanguage
+  const legacyStarts: Record<string, unknown>[] = []
+  const legacy = bootCore(
+    {
+      ...withUiLang(false),
+      'thread/start': (params) => {
+        legacyStarts.push(params as Record<string, unknown>)
+        return {
+          thread: { ...startedThread, id: 'legacy-1', harness: 'agy' },
+          model: 'm',
+          reasoningEffort: null,
+        }
+      },
+      'turn/start': () => ({ turn: turn('turn-legacy', [], { status: 'completed' }) }),
+    },
+    { desktopLang: () => 'zh-CN' },
+  )
+  try {
+    await settle()
+    await legacy.channel.command('session.create', {
       deviceId: 'remote',
       harness: 'agy',
       cwd: '/work/app',
       text: 'old device',
     })
-    assert.equal(
-      recorded.find((r) => r.method === 'thread/start')?.params[UI_LANGUAGE_FIELD],
-      undefined,
-    )
-    assert.equal(
-      recorded.find((r) => r.method === 'turn/start')?.params[UI_LANGUAGE_FIELD],
-      undefined,
-    )
+    assert.equal(UI_LANGUAGE_FIELD in (legacyStarts[0] ?? {}), false)
   } finally {
-    oldRig.stop()
+    legacy.stop()
   }
-})
 
-test('直连单引擎 agy：新建与切语言下一轮经 dynamicTools 同步，旧固化底座失败不打断发送', async () => {
-  let currentLang: 'zh-CN' | 'en' = 'zh-CN'
-  let rejectResume = false
-  let turnSeq = 0
-  const recorded: { method: string; params: Record<string, unknown> }[] = []
-  const t = thread({ id: 'single-1', cwd: '/work/app', turns: [] })
-  const rig = bootCore(
+  // 5. 直连单引擎 agy（mode=single）：不附带 litchUiLanguage，也不额外触发 thread/resume
+  const singleResumes: Record<string, unknown>[] = []
+  const singleStarts: Record<string, unknown>[] = []
+  const singleThread = thread({ id: 'single-1', cwd: '/work/app', turns: [] })
+  const single = bootCore(
     {
       'runtime/info': () => ({
         engine: 'agy',
@@ -258,61 +351,42 @@ test('直连单引擎 agy：新建与切语言下一轮经 dynamicTools 同步�
         extensions: ['clientTools', 'threadCapabilities', 'acpControls'],
       }),
       'project/list': () => ({ data: [], nextCursor: null }),
-      'thread/list': () => ({ data: [t], nextCursor: null, backwardsCursor: null }),
+      'thread/list': () => ({
+        data: [singleThread],
+        nextCursor: null,
+        backwardsCursor: null,
+      }),
       'thread/start': (params) => {
-        recorded.push({ method: 'thread/start', params: params as Record<string, unknown> })
-        return { thread: t, model: 'm', reasoningEffort: null }
+        singleStarts.push(params as Record<string, unknown>)
+        return { thread: singleThread, model: 'm', reasoningEffort: null }
       },
       'thread/resume': (params) => {
-        const record = params as Record<string, unknown>
-        recorded.push({ method: 'thread/resume', params: record })
-        if (rejectResume && Array.isArray(record.dynamicTools)) throw new Error('不支持原地更新')
-        return { thread: t, model: 'm', reasoningEffort: null }
+        singleResumes.push(params as Record<string, unknown>)
+        return { thread: singleThread, model: 'm', reasoningEffort: null }
       },
-      'turn/start': (params) => {
-        recorded.push({ method: 'turn/start', params: params as Record<string, unknown> })
-        return { turn: turn(`s${++turnSeq}`, [], { status: 'completed' }) }
-      },
+      'turn/start': () => ({ turn: turn('turn-s1', [], { status: 'completed' }) }),
     },
-    () => currentLang,
+    { desktopLang: () => 'zh-CN' },
   )
   try {
     await settle()
-    await rig.channel.command('session.create', {
+    await single.channel.command('session.create', {
       deviceId: 'remote',
       cwd: '/work/app',
-      text: '第一轮',
+      text: 'single new',
     })
-    const startTools = recorded.find((r) => r.method === 'thread/start')?.params.dynamicTools
-    assert.equal(toolSummaryLanguageFromTools(startTools), 'zh-CN')
-
-    // 切回英文后发送下一轮：同步移除 litch_tool_summary
-    currentLang = 'en'
-    const watch = watchSession(rig.core, 'remote', 'single-1')
+    assert.equal(UI_LANGUAGE_FIELD in (singleStarts[0] ?? {}), false)
+    const watch = watchSession(single.core, 'remote', 'single-1')
     await settle()
-    await rig.channel.command('session.send', {
+    const resumesBeforeSend = singleResumes.length
+    await single.channel.command('session.send', {
       deviceId: 'remote',
       sessionId: 'single-1',
-      text: 'second',
+      text: 'single turn',
     })
-    const syncResume = recorded
-      .filter((r) => r.method === 'thread/resume')
-      .find((r) => Array.isArray(r.params.dynamicTools))
-    assert.ok(syncResume)
-    assert.equal(toolSummaryLanguageFromTools(syncResume.params.dynamicTools), 'en')
-
-    // 模拟旧固化底座拒绝原地更新：仍照常发出 turn/start，不打断用户发送
-    currentLang = 'zh-CN'
-    rejectResume = true
-    const turnsBefore = recorded.filter((r) => r.method === 'turn/start').length
-    await rig.channel.command('session.send', {
-      deviceId: 'remote',
-      sessionId: 'single-1',
-      text: 'third',
-    })
-    assert.equal(recorded.filter((r) => r.method === 'turn/start').length, turnsBefore + 1)
     watch.close()
+    assert.equal(singleResumes.length, resumesBeforeSend)
   } finally {
-    rig.stop()
+    single.stop()
   }
 })

@@ -19,6 +19,9 @@ import {
   type InitializeResponse,
   type JsonRpcId,
   MODEL_RANKING_ENABLED,
+  normalizeUiLanguage,
+  UI_LANGUAGE_FIELD,
+  type UiLanguage,
 } from '../../../protocol/src/index.mjs'
 import {
   MACHINE_APPROVAL_CONTROLS,
@@ -91,6 +94,8 @@ export interface LinkOptions {
    * 不给、或者返回 null 就不报
    */
   clientToolsDesktop?(): ClientToolsDesktopInfo | null
+  /** 仅桌面端提供当前界面语言：每次握手时附带给设备服务记录，移动端不传 */
+  uiLanguage?(): UiLanguage | null
   /** 对面发来、要答复的请求。返回 undefined 表示不处理（会回“方法不存在”） */
   request?(method: string, params: unknown, id: JsonRpcId): Promise<unknown> | undefined
   log?(line: string): void
@@ -249,6 +254,7 @@ export function createLink(options: LinkOptions): Link {
       // 能执行的客户端工具：声明了扩展，还要在 litchClientTools 里列出命名空间（client-tools.mts）
       const tools = [...(options.clientTools?.() ?? [])]
       const desktop = tools.length > 0 ? (options.clientToolsDesktop?.() ?? null) : null
+      const uiLanguage = normalizeUiLanguage(options.uiLanguage?.())
       try {
         info = (await peer.request(
           'initialize',
@@ -359,6 +365,7 @@ export function createLink(options: LinkOptions): Link {
                 // clientTools：litch_ 开头的命名空间的工具调用交给声明了的连接执行（内置浏览器、Computer Use）
                 ...(tools.length > 0 ? [EXTENSION.clientTools] : []),
               ],
+              ...(uiLanguage ? { [UI_LANGUAGE_FIELD]: uiLanguage } : {}),
               ...(tools.length > 0
                 ? {
                     [CLIENT_TOOLS_CAPABILITY]: {
