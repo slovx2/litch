@@ -103,6 +103,7 @@ const assistantListeners = new Set<() => void>()
 export type ManagersRoute =
   | { view: 'list' }
   | { view: 'new'; deviceId?: string; workspaceId?: string | null }
+  | { view: 'spawn'; deviceId: string; managerId: string; sessionId: string }
 const managerListeners = new Set<(route: ManagersRoute) => void>()
 export function requestManagers(route: ManagersRoute): void {
   for (const listener of managerListeners) listener(route)

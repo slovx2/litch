@@ -8,7 +8,6 @@ const cases = [
   ['spawn', '#spawn-harness'],
   ['spawn', '#spawn-model'],
   ['spawn', '#spawn-effort'],
-  ['spawn', '#spawn-workspace'],
   ['spawn', '#spawn-sandbox'],
   ['import', '#bimp-profile'],
   ['pair', 'select[data-act="pick-host"]'],

@@ -71,18 +71,30 @@ export function fieldsFor(
 export const kindOf = (fields: SpawnFields, parent: SpawnParent): LineageKind =>
   fields.harness === parent.harness ? fields.kind : 'fresh'
 
+/** 标题留空时取任务首行非空文本（截断 80 字），与表单“可选，默认取任务开头”及设备非空校验一致 */
+export function defaultSpawnTitle(title: string, prompt: string): string {
+  const given = title.trim()
+  if (given) return given
+  const firstLine =
+    prompt
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean) ?? ''
+  return firstLine.slice(0, 80)
+}
+
 /**
- * 手动派：session.spawn 的参数（不含设备和父会话）。和父会话一样的不带；
- * 设备能建工作树（worktrees）时工作树开关照表单上的发
+ * 手动派：session.spawn 的参数（不含设备和父会话）。和父会话一样的不带，
+ * 不允许覆盖项目和目录（始终沿用父会话归属）；设备能建工作树（worktrees）时工作树开关照表单上的发
  */
 export function spawnParams(fields: SpawnFields, parent: SpawnParent, worktrees = false) {
-  const cwd = fields.cwd.trim()
   const kind = kindOf(fields, parent)
+  const prompt = fields.prompt.trim()
   const background = kind === 'fresh' ? fields.background.trim() : ''
   return {
     kind,
-    title: fields.title.trim(),
-    prompt: fields.prompt.trim(),
+    title: defaultSpawnTitle(fields.title, prompt),
+    prompt,
     ...(background ? { background } : {}),
     wakeParent: fields.wake,
     ...(fields.harness === 'agy' && fields.account && kind === 'fresh'
@@ -91,10 +103,6 @@ export function spawnParams(fields: SpawnFields, parent: SpawnParent, worktrees 
     ...(fields.harness !== parent.harness ? { harness: fields.harness } : {}),
     ...(fields.model ? { model: fields.model } : {}),
     ...(fields.effort ? { effort: fields.effort } : {}),
-    ...(fields.workspaceId && fields.workspaceId !== parent.workspaceId
-      ? { workspaceId: fields.workspaceId }
-      : {}),
-    ...(cwd ? { cwd } : {}),
     ...(fields.sandbox ? { sandbox: fields.sandbox } : {}),
     ...(worktrees ? { worktree: fields.worktree } : {}),
   }

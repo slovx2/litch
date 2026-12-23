@@ -209,6 +209,16 @@ An archived source does not require selecting a model from a menu before startin
 
 Suggestions proposed by a manager offer **Start** (create a workline), **Edit before starting** (revise the brief and create a workline), and **Dismiss**, without **Do it here**. Suggestions from ordinary sessions and worklines keep their usual actions. Requests from older clients to run a manager’s suggestion in place are rejected with guidance to start a workline or dismiss it.
 
+### 桌面经理行菜单与手动派出工作线 / Desktop manager row menu and manual workline start
+
+桌面端的「经理」树、全部经理列表以及「对话」侧栏中的「最近」「未读」「本地分组」里，经理行共用同一套有效操作菜单（不依赖未读，可通过行尾更多按钮、右键或键盘打开）：按设备连接、harness 可用状态、设备能力及经理是否活跃且未在重置中，显示标为已读、在输入框里引用、建定时任务、派出子会话、改名（经经理设置同步更新经理名称与会话标题）和设置；不出普通会话的归档、删除、设备置顶/分组或移到项目。对话视图里仅保留对经理确有效的本地分组与快捷区排序；经理树、全部经理列表以及经理树下的工作线均不显示置顶、分组、移动或排序等对话树专用项。
+
+从任意桌面入口对活跃且未在重置中的经理选择「派出子会话…」，会打开独立的「派出工作线」页面（支持返回或取消）。页面自动继承该经理当前有效的派线引擎、模型、强度、工作树与权限约束，允许仅修改本次派出参数而不写回经理配置；切换引擎或型号时自动清理旧选项，并在全新模式下区分继承默认与本次使用目标引擎默认。仅当经理与目标引擎均为支持替换工具的 Claude Code 时才展示携带上下文分叉选项（分叉模式不提供目标引擎默认清空项）。标题留空时默认取任务首行文字。经理与普通会话的手动派出均隐藏并禁止覆盖项目与工作目录（沿用父会话归属），保留独立工作树开关；提案卡的“编辑后开始”继续保留目录和项目修改。
+
+On desktop, manager rows in the Managers tree, the All managers list, and Recent, Unread or local groups share one menu of valid actions (independent of unread state, available via the row button, right-click or keyboard). Depending on device connectivity, harness readiness, capabilities and whether the manager is active and not resetting, the menu offers Mark as read, Mention in the message box, Create scheduled task, Start a sub-session, Rename (updating both the manager name and session title) and Settings; ordinary session actions such as Archive, Delete, device pinning/sections and Move to project are omitted. In the Chat sidebar, only working local-group and shortcut-order actions remain; the Managers tree, All managers list and worklines nested in the Managers tree omit all chat-tree organization and ordering items.
+
+Choosing **Start a sub-session…** on an active, non-resetting manager opens a dedicated **Start a work line** page with back/cancel navigation. It inherits the manager’s effective dispatch harness, model, effort, worktree and permission limits for a single run without writing back to manager settings, resets incompatible model/effort choices when switching harness or model, and distinguishes inheriting defaults from explicitly using the target harness default in fresh mode. Context forking appears only when both the manager and target use Claude Code with tool replacement support (and omits target-default clear options). If the title is left blank, the first line of the task is used automatically. Both manager and ordinary manual sub-session forms omit project and working-directory overrides while keeping the separate worktree toggle; editing a suggestion card before starting retains project and directory editing.
+
 经理负责维护「现状」，固定按顺序使用 `### 正在做`、`### 等你`、`### 接下来` 三个 Markdown 小节。
 没有内容的小节整节省略，需要时可加 `### 风险`。每条一行，约 40 字以内，开头的关键词加粗；
 细节用 `#D-n` / `#I-n` 编号指向看板，不在现状里重复。不写大段落，不用表格、代码块或一级、二级标题。

@@ -500,7 +500,15 @@ export function App() {
       {page === 'managers' || (!page && (pickedManager || waitingManager || owner)) ? (
         <ManagerTitleBar
           {...(page
-            ? {}
+            ? managersAt.view === 'spawn'
+              ? (() => {
+                  const spawning = managerData.managers.find(
+                    (entry) =>
+                      entry.deviceId === managersAt.deviceId && entry.id === managersAt.managerId,
+                  )
+                  return spawning ? { manager: spawning } : {}
+                })()
+              : {}
             : pickedManager
               ? { manager: pickedManager }
               : owner
@@ -556,6 +564,7 @@ export function App() {
               initial={managersAt}
               onRoute={(route) => dispatch({ type: 'managers', route })}
               {...managerData}
+              onBack={() => (back ? go(-1) : closePage())}
               onClose={closePage}
               onOpen={select}
             />

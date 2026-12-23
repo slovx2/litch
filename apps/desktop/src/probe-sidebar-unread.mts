@@ -75,12 +75,12 @@ async function unreadSeen() {
     const { sessionId: child } = await command('session.spawn', {
       deviceId: 'local',
       parentId: 's6',
-      workspaceId: source,
       kind: 'fresh',
       title: '跨项目未读子会话',
       prompt: '完成未读验收',
       wakeParent: false,
     })
+    await command('session.move', { deviceId: 'local', sessionId: child, workspaceId: source })
     await until('子会话完成并未读', () => sessions.get(child)?.unread === true)
     const group = (id: string) =>
       document.querySelector(`.dev-group[data-device=local] [data-group="${id}"]`)

@@ -16,15 +16,15 @@ import type {
 import type { Selection } from '../app/App.tsx'
 import { requestManagerDrafts, requestManagers } from '../app/actions.ts'
 import { useT } from '../app/appearance.ts'
-import { badgeOf, nameOf, wireStyle } from '../app/device.ts'
-import { reasonOf } from '../app/errors.ts'
+import { badgeOf, downHarness, nameOf, wireStyle } from '../app/device.ts'
 import { Caret, Forward } from '../app/icons.tsx'
-import { markReadScope, unreadInScope } from '../app/read.ts'
+import { unreadInScope } from '../app/read.ts'
 import { useKey, useKeys, useServices } from '../app/services.tsx'
-import { showToast } from '../app/toasts.tsx'
+import { executeManagerRowAction, renameManager } from '../sidebar/manager-row-actions.ts'
 import { RowMenu, type RowMenuHandle } from '../sidebar/RowMenu.tsx'
 import { containsSession, revealRow } from '../sidebar/reveal.ts'
 import { useSidebarReveal } from '../sidebar/reveal-context.ts'
+import { buildRowActions, contextMenuPoint } from '../sidebar/row-actions.ts'
 import { managerPendingTitle, managerStateText, sessionMark } from '../sidebar/session-mark.ts'
 import { toggleSidebarFold, useSidebarFolds } from '../sidebar/state.ts'
 import { useAnswerDrafts } from './drafts.ts'
@@ -50,7 +50,18 @@ function ManagerRow({
   const { replica, channel } = useServices()
   const kids = useKey<SessionChildren>(keys.children(manager.deviceId))
   const unread = useKey<string[]>(keys.catalogUnread(manager.deviceId)) ?? []
-  const readMenu = useRef<RowMenuHandle>(null)
+  const schedulable = useKey<boolean | null>(keys.tasksAvailable(manager.deviceId)) === true
+  const menu = useRef<RowMenuHandle>(null)
+  const field = useRef<HTMLInputElement>(null)
+  const settled = useRef(true)
+  const [naming, setNaming] = useState<string | null>(null)
+  const [failure, setFailure] = useState<string | null>(null)
+  const editing = naming !== null
+  useEffect(() => {
+    if (!editing) return
+    field.current?.focus()
+    field.current?.select()
+  }, [editing])
   const hasUnread = unreadInScope(unread, kids ?? {}, manager.threadId).length > 0
   const lines = kids?.[manager.threadId]?.length ?? 0
   // 和普通对话的父子树一样默认收起，下面一行“› N 个子会话”。展开了哪些照“最近 / 未读”的投影记在侧栏状态里
@@ -150,6 +161,42 @@ function ManagerRow({
     selection?.deviceId === manager.deviceId &&
     selection.sessionId === manager.threadId
   const fold = () => toggleSidebarFold(scope, 'folded', manager.threadId)
+  const down = downHarness(device, manager.harness)
+  const actions = buildRowActions({
+    role: 'manager',
+    surface: 'manager-tree',
+    device,
+    summary,
+    manager,
+    down: Boolean(down),
+    can: null,
+    hasUnread,
+    schedulable,
+    t,
+  })
+  const commitRename = (commit: boolean) => {
+    if (settled.current) return
+    settled.current = true
+    const next = (naming ?? '').trim()
+    setNaming(null)
+    if (!commit || !next) return
+    setFailure(null)
+    void renameManager({ channel, manager, t, onError: setFailure }, next)
+  }
+  const act = (id: string) => {
+    setFailure(null)
+    executeManagerRowAction(id, {
+      channel,
+      replica,
+      manager,
+      t,
+      onStartRename: () => {
+        settled.current = false
+        setNaming(manager.name || t('manager.manager'))
+      },
+      onError: setFailure,
+    })
+  }
   // 行的结构、类名和普通会话行（Sidebar.tsx 的 SessionRow 与 tree）一致：记号、标题、harness 标签、行尾一栏，
   // 行首左边距里的小箭头，收起时下面一行“› N 个子会话”。经理行尾那栏放待处理、状态与草稿数，占普通行时间的位置
   return (
@@ -159,131 +206,139 @@ function ManagerRow({
       data-manager-id={manager.id}
     >
       <div className="tree-node" data-depth={0}>
-        <div ref={row} className="row-line" data-session={manager.threadId}>
-          <button
-            type="button"
-            className={picked ? 'ss-row mg-pick sel' : 'ss-row mg-pick'}
-            aria-current={picked ? 'page' : undefined}
+        {naming !== null ? (
+          <div ref={row} className="row-line" data-session={manager.threadId}>
+            <div className={picked ? 'ss-row mg-pick sel editing' : 'ss-row mg-pick editing'}>
+              <input
+                ref={field}
+                className="ss-name"
+                value={naming}
+                aria-label={t('session.nameLabel')}
+                onChange={(event) => setNaming(event.target.value)}
+                onBlur={() => commitRename(true)}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return
+                  if (event.key === 'Enter') commitRename(true)
+                  else if (event.key === 'Escape') commitRename(false)
+                }}
+              />
+            </div>
+          </div>
+        ) : (
+          /* biome-ignore lint/a11y/noStaticElementInteractions: 右键出的菜单和行尾“更多”按钮是同一份，键盘走那个按钮 */
+          <div
+            ref={row}
+            className="row-line"
+            data-session={manager.threadId}
             onContextMenu={(event) => {
-              if (!hasUnread) return
+              if (actions.length === 0 || (event.target as Element).closest('.pick-pop')) return
               event.preventDefault()
-              readMenu.current?.openAt(event.clientX, event.clientY)
-            }}
-            onClick={() => {
-              const next = { deviceId: manager.deviceId, sessionId: manager.threadId }
-              fromTree(next, 'tree')
-              onSelect(next)
+              const point = contextMenuPoint(event, event.currentTarget.getBoundingClientRect())
+              menu.current?.openAt(point.x, point.y)
             }}
           >
-            <i
-              className={device?.connection === 'online' ? 'dev-tick' : 'dev-tick off'}
-              aria-hidden="true"
-            />
-            <i
-              className={mark && mark !== 'unread' ? `st mgr ${mark}` : 'st mgr'}
-              {...(mark === 'bg'
-                ? {
-                    title: t('background.sidebar', { count: background }),
-                    'data-background': background,
-                  }
-                : {})}
-            />
-            <span className="title ell grow">{manager.name || t('manager.manager')}</span>
-            {/* 在哪台设备看行首色块的颜色，名字在标签的提示里：行尾留给待处理与状态 */}
-            <span
-              className="chip"
-              title={[
-                nameOf(device, manager.harness, t),
-                device ? t.text(device.name) : manager.deviceId,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            >
-              {badgeOf(device, manager.harness)}
-            </span>
-            <small className="mg-sidebar-counts">
-              {summary?.machineApproval ? (
-                <span className="pill wait" data-machine-approval>
-                  {t('sidebar.waitApproval')}
-                </span>
-              ) : null}
-              {manager.status === 'ending' ? (
-                <span className="dim">{t('manager.ending')}</span>
-              ) : null}
-              {attention || count ? (
-                <span
-                  className={attention ? 'mg-attention' : 'dim'}
-                  title={managerPendingTitle(
-                    t('manager.pending', { n: attention }),
-                    state,
-                    t('manager.pendingDetail', {
-                      decisions: manager.pendingDecisions,
-                      requests: manager.pendingRequests ?? 0,
-                      suggestions: manager.pendingSuggestions ?? 0,
-                    }),
-                  )}
-                >
-                  {t('manager.pending', { n: attention })}
-                </span>
-              ) : manager.status !== 'ending' ? (
-                <span className="dim ell" data-manager-state>
-                  {state}
-                </span>
-              ) : null}
-            </small>
-          </button>
-          {hasUnread ? (
-            <RowMenu
-              handle={readMenu}
-              label={t('session.menu')}
-              actions={[{ id: 'markRead', title: t('session.markRead') }]}
-              onAction={() => {
-                void markReadScope(
-                  channel,
-                  replica.store,
-                  manager.deviceId,
-                  manager.threadId,
-                ).catch((error) =>
-                  showToast({
-                    id: 'mark-read',
-                    lifeMs: 6000,
-                    tone: 'err',
-                    text: () => reasonOf(error, t),
-                  }),
-                )
+            <button
+              type="button"
+              className={picked ? 'ss-row mg-pick sel' : 'ss-row mg-pick'}
+              aria-current={picked ? 'page' : undefined}
+              onClick={() => {
+                const next = { deviceId: manager.deviceId, sessionId: manager.threadId }
+                fromTree(next, 'tree')
+                onSelect(next)
               }}
-            />
-          ) : null}
-          {count ? (
-            <button
-              type="button"
-              className="mg-sidebar-drafts mg-attention"
-              data-manager-draft-count
-              title={t('manager.locateDraft')}
-              onClick={() =>
-                requestManagerDrafts({
-                  deviceId: manager.deviceId,
-                  sessionId: manager.threadId,
-                  managerId: manager.id,
-                })
-              }
             >
-              {t('manager.draftCount', { n: count })}
+              <i
+                className={device?.connection === 'online' ? 'dev-tick' : 'dev-tick off'}
+                aria-hidden="true"
+              />
+              <i
+                className={mark && mark !== 'unread' ? `st mgr ${mark}` : 'st mgr'}
+                {...(mark === 'bg'
+                  ? {
+                      title: t('background.sidebar', { count: background }),
+                      'data-background': background,
+                    }
+                  : {})}
+              />
+              <span className="title ell grow">{manager.name || t('manager.manager')}</span>
+              {/* 在哪台设备看行首色块的颜色，名字在标签的提示里：行尾留给待处理与状态 */}
+              <span
+                className="chip"
+                title={[
+                  nameOf(device, manager.harness, t),
+                  device ? t.text(device.name) : manager.deviceId,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              >
+                {badgeOf(device, manager.harness)}
+              </span>
+              <small className="mg-sidebar-counts">
+                {summary?.machineApproval ? (
+                  <span className="pill wait" data-machine-approval>
+                    {t('sidebar.waitApproval')}
+                  </span>
+                ) : null}
+                {manager.status === 'ending' ? (
+                  <span className="dim">{t('manager.ending')}</span>
+                ) : null}
+                {attention || count ? (
+                  <span
+                    className={attention ? 'mg-attention' : 'dim'}
+                    title={managerPendingTitle(
+                      t('manager.pending', { n: attention }),
+                      state,
+                      t('manager.pendingDetail', {
+                        decisions: manager.pendingDecisions,
+                        requests: manager.pendingRequests ?? 0,
+                        suggestions: manager.pendingSuggestions ?? 0,
+                      }),
+                    )}
+                  >
+                    {t('manager.pending', { n: attention })}
+                  </span>
+                ) : manager.status !== 'ending' ? (
+                  <span className="dim ell" data-manager-state>
+                    {state}
+                  </span>
+                ) : null}
+              </small>
             </button>
-          ) : null}
-          {lines > 0 ? (
-            <button
-              type="button"
-              className="tree-fold"
-              aria-expanded={open}
-              title={open ? t('tree.fold') : t('tree.unfold', { n: lines })}
-              aria-label={open ? t('tree.fold') : t('tree.unfold', { n: lines })}
-              onClick={fold}
-            >
-              <Caret />
-            </button>
-          ) : null}
-        </div>
+            {count ? (
+              <button
+                type="button"
+                className="mg-sidebar-drafts mg-attention"
+                data-manager-draft-count
+                title={t('manager.locateDraft')}
+                onClick={() =>
+                  requestManagerDrafts({
+                    deviceId: manager.deviceId,
+                    sessionId: manager.threadId,
+                    managerId: manager.id,
+                  })
+                }
+              >
+                {t('manager.draftCount', { n: count })}
+              </button>
+            ) : null}
+            {lines > 0 ? (
+              <button
+                type="button"
+                className="tree-fold"
+                aria-expanded={open}
+                title={open ? t('tree.fold') : t('tree.unfold', { n: lines })}
+                aria-label={open ? t('tree.fold') : t('tree.unfold', { n: lines })}
+                onClick={fold}
+              >
+                <Caret />
+              </button>
+            ) : null}
+            {actions.length > 0 ? (
+              <RowMenu handle={menu} label={t('session.menu')} actions={actions} onAction={act} />
+            ) : null}
+          </div>
+        )}
+        {failure ? <div className="row-err">{failure}</div> : null}
         {lines > 0 ? (
           <div className="tree-kids">
             {open ? (

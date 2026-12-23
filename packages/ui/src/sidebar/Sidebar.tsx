@@ -3,6 +3,7 @@ import {
   groupOfSection,
   keys,
   LOOSE,
+  managerMark,
   mentionTitle,
   PINNED,
   pathTwin,
@@ -81,11 +82,19 @@ import { HarnessFilter } from './HarnessFilter.tsx'
 import { DeviceInfo, SessionInfo, WorkspaceInfo } from './InfoCards.tsx'
 import { LocalGroupDialog } from './LocalGroupDialog.tsx'
 import { MoreRows } from './MoreRows.tsx'
+import { executeManagerRowAction, renameManager } from './manager-row-actions.ts'
 import { type ProjectedBlock, ProjectionGroups } from './ProjectionGroups.tsx'
 import { FIRST_ROWS, MORE_ROWS, moreToReveal, pageRows } from './paging.ts'
 import { type RowAction, RowMenu, type RowMenuHandle } from './RowMenu.tsx'
 import { revealPath, revealRow } from './reveal.ts'
 import { SidebarReveal, useSidebarReveal } from './reveal-context.ts'
+import {
+  buildRowActions,
+  contextMenuPoint,
+  NEW_SECTION,
+  type RowMenuRole,
+  type RowMenuSurface,
+} from './row-actions.ts'
 import { SectionDialog } from './SectionDialog.tsx'
 import {
   type ShortcutPlace,
@@ -127,8 +136,6 @@ import { WorkspaceDialog } from './WorkspaceDialog.tsx'
 
 const NO_WORKSPACES: readonly WorkspaceView[] = []
 const NO_SECTIONS: readonly SectionView[] = []
-/** 菜单里“移到组”那一屏最后的“新建组…” */
-const NEW_SECTION = ':new'
 /**
  * 内置的“项目”组的键：不在置顶、用户组里的工作区都排在这里面。只是界面上的一组，设备上没有它，
  * 不能删、不能改名。和 SessionGroups 的键（''、':pinned'、':section:…'、工作区标识）不会撞上
@@ -149,9 +156,13 @@ interface RowProps {
   deviceId: string
   sessionId: string
   source?: RowSource
+  /** 所在视图表面：对话侧栏保留确有效的本地组织项，经理树不出组织与排序项 */
+  surface?: RowMenuSurface
   projectedUnread?: boolean | undefined
   /** 这一行是经理会话（“未读 / 最近”里的经理主项）：记号列多一个经理框，和侧栏经理一节同一画法 */
   manager?: boolean
+  /** 经理根行对应的经理视图（已知时传入，避免重复查列表） */
+  managerView?: ManagerView | undefined
   onSelect(selection: Selection): void
   /** 挂在父会话下面的子会话：行上显示状态点、名字与 harness，别的在信息卡里 */
   nested?: boolean
@@ -174,8 +185,10 @@ const SessionRow = memo(function SessionRow({
   deviceId,
   sessionId,
   source = 'tree',
+  surface = 'chat',
   projectedUnread,
   manager = false,
+  managerView,
   onSelect,
   nested = false,
   kids = 0,
@@ -192,6 +205,19 @@ const SessionRow = memo(function SessionRow({
   const selected =
     selectedRow?.source === source && sameSession(selectedRow, { deviceId, sessionId })
   const summary = useKey<SessionSummary>(keys.summary(deviceId, sessionId))
+  const summaryManagerMark = summary ? managerMark(summary) : null
+  const linkedManager = useKey<ManagerView>(
+    !managerView && summaryManagerMark?.managerId
+      ? keys.manager(deviceId, summaryManagerMark.managerId)
+      : '',
+  )
+  const effectiveManager = managerView ?? linkedManager
+  const role: RowMenuRole =
+    manager || summaryManagerMark?.role === 'manager' || effectiveManager?.threadId === sessionId
+      ? 'manager'
+      : surface === 'manager-tree' || summaryManagerMark?.role === 'line'
+        ? 'line'
+        : 'session'
   const catalogUnread = useKey<string[]>(keys.catalogUnread(deviceId)) ?? NO_IDS
   const descendants = useKey<SessionChildren>(keys.children(deviceId)) ?? NO_CHILDREN
   const device = useKey<DeviceView>(keys.device(deviceId))
@@ -265,8 +291,13 @@ const SessionRow = memo(function SessionRow({
     settled.current = true
     const title = (naming ?? '').trim()
     setNaming(null)
-    if (!commit || !title || title === t.text(summary.title)) return
+    if (!commit || !title) return
     setFailure(null)
+    if (role === 'manager' && effectiveManager) {
+      void renameManager({ channel, manager: effectiveManager, t, onError: setFailure }, title)
+      return
+    }
+    if (title === t.text(summary.title)) return
     channel.command('session.rename', { deviceId, sessionId, title }).catch(failed)
   }
   if (naming !== null) {
@@ -312,135 +343,47 @@ const SessionRow = memo(function SessionRow({
   const classes = ['ss-row', selected ? 'sel' : '', unread ? 'is-unread' : '', down ? 'down' : '']
   // 改名、归档、删除、换工作区都要够得着它所属的 harness：设备没连着、或者那个 harness 用不了，都不出。
   // 它声明了自己不会的那几样也不出（没有声明的照旧都出）
-  const online = device?.connection === 'online' && !down
   const can = abilitiesForSession(device, summary)
-  // 置顶是设备上的记录，不用经过 harness：它用不了的时候也能做
   const organizable = device?.organizable === true
-  const elsewhere = workspaces.filter((entry) => entry.id !== summary.workspaceId)
-  const actions: RowAction[] = []
-  if (unreadInScope(catalogUnread, descendants, sessionId).length)
-    actions.push({ id: 'markRead', title: t('session.markRead') })
-  if (summary.lineage && device?.reportControl)
-    actions.push({
-      id: 'report',
-      title: t(summary.lineage.reportParent === false ? 'tree.report.resume' : 'tree.report.stop'),
-      ...(device.connection === 'online' ? {} : { disabled: t('tree.report.offline') }),
-    })
-  if (organizable) {
-    if (summary.pinned) actions.push({ id: 'unpin', title: t('session.unpin') })
-    else {
-      if (summary.section)
-        actions.push({
-          id: 'unsection',
-          title: t('session.unsection', { name: summary.section.name }),
-        })
-      actions.push({ id: 'pin', title: t('session.pin') })
-    }
-    // 移到组：别的组，最后一项是新建一个
-    actions.push({
-      id: 'group',
-      title: t('section.move'),
-      choices: {
-        title: t('section.move.title'),
-        back: t('session.move.back'),
-        options: [
-          ...sections
-            .filter((entry) => entry.id !== summary.section?.id || summary.pinned)
-            .map((entry) => ({ id: entry.id, title: entry.name })),
-          { id: NEW_SECTION, title: t('section.add') },
-        ],
-      },
-    })
-    if (online && elsewhere.length > 0)
-      actions.push({
-        id: 'move',
-        title: t('session.move'),
-        choices: {
-          title: t('session.move.title'),
-          back: t('session.move.back'),
-          options: elsewhere.map((entry) => ({
-            id: entry.id,
-            title: entry.name,
-            wire: entry.color,
-          })),
-        },
-      })
-  }
-  // 本地分组：只记在这台客户端上，设备没连着也能做。已在某个组里的多一项移出
-  if (organizer?.status === 'ok') {
-    const home = groupOfMember(organizer, { kind: 'session', deviceId, sessionId })
-    actions.push({
-      id: 'local',
-      title: t('local.join'),
-      choices: {
-        title: t('local.join.title'),
-        back: t('session.move.back'),
-        options: [
-          ...organizer.groups
-            .filter((entry) => entry.id !== home?.id)
-            .map((entry) => ({ id: entry.id, title: entry.name })),
-          { id: NEW_SECTION, title: t('local.join.new') },
-        ],
-      },
-    })
-    if (home) actions.push({ id: 'unlocal', title: t('local.leave', { name: home.name }) })
-  }
-  // 快捷区里的先后（置顶区、本地分组）：键盘和菜单排序
-  if (place && place.index > 0) actions.push({ id: 'up', title: t('section.up') })
-  if (place && place.index < place.count - 1) actions.push({ id: 'down', title: t('section.down') })
-  // 在眼前的输入框里引用这个会话（写成 @[标题]）：只引用得了同一台设备上的别的会话，输入区自己判断。
-  // 它的 harness 用不了时不出：模型读不到它，替它附摘录也取不到
-  if (online) actions.push({ id: 'quote', title: t('session.quote') })
-  // 为这个会话建定时任务：到点在这个会话里接着发。设备的服务要支持定时任务
-  if (online && schedulable) actions.push({ id: 'schedule', title: t('tasks.forSession') })
-  // 会话树是设备层的事：设备连着、声明了就能脱离，不用经过它所属的 harness；
-  // 派子会话要读父会话（带上下文时还要分叉它），它的 harness 得可用
-  if (device?.connection === 'online' && device.sessionTree) {
-    if (online) actions.push({ id: 'spawn', title: t('tree.spawnMenu') })
-    if (summary.lineage)
-      actions.push({
-        id: 'detach',
-        title: t('tree.detach'),
-        confirm: {
-          title: t('tree.detach.title'),
-          note: t('tree.detach.note'),
-          yes: t('tree.detach.yes'),
-          no: t('tree.dialog.cancel'),
-        },
-      })
-  }
-  // 删掉这个会话的工作树目录（会话留着）：改动存成快照，下次打开会话时建回。会话在跑时不给删
-  if (online && tree && tree.state !== 'removed' && summary.status !== 'running')
-    actions.push({
-      id: 'worktree-remove',
-      title: t('session.worktree.remove'),
-      confirm: {
-        title: t('session.worktree.remove.title'),
-        note: t('session.worktree.remove.note', { branch: tree.branch }),
-        yes: t('worktree.remove'),
-        no: t('permission.confirm.no'),
-      },
-    })
-  if (online) {
-    if (can?.rename !== false) actions.push({ id: 'rename', title: t('session.rename') })
-    if (can?.archive !== false) actions.push({ id: 'archive', title: t('session.archive') })
-    if (can?.remove !== false)
-      actions.push({
-        id: 'delete',
-        title: t('session.delete'),
-        confirm: {
-          title: t('session.delete.title'),
-          // 会话是工作树的主人：目录一起删，改动不留快照（还有别的会话在用时设备会转给它，不删）
-          note:
-            tree && tree.state !== 'removed'
-              ? t('session.delete.worktree', { branch: tree.branch })
-              : t('session.delete.note'),
-          yes: t('session.delete'),
-          no: t('permission.confirm.no'),
-        },
-      })
-  }
+  const localGroup =
+    organizer?.status === 'ok'
+      ? groupOfMember(organizer, { kind: 'session', deviceId, sessionId })
+      : undefined
+  const actions = buildRowActions({
+    role,
+    surface,
+    device,
+    summary,
+    manager: effectiveManager,
+    down: Boolean(down),
+    can,
+    hasUnread: unreadInScope(catalogUnread, descendants, sessionId).length > 0,
+    schedulable,
+    workspaces,
+    sections,
+    organizer,
+    localGroup,
+    place,
+    t,
+  })
   const act = (id: string, choice?: string) => {
+    if (role === 'manager' && effectiveManager) {
+      setFailure(null)
+      if (
+        executeManagerRowAction(id, {
+          channel,
+          replica,
+          manager: effectiveManager,
+          t,
+          onStartRename: () => {
+            settled.current = false
+            setNaming(effectiveManager.name || t.text(summary.title))
+          },
+          onError: setFailure,
+        })
+      )
+        return
+    }
     if (id === 'markRead') {
       void markReadScope(channel, replica.store, deviceId, sessionId).catch(failed)
     } else if (id === 'rename') {
@@ -499,7 +442,7 @@ const SessionRow = memo(function SessionRow({
       if (!tree) return
       setFailure(null)
       channel.command('worktree.remove', { deviceId, id: tree.id }).catch(failed)
-    } else run(id === 'archive' ? 'session.archive' : 'session.delete')
+    } else if (role !== 'manager') run(id === 'archive' ? 'session.archive' : 'session.delete')
   }
   return (
     <>
@@ -510,9 +453,10 @@ const SessionRow = memo(function SessionRow({
         data-parent={
           nested ? (summary.lineage?.parentId ?? summary.nativeLineage?.parentId ?? '') : undefined
         }
-        // 都能拖进本地分组；能整理的设备上还能拖进置顶、设备分组，或者拖回自己的项目（落点自己判断）
-        draggable
-        onDragStart={(event) =>
+        // 对话视图里都能拖进本地分组；经理树不做对话树拖放。经理与工作线不在设备分组中，拖放不标 organizable
+        draggable={surface === 'chat'}
+        onDragStart={(event) => {
+          if (surface !== 'chat') return
           beginDrag(event, {
             deviceId,
             kind: 'session',
@@ -520,23 +464,18 @@ const SessionRow = memo(function SessionRow({
             workspaceId: summary.workspaceId,
             pinned: summary.pinned,
             sectionId: summary.pinned ? null : (summary.section?.id ?? null),
-            organizable,
+            organizable: role === 'session' && organizable,
             ...(dragOrigin ? { origin: dragOrigin } : {}),
           })
-        }
+        }}
         onDragEnd={endDrag}
         {...info.area}
         onContextMenu={(event) => {
           // 一件能做的事都没有（没连着）就不出菜单；在已经弹出来的菜单里点右键也不管
           if (actions.length === 0 || (event.target as Element).closest('.pick-pop')) return
           event.preventDefault()
-          const box = event.currentTarget.getBoundingClientRect()
-          // 用键盘叫出来的没有鼠标位置：弹在这一行下面
-          const keyed = event.clientX === 0 && event.clientY === 0
-          menu.current?.openAt(
-            keyed ? box.left + 24 : event.clientX,
-            keyed ? box.bottom : event.clientY,
-          )
+          const point = contextMenuPoint(event, event.currentTarget.getBoundingClientRect())
+          menu.current?.openAt(point.x, point.y)
         }}
       >
         <button
@@ -1024,7 +963,7 @@ function ProjectedDeviceBlock({
   const { kind, block, byProject } = projection
   const deviceId = block.deviceId
   const projections = useKey<SidebarProjections>(keys.sidebarProjections(deviceId))
-  const managerThreads = useManagerThreads(deviceId)
+  const managersByThread = useManagersByThread(deviceId)
   const device = useKey<DeviceView>(keys.device(deviceId))
   const workspaces = useKey<WorkspaceView[]>(keys.workspaces(deviceId)) ?? NO_WORKSPACES
   const sections = useKey<SectionView[]>(keys.sections(deviceId)) ?? NO_SECTIONS
@@ -1078,7 +1017,8 @@ function ProjectedDeviceBlock({
           projectedUnread={
             depth === 0 ? projections?.unread.some((row) => row.sessionId === sessionId) : undefined
           }
-          manager={depth === 0 && managerThreads.has(sessionId)}
+          manager={depth === 0 && managersByThread.has(sessionId)}
+          managerView={depth === 0 ? managersByThread.get(sessionId) : undefined}
           nested={depth > 0}
           kids={kids.length}
           folded={shut}
@@ -1171,14 +1111,13 @@ function ProjectedDeviceBlock({
   )
 }
 
-/** 这台设备上经理会话的标识：主项是经理的，记号列画经理框（只认身份，不改归并与选中） */
-function useManagerThreads(deviceId: string): ReadonlySet<string | undefined> {
+/** 这台设备上经理会话的映射：主项是经理的，记号列画经理框并共享经理菜单逻辑 */
+function useManagersByThread(deviceId: string): ReadonlyMap<string, ManagerView> {
   const managerIds = useKey<string[]>(keys.managerIds(deviceId)) ?? NO_IDS
-  return new Set(
-    useKeys<ManagerView>(managerIds.map((id) => keys.manager(deviceId, id))).map(
-      (entry) => entry?.threadId,
-    ),
-  )
+  const entries = useKeys<ManagerView>(managerIds.map((id) => keys.manager(deviceId, id)))
+  const map = new Map<string, ManagerView>()
+  for (const entry of entries) if (entry) map.set(entry.threadId, entry)
+  return map
 }
 
 /** 设备不止一台时，快捷区的行写上设备名（只有一台时色块就够了） */
@@ -1198,14 +1137,15 @@ function ShortcutSession({
   onSelect(selection: Selection): void
 }) {
   const deviceLabel = useShortcutDeviceLabel(props.deviceId)
-  // 经理会话放进置顶、本地分组：和“最近 / 未读”一样画经理框
-  const managerThreads = useManagerThreads(props.deviceId)
+  // 经理会话放进本地分组：和“最近 / 未读”一样画经理框并共享经理菜单逻辑
+  const managersByThread = useManagersByThread(props.deviceId)
   return (
     <SessionRow
       deviceId={props.deviceId}
       sessionId={props.sessionId}
       source={props.source}
-      manager={!props.nested && managerThreads.has(props.sessionId)}
+      manager={!props.nested && managersByThread.has(props.sessionId)}
+      managerView={!props.nested ? managersByThread.get(props.sessionId) : undefined}
       onSelect={onSelect}
       nested={props.nested}
       kids={props.kids}
@@ -1532,6 +1472,7 @@ function DeviceGroup(props: GroupProps) {
         <SessionRow
           deviceId={deviceId}
           sessionId={sessionId}
+          surface={props.managerRoot ? 'manager-tree' : 'chat'}
           onSelect={onSelect}
           nested={depth > 0}
           kids={kids.length}

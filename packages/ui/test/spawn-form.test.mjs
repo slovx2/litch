@@ -152,30 +152,40 @@ test('手动派：背景全新开始时填了才带，带上下文的不带', ()
   assert.equal('background' in spawnParams({ ...fields, kind: 'fork' }, parent), false)
 })
 
-test('手动派：和父会话一样的不带，填了的才带', () => {
-  const fields = { ...fieldsFor(parent, null), prompt: ' 查一下链接 ', wake: false }
+test('手动派：和父会话一样的不带，填了的才带，不携带项目和目录覆盖参数，标题留空自动取任务首行', () => {
+  const fields = { ...fieldsFor(parent, null), prompt: ' \n  查一下链接\n第二行补充 ', wake: false }
   assert.deepEqual(spawnParams(fields, parent), {
     kind: 'fresh',
-    title: '',
-    prompt: '查一下链接',
+    title: '查一下链接',
+    prompt: '查一下链接\n第二行补充',
     wakeParent: false,
   })
   assert.deepEqual(
     spawnParams(
-      { ...fields, harness: 'pi', model: 'm', cwd: '/w', sandbox: 'workspace-write' },
+      {
+        ...fields,
+        title: ' 显式标题 ',
+        harness: 'pi',
+        model: 'm',
+        workspaceId: 'other',
+        cwd: '/w',
+        sandbox: 'workspace-write',
+      },
       parent,
     ),
     {
       kind: 'fresh',
-      title: '',
-      prompt: '查一下链接',
+      title: '显式标题',
+      prompt: '查一下链接\n第二行补充',
       wakeParent: false,
       harness: 'pi',
       model: 'm',
-      cwd: '/w',
       sandbox: 'workspace-write',
     },
   )
+  // 留空标题且首行超过 80 字时截断至 80 字
+  const longPrompt = '甲'.repeat(100)
+  assert.equal(spawnParams({ ...fields, title: '', prompt: longPrompt }, parent).title.length, 80)
 })
 
 test('工作树开关：初值是模型定的、没定照缺省，手动派时父会话有工作树就勾上；设备能建时才发', () => {

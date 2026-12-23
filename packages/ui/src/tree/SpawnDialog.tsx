@@ -1,7 +1,8 @@
 // 派子会话的弹窗，两种用法共用一张表（表单的初值和提交的内容在 spawn-form.ts）：
-// - 从侧栏的会话菜单里“派一个子会话…”：挑 harness、模型、强度、项目、目录、权限，全新开始还是带上父会话的
-//   上下文（带上下文只能用父会话的 harness），写标题、任务和背景（全新开始时才有，可不填），勾不勾“完成后唤醒主会话”；
-// - 提案卡片上的“改了再开始”：照提案预填，提案没写的模型、强度按父会话此刻的预填，都能改（含“完成后唤醒主会话”），
+// - 从侧栏的普通会话/工作线菜单里“派一个子会话…”：挑 harness、模型、强度、权限，全新开始还是带上父会话的
+//   上下文（带上下文只能用父会话的 harness），写标题、任务和背景（全新开始时才有，可不填），勾不勾“完成后唤醒主会话”
+//   与独立工作树；项目和工作目录沿用父会话，不提供覆盖；
+// - 提案卡片上的“改了再开始”：照提案预填（含项目与目录），提案没写的模型、强度按父会话此刻的预填，都能改（含“完成后唤醒主会话”），
 //   确认后带着改过的那几项开始。
 // 派出去、开始都由设备进程做；权限不能高于父会话；目标不支持时禁用开始并说明原因。
 import {
@@ -69,6 +70,7 @@ export function SpawnDialog({
   )
   const set = (patch: Partial<SpawnFields>) => setFields((now) => ({ ...now, ...patch }))
   const [busy, setBusy] = useState(false)
+  const submitting = useRef(false)
   const [note, setNote] = useState(initialNote)
   const [failure, setFailure] = useState<string | null>(null)
   /** 派出去时模型越级：换成越级提示（改用允许的模型、去改经理默认模型或等级） */
@@ -79,7 +81,7 @@ export function SpawnDialog({
     parent.id,
     proposal?.id,
     device?.worktrees === true && fields.worktree,
-    fields.cwd.trim(),
+    proposal ? fields.cwd.trim() : '',
   )
   const { roster } = useAgyAccounts(
     channel,
@@ -129,7 +131,8 @@ export function SpawnDialog({
   const text = fields.prompt.trim()
   /** patch：越级提示里“改用此模型开始”换掉的那几项，和表单一起交出去 */
   const submit = (patch: Partial<SpawnFields> = {}) => {
-    if (!text || busy || permissionBlocked || worktreeBlock) return
+    if (!text || busy || submitting.current || permissionBlocked || worktreeBlock) return
+    submitting.current = true
     const used = { ...fields, ...patch }
     if (patch.model !== undefined) setFields(used)
     setBusy(true)
@@ -160,6 +163,7 @@ export function SpawnDialog({
         onClose()
       })
       .catch((error: unknown) => {
+        submitting.current = false
         setBusy(false)
         const over = modelLimitOf(error)
         if (over) setLimit(over)
@@ -304,7 +308,7 @@ export function SpawnDialog({
               </select>
             </div>
           </div>
-          {workspaces.length > 0 ? (
+          {proposal && workspaces.length > 0 ? (
             <div className="form-field spawn-row">
               <label className="form-label" htmlFor="spawn-workspace">
                 {t('tree.dialog.workspace')}
@@ -324,28 +328,30 @@ export function SpawnDialog({
               </select>
             </div>
           ) : null}
-          <div className="form-field">
-            <label className="form-label" htmlFor="spawn-cwd">
-              {t('tree.dialog.cwd')}
-            </label>
-            <span className="ws-pathrow">
-              <input
-                id="spawn-cwd"
-                className="req-input mono"
-                value={fields.cwd}
-                autoComplete="off"
-                spellCheck={false}
-                placeholder={parent.cwd}
-                onChange={(event) => set({ cwd: event.target.value })}
-              />
-              <PathPicker
-                deviceId={deviceId}
-                value={fields.cwd || parent.cwd}
-                kind="directory"
-                onPick={(cwd) => set({ cwd })}
-              />
-            </span>
-          </div>
+          {proposal ? (
+            <div className="form-field">
+              <label className="form-label" htmlFor="spawn-cwd">
+                {t('tree.dialog.cwd')}
+              </label>
+              <span className="ws-pathrow">
+                <input
+                  id="spawn-cwd"
+                  className="req-input mono"
+                  value={fields.cwd}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={parent.cwd}
+                  onChange={(event) => set({ cwd: event.target.value })}
+                />
+                <PathPicker
+                  deviceId={deviceId}
+                  value={fields.cwd || parent.cwd}
+                  kind="directory"
+                  onPick={(cwd) => set({ cwd })}
+                />
+              </span>
+            </div>
+          ) : null}
           <div className="form-field spawn-row">
             <label className="form-label" htmlFor="spawn-sandbox">
               {t('tree.dialog.sandbox')}

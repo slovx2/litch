@@ -483,6 +483,14 @@ export const enManager = {
   'manager.activity.ending': 'Ending requested',
   'manager.activity.endingDone': 'Wrap-up finished',
   'manager.activity.renamed': 'Manager renamed',
+  // Dedicated manual workline spawn page for managers
+  'manager.spawn.title': 'Start a work line',
+  'manager.spawn.followDispatch': 'Manager dispatch default ({value})',
+  'manager.spawn.followManager': 'Manager setting ({value})',
+  'manager.spawn.engineDefault': 'Target harness default',
+  'manager.spawn.missing': 'This manager is no longer available. Go back and try again.',
+  'manager.spawn.stale': 'This manager switched to a new session. Go back and open it again.',
+  'manager.spawn.unsupported': 'This device does not support sub-sessions.',
   // issue 第二版（71 号设计）
   ...enManagerIssueV2,
 } satisfies Record<string, Entry>

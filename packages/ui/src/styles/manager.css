@@ -1904,3 +1904,56 @@
 .mg-load-error-retry.btn:active {
   background: var(--press);
 }
+
+/* 全部经理页的行内菜单：位于行尾且不遮盖状态，改名框占满主区域 */
+.mg-list-entry {
+  display: flex;
+  flex-direction: column;
+}
+.mg-list-row > .mg-list-more {
+  position: static;
+  flex: none;
+  opacity: 1;
+}
+.mg-list-open.editing {
+  cursor: default;
+}
+.mg-list-open.editing:hover {
+  background: transparent;
+}
+/* 经理树里有本地草稿按钮时，悬停或打开更多菜单为行尾按钮留出空间，互不遮挡 */
+.mg-sidebar-manager
+  .row-line:has(> .mg-sidebar-drafts):has(> .row-more):is(
+    :hover,
+    :focus-within,
+    :has(> .row-more.on)
+  )
+  > .mg-sidebar-drafts {
+  margin-inline-end: 26px;
+}
+
+/* 经理手动派出工作线专用页：沿用经理表单的分节、字段宽度与间距 */
+.mg-spawn-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.mg-spawn-form .mng-sec {
+  display: grid;
+  gap: 12px;
+}
+.mg-spawn-context {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+.mg-spawn-device {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mg-spawn-options-err {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}

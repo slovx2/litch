@@ -440,6 +440,14 @@ export const zhManager = {
   'manager.activity.ending': '已请求结束经理',
   'manager.activity.endingDone': '经理收尾已完成',
   'manager.activity.renamed': '经理已改名',
+  // 经理手动派出工作线专用页
+  'manager.spawn.title': '派出工作线',
+  'manager.spawn.followDispatch': '跟随经理派线默认（{value}）',
+  'manager.spawn.followManager': '跟随经理设置（{value}）',
+  'manager.spawn.engineDefault': '目标引擎默认',
+  'manager.spawn.missing': '经理已不存在，请返回后重试。',
+  'manager.spawn.stale': '经理已切换会话，请返回重新打开。',
+  'manager.spawn.unsupported': '此设备暂不支持会话树，无法派出子会话。',
   // issue 第二版（71 号设计）
   ...zhManagerIssueV2,
 } satisfies Record<string, Entry>
