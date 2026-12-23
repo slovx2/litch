@@ -207,6 +207,39 @@ test('Mock：手动派出锁定位置、经理 dispatch 继承/目标默认/跨�
       assert.equal(err.code, 'rejected')
     }
 
+    // 1b) 区分度回归：普通父会话同引擎改型号未传强度仍继承父强度，传 '' 不清除父设置
+    await channel.command('session.configure', {
+      deviceId: 'local',
+      sessionId: 's6',
+      settings: { model: 'claude-custom-parent', effort: 'xhigh' },
+    })
+    const { sessionId: plainModelChangedId } = (await channel.command('session.spawn', {
+      deviceId: 'local',
+      parentId: 's6',
+      kind: 'fresh',
+      title: '普通父改型号保留父强度',
+      prompt: '检查',
+      wakeParent: false,
+      model: 'claude-alt-model',
+    })) as { sessionId: string }
+    const plainModelChanged = await readSession(plainModelChangedId)
+    assert.equal(plainModelChanged.settings.model, 'claude-alt-model')
+    assert.equal(plainModelChanged.settings.effort, 'xhigh')
+
+    const { sessionId: plainEmptyId } = (await channel.command('session.spawn', {
+      deviceId: 'local',
+      parentId: 's6',
+      kind: 'fresh',
+      title: '普通父空串不清除继承',
+      prompt: '检查',
+      wakeParent: false,
+      model: '',
+      effort: '',
+    })) as { sessionId: string }
+    const plainEmpty = await readSession(plainEmptyId)
+    assert.equal(plainEmpty.settings.model, 'claude-custom-parent')
+    assert.equal(plainEmpty.settings.effort, 'xhigh')
+
     // 2) 创建经理（claude-code / dispatch -> dsh，均支持三档权限）并核验继承、改型号、目标默认 ''、跨引擎
     const { manager, threadId: mgrThread } = (await channel.command('managers.create', {
       deviceId: 'local',

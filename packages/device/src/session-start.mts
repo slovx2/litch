@@ -522,16 +522,22 @@ async function createChild(
   const archivedStart = Boolean(
     spec.suggestionSource && (!tree.host.modelRanking || spec.userPickedModel),
   )
-  // 经理根手动 fresh：显式 '' 表示本次使用目标默认，缺省（null/undefined）才继承。
-  const manualManagerFresh = origin === 'user' && isManagerRoot && spec.kind === 'fresh'
+  // 仅经理根手动派出启用新缺省规则：跨引擎不串 dispatch 旧值、改型号未给强度不盲套旧强度；
+  // 其中 fresh 显式 '' 表示本次目标默认。普通会话、提案、自动工具与工作线保持原语义。
+  const manualManager = origin === 'user' && isManagerRoot
+  const manualManagerFresh = manualManager && spec.kind === 'fresh'
   const explicitDefaultModel = manualManagerFresh && spec.model === ''
   const explicitDefaultEffort = manualManagerFresh && spec.effort === ''
   const requestedModel = textOf(spec.model)
   const requestedEffort = textOf(spec.effort)
-  // dispatch.model / dispatch.effort 仅在目标 harness 与有效派线 harness 一致时生效，跨引擎不串旧值。
   const matchesDispatch = Boolean(manager && harness === dispatchHarness)
-  const dispatchModel = matchesDispatch ? (manager?.dispatch.model ?? null) : null
-  const dispatchEffort = matchesDispatch ? (manager?.dispatch.effort ?? null) : null
+  const dispatchModel = manualManager
+    ? matchesDispatch
+      ? (manager?.dispatch.model ?? null)
+      : null
+    : archivedStart && !matchesDispatch
+      ? null
+      : (manager?.dispatch.model ?? null)
   const inheritedModel =
     dispatchModel ||
     (archivedStart
@@ -553,6 +559,11 @@ async function createChild(
       model,
       spec.userPickedModel === true,
     )
+  const dispatchEffort = manualManager
+    ? matchesDispatch
+      ? (manager?.dispatch.effort ?? null)
+      : null
+    : (manager?.dispatch.effort ?? null)
   const inheritedEffort =
     dispatchEffort ||
     (manager
@@ -560,9 +571,10 @@ async function createChild(
         ? (textOf(managerConfig?.reasoningEffort) ?? manager.effort)
         : null
       : parentEffort)
-  // 改了型号且未显式指定强度时，不盲套上一模型的强度，改用目标模型默认。
+  // 仅经理根手动派出：改了型号且未显式指定强度时，不盲套上一模型的强度，改用目标模型默认。
   const modelChanged =
-    explicitDefaultModel || (requestedModel !== null && requestedModel !== inheritedModel)
+    manualManager &&
+    (explicitDefaultModel || (requestedModel !== null && requestedModel !== inheritedModel))
   const wanted = explicitDefaultEffort
     ? null
     : requestedEffort || (modelChanged ? null : inheritedEffort)

@@ -49,7 +49,18 @@ function threeEngineRig() {
     })),
     nextCursor: null,
   })
-  pi.handlers['model/list'] = () => models(['pi-default', 'pi-fast', 'pi-alt'])
+  pi.handlers['model/list'] = () => ({
+    data: [
+      ...models(['pi-default', 'pi-fast', 'pi-alt']).data,
+      {
+        id: 'pi-low-only',
+        model: 'pi-low-only',
+        isDefault: false,
+        supportedReasoningEfforts: [{ reasoningEffort: 'low' }],
+      },
+    ],
+    nextCursor: null,
+  })
   claude.handlers['model/list'] = () => models(['claude-default', 'claude-mgr', 'claude-alt'])
   codex.handlers['model/list'] = () => models(['codex-default', 'codex-alt'])
   const env = rig({ pi, 'claude-code': claude, codex }, { needsUserMs: 60 })
@@ -164,6 +175,48 @@ test('MANUAL-SPAWN-001：普通父会话锁定父项目与嵌套目录、兼容�
     assert.ok(wt, '工作树已创建')
     assert.equal(wt.subPath, 'src')
     assert.equal(lastChildStart(env.pi, c3).cwd, join(wt.path, 'src'))
+
+    // 5) 区分度回归：普通父会话同引擎显式改型号未传强度仍走原 fitEffort；传 '' 不清除父设置
+    const { threadId: c4 } = await client.call(SESSION_TREE_METHOD.start, {
+      parentThreadId: parentId,
+      kind: 'fresh',
+      title: '普通改型号按fitEffort保留',
+      prompt: '检查',
+      wakeParent: false,
+      model: 'pi-alt',
+    })
+    assert.deepEqual(lastChildStart(env.pi, c4), {
+      cwd: env.nested,
+      model: 'pi-alt',
+      effort: 'xhigh',
+    })
+    const { threadId: c5 } = await client.call(SESSION_TREE_METHOD.start, {
+      parentThreadId: parentId,
+      kind: 'fresh',
+      title: '普通改型号按fitEffort降默认',
+      prompt: '检查',
+      wakeParent: false,
+      model: 'pi-low-only',
+    })
+    assert.deepEqual(lastChildStart(env.pi, c5), {
+      cwd: env.nested,
+      model: 'pi-low-only',
+      effort: undefined,
+    })
+    const { threadId: c6 } = await client.call(SESSION_TREE_METHOD.start, {
+      parentThreadId: parentId,
+      kind: 'fresh',
+      title: '普通空串不清除继承',
+      prompt: '检查',
+      wakeParent: false,
+      model: '',
+      effort: '',
+    })
+    assert.deepEqual(lastChildStart(env.pi, c6), {
+      cwd: env.nested,
+      model: 'pi-default',
+      effort: 'xhigh',
+    })
   } finally {
     await env.done()
   }
@@ -403,6 +456,30 @@ test('MANUAL-SPAWN-002：经理手动派出创建真实工作线、继承 dispat
       worktree: false,
     })
     assert.equal((resetHeldErr.data as { litch?: string } | undefined)?.litch, 'managerResetBusy')
+
+    // 历史旧经理线程禁止手动派工作线（走真实 finishRebind 写入 manager_history）
+    const storedPiMgr = env.device.managers.store.manager(piMgr.id)
+    assert.ok(storedPiMgr)
+    env.device.managers.store.finishRebind({
+      managerId: piMgr.id,
+      oldThreadId: piMgrThread,
+      phase: 'applying',
+      applied: null,
+      committed: {
+        manager: { ...storedPiMgr, threadId: 'pi-rebound-thread' },
+        input: '接班完成',
+      },
+    })
+    const oldThreadErr = await client.fails(SESSION_TREE_METHOD.start, {
+      parentThreadId: piMgrThread,
+      kind: 'fresh',
+      title: '旧经理线程派线',
+      prompt: '执行',
+      wakeParent: false,
+      worktree: false,
+    })
+    assert.equal(oldThreadErr.code, -32600)
+    assert.match(oldThreadErr.message, /read-only/i)
   } finally {
     await env.done()
   }
@@ -428,21 +505,26 @@ test('MANUAL-SPAWN-003：自动派线与提案接受不回退（仍允许自定�
     const parentId = created.thread.id as string
     await client.call('turn/start', { threadId: parentId, input: text('派线并提提案') })
 
-    // 自动工具 litch_sessions.start 带自定义 cwd 不受手动锁定影响
+    // 自动工具 litch_sessions.start 带自定义 cwd 且同引擎改型号未传强度：不受手动锁定与经理收窄规则影响
     const auto = resultOf(
       (
         await env.pi.callTool(parentId, SESSIONS, 'start', {
           title: '自动派线带目录',
           ...brief('自动派线带目录'),
           cwd: env.otherDir,
+          model: 'pi-alt',
           initiation: 'user_asked',
         })
       )?.answer,
     )
     assert.ok(auto.thread_id)
-    assert.equal(lastChildStart(env.pi, auto.thread_id).cwd, env.otherDir)
+    assert.deepEqual(lastChildStart(env.pi, auto.thread_id), {
+      cwd: env.otherDir,
+      model: 'pi-alt',
+      effort: 'xhigh',
+    })
 
-    // 提案接受 overrides 传 cwd / projectId 不受手动锁定影响
+    // 提案接受 overrides 传 cwd / projectId 且改型号未传强度：不受手动锁定与经理收窄规则影响
     const proposed = resultOf(
       (
         await env.pi.callTool(parentId, SESSIONS, 'start', {
@@ -455,14 +537,18 @@ test('MANUAL-SPAWN-003：自动派线与提案接受不回退（仍允许自定�
     const { threadId: acceptedId } = await client.call(SESSION_TREE_METHOD.proposalAccept, {
       proposalId: proposed.proposal_id,
       threadId: parentId,
-      overrides: { cwd: env.otherDir, projectId: projB },
+      overrides: { cwd: env.otherDir, projectId: projB, model: 'pi-alt' },
     })
     const readAccepted = await client.call('thread/read', {
       threadId: acceptedId,
       includeTurns: false,
     })
     assert.equal(readAccepted.thread.projectId, projB)
-    assert.equal(lastChildStart(env.pi, acceptedId).cwd, env.otherDir)
+    assert.deepEqual(lastChildStart(env.pi, acceptedId), {
+      cwd: env.otherDir,
+      model: 'pi-alt',
+      effort: 'xhigh',
+    })
   } finally {
     await env.done()
   }

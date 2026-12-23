@@ -264,7 +264,9 @@ export function createMockTree(host: MockTreeHost): MockTree {
         'This manager is ending or has ended; no new line work can start.',
       )
     const isManagerRoot = Boolean(manager && manager.threadId === parent.sessionId)
-    const dispatchHarness = manager ? manager.dispatch.harness || manager.harness : null
+    const manualManager = options.origin === 'user' && isManagerRoot
+    const dispatchHarness =
+      manualManager && manager ? manager.dispatch.harness || manager.harness : null
     const harness = deviceHarness(deviceId, options.harness ?? dispatchHarness, parent.harness)
     if (options.kind === 'fork' && harness !== parent.harness) {
       throw new ChannelError('rejected', '带着上下文派出的子会话只能和父会话同一个 harness')
@@ -282,45 +284,47 @@ export function createMockTree(host: MockTreeHost): MockTree {
       throw new ChannelError('rejected', '子会话权限不能高于父会话')
     const target = host.harnesses(deviceId).find((entry) => entry.id === harness)
     const parentSummary = host.summary(deviceId, parent.sessionId)
-    const manualManagerFresh =
-      options.origin === 'user' && isManagerRoot && options.kind === 'fresh'
+    const manualManagerFresh = manualManager && options.kind === 'fresh'
     const rawModel = options.model !== undefined ? options.model : options.settings?.model
     const rawEffort = options.effort !== undefined ? options.effort : options.settings?.effort
     const explicitDefaultModel = manualManagerFresh && rawModel === ''
     const explicitDefaultEffort = manualManagerFresh && rawEffort === ''
     const requestedModel = rawModel || null
     const requestedEffort = rawEffort || null
-    const matchesDispatch = Boolean(manager && harness === dispatchHarness)
-    const dispatchModel = matchesDispatch ? (manager?.dispatch.model ?? null) : null
-    const dispatchEffort = matchesDispatch ? (manager?.dispatch.effort ?? null) : null
     const targetDefaults = host.settings(deviceId, harness)
-    const inheritedModel =
-      dispatchModel ||
-      (manager
-        ? harness === manager.harness
+    let resolvedModel: string | null
+    let resolvedEffort: string | null
+    if (manualManager && manager) {
+      const matchesDispatch = harness === dispatchHarness
+      const dispatchModel = matchesDispatch ? (manager.dispatch.model ?? null) : null
+      const dispatchEffort = matchesDispatch ? (manager.dispatch.effort ?? null) : null
+      const inheritedModel =
+        dispatchModel ||
+        (harness === manager.harness
           ? (manager.model ?? (parent.harness === manager.harness ? parent.settings.model : null))
-          : null
-        : harness === parent.harness
-          ? parent.settings.model
           : null)
-    const resolvedModel = explicitDefaultModel
-      ? targetDefaults.model
-      : (requestedModel ?? inheritedModel ?? targetDefaults.model)
-    const inheritedEffort =
-      dispatchEffort ||
-      (manager
-        ? harness === manager.harness
+      resolvedModel = explicitDefaultModel
+        ? targetDefaults.model
+        : (requestedModel ?? inheritedModel ?? targetDefaults.model)
+      const inheritedEffort =
+        dispatchEffort ||
+        (harness === manager.harness
           ? (manager.effort ?? (parent.harness === manager.harness ? parent.settings.effort : null))
-          : null
-        : harness === parent.harness
-          ? parent.settings.effort
           : null)
-    const modelChanged =
-      explicitDefaultModel || (requestedModel !== null && requestedModel !== inheritedModel)
-    const resolvedEffort = explicitDefaultEffort
-      ? targetDefaults.effort
-      : (requestedEffort ??
-        (modelChanged ? targetDefaults.effort : (inheritedEffort ?? targetDefaults.effort)))
+      const modelChanged =
+        explicitDefaultModel || (requestedModel !== null && requestedModel !== inheritedModel)
+      resolvedEffort = explicitDefaultEffort
+        ? targetDefaults.effort
+        : (requestedEffort ??
+          (modelChanged ? targetDefaults.effort : (inheritedEffort ?? targetDefaults.effort)))
+    } else {
+      resolvedModel =
+        requestedModel ??
+        (harness === parent.harness ? parent.settings.model : targetDefaults.model)
+      resolvedEffort =
+        requestedEffort ??
+        (harness === parent.harness ? parent.settings.effort : targetDefaults.effort)
+    }
     const ranking = host.modelRanking?.(deviceId)
     if (ranking) {
       const parentModel = rankedModelSelection(ranking, parent.harness, parent.settings.model)
@@ -391,7 +395,7 @@ export function createMockTree(host: MockTreeHost): MockTree {
     // 和设备进程一样：明说的照办，没说的经理照 dispatch.worktree，普通父会话在工作树里（另给了目录的不算）就开新的
     const hostTree = options.cwd ? null : (parentSummary?.worktree ?? null)
     const wantsWorktree =
-      options.worktree ?? (manager ? manager.dispatch.worktree : hostTree !== null)
+      options.worktree ?? (manualManager && manager ? manager.dispatch.worktree : hostTree !== null)
     if (wantsWorktree)
       host.childWorktree(
         deviceId,
