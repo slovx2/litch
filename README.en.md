@@ -14,6 +14,8 @@
 
 Litch is a desktop client built around remote connections. Connect to remote devices over your own SSH, follow the same sessions from desktop and phone, give agents a built-in browser and Computer Use, and let a manager run a team of agents for you.
 
+> **Walkthrough video (YouTube, 6 min):** [Build an unattended AI dev manager on a remote server from scratch (with an any-AI setup prompt)](https://youtu.be/d433NJhVo84)
+
 <p><img src="docs/images/en/retro-dark-chat.png" width="100%" alt="Retro skin, dark: a conversation"></p>
 
 ## Features
