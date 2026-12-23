@@ -47,6 +47,8 @@ export interface RowChoice {
 interface RowMenuProps {
   label: string
   actions: RowAction[]
+  /** 打开菜单时按需实时重算动作列表；若结果为空则不弹出空菜单。 */
+  resolveActions?(): RowAction[]
   onAction(id: string, choice?: string): void
   handle?: RefObject<RowMenuHandle | null>
   /** 按钮上的图标，默认是“更多” */
@@ -59,6 +61,7 @@ interface RowMenuProps {
 export function RowMenu({
   label,
   actions,
+  resolveActions,
   onAction,
   handle,
   icon,
@@ -68,6 +71,8 @@ export function RowMenu({
   const [asking, setAsking] = useState<RowAction | null>(null)
   /** 正在“再挑一个”的那一项 */
   const [choosing, setChoosing] = useState<RowAction | null>(null)
+  /** 打开菜单瞬间实时解析出的动作快照，避免渲染失效项或空菜单 */
+  const [openedActions, setOpenedActions] = useState<RowAction[] | null>(null)
   /** 弹在哪：右键是鼠标那里，按钮是按钮底下、右边对齐（end：x 是右边沿，量出宽度后换成左边沿）。收起时是 null */
   const [spot, setSpot] = useState<{ x: number; y: number; end?: boolean } | null>(null)
   const { open, setOpen, close, root, trigger, pop, onKeyDown } = usePopover(asking ?? choosing)
@@ -76,17 +81,24 @@ export function RowMenu({
     handle,
     () => ({
       openAt(x, y) {
+        const list = resolveActions ? resolveActions() : actions
+        if (list.length === 0) {
+          setOpen(false)
+          return
+        }
+        setOpenedActions(resolveActions ? list : null)
         setAsking(null)
         setChoosing(null)
         setSpot({ x, y })
         setOpen(true)
       },
     }),
-    [setOpen],
+    [actions, resolveActions, setOpen],
   )
 
   useEffect(() => {
     if (open) return
+    setOpenedActions(null)
     setAsking(null)
     setChoosing(null)
     setSpot(null)
@@ -160,6 +172,9 @@ export function RowMenu({
           const box = trigger.current?.getBoundingClientRect()
           if (open || !box) setOpen(false)
           else {
+            const list = resolveActions ? resolveActions() : actions
+            if (list.length === 0) return
+            setOpenedActions(resolveActions ? list : null)
             setSpot({ x: box.right, y: box.bottom + 4, end: true })
             setOpen(true)
           }
@@ -228,7 +243,7 @@ export function RowMenu({
             </div>
           ) : (
             <div role="menu" aria-label={label} className="pick-list">
-              {actions.map((action) => (
+              {(openedActions ?? actions).map((action) => (
                 <button
                   key={action.id}
                   type="button"

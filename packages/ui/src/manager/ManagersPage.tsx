@@ -14,7 +14,12 @@ import { downHarness, wireStyle } from '../app/device.ts'
 import { Close, Plus } from '../app/icons.tsx'
 import { unreadInScope } from '../app/read.ts'
 import { useKey, useServices } from '../app/services.tsx'
-import { executeManagerRowAction, renameManager } from '../sidebar/manager-row-actions.ts'
+import { canMentionSession } from '../composer/drafts.ts'
+import {
+  executeManagerRowAction,
+  renameManager,
+  useCanMentionSession,
+} from '../sidebar/manager-row-actions.ts'
 import { RowMenu, type RowMenuHandle } from '../sidebar/RowMenu.tsx'
 import { buildRowActions, contextMenuPoint } from '../sidebar/row-actions.ts'
 import { managerActivityText } from './activity-text.ts'
@@ -49,18 +54,23 @@ function ManagerListRow({
   }, [editing])
   const hasUnread = unreadInScope(unread, kids ?? {}, manager.threadId).length > 0
   const down = downHarness(device, manager.harness)
-  const actions = buildRowActions({
-    role: 'manager',
-    surface: 'manager-list',
-    device,
-    summary,
-    manager,
-    down: Boolean(down),
-    can: null,
-    hasUnread,
-    schedulable,
-    t,
-  })
+  const canQuote = useCanMentionSession(true, manager.deviceId, manager.threadId)
+  const buildActions = (quoteAllowed: boolean) =>
+    buildRowActions({
+      role: 'manager',
+      surface: 'manager-list',
+      device,
+      summary,
+      manager,
+      down: Boolean(down),
+      can: null,
+      hasUnread,
+      schedulable,
+      canQuote: quoteAllowed,
+      t,
+    })
+  const actions = buildActions(canQuote)
+  const resolveActions = () => buildActions(canMentionSession(manager.deviceId, manager.threadId))
   const commitRename = (commit: boolean) => {
     if (settled.current) return
     settled.current = true
@@ -93,7 +103,7 @@ function ManagerListRow({
         onContextMenu={(event) => {
           if (
             naming !== null ||
-            actions.length === 0 ||
+            resolveActions().length === 0 ||
             (event.target as Element).closest('.pick-pop')
           )
             return
@@ -163,6 +173,7 @@ function ManagerListRow({
             handle={menu}
             label={t('session.menu')}
             actions={actions}
+            resolveActions={resolveActions}
             onAction={act}
             className="row-more mg-list-more"
           />

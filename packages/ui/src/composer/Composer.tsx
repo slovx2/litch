@@ -345,51 +345,57 @@ export function Composer(props: ComposerProps) {
   const os = device?.os
   useEffect(
     () =>
-      onMention((mention) => {
-        const area = input.current
-        if (!area) return false
-        recalling.current = null
-        // 引用一个会话：只收同一台设备上的别的会话，写成 @[标题] 插在光标那里，另外记下是哪个
-        if (mention.kind === 'session') {
-          if (mention.deviceId !== deviceId || mention.threadId === sessionId) return false
+      onMention(
+        (mention) => {
+          const area = input.current
+          if (!area) return false
+          recalling.current = null
+          // 引用一个会话：只收同一台设备上的别的会话，写成 @[标题] 插在光标那里，另外记下是哪个
+          if (mention.kind === 'session') {
+            if (mention.deviceId !== deviceId || mention.threadId === sessionId) return false
+            const next = insertIntoDraft(
+              area.value,
+              `@[${mention.title}]`,
+              area.selectionStart,
+              area.selectionEnd,
+            )
+            setExtras((current) =>
+              mergeExtras(current, [
+                { kind: 'session', threadId: mention.threadId, title: mention.title },
+              ]),
+            )
+            // 走输入框自己的编辑，撤销得回来；浏览器不让时改值
+            if (editNative(area, next.text, next.caret)) return true
+            setText(next.text)
+            requestAnimationFrame(() => {
+              area.focus()
+              area.setSelectionRange(next.caret, next.caret)
+            })
+            return true
+          }
+          if (!mention.line) {
+            setExtras((current) => mergeExtras(current, [fileExtra(mention, cwd, pathTwin(os))]))
+            requestAnimationFrame(() => area.focus())
+            return true
+          }
           const next = insertIntoDraft(
             area.value,
-            `@[${mention.title}]`,
+            mentionText(mention),
             area.selectionStart,
             area.selectionEnd,
           )
-          setExtras((current) =>
-            mergeExtras(current, [
-              { kind: 'session', threadId: mention.threadId, title: mention.title },
-            ]),
-          )
-          // 走输入框自己的编辑，撤销得回来；浏览器不让时改值
-          if (editNative(area, next.text, next.caret)) return true
           setText(next.text)
           requestAnimationFrame(() => {
             area.focus()
             area.setSelectionRange(next.caret, next.caret)
           })
           return true
-        }
-        if (!mention.line) {
-          setExtras((current) => mergeExtras(current, [fileExtra(mention, cwd, pathTwin(os))]))
-          requestAnimationFrame(() => area.focus())
-          return true
-        }
-        const next = insertIntoDraft(
-          area.value,
-          mentionText(mention),
-          area.selectionStart,
-          area.selectionEnd,
-        )
-        setText(next.text)
-        requestAnimationFrame(() => {
-          area.focus()
-          area.setSelectionRange(next.caret, next.caret)
-        })
-        return true
-      }),
+        },
+        {
+          canAcceptSession: (targetDeviceId, targetThreadId) =>
+            Boolean(input.current) && targetDeviceId === deviceId && targetThreadId !== sessionId,
+        },
+      ),
     [cwd, os, deviceId, sessionId],
   )
 

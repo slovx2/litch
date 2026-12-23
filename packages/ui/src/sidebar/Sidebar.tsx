@@ -48,7 +48,7 @@ import { Back, Caret, Forward, Icon, Notice, Plus } from '../app/icons.tsx'
 import { markReadScope, unreadInScope } from '../app/read.ts'
 import { useKey, useKeys, useServices } from '../app/services.tsx'
 import { showToast } from '../app/toasts.tsx'
-import { mentionInComposer } from '../composer/drafts.ts'
+import { canMentionSession, mentionInComposer } from '../composer/drafts.ts'
 import type { PlaceWish } from '../composer/new-place.ts'
 import { PairDialog } from '../devices/PairDialog.tsx'
 import { useRestart } from '../devices/RestartService.tsx'
@@ -82,7 +82,11 @@ import { HarnessFilter } from './HarnessFilter.tsx'
 import { DeviceInfo, SessionInfo, WorkspaceInfo } from './InfoCards.tsx'
 import { LocalGroupDialog } from './LocalGroupDialog.tsx'
 import { MoreRows } from './MoreRows.tsx'
-import { executeManagerRowAction, renameManager } from './manager-row-actions.ts'
+import {
+  executeManagerRowAction,
+  renameManager,
+  useCanMentionSession,
+} from './manager-row-actions.ts'
 import { type ProjectedBlock, ProjectionGroups } from './ProjectionGroups.tsx'
 import { FIRST_ROWS, MORE_ROWS, moreToReveal, pageRows } from './paging.ts'
 import { type RowAction, RowMenu, type RowMenuHandle } from './RowMenu.tsx'
@@ -227,6 +231,7 @@ const SessionRow = memo(function SessionRow({
   const organizer = useOrganizer()
   const t = useT()
   const now = useNow()
+  const canQuote = useCanMentionSession(role !== 'session', deviceId, sessionId)
   // 行上只有标题、徽标、时间；在哪个工作区、哪个目录、是不是置顶了这些在信息卡里
   const info = useHoverCard(() =>
     summary && device ? (
@@ -349,23 +354,28 @@ const SessionRow = memo(function SessionRow({
     organizer?.status === 'ok'
       ? groupOfMember(organizer, { kind: 'session', deviceId, sessionId })
       : undefined
-  const actions = buildRowActions({
-    role,
-    surface,
-    device,
-    summary,
-    manager: effectiveManager,
-    down: Boolean(down),
-    can,
-    hasUnread: unreadInScope(catalogUnread, descendants, sessionId).length > 0,
-    schedulable,
-    workspaces,
-    sections,
-    organizer,
-    localGroup,
-    place,
-    t,
-  })
+  const buildActions = (quoteAllowed: boolean) =>
+    buildRowActions({
+      role,
+      surface,
+      device,
+      summary,
+      manager: effectiveManager,
+      down: Boolean(down),
+      can,
+      hasUnread: unreadInScope(catalogUnread, descendants, sessionId).length > 0,
+      schedulable,
+      canQuote: quoteAllowed,
+      workspaces,
+      sections,
+      organizer,
+      localGroup,
+      place,
+      t,
+    })
+  const actions = buildActions(canQuote)
+  const resolveActions =
+    role === 'session' ? undefined : () => buildActions(canMentionSession(deviceId, sessionId))
   const act = (id: string, choice?: string) => {
     if (role === 'manager' && effectiveManager) {
       setFailure(null)
@@ -471,8 +481,9 @@ const SessionRow = memo(function SessionRow({
         onDragEnd={endDrag}
         {...info.area}
         onContextMenu={(event) => {
-          // 一件能做的事都没有（没连着）就不出菜单；在已经弹出来的菜单里点右键也不管
-          if (actions.length === 0 || (event.target as Element).closest('.pick-pop')) return
+          // 一件能做的事都没有（没连着或无有效动作）就不出菜单；在已经弹出来的菜单里点右键也不管
+          const live = resolveActions ? resolveActions() : actions
+          if (live.length === 0 || (event.target as Element).closest('.pick-pop')) return
           event.preventDefault()
           const point = contextMenuPoint(event, event.currentTarget.getBoundingClientRect())
           menu.current?.openAt(point.x, point.y)
@@ -633,7 +644,13 @@ const SessionRow = memo(function SessionRow({
           </button>
         ) : null}
         {actions.length > 0 ? (
-          <RowMenu handle={menu} label={t('session.menu')} actions={actions} onAction={act} />
+          <RowMenu
+            handle={menu}
+            label={t('session.menu')}
+            actions={actions}
+            {...(resolveActions ? { resolveActions } : {})}
+            onAction={act}
+          />
         ) : null}
         {info.card}
       </div>

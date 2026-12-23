@@ -6,6 +6,9 @@ import { test } from 'node:test'
 const { buildRowActions, contextMenuPoint, isManagerActionable, isManagerResetting } = await import(
   '../src/sidebar/row-actions.ts'
 )
+const { canMentionSession, onMention, subscribeMentionTarget } = await import(
+  '../src/composer/drafts.ts'
+)
 
 const t = (key, vars) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
 
@@ -42,9 +45,9 @@ const baseSummary = {
   status: 'idle',
 }
 
-test('经理根：经理树与全部经理页不依赖未读，且不出置顶/分组/排序/归档/删除', () => {
+test('经理根：经理树与全部经理页不依赖未读，且不出置顶/分组/排序/归档/删除；引用仅在可接收输入区时出现', () => {
   for (const surface of ['manager-tree', 'manager-list']) {
-    const actions = buildRowActions({
+    const withQuote = buildRowActions({
       role: 'manager',
       surface,
       device: onlineDevice,
@@ -54,6 +57,7 @@ test('经理根：经理树与全部经理页不依赖未读，且不出置顶/�
       can: { rename: true, archive: true, remove: true },
       hasUnread: false,
       schedulable: true,
+      canQuote: true,
       workspaces,
       sections,
       organizer,
@@ -61,10 +65,30 @@ test('经理根：经理树与全部经理页不依赖未读，且不出置顶/�
       place: { index: 1, count: 3 },
       t,
     })
-    assert.deepEqual(ids(actions), ['quote', 'schedule', 'spawn', 'rename', 'manager-settings'])
-    assert.equal(ids(actions).includes('manager-end'), false)
-    assert.equal(ids(actions).includes('archive'), false)
-    assert.equal(ids(actions).includes('delete'), false)
+    assert.deepEqual(ids(withQuote), ['quote', 'schedule', 'spawn', 'rename', 'manager-settings'])
+    assert.equal(ids(withQuote).includes('manager-end'), false)
+    assert.equal(ids(withQuote).includes('archive'), false)
+    assert.equal(ids(withQuote).includes('delete'), false)
+
+    const withoutQuote = buildRowActions({
+      role: 'manager',
+      surface,
+      device: onlineDevice,
+      summary: baseSummary,
+      manager: { status: 'active' },
+      down: false,
+      can: { rename: true, archive: true, remove: true },
+      hasUnread: false,
+      schedulable: true,
+      canQuote: false,
+      workspaces,
+      sections,
+      organizer,
+      localGroup: { id: 'g1', name: '常用' },
+      place: { index: 1, count: 3 },
+      t,
+    })
+    assert.deepEqual(ids(withoutQuote), ['schedule', 'spawn', 'rename', 'manager-settings'])
   }
 })
 
@@ -79,6 +103,7 @@ test('经理根：对话视图（最近/未读/快捷区）仅保留确有效的
     can: { rename: true, archive: true, remove: true },
     hasUnread: true,
     schedulable: true,
+    canQuote: true,
     workspaces,
     sections,
     organizer,
@@ -101,7 +126,27 @@ test('经理根：对话视图（最近/未读/快捷区）仅保留确有效的
 })
 
 test('经理根：已结束、收尾中、重置中、离线、harness 不可用及能力缺失时精确收敛', () => {
-  // 已结束（在线）仅剩引用，且有未读时可标已读
+  // 已结束（在线）无可用输入区且已读时返回空菜单（隐藏更多按钮），避免空壳
+  assert.deepEqual(
+    ids(
+      buildRowActions({
+        role: 'manager',
+        surface: 'manager-list',
+        device: onlineDevice,
+        summary: baseSummary,
+        manager: { status: 'ended' },
+        down: false,
+        can: null,
+        hasUnread: false,
+        schedulable: true,
+        canQuote: false,
+        t,
+      }),
+    ),
+    [],
+  )
+
+  // 已结束（在线）有可接收输入区且有未读时可标已读与引用
   assert.deepEqual(
     ids(
       buildRowActions({
@@ -114,13 +159,14 @@ test('经理根：已结束、收尾中、重置中、离线、harness 不可用
         can: null,
         hasUnread: true,
         schedulable: true,
+        canQuote: true,
         t,
       }),
     ),
     ['markRead', 'quote'],
   )
 
-  // 重置中（waiting/summarizing/applying）不可派出、改名、定时或结束；设置仍按既有活跃态保留
+  // 重置中（waiting/summarizing/applying）不可派出、改名、定时；设置仍按既有活跃态保留
   for (const phase of ['waiting', 'summarizing', 'applying']) {
     assert.equal(isManagerResetting({ reset: { phase } }), true)
     assert.equal(isManagerActionable({ status: 'active', reset: { phase } }), false)
@@ -136,6 +182,7 @@ test('经理根：已结束、收尾中、重置中、离线、harness 不可用
           can: null,
           hasUnread: false,
           schedulable: true,
+          canQuote: true,
           t,
         }),
       ),
@@ -211,6 +258,7 @@ test('经理根：已结束、收尾中、重置中、离线、harness 不可用
         can: null,
         hasUnread: false,
         schedulable: false,
+        canQuote: true,
         t,
       }),
     ),
@@ -218,7 +266,7 @@ test('经理根：已结束、收尾中、重置中、离线、harness 不可用
   )
 })
 
-test('经理工作线：经理树不出组织/排序项，对话视图仅保留本地分组与排序，所属经理结束时隐藏派出与定时', () => {
+test('经理工作线：经理树不出组织/排序项，对话视图仅保留本地分组与排序，引用受可接收输入区约束，所属经理结束时隐藏派出与定时', () => {
   const lineSummary = {
     ...baseSummary,
     lineage: { parentId: 'm-thread', reportParent: true },
@@ -234,6 +282,7 @@ test('经理工作线：经理树不出组织/排序项，对话视图仅保留�
     can: { rename: true, archive: true, remove: true },
     hasUnread: false,
     schedulable: true,
+    canQuote: true,
     workspaces,
     sections,
     organizer,
@@ -253,6 +302,22 @@ test('经理工作线：经理树不出组织/排序项，对话视图仅保留�
     'delete',
   ])
 
+  // 无可用输入区或引用自身时，经理工作线也不出 quote
+  const withoutQuote = buildRowActions({
+    role: 'line',
+    surface: 'manager-tree',
+    device: onlineDevice,
+    summary: lineSummary,
+    manager: { status: 'active' },
+    down: false,
+    can: { rename: true, archive: true, remove: true },
+    hasUnread: false,
+    schedulable: true,
+    canQuote: false,
+    t,
+  })
+  assert.equal(ids(withoutQuote).includes('quote'), false)
+
   const inChat = buildRowActions({
     role: 'line',
     surface: 'chat',
@@ -263,6 +328,7 @@ test('经理工作线：经理树不出组织/排序项，对话视图仅保留�
     can: { rename: true, archive: true, remove: false },
     hasUnread: false,
     schedulable: true,
+    canQuote: true,
     workspaces,
     sections,
     organizer,
@@ -283,7 +349,7 @@ test('经理工作线：经理树不出组织/排序项，对话视图仅保留�
   ])
 })
 
-test('普通会话：保持全部既有对话树行为', () => {
+test('普通会话：保持全部既有对话树行为（即使 canQuote 为 false 也不改变引用项）', () => {
   const actions = buildRowActions({
     role: 'session',
     surface: 'chat',
@@ -293,6 +359,7 @@ test('普通会话：保持全部既有对话树行为', () => {
     can: { rename: true, archive: true, remove: true },
     hasUnread: true,
     schedulable: true,
+    canQuote: false,
     workspaces,
     sections,
     organizer,
@@ -313,6 +380,36 @@ test('普通会话：保持全部既有对话树行为', () => {
     'archive',
     'delete',
   ])
+})
+
+test('输入区引用预检：复用 onMention 注册，无副作用判定无输入区/自身/跨设备/同设备其他会话', () => {
+  let events = 0
+  const unsub = subscribeMentionTarget(() => {
+    events += 1
+  })
+  let inserted = 0
+  assert.equal(canMentionSession('d1', 'm1'), false)
+
+  const off = onMention(
+    () => {
+      inserted += 1
+      return true
+    },
+    {
+      canAcceptSession: (dev, thread) => dev === 'd1' && thread !== 's1',
+    },
+  )
+  assert.equal(events, 1)
+  assert.equal(canMentionSession('d1', 'm1'), true)
+  assert.equal(canMentionSession('d1', 's1'), false)
+  assert.equal(canMentionSession('d2', 'm1'), false)
+  // 预检绝不触发真实插入
+  assert.equal(inserted, 0)
+
+  off()
+  assert.equal(events, 2)
+  assert.equal(canMentionSession('d1', 'm1'), false)
+  unsub()
 })
 
 test('右键坐标：鼠标用点击点，键盘菜单键落在行下方', () => {

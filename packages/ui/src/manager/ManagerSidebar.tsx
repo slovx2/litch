@@ -20,7 +20,12 @@ import { badgeOf, downHarness, nameOf, wireStyle } from '../app/device.ts'
 import { Caret, Forward } from '../app/icons.tsx'
 import { unreadInScope } from '../app/read.ts'
 import { useKey, useKeys, useServices } from '../app/services.tsx'
-import { executeManagerRowAction, renameManager } from '../sidebar/manager-row-actions.ts'
+import { canMentionSession } from '../composer/drafts.ts'
+import {
+  executeManagerRowAction,
+  renameManager,
+  useCanMentionSession,
+} from '../sidebar/manager-row-actions.ts'
 import { RowMenu, type RowMenuHandle } from '../sidebar/RowMenu.tsx'
 import { containsSession, revealRow } from '../sidebar/reveal.ts'
 import { useSidebarReveal } from '../sidebar/reveal-context.ts'
@@ -162,18 +167,23 @@ function ManagerRow({
     selection.sessionId === manager.threadId
   const fold = () => toggleSidebarFold(scope, 'folded', manager.threadId)
   const down = downHarness(device, manager.harness)
-  const actions = buildRowActions({
-    role: 'manager',
-    surface: 'manager-tree',
-    device,
-    summary,
-    manager,
-    down: Boolean(down),
-    can: null,
-    hasUnread,
-    schedulable,
-    t,
-  })
+  const canQuote = useCanMentionSession(true, manager.deviceId, manager.threadId)
+  const buildActions = (quoteAllowed: boolean) =>
+    buildRowActions({
+      role: 'manager',
+      surface: 'manager-tree',
+      device,
+      summary,
+      manager,
+      down: Boolean(down),
+      can: null,
+      hasUnread,
+      schedulable,
+      canQuote: quoteAllowed,
+      t,
+    })
+  const actions = buildActions(canQuote)
+  const resolveActions = () => buildActions(canMentionSession(manager.deviceId, manager.threadId))
   const commitRename = (commit: boolean) => {
     if (settled.current) return
     settled.current = true
@@ -231,7 +241,8 @@ function ManagerRow({
             className="row-line"
             data-session={manager.threadId}
             onContextMenu={(event) => {
-              if (actions.length === 0 || (event.target as Element).closest('.pick-pop')) return
+              if (resolveActions().length === 0 || (event.target as Element).closest('.pick-pop'))
+                return
               event.preventDefault()
               const point = contextMenuPoint(event, event.currentTarget.getBoundingClientRect())
               menu.current?.openAt(point.x, point.y)
@@ -334,7 +345,13 @@ function ManagerRow({
               </button>
             ) : null}
             {actions.length > 0 ? (
-              <RowMenu handle={menu} label={t('session.menu')} actions={actions} onAction={act} />
+              <RowMenu
+                handle={menu}
+                label={t('session.menu')}
+                actions={actions}
+                resolveActions={resolveActions}
+                onAction={act}
+              />
             ) : null}
           </div>
         )}

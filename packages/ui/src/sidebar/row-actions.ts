@@ -44,6 +44,11 @@ export interface RowActionsInput {
   can: Pick<HarnessAbilities, 'rename' | 'archive' | 'remove'> | null
   hasUnread: boolean
   schedulable: boolean
+  /**
+   * 当前是否存在可接收该会话引用的同设备其他对话输入区。
+   * 仅约束经理根（manager）与经理工作线（line）；普通对话（session）保持既有行为不受此项影响。
+   */
+  canQuote?: boolean | undefined
   workspaces?: readonly Pick<WorkspaceView, 'id' | 'name' | 'color'>[]
   sections?: readonly Pick<SectionView, 'id' | 'name'>[]
   organizer?: Pick<OrganizerView, 'status' | 'groups'> | undefined
@@ -124,6 +129,7 @@ export function buildRowActions(input: RowActionsInput): RowAction[] {
     can,
     hasUnread,
     schedulable,
+    canQuote = false,
     workspaces = [],
     sections = [],
     organizer,
@@ -141,7 +147,7 @@ export function buildRowActions(input: RowActionsInput): RowAction[] {
     const active = manager?.status === 'active'
     const actionable = isManagerActionable(manager)
     if (surface === 'chat') appendLocalAndOrder(actions, organizer, localGroup, place, t)
-    if (online) actions.push({ id: 'quote', title: t('session.quote') })
+    if (online && canQuote) actions.push({ id: 'quote', title: t('session.quote') })
     if (online && schedulable && actionable)
       actions.push({ id: 'schedule', title: t('tasks.forSession') })
     if (online && device?.sessionTree && actionable)
@@ -206,7 +212,8 @@ export function buildRowActions(input: RowActionsInput): RowAction[] {
   if (surface === 'chat') appendLocalAndOrder(actions, organizer, localGroup, place, t)
 
   const ownerActive = role !== 'line' || !manager || manager.status === 'active'
-  if (online) actions.push({ id: 'quote', title: t('session.quote') })
+  if (online && (role === 'session' || canQuote))
+    actions.push({ id: 'quote', title: t('session.quote') })
   if (online && schedulable && ownerActive)
     actions.push({ id: 'schedule', title: t('tasks.forSession') })
   if (deviceConnected && device?.sessionTree) {

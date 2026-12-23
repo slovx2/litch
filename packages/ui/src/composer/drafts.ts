@@ -187,16 +187,51 @@ export function insertIntoDraft(
 /** 输入区收下了返回真以外的值；不收（引用的会话不在它的设备上、就是它自己）返回 false */
 type Mentioner = (mention: Mention) => boolean | undefined
 
+/** 输入区对会话引用的无副作用能力探针，复用 onMention 注册，不修改草稿或焦点 */
+export interface MentionTarget {
+  canAcceptSession(deviceId: string, threadId: string): boolean
+}
+
+interface MentionRegistration {
+  insert: Mentioner
+  target?: MentionTarget | undefined
+}
+
 /** 开着的输入区，后登记的在后面。眼前同时只有一个输入区，用最后登记的那个 */
-const mentioners: Mentioner[] = []
+const mentioners: MentionRegistration[] = []
+const mentionTargetListeners = new Set<() => void>()
+
+function emitMentionTarget(): void {
+  for (const listener of mentionTargetListeners) listener()
+}
 
 /** 输入区开着的时候登记自己：别处要往输入框里加东西时找它。返回取消登记的函数 */
-export function onMention(insert: Mentioner): () => void {
-  mentioners.push(insert)
+export function onMention(insert: Mentioner, target?: MentionTarget): () => void {
+  const entry: MentionRegistration = { insert, target }
+  mentioners.push(entry)
+  emitMentionTarget()
   return () => {
-    const at = mentioners.lastIndexOf(insert)
-    if (at >= 0) mentioners.splice(at, 1)
+    const at = mentioners.lastIndexOf(entry)
+    if (at >= 0) {
+      mentioners.splice(at, 1)
+      emitMentionTarget()
+    }
   }
+}
+
+/**
+ * 仅在输入区挂载、切换或卸载（onMention 登记变更）时通知；
+ * 不随输入内容、光标移动或流式输出触发。
+ */
+export function subscribeMentionTarget(listener: () => void): () => void {
+  mentionTargetListeners.add(listener)
+  return () => mentionTargetListeners.delete(listener)
+}
+
+/** 无副作用判定当前活跃输入区是否可接收指定会话引用（要求同设备且非会话自身）。 */
+export function canMentionSession(deviceId: string, threadId: string): boolean {
+  const active = mentioners.at(-1)
+  return active?.target ? active.target.canAcceptSession(deviceId, threadId) : false
 }
 
 /**
@@ -204,9 +239,9 @@ export function onMention(insert: Mentioner): () => void {
  * 就什么都不做，返回 false
  */
 export function mentionInComposer(mention: Mention): boolean {
-  const insert = mentioners.at(-1)
-  if (!insert) return false
-  return insert(mention) !== false
+  const active = mentioners.at(-1)
+  if (!active) return false
+  return active.insert(mention) !== false
 }
 
 let images: DraftImages | null = null

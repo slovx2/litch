@@ -1,12 +1,29 @@
 import { mentionTitle } from '@litch/core'
+import { useSyncExternalStore } from 'react'
 import type { ManagerView } from '../../../core/src/model-manager.mts'
 import { requestManagerSettings, requestManagers, requestTasks } from '../app/actions.ts'
 import { reasonOf } from '../app/errors.ts'
 import { markReadScope } from '../app/read.ts'
 import type { Services } from '../app/services.tsx'
 import { showToast } from '../app/toasts.tsx'
-import { mentionInComposer } from '../composer/drafts.ts'
+import { canMentionSession, mentionInComposer, subscribeMentionTarget } from '../composer/drafts.ts'
 import type { Translator } from '../i18n/index.ts'
+
+const NOOP_SUBSCRIBE = () => () => {}
+
+/**
+ * 订阅当前是否有可接收指定会话引用的输入区。
+ * 普通对话传 enabled=false，零订阅且保持既有行为；启用时仅在输入区登记/切换/卸载导致本行布尔值翻转时重渲染。
+ */
+export function useCanMentionSession(
+  enabled: boolean,
+  deviceId: string,
+  threadId: string,
+): boolean {
+  return useSyncExternalStore(enabled ? subscribeMentionTarget : NOOP_SUBSCRIBE, () =>
+    enabled ? canMentionSession(deviceId, threadId) : true,
+  )
+}
 
 export interface ManagerRowDispatchContext {
   channel: Services['channel']
