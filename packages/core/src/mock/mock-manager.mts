@@ -1332,6 +1332,22 @@ export function createMockManagers(host: MockManagerHost) {
       }
     },
     readOnlyNote,
+    managerFor(deviceId: string, threadId: string): ManagerView | null {
+      const data = state(deviceId)
+      const own = data.managers.find((entry) => entry.threadId === threadId)
+      if (own) return own
+      const summary = host.summaries?.(deviceId).find((entry) => entry.id === threadId)
+      const mark = summary ? managerMark(summary) : null
+      return mark ? (data.managers.find((entry) => entry.id === mark.managerId) ?? null) : null
+    },
+    rename(deviceId: string, threadId: string, name: string): void {
+      const data = state(deviceId)
+      const manager = data.managers.find((entry) => entry.threadId === threadId)
+      const board = data.boards.find((entry) => entry.managerId === manager?.id)
+      if (!manager || !board || manager.name === name) return
+      manager.name = name
+      publish(deviceId, manager, board)
+    },
     history(deviceId: string, threadId: string) {
       const history = histories.get(key(deviceId, threadId))
       return history ? copy(history) : undefined

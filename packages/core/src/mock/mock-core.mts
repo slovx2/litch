@@ -2608,6 +2608,8 @@ export function createMockCore(options: MockCoreOptions): MockCore {
   // 会话树：Litch 子会话、提案、回报与唤醒，引擎自己的子代理线程（mock-tree.mts）
   const tree = createMockTree({
     ...(modelRankingEnabled ? { modelRanking: manage.modelRanking } : {}),
+    managerFor: (deviceId, threadId) => managers.managerFor(deviceId, threadId),
+    managerReadOnly: (deviceId, threadId) => managers.readOnlyNote(deviceId, threadId),
     lang,
     setProposalTimer: (run, ms) => scenarioClock.setTimer(run, ms),
     now: () => clock.now(),
@@ -3345,7 +3347,9 @@ export function createMockCore(options: MockCoreOptions): MockCore {
       }
       if (name === 'session.rename') {
         const { deviceId, sessionId, title } = params as Commands['session.rename']['params']
-        updateSummary(deviceId, sessionId, { title: title.trim() })
+        const next = title.trim()
+        updateSummary(deviceId, sessionId, { title: next })
+        managers.rename(deviceId, sessionId, next)
         return {}
       }
       if (name === 'search.titles') {

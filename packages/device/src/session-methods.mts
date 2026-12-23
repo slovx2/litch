@@ -14,7 +14,9 @@ import {
   acceptProposal,
   checkProposalWorktree,
   type ProposalOverrides,
+  parentSettings,
   StartRefused,
+  sameDir,
   startChild,
 } from './session-start.mjs'
 import type { SessionTree } from './session-tree.mjs'
@@ -24,6 +26,13 @@ const optional = (value: unknown, name: string): string | undefined => {
   if (value == null) return undefined
   if (typeof value !== 'string') throw new ProtocolError(-32602, `${name} 必须是字符串`)
   return value || undefined
+}
+
+/** 保留显式空字符串（用于经理根手动 fresh 表示目标默认）；null/undefined 归为 null（继承）。 */
+const optionalAllowEmpty = (value: unknown, name: string): string | null => {
+  if (value == null) return null
+  if (typeof value !== 'string') throw new ProtocolError(-32602, `${name} 必须是字符串`)
+  return value
 }
 
 const flag = (value: unknown, name: string): boolean | undefined => {
@@ -134,20 +143,46 @@ export async function sessionTreeCall(
     case AGY_ACCOUNT_HANDOVER:
       throw new DeviceError('unsupported', '请在 Antigravity 账号页切换当前账号，原会话可继续')
     case SESSION_TREE_METHOD.start: {
+      const parentId = requiredString(fields.parentThreadId, 'parentThreadId')
+      const refusal = tree.managers?.resets.refusal(parentId)
+      if (refusal) throw new ProtocolError(-32600, refusal)
+      if (tree.managers?.resets.held(parentId)) throw tree.managers.resets.busyError()
       const wakeParent = fields.wakeParent
       if (typeof wakeParent !== 'boolean')
         throw new ProtocolError(-32602, 'wakeParent 必须是布尔值')
+      // 手动派出锁定父项目与目录：拒绝不同位置；兼容旧核心携带与当前父会话一致的值，但仍由服务端绑定。
+      if (fields.projectId != null) {
+        if (typeof fields.projectId !== 'string')
+          throw new ProtocolError(-32602, 'projectId 必须是字符串')
+        const parentProjectId = tree.host.workspaces.projectOf(parentId)
+        if (!fields.projectId || fields.projectId !== parentProjectId)
+          throw new ProtocolError(-32602, '手动派子会话不能修改项目，必须沿用父会话项目')
+      }
+      if (fields.cwd != null) {
+        if (typeof fields.cwd !== 'string') throw new ProtocolError(-32602, 'cwd 必须是字符串')
+        if (!fields.cwd)
+          throw new ProtocolError(-32602, '手动派子会话不能修改目录，必须沿用父会话目录')
+        const parentHarness = await tree.owner(parentId)
+        const { config: parentConfig } = await parentSettings(tree, parentId, parentHarness)
+        const parentThread = isObject(parentConfig?.thread) ? parentConfig.thread : null
+        const parentCwd =
+          (typeof parentConfig?.cwd === 'string' && parentConfig.cwd) ||
+          (typeof parentThread?.cwd === 'string' && parentThread.cwd) ||
+          null
+        if (!sameDir(fields.cwd, parentCwd))
+          throw new ProtocolError(-32602, '手动派子会话不能修改目录，必须沿用父会话目录')
+      }
       const { threadId } = await refusedAsInvalid(() =>
         startChild(
           tree,
-          requiredString(fields.parentThreadId, 'parentThreadId'),
+          parentId,
           {
             harness: optional(fields.harness, 'harness') ?? null,
             litchAgyAccountId: optional(fields.litchAgyAccountId, 'litchAgyAccountId') ?? null,
-            model: optional(fields.model, 'model') ?? null,
-            effort: optional(fields.effort, 'effort') ?? null,
-            cwd: optional(fields.cwd, 'cwd') ?? null,
-            projectId: optional(fields.projectId, 'projectId') ?? null,
+            model: optionalAllowEmpty(fields.model, 'model'),
+            effort: optionalAllowEmpty(fields.effort, 'effort'),
+            cwd: null,
+            projectId: null,
             kind: kindOf(fields.kind),
             title: requiredString(fields.title, 'title'),
             prompt: requiredString(fields.prompt, 'prompt'),

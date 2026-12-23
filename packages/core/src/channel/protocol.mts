@@ -1516,8 +1516,10 @@ export interface Commands
   // ---------- 会话树 ----------
   // 这一组要设备服务声明了会话树（DeviceView.sessionTree），没有时以 unsupported 结束（session.agents 除外）。
   /**
-   * 在 parentId 这个会话下面派一个 Litch 子会话（设备上的 litch/session/start）。harness 不给是父会话的，
-   * kind 为 fork 时只能和父会话同一个 harness；workspaceId、cwd 不给跟父会话一样。
+   * 在 parentId 这个会话下面派一个 Litch 子会话（设备上的 litch/session/start）。harness 不给是父会话的
+   *（经理子树默认取 dispatch.harness || manager.harness），kind 为 fork 时只能和父会话同一个 harness；
+   * 项目与目录强制锁定继承父会话（显式传 workspaceId/cwd 会被拒绝，仅保留可选签名兼容旧调用方）。
+   * 经理根手动 fresh 中 model/effort 传 '' 表示本次目标默认，不传则按 dispatch/经理配置继承。
    * 应答时子会话已经建好、第一段话已经发给它；侧栏里它嵌在父会话下面
    */
   'session.spawn': {

@@ -37,6 +37,7 @@ import type {
   SessionView,
 } from '../model.mjs'
 import { modelLimitPreview, rankedModelSelection } from '../model-limit.mjs'
+import type { ManagerView } from '../model-manager.mjs'
 import type {
   AgentThreadView,
   LineageKind,
@@ -95,6 +96,8 @@ const SHORT_PROPOSAL_MS = 8000
 
 export interface MockTreeHost {
   modelRanking?(deviceId: string): ModelRankingSnapshot
+  managerFor?(deviceId: string, threadId: string): ManagerView | null
+  managerReadOnly?(deviceId: string, threadId: string): string | null
   lang: SampleLang
   now(): number
   setTimer(run: () => void, ms: number): () => void
@@ -234,6 +237,9 @@ export function createMockTree(host: MockTreeHost): MockTree {
       origin: LineageOrigin
       wakeParent: boolean
       reply: string | null
+      /** 保留显式 ''（经理根手动 fresh 表示目标默认）与 undefined（继承） */
+      model?: string | undefined
+      effort?: string | undefined
       settings?: Partial<SessionSettings>
       modelSelected?: boolean
       workspaceId?: string
@@ -247,9 +253,27 @@ export function createMockTree(host: MockTreeHost): MockTree {
     },
   ): string => {
     const { deviceId } = parent
-    const harness = deviceHarness(deviceId, options.harness, parent.harness)
+    if (options.origin === 'user') {
+      const readOnly = host.managerReadOnly?.(deviceId, parent.sessionId)
+      if (readOnly) throw new ChannelError('rejected', readOnly)
+    }
+    const manager = host.managerFor?.(deviceId, parent.sessionId) ?? null
+    if (manager && manager.status !== 'active')
+      throw new ChannelError(
+        'rejected',
+        'This manager is ending or has ended; no new line work can start.',
+      )
+    const isManagerRoot = Boolean(manager && manager.threadId === parent.sessionId)
+    const dispatchHarness = manager ? manager.dispatch.harness || manager.harness : null
+    const harness = deviceHarness(deviceId, options.harness ?? dispatchHarness, parent.harness)
     if (options.kind === 'fork' && harness !== parent.harness) {
       throw new ChannelError('rejected', '带着上下文派出的子会话只能和父会话同一个 harness')
+    }
+    if (options.kind === 'fork' && isManagerRoot && harness !== 'claude-code') {
+      throw new ChannelError(
+        'rejected',
+        'This harness cannot replace manager tools when forking a line. Use kind fresh with a self-contained brief.',
+      )
     }
     const permission = options.settings?.permission ?? parent.settings.permission
     const parentRank = permissionRank(parent.settings.permission)
@@ -258,15 +282,49 @@ export function createMockTree(host: MockTreeHost): MockTree {
       throw new ChannelError('rejected', '子会话权限不能高于父会话')
     const target = host.harnesses(deviceId).find((entry) => entry.id === harness)
     const parentSummary = host.summary(deviceId, parent.sessionId)
+    const manualManagerFresh =
+      options.origin === 'user' && isManagerRoot && options.kind === 'fresh'
+    const rawModel = options.model !== undefined ? options.model : options.settings?.model
+    const rawEffort = options.effort !== undefined ? options.effort : options.settings?.effort
+    const explicitDefaultModel = manualManagerFresh && rawModel === ''
+    const explicitDefaultEffort = manualManagerFresh && rawEffort === ''
+    const requestedModel = rawModel || null
+    const requestedEffort = rawEffort || null
+    const matchesDispatch = Boolean(manager && harness === dispatchHarness)
+    const dispatchModel = matchesDispatch ? (manager?.dispatch.model ?? null) : null
+    const dispatchEffort = matchesDispatch ? (manager?.dispatch.effort ?? null) : null
+    const targetDefaults = host.settings(deviceId, harness)
+    const inheritedModel =
+      dispatchModel ||
+      (manager
+        ? harness === manager.harness
+          ? (manager.model ?? (parent.harness === manager.harness ? parent.settings.model : null))
+          : null
+        : harness === parent.harness
+          ? parent.settings.model
+          : null)
+    const resolvedModel = explicitDefaultModel
+      ? targetDefaults.model
+      : (requestedModel ?? inheritedModel ?? targetDefaults.model)
+    const inheritedEffort =
+      dispatchEffort ||
+      (manager
+        ? harness === manager.harness
+          ? (manager.effort ?? (parent.harness === manager.harness ? parent.settings.effort : null))
+          : null
+        : harness === parent.harness
+          ? parent.settings.effort
+          : null)
+    const modelChanged =
+      explicitDefaultModel || (requestedModel !== null && requestedModel !== inheritedModel)
+    const resolvedEffort = explicitDefaultEffort
+      ? targetDefaults.effort
+      : (requestedEffort ??
+        (modelChanged ? targetDefaults.effort : (inheritedEffort ?? targetDefaults.effort)))
     const ranking = host.modelRanking?.(deviceId)
     if (ranking) {
       const parentModel = rankedModelSelection(ranking, parent.harness, parent.settings.model)
-      const childId =
-        options.settings?.model ??
-        (harness === parent.harness
-          ? parent.settings.model
-          : host.settings(deviceId, harness).model)
-      const childModel = rankedModelSelection(ranking, harness, childId)
+      const childModel = rankedModelSelection(ranking, harness, resolvedModel)
       const preview = modelLimitPreview(ranking, parentModel, childModel, {
         deviceId,
         sessionId: parent.sessionId,
@@ -330,9 +388,11 @@ export function createMockTree(host: MockTreeHost): MockTree {
       worktree: null,
     }
     host.addSummary(deviceId, summary)
-    // 和设备进程一样：明说的照办，没说的父会话在工作树里（另给了目录的不算）就开新的，从父会话的分支切
+    // 和设备进程一样：明说的照办，没说的经理照 dispatch.worktree，普通父会话在工作树里（另给了目录的不算）就开新的
     const hostTree = options.cwd ? null : (parentSummary?.worktree ?? null)
-    if (options.worktree ?? hostTree !== null)
+    const wantsWorktree =
+      options.worktree ?? (manager ? manager.dispatch.worktree : hostTree !== null)
+    if (wantsWorktree)
       host.childWorktree(
         deviceId,
         summary.id,
@@ -355,7 +415,13 @@ export function createMockTree(host: MockTreeHost): MockTree {
       items: options.kind === 'fork' ? copy(parent.items) : {},
       requests: [],
       queued: [],
-      settings: { ...host.settings(deviceId, harness), ...options.settings, permission },
+      settings: {
+        ...targetDefaults,
+        ...options.settings,
+        model: resolvedModel,
+        effort: resolvedEffort,
+        permission,
+      },
       usage: null,
       can: host.can(deviceId, harness),
       forkedFrom: null,
@@ -1478,6 +1544,8 @@ export function createMockTree(host: MockTreeHost): MockTree {
       }
       if (name === 'session.spawn') {
         const { deviceId, parentId, ...rest } = params as Commands['session.spawn']['params']
+        if (rest.workspaceId != null || rest.cwd != null)
+          throw new ChannelError('rejected', '手动派子会话不能修改项目或目录')
         const parent = host.view(deviceId, parentId)
         const sessionId = startChild(parent, {
           title: rest.title.trim() || rest.prompt.split('\n')[0]?.slice(0, 40) || '…',
@@ -1488,14 +1556,12 @@ export function createMockTree(host: MockTreeHost): MockTree {
           origin: 'user',
           wakeParent: rest.wakeParent,
           reply: null,
+          ...(rest.model !== undefined ? { model: rest.model } : {}),
+          ...(rest.effort !== undefined ? { effort: rest.effort } : {}),
           settings: {
-            ...(rest.model ? { model: rest.model } : {}),
-            ...(rest.effort ? { effort: rest.effort } : {}),
             ...(rest.permission ? { permission: rest.permission } : {}),
             ...(rest.sandbox ? { permission: PRESET_OF[rest.sandbox] } : {}),
           },
-          ...(rest.workspaceId ? { workspaceId: rest.workspaceId } : {}),
-          ...(rest.cwd ? { cwd: rest.cwd } : {}),
           worktree: rest.worktree ?? null,
         })
         return { sessionId }

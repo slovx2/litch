@@ -472,7 +472,9 @@ async function createChild(
     }
   }
   const manager = parentRestricted ? null : tree.managers?.lines.managerFor(parentId)
-  const harness = spec.harness || manager?.dispatch.harness || manager?.harness || parentHarness
+  const isManagerRoot = Boolean(manager && manager.threadId === parentId)
+  const dispatchHarness = manager ? manager.dispatch.harness || manager.harness : null
+  const harness = spec.harness || dispatchHarness || parentHarness
   if (!tree.host.harnesses().some((source) => source.id === harness))
     throw new StartRefused('invalid', `There is no harness "${harness}" on this device.`)
   if (spec.kind === 'fork' && harness !== parentHarness)
@@ -520,12 +522,17 @@ async function createChild(
   const archivedStart = Boolean(
     spec.suggestionSource && (!tree.host.modelRanking || spec.userPickedModel),
   )
-  const dispatchModel =
-    archivedStart && harness !== (manager?.dispatch.harness || manager?.harness)
-      ? null
-      : manager?.dispatch.model
-  let model =
-    spec.model ||
+  // 经理根手动 fresh：显式 '' 表示本次使用目标默认，缺省（null/undefined）才继承。
+  const manualManagerFresh = origin === 'user' && isManagerRoot && spec.kind === 'fresh'
+  const explicitDefaultModel = manualManagerFresh && spec.model === ''
+  const explicitDefaultEffort = manualManagerFresh && spec.effort === ''
+  const requestedModel = textOf(spec.model)
+  const requestedEffort = textOf(spec.effort)
+  // dispatch.model / dispatch.effort 仅在目标 harness 与有效派线 harness 一致时生效，跨引擎不串旧值。
+  const matchesDispatch = Boolean(manager && harness === dispatchHarness)
+  const dispatchModel = matchesDispatch ? (manager?.dispatch.model ?? null) : null
+  const dispatchEffort = matchesDispatch ? (manager?.dispatch.effort ?? null) : null
+  const inheritedModel =
     dispatchModel ||
     (archivedStart
       ? null
@@ -536,6 +543,7 @@ async function createChild(
             ? parentModel
             : null
         : parentModel)
+  let model = explicitDefaultModel ? null : requestedModel || inheritedModel
   if (tree.host.modelRanking)
     model = await checkChildModel(
       tree,
@@ -545,14 +553,19 @@ async function createChild(
       model,
       spec.userPickedModel === true,
     )
-  const wanted =
-    spec.effort ||
-    manager?.dispatch.effort ||
+  const inheritedEffort =
+    dispatchEffort ||
     (manager
       ? harness === manager.harness
         ? (textOf(managerConfig?.reasoningEffort) ?? manager.effort)
         : null
       : parentEffort)
+  // 改了型号且未显式指定强度时，不盲套上一模型的强度，改用目标模型默认。
+  const modelChanged =
+    explicitDefaultModel || (requestedModel !== null && requestedModel !== inheritedModel)
+  const wanted = explicitDefaultEffort
+    ? null
+    : requestedEffort || (modelChanged ? null : inheritedEffort)
   const effort =
     wanted && (wanted !== parentEffort || model !== parentModel)
       ? await fitEffort(link, model, wanted)
@@ -756,7 +769,7 @@ async function createChild(
 }
 
 /** 两个目录是不是同一个（引擎可能把路径规范化过） */
-function sameDir(given: unknown, wanted: string | null): boolean {
+export function sameDir(given: unknown, wanted: string | null): boolean {
   if (typeof given !== 'string' || !wanted) return false
   if (given === wanted) return true
   try {

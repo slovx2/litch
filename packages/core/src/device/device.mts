@@ -589,19 +589,23 @@ export interface SpawnRequest {
   litchAgyAccountId?: string | undefined
   parentId: string
   harness?: string
+  /** 经理根手动 fresh 传 '' 表示本次目标默认；未传（undefined）则继承。 */
   model?: string
+  /** 经理根手动 fresh 传 '' 表示本次目标默认；未传（undefined）则继承。 */
   effort?: string
+  /** 手动派出已锁定父会话项目，显式传入会被拒绝；仅保留签名兼容旧调用方。 */
   workspaceId?: string
+  /** 手动派出已锁定父会话目录，显式传入会被拒绝；仅保留签名兼容旧调用方。 */
   cwd?: string
   kind: LineageKind
   title: string
   prompt: string
-  /** 任务之前的背景（全新开始时单成一段交给子会话；带上下文的不用）。空的不带 */
+  /** 任务之前的背景（全新开始时才用；带上下文的不用）。空的不带 */
   background?: string
   wakeParent: boolean
   permission?: string
   sandbox?: SandboxLevel
-  /** 要不要自己的工作树。不给照设备的缺省（父会话在设备层工作树里就开新的） */
+  /** 要不要自己的工作树。不给照设备的缺省（经理取 dispatch.worktree，普通父会话在设备层工作树里就开新的） */
   worktree?: boolean
 }
 
@@ -3472,7 +3476,9 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
 
   const spawn = async (request: SpawnRequest): Promise<string> => {
     treeOnly()
-    const projectId = projectOf(request.parentId, request.workspaceId)
+    // 手动派出锁定父会话项目与目录，不再从本机缓存补发 projectId，显式位置参数直接拒绝。
+    if (request.workspaceId != null || request.cwd != null)
+      throw new ChannelError('rejected', '手动派子会话不能修改项目或目录')
     const { threadId } = await guarded(() =>
       link.request(SESSION_TREE_METHOD.start, {
         parentThreadId: request.parentId,
@@ -3483,10 +3489,8 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
         ...(request.background ? { background: request.background } : {}),
         ...(request.harness ? { harness: request.harness } : {}),
         ...(request.litchAgyAccountId ? { litchAgyAccountId: request.litchAgyAccountId } : {}),
-        ...(request.model ? { model: request.model } : {}),
-        ...(request.effort ? { effort: request.effort } : {}),
-        ...(request.cwd ? { cwd: request.cwd } : {}),
-        ...(projectId ? { projectId } : {}),
+        ...(request.model !== undefined ? { model: request.model } : {}),
+        ...(request.effort !== undefined ? { effort: request.effort } : {}),
         ...(request.permission ? { permission: request.permission } : {}),
         ...sandboxParams(request.sandbox),
         ...(request.worktree === undefined ? {} : { worktree: request.worktree }),
