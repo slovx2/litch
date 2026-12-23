@@ -14,7 +14,7 @@
 
 Litch 是桌面客户端加远程连接：用自己的 SSH 直连远程设备，桌面和手机看同一批会话；内置浏览器和 Computer Use；还能让“经理”带着一组 Agent 自己干活。
 
-> **新手实战教程（YouTube，7 分钟）：** [从零在服务器搭好无人值守 AI 开发经理（含任意 AI 自动配置提示词）](https://youtu.be/TtnyL-W_JaM)
+> **新手实战教程（YouTube，8 分钟）：** [从零在服务器搭好无人值守 AI 开发经理（含看板管控、GitHub/飞书实战与任意 AI 配置提示词）](https://youtu.be/Ap0F2bu_ODw)
 
 <p><img src="docs/images/zh/retro-dark-chat.png" width="100%" alt="复古皮肤，深色：对话"></p>
 
