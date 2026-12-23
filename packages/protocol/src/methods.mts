@@ -2,6 +2,7 @@ import type { AcpControlsRequests } from './acp-controls.mjs'
 import type { AgyAccountHandover, AgyAccountSelection } from './agy-accounts.mjs'
 import type { ModelRankingSnapshot, ModelRankingWrite } from './model-ranking.mjs'
 import type { SessionPendingChanged } from './session-pending.mjs'
+import type { UiLanguageSelection } from './tool-summary-language.mjs'
 // 客户端实际会调用的方法、会处理的通知，各自的参数和应答类型。
 // 没列在这里的方法客户端不调用；没列在这里的通知客户端不处理（记日志后丢弃）。
 // 新增一项要在这里登记，核心里才有类型可用。
@@ -381,7 +382,9 @@ export interface ClientRequests extends AcpControlsRequests {
   }
   'thread/unsubscribe': { params: ThreadUnsubscribeParams; result: ThreadUnsubscribeResponse }
   'thread/start': {
-    params: ToHarness<ThreadStartParams & WorktreeStartFields & AgyAccountSelection>
+    params: ToHarness<
+      ThreadStartParams & WorktreeStartFields & AgyAccountSelection & UiLanguageSelection
+    >
     result: ThreadStartResponse
   }
   'thread/name/set': { params: ThreadSetNameParams; result: Record<string, never> }
@@ -414,7 +417,7 @@ export interface ClientRequests extends AcpControlsRequests {
   }
   /** 手动压缩上下文。应答只表示受理了，压缩本身是随后的一个回合 */
   'thread/compact/start': { params: ThreadCompactStartParams; result: ThreadCompactStartResponse }
-  'turn/start': { params: TurnStartParams; result: TurnStartResponse }
+  'turn/start': { params: TurnStartParams & UiLanguageSelection; result: TurnStartResponse }
   'turn/interrupt': { params: TurnInterruptParams; result: Record<string, never> }
   /** 往正在进行的回合里插一句话 */
   'turn/steer': { params: TurnSteerParams; result: TurnSteerResponse }
@@ -653,7 +656,10 @@ export interface ClientRequests extends AcpControlsRequests {
   }
   // 以下是会话树（扩展 sessionTree，见 session-tree.mts）：只有聚合面有，
   // 而且设备信息的 `extensions` 里列了 sessionTree 才能用
-  'litch/session/start': { params: SessionStartParams; result: SessionStartResponse }
+  'litch/session/start': {
+    params: SessionStartParams & UiLanguageSelection
+    result: SessionStartResponse
+  }
   'litch/session/detach': { params: SessionDetachParams; result: Record<string, never> }
   'litch/session/report/set': { params: SessionReportSetParams; result: SessionReportSetResponse }
   'litch/suggestions/list': {
@@ -672,7 +678,10 @@ export interface ClientRequests extends AcpControlsRequests {
     params: SessionProposalListParams
     result: SessionProposalListResponse
   }
-  'litch/sessionProposal/accept': { params: SessionProposalIdParams; result: SessionStartResponse }
+  'litch/sessionProposal/accept': {
+    params: SessionProposalIdParams & UiLanguageSelection
+    result: SessionStartResponse
+  }
   'litch/sessionProposal/checkWorktree': {
     params: { proposalId: string; threadId?: string; cwd?: string }
     result: { available: boolean }

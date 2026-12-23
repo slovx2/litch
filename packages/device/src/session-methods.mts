@@ -9,6 +9,7 @@ import { isQuestionSourceId } from '../../protocol/src/pending-asks.mjs'
 // litch/sessionProposal/markHere 只了结提案、把那句话交回给客户端，由客户端放进自己的输入队列发（看得见、能撤）。
 
 import { SESSION_TREE_METHOD, type SessionLineageKind } from '../../protocol/src/session-tree.mjs'
+import type { UiLanguage } from '../../protocol/src/tool-summary-language.mjs'
 import { ProtocolError, requiredString } from '../../shared/src/protocol-contract.mjs'
 import {
   acceptProposal,
@@ -116,6 +117,7 @@ export async function sessionTreeCall(
   method: string,
   params: unknown,
   declared: boolean,
+  uiLanguage: UiLanguage | null = null,
 ): Promise<unknown> {
   if (!enabled) throw new ProtocolError(-32602, `这台设备的设置里关掉了会话编排，${method} 用不了`)
   const fields = isObject(params) ? params : {}
@@ -192,6 +194,7 @@ export async function sessionTreeCall(
             approvalPolicy: fields.approvalPolicy,
             sandbox: fields.sandbox,
             worktree: flag(fields.worktree, 'worktree') ?? null,
+            ...(uiLanguage ? { uiLanguage } : {}),
           },
           'user',
         ),
@@ -226,7 +229,7 @@ export async function sessionTreeCall(
         return { threadId: settled.startedThreadId }
       const overrides = overridesOf(fields.overrides)
       const { threadId } = await refusedAsInvalid(() =>
-        acceptProposal(tree, id, overrides, 'pending', 'user'),
+        acceptProposal(tree, id, overrides, 'pending', 'user', uiLanguage),
       )
       return { threadId }
     }

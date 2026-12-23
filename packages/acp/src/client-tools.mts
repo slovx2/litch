@@ -34,6 +34,11 @@ import {
 } from '../../protocol/src/client-tools-agy-external.mjs'
 import { withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
 import { isolatedSkills } from '../../protocol/src/restricted-rules.mjs'
+import {
+  isToolSummarySpec,
+  isValidToolSummarySpec,
+  TOOL_SUMMARY_NAMESPACE,
+} from '../../protocol/src/tool-summary-language.mjs'
 import { resolveAutomationTools } from '../../shared/src/automation-tools.mjs'
 import {
   BACKGROUND_SHELL_NAMESPACE,
@@ -131,6 +136,8 @@ export function dynamicToolSpecs(raw: unknown): DynamicToolSpec[] {
     if (value?.type === 'function') add(value, null, '')
     else if (value?.type === 'namespace' && Array.isArray(value.tools)) {
       const namespace = requiredString(value.name, 'namespace.name')
+      if (namespace === TOOL_SUMMARY_NAMESPACE && !isValidToolSummarySpec(value))
+        throw new ProtocolError(-32602, 'litch_tool_summary 只接受内置白名单语言指令且不能包含工具')
       const about = typeof value.description === 'string' ? value.description.trim() : ''
       value.tools.forEach((tool: any, index: number) => {
         add(tool, namespace, index === 0 ? about : '')
@@ -159,12 +166,13 @@ export function dynamicToolSpecs(raw: unknown): DynamicToolSpec[] {
  * 各命名空间的 instructions，按出现的先后用空行隔开，每段前一行 `# Tool instructions: <命名空间>`
  * （和别家入口同一种格式），同一段只放一次；一个都没有是空串
  */
-export function toolInstructions(raw: unknown): string {
+export function toolInstructions(raw: unknown, agent = process.env.CHA_ACP_AGENT ?? 'acp'): string {
   if (!Array.isArray(raw)) return ''
-  raw = resolveAutomationTools(raw, process.env.CHA_ACP_AGENT ?? 'acp')
+  raw = resolveAutomationTools(raw, agent)
   const sections: string[] = []
   for (const value of raw as any[]) {
     if (value?.type !== 'namespace' || typeof value.instructions !== 'string') continue
+    if (isToolSummarySpec(value) && (agent !== 'agy' || !isValidToolSummarySpec(value))) continue
     // 经理设置注释只给设备自己重拼规则用，不交给模型
     const text = withoutSettingsComment(value.instructions).trim()
     const section = text ? `# Tool instructions: ${String(value.name)}\n${text}` : ''
@@ -433,7 +441,7 @@ export class ClientTools {
    */
   remember(threadId: string, raw: unknown): void {
     const specs = dynamicToolSpecs(raw)
-    if (!specs.length && !toolInstructions(raw)) {
+    if (!specs.length && !toolInstructions(raw, this.host.agentId)) {
       this.host.store.deleteMeta?.('dynamicTools', threadId)
       this.cache.delete(threadId)
       return
@@ -616,7 +624,7 @@ export class ClientTools {
   ): Promise<{ servers: StdioMcpServer[]; key: string | null }> {
     const specs = [...dynamicToolSpecs(raw), ...(isolatedSkills(raw) ? [] : this.builtIn)]
     const agyScoped = this.host.agentId === 'agy' && specs.some(agyScopedTool)
-    const instructions = withInstructions ? toolInstructions(raw) : ''
+    const instructions = withInstructions ? toolInstructions(raw, this.host.agentId) : ''
     if (!specs.length && !instructions) return { servers: [], key: null }
     let path: string
     try {

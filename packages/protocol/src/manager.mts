@@ -1,6 +1,7 @@
 import type { AgyAccountSelection } from './agy-accounts.mjs'
 import type { ExternalAnswerSource } from './external-sources.mjs'
 import { MANAGER_POST_METHOD } from './manager-posts.mjs'
+import type { UiLanguageSelection } from './tool-summary-language.mjs'
 // 经理（litchManager）：设备持久化看板，客户端只经协议读写。定义见 protocol/extensions/manager.json。
 // 本文件自包含，不引用 codex.mts。时间一律为 Unix 秒；id 在一块看板内唯一，经理 id 在设备内唯一。
 
@@ -453,7 +454,7 @@ export type ManagerListParams = Record<string, never>
 export interface ManagerListResponse {
   managers: Manager[]
 }
-export interface ManagerCreateParams extends AgyAccountSelection {
+export interface ManagerCreateParams extends AgyAccountSelection, UiLanguageSelection {
   permission?: string | null
   cwd: string
   harness: string

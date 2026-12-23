@@ -407,6 +407,7 @@ export function createCore(options: CoreOptions): Core {
         ? { remoteUpgrade: { version: options.version, platform: remote?.upgrade ?? null } }
         : {}),
       // litch config 只从本机的 harness 来：只有本机设备的连接声明它
+      ...(options.config ? { uiLanguage: options.config.lang } : {}),
       ...(options.config && config.kind === 'local'
         ? {
             config: (input) => executor().run(input.arguments, input),

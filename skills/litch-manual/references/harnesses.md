@@ -252,6 +252,11 @@ Antigravity 接回会话发生 MCP 工具清单重试时，还会记录 `acp.att
 可从已完成的回合分叉。新会话保留到所选回合为止的对话和步骤清单。若旧记录没有回合结束标识，
 或无法核对分叉位置，请改选其他已完成的回合。API key 后端不支持分叉。
 
+**工具摘要语言**：Antigravity 空底座会话会按当前 Litch 界面生效语言（含手机端解析后的系统语言）
+经会话覆盖指令控制工具调用摘要（`toolSummary`）语言：简体中文注入简短中文摘要要求，英文或未知语言不注入，
+切回英文后移除旧指令。仅在新建或用户实际发送（含排队）时作用于对应会话，不改动只读打开的他人会话、
+受限通道或无人值守定时任务；存量固化底座旧会话自动跳过且不打断发送。
+
 **MCP 工具清单接回重试**：Antigravity 订阅会话在发消息、后台唤醒或定时触发前接回会话时，
 若 agy 未在时限内读取 Litch 的 MCP 工具清单，Litch 会在发出消息前撤销旧桥并轮换新服务名，
 按有限退避重试（含首次共最多 4 次，重试预算 30 秒，仅限制退避与是否发起下一次尝试，不含已在途的单次原生接回 RPC 自身超时）。
@@ -262,6 +267,14 @@ Antigravity 接回会话发生 MCP 工具清单重试时，还会记录 `acp.att
 or later when it supports forking and history replay. The new session keeps the conversation and
 plans through that turn. If the turn has no saved end marker or the fork point cannot be verified,
 choose another completed turn. The API key backend does not support forks.
+
+**Tool summary language:** Empty-base Antigravity sessions follow the active Litch UI language
+(including mobile’s resolved system language) via the session overlay to set only tool-call summary
+(`toolSummary`) language: Simplified Chinese injects a short instruction, while English or unknown
+languages inject nothing and remove any previous instruction when switching back to English. Changes
+apply only on creation or user-initiated sends (including queued turns), leaving read-only views,
+restricted channels, and unattended scheduled tasks untouched; legacy fixed-base sessions skip in-place
+updates without failing.
 
 **MCP tool-list attach retries:** Before sending a message, background wake, or scheduled turn to
 an Antigravity subscription session, if agy does not read Litch’s MCP tool list in time, Litch

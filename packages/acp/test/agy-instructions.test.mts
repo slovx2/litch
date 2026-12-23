@@ -11,6 +11,11 @@ import {
   RESUME_TOOLS_CHANGED,
   RESUME_TOOLS_READ,
 } from '../../protocol/src/resume-tools.mjs'
+import {
+  TOOL_SUMMARY_NAMESPACE,
+  TOOL_SUMMARY_ZH_CN,
+  toolSummarySpec,
+} from '../../protocol/src/tool-summary-language.mjs'
 import { AGY_WAIT_RULE } from '../src/agy-shell.mjs'
 import { capabilitiesOf } from '../src/declaration.mjs'
 import { AcpServer } from '../src/server.mjs'
@@ -570,6 +575,133 @@ test('受限技能运行在独立的 AGY 进程，换进程恢复仍禁用默认
     assert.deepEqual(resumed.params.mcpServers, [])
   } finally {
     await s.server.close()
+    await work.restore()
+  }
+})
+
+test('litch_tool_summary 仅允许 agy 白名单短句：拒绝伪造文本与工具，反复中英切换不叠加且切回英文彻底清除', async () => {
+  const work = await isolate()
+  const s = agy(work, APPEND_CAPS)
+  const zhSpec = toolSummarySpec('zh-CN')
+  assert.ok(zhSpec)
+  try {
+    await s.desktop.call('initialize', {
+      capabilities: { litchExtensions: ['threadCapabilities', 'clientTools'] },
+    })
+    // 拒绝未校验的自由文本与带工具的伪造命名空间
+    await assert.rejects(
+      s.desktop.call('thread/start', {
+        cwd: work.cwd,
+        dynamicTools: [
+          {
+            type: 'namespace',
+            name: TOOL_SUMMARY_NAMESPACE,
+            description: 'forged',
+            tools: [],
+            instructions: '任意注入指令',
+          },
+        ],
+      }),
+      /litch_tool_summary/,
+    )
+    await assert.rejects(
+      s.desktop.call('thread/start', {
+        cwd: work.cwd,
+        dynamicTools: [
+          {
+            type: 'namespace',
+            name: TOOL_SUMMARY_NAMESPACE,
+            description: 'forged',
+            tools: [
+              { type: 'function', name: 'x', description: 'x', inputSchema: { type: 'object' } },
+            ],
+            instructions: TOOL_SUMMARY_ZH_CN,
+          },
+        ],
+      }),
+      /litch_tool_summary/,
+    )
+
+    // 无工具会话：英文初始无 -> 切中文一次且不挂 MCP 桥 -> 切回英文清除并保留其他规则 -> 再次中文不叠加
+    const { thread } = await s.desktop.call('thread/start', {
+      cwd: work.cwd,
+      dynamicTools: [PRESENTATION_SPEC],
+    })
+    const initialAppend = (await sent(s, 'session/resume')).at(-1).params._meta.antigravity
+      .systemPrompt.append as string
+    assert.equal(initialAppend.includes(TOOL_SUMMARY_ZH_CN), false)
+    assert.equal(initialAppend.includes(PRESENTATION_RULES), true)
+    assert.deepEqual((await sent(s, 'session/new')).at(-1).params.mcpServers, [])
+    const initialGen = s.server.live.get(thread.id)?.generation
+
+    await s.desktop.call('thread/resume', {
+      threadId: thread.id,
+      dynamicTools: [PRESENTATION_SPEC, zhSpec],
+    })
+    assert.equal(s.server.live.get(thread.id)?.generation, initialGen, '切换语言不换进程')
+    const zhAppend = (await sent(s, 'session/resume')).at(-1).params._meta.antigravity.systemPrompt
+      .append as string
+    assert.equal(zhAppend.split(TOOL_SUMMARY_ZH_CN).length - 1, 1)
+    assert.equal(zhAppend.includes(PRESENTATION_RULES), true)
+    assert.deepEqual((await sent(s, 'session/resume')).at(-1).params.mcpServers, [])
+
+    // 切模型后下轮不丢指令
+    await s.desktop.call('thread/settings/update', { threadId: thread.id, model: 'fake-large' })
+    assert.equal((await turn(s, thread.id, text('hello'))).status, 'completed')
+
+    // 切回英文：彻底移除旧指令且保留其他规则
+    await s.desktop.call('thread/resume', {
+      threadId: thread.id,
+      dynamicTools: [PRESENTATION_SPEC],
+    })
+    const enAppend = (await sent(s, 'session/resume')).at(-1).params._meta.antigravity.systemPrompt
+      .append as string
+    assert.equal(enAppend.includes(TOOL_SUMMARY_ZH_CN), false)
+    assert.equal(enAppend.includes(TOOL_SUMMARY_NAMESPACE), false)
+    assert.equal(enAppend.includes(PRESENTATION_RULES), true)
+
+    // 再次切中文并重复同语言：精确 1 次，重复同语言为 no-op
+    await s.desktop.call('thread/resume', {
+      threadId: thread.id,
+      dynamicTools: [PRESENTATION_SPEC, zhSpec],
+    })
+    const resumesCount = (await sent(s, 'session/resume')).length
+    await s.desktop.call('thread/resume', {
+      threadId: thread.id,
+      dynamicTools: [PRESENTATION_SPEC, zhSpec],
+    })
+    assert.equal((await sent(s, 'session/resume')).length, resumesCount, '同语言重复更新应为 no-op')
+    const zhAgain = (await sent(s, 'session/resume')).at(-1).params._meta.antigravity.systemPrompt
+      .append as string
+    assert.equal(zhAgain.split(TOOL_SUMMARY_ZH_CN).length - 1, 1)
+    assert.deepEqual([...violations], [])
+  } finally {
+    await s.server.close()
+    await work.restore()
+  }
+})
+
+test('非 agy 的 ACP agent 不把 litch_tool_summary 注入指令', async () => {
+  const work = await isolate()
+  const env = { ...work.env, CHA_ACP_AGENT: 'acp', FAKE_ACP_CAPS: APPEND_CAPS }
+  const server = new AcpServer(work.home, env)
+  const desktop = client(server)
+  try {
+    await desktop.call('initialize', {
+      capabilities: { litchExtensions: ['threadCapabilities', 'clientTools'] },
+    })
+    const zhSpec = toolSummarySpec('zh-CN')
+    assert.ok(zhSpec)
+    await desktop.call('thread/start', {
+      cwd: work.cwd,
+      dynamicTools: [PRESENTATION_SPEC, zhSpec],
+    })
+    const created = (await sent(work, 'session/new')).at(-1)
+    const append = created?.params?._meta?.antigravity?.systemPrompt?.append ?? ''
+    assert.equal(String(append).includes(TOOL_SUMMARY_ZH_CN), false)
+    assert.equal(String(append).includes(PRESENTATION_RULES), true)
+  } finally {
+    await server.close()
     await work.restore()
   }
 })

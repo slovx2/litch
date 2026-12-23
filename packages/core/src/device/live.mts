@@ -160,6 +160,14 @@ export interface LiveHost {
    * 返回 null 或空的就不带这个参数
    */
   dynamicTools?(harness: HarnessId | null): unknown[] | null
+  /** 仅当设备声明 uiLanguage 扩展时，返回当前界面生效语言字段。 */
+  uiLanguageField?(): import('../../../protocol/src/tool-summary-language.mjs').UiLanguageSelection
+  /** 仅直连单引擎 agy 时：按当前界面生效语言在发送前同步 litch_tool_summary。 */
+  syncSingleAgyLanguage?(
+    threadId: string,
+    harness: HarnessId | null,
+    created?: boolean,
+  ): Promise<void>
   /** 对面给了这个回合到现在为止的差异（整份）。工作目录不是 git 仓库时，差异面板只有它可看 */
   turnDiff?(sessionId: string, turnId: string, diff: string): void
   /** 设备服务声明了会话树（sessionTree）：载入会话时顺带取它上面等着的提案 */
@@ -1757,6 +1765,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
     const declared = live.view ? presetsOf(live.view.harness, live.id) !== null : false
     const overrides = turnOverrides(sent, declared, live.view?.settings)
     try {
+      await host.syncSingleAgyLanguage?.(live.id, ownerOf(live))
       const { turn } = await withSpeed(
         'turn/start',
         {
@@ -1766,6 +1775,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
             : toInput(message, mentions),
           ...overrides,
           ...(clientId ? { clientUserMessageId: clientId } : {}),
+          ...(host.uiLanguageField?.() ?? {}),
         },
         { timeoutMs: LOAD_TIMEOUT },
       )
@@ -2715,6 +2725,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
             // 归到哪个工作区。这是协议里原有的参数；对面没有工作区这回事时调用方给的是 null
             ...(workspaceId === null ? {} : { projectId: workspaceId }),
             ...(tools && tools.length > 0 ? { dynamicTools: tools as never } : {}),
+            ...(host.uiLanguageField?.() ?? {}),
             // 工作树的短名用第一句话起（设备转成小写短横线串，转不出就只用随机串）
             ...(worktree
               ? {
@@ -2734,6 +2745,7 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
       const { thread } = started
       const live = blank(thread.id)
       const owner = host.harnessFor(thread)
+      await host.syncSingleAgyLanguage?.(thread.id, owner, true)
       host.rememberCapabilities?.(thread)
       const actual = projectSettings(started, presetsOf(owner, thread.id))
       live.pending = settingsDiff(settings, actual)

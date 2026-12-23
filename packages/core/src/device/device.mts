@@ -53,6 +53,13 @@ import {
   TIMED_APPROVALS_EXTENSION,
   type TimedApproval,
 } from '../../../protocol/src/timed-approvals.mjs'
+import {
+  normalizeUiLanguage,
+  UI_LANGUAGE_FIELD,
+  type UiLanguage,
+  type UiLanguageSelection,
+  withToolSummaryLanguage,
+} from '../../../protocol/src/tool-summary-language.mjs'
 import { assertArchiveChildrenStopped } from '../archive.mjs'
 import type { TitleSearchResult } from '../search/model.mjs'
 import { matchTitles } from '../search/titles.mjs'
@@ -334,6 +341,8 @@ export interface DeviceOptions {
    * 只有远程设备给；platform 是 null（手机端）时只显示“比应用旧”
    */
   remoteUpgrade?: { version: string; platform: RemoteUpgradePlatform | null }
+  /** 界面当前生效语言（桌面与手机外壳注入，用于按需附带 litchUiLanguage）。 */
+  uiLanguage?(): UiLanguage | null
   log?(line: string): void
   /** 摘要：对这台设备的请求、它发来的请求、连接状态的变化。每条都添上设备的标识 */
   trace?: CoreTrace
@@ -712,6 +721,13 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
   const { hooks } = options
   const peeks = createPeekCache()
   let readStateSupported = false
+  let uiLanguageSupported = false
+  const singleAgyLangs = new Map<string, UiLanguage>()
+  const uiLanguageField = (): UiLanguageSelection => {
+    if (!uiLanguageSupported) return {}
+    const lang = normalizeUiLanguage(options.uiLanguage?.())
+    return lang ? { [UI_LANGUAGE_FIELD]: lang } : {}
+  }
   const readStates = new Map<string, ThreadReadState>()
   let turnNotices = false
   const log = (line: string) => options.log?.(`[${config.id}] ${line}`)
@@ -2188,6 +2204,8 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     mediaImagesSupported = false
     turnNotices = false
     readStateSupported = false
+    uiLanguageSupported = false
+    singleAgyLangs.clear()
     readStates.clear()
     pathsSupported = false
     if (info) {
@@ -2200,6 +2218,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
         mode = 'full'
         turnNotices = info.device.extensions?.includes(EXTENSION.turnNotices) === true
         readStateSupported = info.device.extensions?.includes(EXTENSION.threadReadState) === true
+        uiLanguageSupported = info.device.extensions?.includes(EXTENSION.uiLanguage) === true
         fileAttachmentsSupported =
           info.device.extensions?.includes(EXTENSION.fileAttachments) === true
         fileDownloadSupported = info.device.extensions?.includes(EXTENSION.fileDownload) === true
@@ -2823,20 +2842,18 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
       toolCalls.turnEnded(sessionId, turnId)
     },
     interrupting: (sessionId) => toolCalls.interrupted(sessionId),
-    dynamicTools(harness) {
-      // 按声明给：引擎在 runtime/info 的 extensions 里报了 clientTools 才带（dsh 不认这个参数；
-      // 还没接上客户端工具的引擎也不报）。没有声明的是更早的适配器，那时只有 dsh 不认
-      const declared = harness === null ? undefined : terms.get(harness)
-      if (declared ? !declared.extensions.includes(EXTENSION.clientTools) : harness === 'dsh') {
-        return null
+    uiLanguageField,
+    async syncSingleAgyLanguage(threadId: string, harness: HarnessId | null, created = false) {
+      if (mode !== 'single' || harness !== 'agy') return
+      const lang = normalizeUiLanguage(options.uiLanguage?.()) ?? 'en'
+      if (created) {
+        singleAgyLangs.set(threadId, lang)
+        return
       }
-      // litch_machine 的说明按会话生成：开头写这个会话在哪台、桌面端是哪台；litch_computer 的说明按桌面的平台挑。
-      // litch_tasks、litch_sessions 的执行方是设备服务自己：设备列了 deviceTasks、声明了会话树就各自带上，
-      // 和这台桌面能执行什么无关（握手时不声明它们，toolNamespaces 里也没有）。
-      // litch_manager 只由设备在建经理时注入，普通会话和子线不能继承。
-      // 最后是呈现风格（不带工具，只有 instructions；原生 codex 不带，client-tools-presentation.mts）
-      // 内置浏览器、Computer Use 在这个 harness 上关着的不带（模型看不到，也省提示词）；调用时还会再查一次
-      return sessionClientTools(
+      if (singleAgyLangs.get(threadId) === lang) return
+      const declared = terms.get(harness)
+      if (declared && !declared.extensions.includes(EXTENSION.clientTools)) return
+      const base = sessionClientTools(
         clientToolSpecs(
           [
             ...toolNamespaces(),
@@ -2854,7 +2871,56 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
           browserActions: true,
         },
         deviceMachineEnabled(toolSettings?.snapshot.values),
-      ) as import('../../../protocol/src/client-tools.mjs').ClientToolNamespaceSpec[]
+      )
+      const dynamicTools = withToolSummaryLanguage(base, lang)
+      try {
+        await link.request('thread/resume', {
+          threadId,
+          excludeTurns: true,
+          dynamicTools,
+        } as never)
+        singleAgyLangs.set(threadId, lang)
+      } catch {
+        // 存量固化底座或旧入口不支持原地覆写时不打断发送。
+      }
+    },
+    dynamicTools(harness) {
+      // 按声明给：引擎在 runtime/info 的 extensions 里报了 clientTools 才带（dsh 不认这个参数；
+      // 还没接上客户端工具的引擎也不报）。没有声明的是更早的适配器，那时只有 dsh 不认
+      const declared = harness === null ? undefined : terms.get(harness)
+      if (declared ? !declared.extensions.includes(EXTENSION.clientTools) : harness === 'dsh') {
+        return null
+      }
+      // litch_machine 的说明按会话生成：开头写这个会话在哪台、桌面端是哪台；litch_computer 的说明按桌面的平台挑。
+      // litch_tasks、litch_sessions 的执行方是设备服务自己：设备列了 deviceTasks、声明了会话树就各自带上，
+      // 和这台桌面能执行什么无关（握手时不声明它们，toolNamespaces 里也没有）。
+      // litch_manager 只由设备在建经理时注入，普通会话和子线不能继承。
+      // 最后是呈现风格（不带工具，只有 instructions；原生 codex 不带，client-tools-presentation.mts）
+      // 内置浏览器、Computer Use 在这个 harness 上关着的不带（模型看不到，也省提示词）；调用时还会再查一次
+      const assembled = sessionClientTools(
+        clientToolSpecs(
+          [
+            ...toolNamespaces(),
+            ...(schedulable ? [CLIENT_TOOL_NAMESPACE.tasks] : []),
+            ...(sessionTree ? [CLIENT_TOOL_NAMESPACE.sessions] : []),
+          ],
+          { machine: machineSpec() },
+        ),
+        harness,
+        switchesOf(harness),
+        {
+          machine: machineSpec(),
+          desktopPlatform: options.tools?.platform?.() ?? null,
+          computerActions: true,
+          browserActions: true,
+        },
+        deviceMachineEnabled(toolSettings?.snapshot.values),
+      )
+      const finalTools =
+        mode === 'single' && harness === 'agy'
+          ? withToolSummaryLanguage(assembled, normalizeUiLanguage(options.uiLanguage?.()))
+          : assembled
+      return finalTools as import('../../../protocol/src/client-tools.mjs').ClientToolNamespaceSpec[]
     },
     sessionTree: () => sessionTree,
     turnDiff: (sessionId, turnId, diff) => diffs.turnDiff(sessionId, turnId, diff),
@@ -3154,7 +3220,22 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
     online: () => online,
     supported: () => managersOn,
     features: () => managerFeatures,
-    request: (method, params) => link.request(method, params),
+    request: (method, params) => {
+      if (
+        method === 'litch/manager/create' &&
+        uiLanguageSupported &&
+        params &&
+        typeof params === 'object'
+      ) {
+        const lang = normalizeUiLanguage(options.uiLanguage?.())
+        if (lang)
+          return link.request(method, {
+            ...(params as Record<string, unknown>),
+            [UI_LANGUAGE_FIELD]: lang,
+          } as never)
+      }
+      return link.request(method, params)
+    },
     fail,
     changed(manager) {
       live.managerStatus(manager.threadId, manager.status)
@@ -3494,6 +3575,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
         ...(request.permission ? { permission: request.permission } : {}),
         ...sandboxParams(request.sandbox),
         ...(request.worktree === undefined ? {} : { worktree: request.worktree }),
+        ...uiLanguageField(),
       }),
     )
     await adoptChild(threadId)
@@ -3974,6 +4056,7 @@ export function createDevice(config: DeviceConfig, options: DeviceOptions): Devi
           proposalId,
           threadId: sessionId,
           ...(Object.keys(changed).length > 0 ? { overrides: changed } : {}),
+          ...uiLanguageField(),
         }),
       )
       // 开始要等会话真的起来：在途时卡片自己显示“正在开始”；做成后建议列表和看板先画成已开始，等设备通知对上

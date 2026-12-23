@@ -2177,7 +2177,7 @@ export class AcpServer {
       ...(this.agentId === 'agy' && !isolatedSkills(raw) && !hasShellRule
         ? [`# Tool instructions: litch_shell\n${AGY_WAIT_RULE}`]
         : []),
-      ...(!stored ? [toolInstructions(raw)] : []),
+      ...(!stored ? [toolInstructions(raw, this.agentId)] : []),
     ].filter(Boolean)
     return { servers, key, meta: systemPromptMeta(instructions.join('\n\n')) }
   }
@@ -2286,7 +2286,8 @@ export class AcpServer {
     const nextRaw = this.clientTools.withAgyExternal(rawDynamicTools)
     const toolsChanged =
       this.clientTools.mcpSignature(prevRaw) !== this.clientTools.mcpSignature(nextRaw)
-    const instructionsChanged = toolInstructions(prevRaw) !== toolInstructions(nextRaw)
+    const instructionsChanged =
+      toolInstructions(prevRaw, this.agentId) !== toolInstructions(nextRaw, this.agentId)
     if (!toolsChanged && !instructionsChanged) return
     if (!this.isOverlaySession(id))
       throw new ProtocolError(
@@ -2701,7 +2702,7 @@ export class AcpServer {
       }
     } else if (meta._meta) {
       // agent 把建会话时带的规矩存进了会话，之后接上不再带（session-instructions.mts）
-      if (toolInstructions(dynamicTools))
+      if (toolInstructions(dynamicTools, this.agentId))
         this.store.setMeta(SYSTEM_PROMPT_META, response.sessionId, true)
       if (this.agentId === 'agy') this.store.setMeta(AGY_SHELL_RULE, response.sessionId, true)
     }

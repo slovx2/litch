@@ -11,6 +11,7 @@ import { MANAGER_NOTIFICATION } from '../../protocol/src/manager.mjs'
 import { MODEL_RANKING_ENABLED } from '../../protocol/src/model-ranking.mjs'
 import { PATH_PICKER_EXTENSION } from '../../protocol/src/path-picker.mjs'
 import { THREAD_READ_STATE } from '../../protocol/src/thread-read-state.mjs'
+import type { UiLanguage } from '../../protocol/src/tool-summary-language.mjs'
 import { protectedAttachmentOwners } from './attachment-active.mjs'
 import { AttachmentRetention } from './attachment-retention.mjs'
 import { registerAutomationGuide } from './automation-guide.mjs'
@@ -343,6 +344,7 @@ export class DeviceServer {
     chromeRouting = true,
     computerRouting = true,
     restricted = false,
+    uiLanguage?: UiLanguage | null,
   ): Record<string, unknown> {
     const values = this.control?.state?.snapshot.values ?? this.options.clientToolSettings
     return prepareSessionTools(params, harness, runtime, native, values, {
@@ -353,6 +355,7 @@ export class DeviceServer {
         this.computerUse?.status.enabled === true &&
         this.computerUse.status.helperPresent === true,
       restricted,
+      ...(uiLanguage !== undefined ? { uiLanguage } : {}),
       desktopNamespaces: restricted
         ? []
         : this.host.clientTools.executors(null).flatMap((peer) => [...peer.clientToolNamespaces]),
@@ -504,7 +507,7 @@ export class DeviceServer {
     info.extensions.push(EXTENSION.fileDownload)
     info.extensions.push(EXTENSION.fileAttachments)
     info.extensions.push(EXTENSION.turnRecovery)
-    info.extensions.push(EXTENSION.turnNotices, EXTENSION.threadReadState)
+    info.extensions.push(EXTENSION.turnNotices, EXTENSION.threadReadState, EXTENSION.uiLanguage)
     this.recovery = new TurnRecoveryObserver({
       check: async (harness, threadId, includeTurns) => {
         const deadline = Date.now() + 5000
@@ -1260,6 +1263,7 @@ export class DeviceServer {
         chromeRouting,
         computerRouting,
         restricted,
+        uiLanguage,
       ) =>
         this.prepareSession(
           params,
@@ -1269,6 +1273,7 @@ export class DeviceServer {
           chromeRouting,
           computerRouting,
           restricted,
+          uiLanguage,
         ),
       restrictedSessions: this.restrictedSessions,
       turnPolicies: this.turnPolicies,

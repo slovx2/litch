@@ -8,6 +8,11 @@ import { clientToolSpecs } from '../../protocol/src/client-tools-specs.mjs'
 import { TASKS_TOOLS } from '../../protocol/src/client-tools-tasks.mjs'
 import { EXTENSION } from '../../protocol/src/device.mjs'
 import { taskCardsSettingKey } from '../../protocol/src/session-tree.mjs'
+import {
+  type UiLanguage,
+  withoutToolSummarySpec,
+  withToolSummaryLanguage,
+} from '../../protocol/src/tool-summary-language.mjs'
 import { installSharedAutomationSkills } from '../../shared/src/automation-skills.mjs'
 import { isAutomationSpec, withAutomationGuide } from '../../shared/src/automation-tools.mjs'
 import { DEVICE_CHROME_GUIDE, DEVICE_COMPUTER_USE_GUIDE } from './automation-guide.mjs'
@@ -83,6 +88,8 @@ export function prepareSessionTools(
     deviceComputerUse?: boolean
     /** 受限会话：彻底硬裁剪 litch_sessions、litch_manager、litch_machine 及全局 IM 工具。 */
     restricted?: boolean
+    /** 仅 agy 非受限新会话：按发起客户端生效语言设置/清除 litch_tool_summary。 */
+    uiLanguage?: UiLanguage | null
   },
 ): Record<string, unknown> {
   if (params.ephemeral === true) return params
@@ -90,7 +97,7 @@ export function prepareSessionTools(
     return params
   let given = Array.isArray(params.dynamicTools) ? params.dynamicTools : []
   if (options.restricted) {
-    const pruned = pruneRestrictedDynamicTools(given)
+    const pruned = withoutToolSummarySpec(pruneRestrictedDynamicTools(given))
     const { dynamicTools: _given, ...rest } = params
     const dynamicTools = sessionClientTools(
       pruned,
@@ -100,7 +107,7 @@ export function prepareSessionTools(
       // 受限会话硬禁止 litch_machine，不随设备全局开关注入。
       false,
     )
-    const clean = pruneRestrictedDynamicTools(dynamicTools)
+    const clean = withoutToolSummarySpec(pruneRestrictedDynamicTools(dynamicTools))
     if (clean.some(isAutomationSpec)) installSharedAutomationSkills()
     if (!clean.length) return rest
     return {
@@ -138,13 +145,17 @@ export function prepareSessionTools(
       ? [TASKS_TOOLS]
       : []),
   ]
-  const dynamicTools = sessionClientTools(
+  const assembled = sessionClientTools(
     tools,
     native ? 'codex' : harness,
     deviceToolSwitches(values, harness),
     null,
     deviceMachineEnabled(values),
   )
+  const dynamicTools =
+    !native && harness === 'agy' && options.uiLanguage != null
+      ? withToolSummaryLanguage(assembled, options.uiLanguage)
+      : assembled
   const { dynamicTools: _given, ...rest } = params
   if (dynamicTools.some(isAutomationSpec)) installSharedAutomationSkills()
   if (!dynamicTools.length) return rest

@@ -10,6 +10,7 @@ import type { DeviceServiceInfo } from './device-service.mjs'
 import type { HarnessFeatures, PermissionPreset } from './harness-capabilities.mjs'
 import { MANAGER_BOARD_TRANSFER_EXTENSION } from './manager.mjs'
 import { MANAGER_ISSUE_CHAT_EXTENSION } from './manager-issue-chat.mjs'
+import { UI_LANGUAGE_EXTENSION } from './tool-summary-language.mjs'
 
 /**
  * 握手时 `capabilities` 里的键：客户端在这里列出自己认识的扩展名，一个扩展一个名字。
@@ -214,6 +215,8 @@ export const EXTENSION = {
   turnRecovery: 'turnRecovery',
   turnNotices: 'turnNotices',
   threadReadState: 'threadReadState',
+  /** 客户端在发起动作请求上按需携带可选界面语言码，仅设备消费（protocol/extensions/ui-language.json）。 */
+  uiLanguage: UI_LANGUAGE_EXTENSION,
   /** 当前这轮启动实际选择的 CLI 入口、版本与来源，不代表下次启动的设置。 */
   harnessRuntime: 'harnessRuntime',
 } as const

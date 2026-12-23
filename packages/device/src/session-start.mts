@@ -32,6 +32,12 @@ import {
   type SessionLineageOrigin,
   type SessionProposal,
 } from '../../protocol/src/session-tree.mjs'
+import {
+  toolSummaryLanguageFromTools,
+  type UiLanguage,
+  withoutToolSummarySpec,
+  withToolSummaryLanguage,
+} from '../../protocol/src/tool-summary-language.mjs'
 import type { Worktree, WorktreeFrom } from '../../protocol/src/worktrees.mjs'
 import { AGY_MANAGED_SHELL_FIELD } from '../../shared/src/device-github-environment.mjs'
 import { ProtocolError } from '../../shared/src/protocol-contract.mjs'
@@ -97,6 +103,8 @@ export interface ChildSpec {
   worktree?: boolean | null
   /** 受限会话派生子任务时显式透传的来源回合策略快照（锁死原发起人身份）。 */
   principalPolicy?: TurnPrincipalPolicy | null
+  /** 仅用户经客户端主动派子会话/接受任务卡时传入的白名单生效语言。 */
+  uiLanguage?: UiLanguage | null
 }
 
 const SANDBOX_RANK: Record<string, number> = {
@@ -211,19 +219,22 @@ export function briefing(
 function childTools(
   tree: SessionTree,
   parentId: string,
+  parentHarness: string,
   harness: string,
   link: EngineLink,
+  uiLanguage?: UiLanguage | null,
 ): unknown[] | null {
   const extensions = Array.isArray(link.runtime?.extensions) ? link.runtime.extensions : []
   if (!extensions.includes(EXTENSION.clientTools)) return null
   if (tree.restricted?.isRestricted(parentId)) {
-    const inherited = pruneRestrictedDynamicTools(tree.store.tools(parentId) ?? []).filter(
-      (spec) => !isPresentationSpec(spec),
-    )
+    const inherited = withoutToolSummarySpec(
+      pruneRestrictedDynamicTools(tree.store.tools(parentId) ?? []),
+    ).filter((spec) => !isPresentationSpec(spec))
     return [...inherited, ...(link.native ? [] : [PRESENTATION_SPEC])]
   }
+  const parentTools = tree.store.tools(parentId) ?? []
   // 呈现风格看子会话建在哪个 harness 上（原生 codex 不带，按设备侧的 link.native 认），不照搬父会话的
-  const inherited = (tree.store.tools(parentId) ?? []).filter(
+  const inherited = withoutToolSummarySpec(parentTools).filter(
     (spec) =>
       !isPresentationSpec(spec) &&
       (!isObject(spec) ||
@@ -238,7 +249,7 @@ function childTools(
   const sessions = sessionTools(tree.host.wrapUp(), taskCards)
   if (manager)
     sessions.instructions = `${sessions.instructions}\n\n${lineInstructions(manager, taskCards)}`
-  return [
+  const assembled = [
     ...inherited,
     ...(manager && tree.managers?.dingtalk?.hasApp(manager.id) ? [DINGTALK_TOOLS] : []),
     ...(tree.host.tasksEnabled?.() &&
@@ -248,6 +259,13 @@ function childTools(
     ...(tree.host.enabled() || manager ? [sessions] : []),
     ...(link.native ? [] : [PRESENTATION_SPEC]),
   ]
+  if (link.native || harness !== 'agy') return assembled
+  const resolvedLang: UiLanguage =
+    uiLanguage ??
+    (parentHarness === 'agy' ? toolSummaryLanguageFromTools(parentTools) : null) ??
+    (manager ? tree.managers?.uiLanguageOf(manager.id) : null) ??
+    'en'
+  return withToolSummaryLanguage(assembled, resolvedLang)
 }
 
 const textOf = (value: unknown): string | null =>
@@ -505,7 +523,7 @@ async function createChild(
     )
   const tools =
     spec.kind === 'fresh' || (!link.native && link.runtime?.engine === 'claude-code')
-      ? childTools(tree, parentId, harness, link)
+      ? childTools(tree, parentId, parentHarness, harness, link, spec.uiLanguage)
       : null
   // 模型、强度没给的取父会话现在的；harness 不同时不带，用那边的默认。父会话自己那一对不用再问
   const same = harness === parentHarness
@@ -891,6 +909,7 @@ export async function acceptProposal(
   overrides: ProposalOverrides = {},
   from: 'pending' | 'chosen' = 'pending',
   actor: 'model' | 'user' = 'model',
+  uiLanguage: UiLanguage | null = null,
 ): Promise<{ threadId: string; harness: string; branch: string | null }> {
   if (tree.accepting.has(proposalId)) throw new ProtocolError(-32602, `提案 ${proposalId} 正在开始`)
   const proposal = tree.pendingProposal(proposalId, from)
@@ -954,6 +973,7 @@ export async function acceptProposal(
       sandbox: overrides.sandbox,
       proposalId: proposal.id,
       worktree: overrides.worktree ?? proposal.worktree ?? null,
+      ...(uiLanguage ? { uiLanguage } : {}),
     },
     'proposal',
   )

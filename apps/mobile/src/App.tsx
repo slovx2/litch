@@ -28,18 +28,18 @@ import { I18nContext, systemLang, translator } from './ui/i18n'
 import { Button } from './ui/kit/controls'
 import { makeTheme, ThemeContext } from './ui/theme'
 
-function useBooted(prefs: Prefs, lang: 'zh-CN' | 'en') {
+function useBooted(prefs: Prefs, lang: 'zh-CN' | 'en', resolveLang: () => 'zh-CN' | 'en') {
   const [booted, setBooted] = useState<Booted | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
-  // 语言只影响模拟核心的示例数据，换语言不重装核心；attempt 变了就是用户点了“重试”
+  // 语言变化不重装核心：正式与夹具核心通过 resolveLang 动态取当前生效语言；attempt 变了就是用户点了“重试”
   // biome-ignore lint/correctness/useExhaustiveDependencies: 见上
   useEffect(() => {
     let cancelled = false
     let current: Booted | null = null
     setBooted(null)
     setError(null)
-    boot(prefs.boot, lang).then(
+    boot(prefs.boot, lang, resolveLang).then(
       (next) => {
         if (cancelled) next.stop()
         else {
@@ -96,9 +96,16 @@ export default function App() {
   const scheme = useColorScheme()
   const isDark = prefs.appearance === 'system' ? scheme === 'dark' : prefs.appearance === 'dark'
   const theme = useMemo(() => makeTheme(prefs.skin, isDark), [prefs.skin, isDark])
+  const prefsRef = useRef(prefs)
+  prefsRef.current = prefs
+  const resolveLang = useCallback(
+    (): 'zh-CN' | 'en' =>
+      prefsRef.current.lang === 'system' ? systemLang() : prefsRef.current.lang,
+    [],
+  )
   const lang = prefs.lang === 'system' ? systemLang() : prefs.lang
   const t = useMemo(() => translator(lang), [lang])
-  const { booted, error, retry } = useBooted(prefs, lang)
+  const { booted, error, retry } = useBooted(prefs, lang, resolveLang)
 
   const navTheme = useMemo<NavTheme>(() => {
     const base = isDark ? DarkTheme : DefaultTheme

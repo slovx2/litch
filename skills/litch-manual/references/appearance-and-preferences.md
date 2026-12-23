@@ -42,7 +42,23 @@ order are adjusted directly in the window, not by these commands.
 
 Settings → Language selects Chinese or English. `scripts/litch look language zh-CN` and
 `scripts/litch look language en` also change the app menu. First launch chooses the system language;
-there is no ongoing “follow system language” choice.
+there is no ongoing “follow system language” choice on desktop (mobile offers a system language option
+that resolves to Chinese or English).
+
+For Antigravity (`agy`) sessions, Litch uses the active UI language (including mobile’s resolved system
+language) to control only tool-call summary language (`toolSummary`) via Antigravity’s session overlay:
+when set to Simplified Chinese (`zh-CN`), Litch adds a short instruction asking for Simplified Chinese
+tool summaries; when set to English (`en`) or an unknown language, nothing is added and switching back
+to English removes the previous instruction. It applies when creating a session/manager/workline or
+sending a turn (including queued sends), without changing user messages, history, replies, or other
+harnesses. Read-only viewing, restricted/IM sessions, and unattended scheduled tasks are not modified.
+Changing the language before sending updates that session’s overlay once (which invalidates its prompt
+cache on that turn); keeping the same language leaves the prompt cache unchanged.
+
+设置 → 语言可选择简体中文或英文（手机端另支持跟随系统，按系统语言解析为简体中文或英文）。对 Antigravity（`agy`）
+会话，Litch 会按当前生效语言经会话覆盖指令仅控制工具调用摘要（`toolSummary`）语言：简体中文下自动附加简短中文摘要要求，
+英文或未知语言不注入，切回英文时会移除旧指令。仅在新建会话/经理/工作线或用户实际发送（含排队发送）时对该会话生效，
+不改动用户消息、历史、最终回复或其他引擎；只读打开会话、受限/IM 会话及无人值守定时任务不受影响。切换语言后下一轮会刷新该会话覆盖指令并重建一次提示缓存，未切换语言时缓存保持稳定。
 
 ## Sending during a turn
 

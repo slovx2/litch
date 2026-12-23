@@ -6,10 +6,15 @@ import {
 } from '../../protocol/src/client-tools-settings.mjs'
 import { TASKS_TOOLS } from '../../protocol/src/client-tools-tasks.mjs'
 import { RESUME_TOOLS_CHANGED, RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
+import {
+  toolSummaryLanguageFromTools,
+  type UiLanguage,
+  withToolSummaryLanguage,
+} from '../../protocol/src/tool-summary-language.mjs'
 import { installSharedAutomationSkills } from '../../shared/src/automation-skills.mjs'
 import { isAutomationSpec } from '../../shared/src/automation-tools.mjs'
 import { attachAutomationGuides } from './session-client-tools.mjs'
-import { isObject } from './wire.mjs'
+import { isObject, UpstreamRpcError } from './wire.mjs'
 
 const refreshed = new Set<string>([
   'litch_automation',
@@ -138,6 +143,57 @@ export class ResumeTools {
     this.pending.set(key, work)
     try {
       return await work
+    } finally {
+      if (this.pending.get(key) === work) this.pending.delete(key)
+    }
+  }
+
+  /**
+   * 仅 agy 用户实际发送（含排队）前调用：在同会话串行队列中仅调整 litch_tool_summary。
+   * 语言未变或为存量固化底座时静默跳过，绝不报错打断发送；不动其他工具与规则。
+   */
+  async syncToolSummary(
+    harness: string,
+    threadId: string,
+    language: UiLanguage,
+    request: Request,
+  ): Promise<void> {
+    if (harness !== 'agy' || !threadId) return
+    const key = `${harness}:${threadId}`
+    const previous = this.pending.get(key)
+    const work = (async () => {
+      await previous?.catch(() => {})
+      if (this.closed) return
+      let snapshot: unknown
+      try {
+        snapshot = await request(RESUME_TOOLS_READ, { threadId })
+      } catch (error) {
+        if (error instanceof UpstreamRpcError && (error.code === -32601 || error.code === -32004))
+          return
+        return
+      }
+      if (!isObject(snapshot) || !Array.isArray(snapshot.dynamicTools)) return
+      if (this.closed) return
+      this.remember(threadId, snapshot, true)
+      // 存量固化底座会话（overlay !== true）不支持原地覆写系统指令，静默跳过不打断发送。
+      if (snapshot.overlay !== true) return
+      const currentLang = toolSummaryLanguageFromTools(snapshot.dynamicTools)
+      if (currentLang === language) return
+      const dynamicTools = withToolSummaryLanguage(snapshot.dynamicTools, language)
+      try {
+        await request('thread/resume', { threadId, excludeTurns: true, dynamicTools })
+      } catch (error) {
+        if (error instanceof UpstreamRpcError && (error.code === -32601 || error.code === -32004))
+          return
+        throw error
+      }
+      if (this.closed) return
+      const applied = await request(RESUME_TOOLS_READ, { threadId }).catch(() => null)
+      if (!this.closed && isObject(applied)) this.remember(threadId, applied, true)
+    })()
+    this.pending.set(key, work)
+    try {
+      await work
     } finally {
       if (this.pending.get(key) === work) this.pending.delete(key)
     }
