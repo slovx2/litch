@@ -44,7 +44,8 @@ export function translator(
   }) as Translator
   t.text = (value) => (typeof value === 'string' ? value : t(value.key, value.args))
   t.said = (value) => (typeof value === 'string' ? value : value[lang])
-  t.harness = (id, name) => (id === 'acp' ? t('harness.otherAcp') : name || id)
+  t.harness = (id, name) =>
+    id === 'acp' ? t('harness.otherAcp') : id === 'workbuddy' ? 'WorkBuddy' : name || id
   t.lang = lang
   return t
 }

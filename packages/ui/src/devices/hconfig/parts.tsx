@@ -288,9 +288,11 @@ export function AttemptView({
             {step.message ? t.said(step.message) : t('hc.auth.openUrl')}
           </span>
           <div className="hc-auth-url">
-            <code className="mono ell" title={step.url}>
-              {step.url}
-            </code>
+            {harness !== 'workbuddy' && (
+              <code className="mono ell" title={step.url}>
+                {step.url}
+              </code>
+            )}
             <button
               type="button"
               className="btn primary"

@@ -8,7 +8,7 @@
   Every device has a name, an id and a **wire color** (英文界面 "Color", 中文「线色」) that tints the
   window when you work on it. See `devices.md`.
 - **Harness.** A coding agent that runs on a device: Claude Code, Codex, Pi, DSH (DeepSeek Harness),
-  OpenCode, Gemini CLI, Qwen Code, or a custom ACP agent. Litch does not bundle harnesses; it uses the
+  OpenCode, WorkBuddy, Gemini CLI, Qwen Code, or a custom ACP agent. Litch does not bundle harnesses; it uses the
   ones installed on each device, with their own sign-in and models. Each harness on each device can be
   Ready, Unavailable (with a reason) or Disabled. See `harnesses.md`.
 - **Device service.** The adapter's resident process on a device. It gathers every harness on that

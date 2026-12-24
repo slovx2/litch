@@ -210,7 +210,7 @@ func (i *installer) run(job *installJob, install *installSpec, resolved string) 
 	if resolved == "" && !install.latestOnly {
 		version, err := fetchLatest(ctx, i.hooks.source.registry, install.npmPackage)
 		if err != nil {
-			failure := latestFailure(err)
+			failure := install.latestFailure(err)
 			i.finish(job, "", &failure)
 			return
 		}
@@ -257,11 +257,18 @@ func (i *installer) run(job *installJob, install *installSpec, resolved string) 
 		i.finish(job, "", &failure)
 		return
 	}
-	installed := probeVersion(ctx, found.path, env)
+	versionCLI := found.path
+	if id == "workbuddy" {
+		versionCLI = workbuddyVersionCLI(found.path)
+	}
+	installed := probeVersion(ctx, versionCLI, env)
 	if installed == "" {
 		failure := both(
 			"安装命令跑完了，但 %s --version 没有给出版本号", "The install command finished, but %s --version gave no version",
 		).with(found.path)
+		if id == "workbuddy" {
+			failure = both("未找到配套的 WorkBuddy 命令行，请重新安装", "WorkBuddy CLI is incomplete. Reinstall WorkBuddy.")
+		}
 		i.finish(job, "", &failure)
 		return
 	}
@@ -321,7 +328,7 @@ func installEnvironment(env []string) []string {
 	result := []string{}
 	for _, entry := range env {
 		name, _, _ := strings.Cut(entry, "=")
-		if !fixed[name] {
+		if !fixed[name] && !strings.EqualFold(name, "CODEBUDDY_API_KEY") {
 			result = append(result, entry)
 		}
 	}
@@ -329,6 +336,10 @@ func installEnvironment(env []string) []string {
 }
 
 func appendLog(job *installJob, line string) {
+	// 包管理器会打印内部包名、路径和注册表地址；安装卡只展示状态与版本。
+	if job.Harness == "workbuddy" {
+		return
+	}
 	if len(line) > installLogLineBytes {
 		line = line[:installLogLineBytes] + "…"
 	}
@@ -449,6 +460,10 @@ func (i *installer) execute(ctx context.Context, job *installJob, path string, a
 	var exitErr *exec.ExitError
 	if errors.As(waitErr, &exitErr) {
 		code = exitErr.ExitCode()
+	}
+	if job.Harness == "workbuddy" {
+		failure := both("WorkBuddy 安装失败，请检查 npm 网络连接和安装目录权限后重试", "WorkBuddy installation failed. Check npm connectivity and install directory permissions, then retry.")
+		return &failure
 	}
 	failure := classifyInstallFailure(job.Log, code)
 	return &failure

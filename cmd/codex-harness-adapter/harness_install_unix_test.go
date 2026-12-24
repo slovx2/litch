@@ -494,3 +494,45 @@ func TestLocateCLI(t *testing.T) {
 		t.Fatal("PATH 里没有 gemini")
 	}
 }
+
+func TestWorkBuddyInstallAndProbe(t *testing.T) {
+	rig := newInstallRig(t, "")
+	rig.env = append(rig.env, "CODEBUDDY_API_KEY=do-not-log")
+	rig.fakeNPM(t, `test "$*" = "install -g @tencent-ai/codebuddy-code@2.191.6" || exit 2
+test -z "$CODEBUDDY_API_KEY" || exit 3
+echo "CodeBuddy do-not-log"
+`+fakeCommand("codebuddy-acp-server", "0.2.0-beta.16")+fakeCommand("codebuddy", "2.191.6"))
+	last := rig.finished(t, rig.start(t, "workbuddy", installTargetVerified))
+	if last.State != installSucceeded || last.Installed == nil || *last.Installed != "2.191.6" || last.Command != "" || len(last.Log) > 0 {
+		t.Fatalf("安装或版本核验失败：%+v", last)
+	}
+	if len(rig.found) != 1 || rig.found[0].path != filepath.Join(rig.bin, "codebuddy-acp-server") {
+		t.Fatal(rig.found)
+	}
+	if harnessNames["workbuddy"] != "WorkBuddy" || specOf("workbuddy").enable != enableWhenInstalled {
+		t.Fatal("WorkBuddy 名称或启用策略不符")
+	}
+	for _, notice := range rig.notices {
+		if notice.Command != "" || len(notice.Log) > 0 {
+			t.Fatal("安装卡泄露内部命令或输出")
+		}
+	}
+}
+
+func TestWorkBuddyLocalBinAndSecrets(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, ".local", "bin")
+	writeScript(t, filepath.Join(bin, "codebuddy"), "echo 2.191.6")
+	env := []string{"HOME=" + root, "PATH=" + t.TempDir(), "CODEBUDDY_API_KEY=private-value"}
+	if _, found := locateCLI("workbuddy", "", env); found {
+		t.Fatal("只有主命令时不能退回旧 ACP 入口")
+	}
+	writeScript(t, filepath.Join(bin, "codebuddy-acp-server"), "exit 2")
+	choices := harnessCLICandidates("workbuddy", "", env)
+	if len(choices) != 1 || !choices[0].Selected || choices[0].Version != "2.191.6" {
+		t.Fatal(choices)
+	}
+	if !secretLikeName.MatchString("CODEBUDDY_API_KEY") {
+		t.Fatal("环境变量密钥不能回显")
+	}
+}

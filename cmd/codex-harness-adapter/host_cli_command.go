@@ -17,6 +17,9 @@ func hostCLIExecutable(path string) string {
 	}
 	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	packages := []string{}
+	if name == "codebuddy" {
+		packages = append(packages, workbuddyInstall.npmPackage)
+	}
 	if name == "npm" {
 		packages = append(packages, "npm")
 	}
@@ -64,7 +67,9 @@ func hostCLIExecutable(path string) string {
 func hostCLICommand(ctx context.Context, path string, env []string, args ...string) *exec.Cmd {
 	path = hostCLIExecutable(path)
 	extension := strings.ToLower(filepath.Ext(path))
-	if extension == ".js" || extension == ".cjs" || extension == ".mjs" {
+	// 官方 npm 包的两个 Node 脚本都没有 .js 后缀。
+	workbuddyScript := runtime.GOOS == "windows" && (filepath.Base(path) == "codebuddy-acp-server" || filepath.Base(path) == "codebuddy")
+	if workbuddyScript || extension == ".js" || extension == ".cjs" || extension == ".mjs" {
 		node := lookPath(envPath(env), "node")
 		return exec.CommandContext(ctx, node, append([]string{path}, args...)...)
 	}

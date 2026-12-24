@@ -10,6 +10,7 @@
 | `dsh` | DSH (DeepSeek Harness) | Experimental |
 | `opencode` | OpenCode | Experimental; uses the user's `opencode` |
 | `gemini` | Gemini CLI | Over ACP; off by default |
+| `workbuddy` | WorkBuddy | 检测到官方命令行后自动启用；可在设备设置中安装 |
 | `qwen` | Qwen Code | Over ACP; off by default |
 | `acp` | Other ACP agent / 其他 ACP Agent | ACP-compatible agents without a dedicated integration, such as Gemini, Qwen, or a custom command; off by default, needs its command in `harness.acp.cliPath` |
 | `agy` | Antigravity | Experimental; API key uses the SDK runtime, subscription uses official `agy acp`; off by default |
@@ -50,6 +51,7 @@ user. Litch has no command for it. Do it yourself with the user's OK, or give th
 | DSH | `npm install -g @deepseek-ai/dsh@0.2.0-rc.2` | 0.2.0-rc.2 | 0.2.0-rc.2 | https://www.npmjs.com/package/@deepseek-ai/dsh |
 | OpenCode | `curl -fsSL https://opencode.ai/install \| bash -s -- --version 1.18.33` (Windows: `npm install -g opencode-ai@1.18.33`) | 1.18.33 | 1.18.0 | https://opencode.ai/docs |
 | Gemini CLI | Official instructions; choose an explicit version before installing | 0.66.0（ACP 冒烟） | none | https://github.com/google-gemini/gemini-cli |
+| WorkBuddy | 设备设置 → WorkBuddy → 运行 → 安装 | 2.191.6 | 2.191.6 | https://www.workbuddy.cn/ |
 | Qwen Code | Official instructions; choose an explicit version before installing | none | none | https://github.com/QwenLM/qwen-code |
 
 - Prefer the verified version. Newer versions usually work too; Litch only needs the minimum and never
@@ -72,6 +74,12 @@ user. Litch has no command for it. Do it yourself with the user's OK, or give th
 the harness. Click the whole harness row to open its page. Runtime settings belong to Litch; the other tabs read and write the
 harness's own config files on that device (shared with its CLI there):
 
+- **WorkBuddy**：进入设备设置 → WorkBuddy → 账号。选择国内版或国际版登录，在浏览器完成授权；
+  可以取消等待，或退出当前命令行账号。此处与 WorkBuddy 桌面应用的登录相互独立。
+  账号页只检查本地凭据是否存在，不验证有效期或额度。授权回调需要端口转发时，请在电脑上登录。
+  也可设置 API Key 并选择区域。退出可清除在此保存的密钥；环境变量提供的密钥需在原处清除。
+  新增自定义服务商时填写完整的聊天接口地址、模型 ID 和密钥。每个条目对应一个模型，写入官方用户级模型配置。
+  切换后下次请求使用新配置；删除当前服务商前请先切换。运行页仅显示版本，隐藏底层命令路径。
 - **Claude Code 账号与网关并用**：另配 API key 不会隐藏已配置的官方账号模型。
   Claude Code 2.1.312 起不再从项目的 `.claude/settings.json` 或 `settings.local.json` 读取
   claude.ai 登录凭据；请在设备的启动环境、用户级设置或 Litch 的账号设置中配置。

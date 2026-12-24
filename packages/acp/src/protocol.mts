@@ -113,6 +113,8 @@ export async function dispatch(s: AcpServer, peer: RpcPeer, method: string, p: a
     ].includes(method)
   )
     throw new ProtocolError(-32004, 'ACP 子会话不允许此操作')
+  if (s.workbuddy && method.startsWith('litch/harness/'))
+    return s.workbuddy.request(peer, method, p)
   if (method.startsWith('litch/acp/')) {
     if (!s.declared.get(peer.id)?.has(EXTENSION.acpControls))
       throw new ProtocolError(-32602, '需要声明 acpControls 扩展')

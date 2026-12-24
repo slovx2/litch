@@ -46,6 +46,7 @@ const NEW_HARNESSES: [string, string][] = [
   ['qwen', 'disabled'],
   ['acp', 'disabled'],
   ['agy', 'disabled'],
+  ['workbuddy', 'notInstalled'],
 ]
 /** 这里起不来的入口，给不出 ssh 配置片段 */
 const NOT_RUNNING = ['dsh', ...NEW_HARNESSES.map(([id]) => id)]
@@ -337,6 +338,7 @@ test('真的主进程加真的设备进程加假的运行时：一条聚合面�
           ['Qwen Code', 'QW'],
           ['Other ACP agent', 'AC'],
           ['Antigravity', 'AG'],
+          ['WorkBuddy', 'WB'],
           ['Codex', 'CX'],
         ],
       )
@@ -392,6 +394,7 @@ test('真的主进程加真的设备进程加假的运行时：一条聚合面�
         qwen: 'idle',
         acp: 'idle',
         agy: 'idle',
+        workbuddy: 'idle',
       })
       assert.equal(alive(before.pid), false, '原来的运行时进程停掉了')
       const after = await runtimeEnv(client as TestClient, 'pi', 'FIXTURE_MARK')

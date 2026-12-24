@@ -86,7 +86,9 @@ export function HarnessSettingsPage({ device, harnessId, initialTab, onBack, onC
   const ready = view !== undefined && view !== 'error' && view.supported === true
   const catalog = ready && view.config.data?.modelCatalog === true
   const tabs = TABS.filter((one) =>
-    one === 'runtime' ? device.manageable : ready && (one !== 'models' || catalog),
+    one === 'runtime'
+      ? device.manageable
+      : ready && (harnessId === 'workbuddy' ? one === 'accounts' : one !== 'models' || catalog),
   )
   // 模型标签没了（重读后说没有了）：回到配置
   const shown: Tab = tabs.includes(tab) ? tab : (tabs[0] ?? 'config')

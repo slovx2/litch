@@ -26,9 +26,10 @@ test('参数按空白切开，双引号里的不切，\\" 是字面的引号', (
   assert.deepEqual(splitArgs(''), [])
 })
 
-test('三个标识的预设与环境变量', () => {
+test('各标识的预设与环境变量', () => {
   assert.deepEqual(presets, {
     gemini: { command: 'gemini', args: ['--acp'] },
+    workbuddy: { command: 'codebuddy-acp-server', args: [] },
     qwen: { command: 'qwen', args: ['--acp'] },
     agy: { command: 'agy', args: ['acp'] },
     acp: { command: '', args: [] },

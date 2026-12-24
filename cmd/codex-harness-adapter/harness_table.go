@@ -80,6 +80,10 @@ var harnessTable = []harnessSpec{
 		// 这里检测订阅使用的官方 CLI；SDK runtime 仍由引擎按需安装，不使用这个路径。
 		commands: []string{"agy"}, fallbacks: []string{filepath.Join(".local", "bin", "agy")}, install: agyInstall,
 	},
+	{
+		id: "workbuddy", pkg: "acp", portFlag: "workbuddy-port", defaultPort: 7339, cliVariable: "CHA_WORKBUDDY_CLI", homeVariable: "CHA_WORKBUDDY_HOME",
+		fallbacks: []string{filepath.Join(".local", "bin", "codebuddy-acp-server")}, enable: enableWhenInstalled, acp: true, install: workbuddyInstall,
+	},
 	{id: nativeCodex, commands: []string{"codex"}, enable: enableWhenInstalled, native: true, install: codexInstall},
 }
 

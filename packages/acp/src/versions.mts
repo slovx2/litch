@@ -8,7 +8,7 @@ import type { Catalog } from './catalog.mjs'
 import { type AgentCapabilities, declarationFor } from './declaration.mjs'
 
 // acpProtocol：ACP 的协议版本（initialize 里的 protocolVersion，是个整数），只认这一个，
-// 和 protocol/versions.json 的 acpProtocol 一致（有测试核对）。ACP 不查 agent 自己的 CLI 版本：
+// 和 protocol/versions.json 的 acpProtocol 一致（有测试核对）。WorkBuddy 另检查官方包的最低版本，其他 ACP 不查 CLI 版本：
 // 能不能接只看握手时协议版本对不对、报了哪些能力。
 export const versions = {
   protocol: CODEX_PROTOCOL_VERSION,

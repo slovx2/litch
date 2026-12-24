@@ -16,7 +16,10 @@ const prefixes = new Map<string, { at: number; path: string }>()
 const VERSION = /\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?/
 
 export function cliCommand(path: string, args: string[]): string[] {
-  return /\.[cm]?js$/.test(path) ? [process.execPath, path, ...args] : [path, ...args]
+  return /\.[cm]?js$/.test(path) ||
+    (process.platform === 'win32' && /[\\/]codebuddy-acp-server$/.test(path))
+    ? [process.execPath, path, ...args]
+    : [path, ...args]
 }
 
 /** 只缓存同一路径、大小与修改时间的结果；链接改向和原地更新都会重新探测。 */
@@ -126,7 +129,11 @@ function executable(root: string, npmPackage: string, entry: string): string | u
       accessSync(candidate, constants.X_OK)
       const path = realpathSync(candidate)
       if (!statSync(path).isFile()) continue
-      if (process.platform === 'win32' && !['.exe', '.js', '.cjs', '.mjs'].includes(extname(path)))
+      if (
+        process.platform === 'win32' &&
+        !['.exe', '.js', '.cjs', '.mjs'].includes(extname(path)) &&
+        !(npmPackage === '@tencent-ai/codebuddy-code' && /[\\/]codebuddy-acp-server$/.test(path))
+      )
         continue
       return path
     } catch {}
@@ -189,8 +196,14 @@ export function hostCliCandidates(
     .map((dir) => join(dir, command))
   const home = env.HOME || env.USERPROFILE
   const fallback =
-    command === 'claude' ? '.local' : command === 'opencode' ? '.opencode' : undefined
+    command === 'claude' || command === 'codebuddy-acp-server'
+      ? '.local'
+      : command === 'opencode'
+        ? '.opencode'
+        : undefined
   if (home && fallback) roots.push(join(home, fallback, 'bin', command))
+  if (command === 'codebuddy-acp-server' && process.platform === 'darwin')
+    roots.push(join('/opt/homebrew/bin', command))
   const bin = globalBin(env)
   if (bin) roots.push(join(bin, command))
   const paths = new Set<string>()

@@ -101,6 +101,7 @@ func usage() string {
 			"单入口端口: --harness %[2]s --port PORT\n"+
 			"实验入口 dsh（DeepSeek Harness）: 检测到本机装有 dsh 时随全部启动，没装时不提示\n"+
 			"OpenCode: 检测到本机装有 opencode（PATH 里，或 ~/.opencode/bin/opencode）时随全部启动，没装时不提示；可用 CHA_OPENCODE_CLI 指定路径\n"+
+			"WorkBuddy: 检测到已安装时自动启用，可在 Litch 的设备设置中安装和管理账号\n"+
 			"ACP（Gemini CLI、Qwen Code、自填命令的 acp）: 默认不启用，在 Litch 的设置里打开；命令和参数可用 CHA_<标识>_CLI、CHA_<标识>_ARGS 覆盖，acp 必须给 CHA_ACP_CLI\n"+
 			"原生 Codex: 检测到本机装有 codex 时启用（在 Litch 的设置里可以关掉），用它起一个 app-server，只经聚合面提供，没有 SSH 入口\n"+
 			"公共选项: --home DIR --node PATH --root DIR\n"+
@@ -122,6 +123,7 @@ func usage() string {
 			"Port for a single entry: --harness %[2]s --port PORT\n"+
 			"Experimental dsh entry (DeepSeek Harness): started with the others when dsh is installed; silent when it is not\n"+
 			"OpenCode: started with the others when opencode is installed (on PATH, or ~/.opencode/bin/opencode); silent when it is not; set CHA_OPENCODE_CLI to point to it\n"+
+			"WorkBuddy: enabled when installed; install it and manage accounts in Litch device settings\n"+
 			"ACP (Gemini CLI, Qwen Code, and acp with a command of your own): off by default, turn them on in Litch's settings; override the command and arguments with CHA_<ID>_CLI and CHA_<ID>_ARGS; acp needs CHA_ACP_CLI\n"+
 			"Native Codex: on when codex is installed on this machine (it can be turned off in Litch's settings); an app-server is started with it, offered through the aggregate endpoint only, with no SSH entry\n"+
 			"Common options: --home DIR --node PATH --root DIR\n"+

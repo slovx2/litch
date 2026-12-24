@@ -100,9 +100,10 @@ const KNOWN: Record<string, { id: string; name: string; badge: string }> = {
   'claude-code': { id: 'claude', name: 'Claude Code', badge: 'CC' },
   pi: { id: 'pi', name: 'Pi', badge: 'PI' },
   dsh: { id: 'dsh', name: 'dsh', badge: 'DS' },
-  // 下面四个都自报显示名和徽标，这里只是兜底，和 packages/protocol/src/harness-identity.json 一致
+  // 下面几个都自报显示名和徽标，这里只是兜底，和 packages/protocol/src/harness-identity.json 一致
   opencode: { id: 'opencode', name: 'OpenCode', badge: 'OC' },
   gemini: { id: 'gemini', name: 'Gemini CLI', badge: 'GE' },
+  workbuddy: { id: 'workbuddy', name: 'WorkBuddy', badge: 'WB' },
   qwen: { id: 'qwen', name: 'Qwen Code', badge: 'QW' },
   acp: { id: 'acp', name: 'ACP', badge: 'AC' },
 }
@@ -196,7 +197,7 @@ export function harnessFromInfo(info: HarnessInfo): HarnessView {
     badge: info.badge || info.id.slice(0, 2).toUpperCase(),
     state: info.available ? 'ready' : downState(down?.kind),
     version: info.version,
-    ...(info.cli ? { cli: { ...info.cli } } : {}),
+    ...(info.cli && info.id !== 'workbuddy' ? { cli: { ...info.cli } } : {}),
     reason: info.available ? null : phrase(UNAVAILABLE[down?.kind ?? ''] ?? 'harness.unavailable'),
     // 握手时声明过 deviceSettings 的连接，适配器主进程给的原因带着两种语言的版本：有就用它，界面按语言挑
     detail: down?.text ? bilingual(down.text) : down?.message || null,
