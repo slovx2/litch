@@ -51,6 +51,8 @@ import { TurnOrigin } from '../background/TurnOrigin.tsx'
 import { ChildRequests, DelegatedHistory } from '../composer/ChildRequests.tsx'
 import { Dock, Requests } from '../composer/Dock.tsx'
 import { PendingQuestions } from '../composer/PendingQuestions.tsx'
+import { AccountAction } from '../embed/AccountAction.tsx'
+import { useEmbed } from '../embed/context.ts'
 import { GoalReached } from '../goal/GoalReached.tsx'
 import type { MessageKey, Translator } from '../i18n/index.ts'
 import { useRailHasTodo } from '../rail/rail-state.ts'
@@ -475,12 +477,12 @@ const Turn = memo(function Turn({
             />
           )
         })}
-        {/* 回合级的出错框只给失败的回合（官方桌面端也是这样）：被打断的回合对面就算带了一句错误
-          （旧版 Claude Code 入口带过 interrupted），也只在结尾写“已中断”，不画红框 */}
-        {turn.status === 'failed' && turn.error ? (
+        {/* 不可重试的通知可能先到。中断与成功都不保留临时错误。 */}
+        {(running || turn.status === 'failed') && turn.error ? (
           <div className="errbox" data-search-item={`search-error:${turnId}`}>
             {isClaudeRefusalError(turn.error) ? <strong>{t('turn.claudeRefusal')}</strong> : null}
             <DiagnosticText text={claudeRefusalDetail(turn.error)} />
+            <AccountAction harness={meta?.harness} message={turn.error} issue={turn.accountIssue} />
           </div>
         ) : null}
         {running && turn.recovery ? <Recovery {...ref} turn={turn} /> : null}
@@ -501,6 +503,13 @@ const Turn = memo(function Turn({
             <span>{t('turn.working', { name: nameOf(device, meta?.harness ?? '', t) })}</span>
             <TurnElapsed since={turn.startedAt} />
             {retry ? <span className="running-retry">{retryText(retry, t)}</span> : null}
+            {retry ? (
+              <AccountAction
+                harness={meta?.harness}
+                message={retry.message}
+                issue={retry.reason === 'rateLimit' ? 'limit' : null}
+              />
+            ) : null}
           </div>
         ) : (
           <div className="turn-foot" data-anchor={`t:${turnId}`}>
@@ -628,6 +637,7 @@ function useTurnWindow(
 
 /** 对话区：只在显示期间订阅这个会话，切走就退订 */
 export function Transcript({ deviceId, sessionId, footer, onOpen, aside }: TranscriptProps) {
+  const embed = useEmbed()
   const { replica } = useServices()
   // 读取失败后点“重试”：把订阅关掉再开一次
   const [attempt, setAttempt] = useState(0)
@@ -714,8 +724,8 @@ export function Transcript({ deviceId, sessionId, footer, onOpen, aside }: Trans
     (device: string, session: string, origin: Element | null) =>
       device === deviceId &&
       session === sessionId &&
-      (origin?.closest('.aside-view, .agents-view') ?? null) ===
-        (scroll.scrollerRef.current?.closest('.aside-view, .agents-view') ?? null),
+      (origin?.closest('.aside-view, .agents-view, .litch-chat') ?? null) ===
+        (scroll.scrollerRef.current?.closest('.aside-view, .agents-view, .litch-chat') ?? null),
     [deviceId, sessionId, scroll.scrollerRef],
   )
   useEffect(
@@ -793,8 +803,9 @@ export function Transcript({ deviceId, sessionId, footer, onOpen, aside }: Trans
       )
         return
       const active = event.target instanceof Element ? event.target : null
-      const owner = active?.closest('.aside-view, .agents-view') ?? null
-      const mine = scroll.scrollerRef.current?.closest('.aside-view, .agents-view') ?? null
+      const owner = active?.closest('.aside-view, .agents-view, .litch-chat') ?? null
+      const mine =
+        scroll.scrollerRef.current?.closest('.aside-view, .agents-view, .litch-chat') ?? null
       if (owner !== mine || (active?.closest('.side') && !mine)) return
       if (active?.closest('.terminal-slot, .xterm, dialog[open], [role="dialog"]')) return
       event.preventDefault()
@@ -912,13 +923,13 @@ export function Transcript({ deviceId, sessionId, footer, onOpen, aside }: Trans
                       />
                     ) : null}
                     {turnIds && !failure && aside ? aside.lead : null}
-                    {turnIds && !failure && !aside ? (
+                    {turnIds && !failure && !aside && embed?.profile !== 'consumer' ? (
                       <>
                         <ForkedFrom deviceId={deviceId} sessionId={sessionId} onOpen={onOpen} />
                         <LineageBar deviceId={deviceId} sessionId={sessionId} onOpen={onOpen} />
                       </>
                     ) : null}
-                    {turnIds && !failure ? (
+                    {turnIds && !failure && !embed ? (
                       <TaskNote deviceId={deviceId} sessionId={sessionId} />
                     ) : null}
                     <DelegatedHistory deviceId={deviceId} sessionId={sessionId} />
@@ -927,6 +938,7 @@ export function Transcript({ deviceId, sessionId, footer, onOpen, aside }: Trans
                         <span>
                           {t('transcript.loadFailed', { reason: failureText(failure, t) })}
                         </span>
+                        <AccountAction harness={listed?.harness} message={failure.message} />
                         <button
                           type="button"
                           className="mini"

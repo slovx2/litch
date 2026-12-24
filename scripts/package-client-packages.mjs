@@ -1,6 +1,6 @@
 // 将 @litch/protocol 与 @litch/core 打包为外部宿主可消费的 tarball，并输出 SHA-256 清单与发布清单。
 //
-//   node scripts/package-client-packages.mjs [--out 目录] [--only protocol|core] [--no-build]
+//   node scripts/package-client-packages.mjs [--out 目录] [--only protocol|core|chat-ui] [--with-chat] [--no-build]
 //
 // 产物：
 //   litch-protocol-<版本>.tgz
@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { buildChatPackage, chatPackage } from './build-chat-ui.mjs'
 import { buildClientPackages, CLIENT_PACKAGES } from './build-client-packages.mjs'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
@@ -87,18 +88,23 @@ export async function packageClientPackages({
   outDir = join(repo, '.artifacts', 'client-packages'),
   only,
   skipBuild = false,
+  withChat = false,
 } = {}) {
   const resolvedOut = resolve(outDir)
   mkdirSync(resolvedOut, { recursive: true })
   const rootManifest = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'))
+  const available = [...CLIENT_PACKAGES, chatPackage]
   const specs = only
-    ? CLIENT_PACKAGES.filter((spec) => spec.key === only || spec.name === only)
-    : CLIENT_PACKAGES
+    ? available.filter((spec) => spec.key === only || spec.name === only)
+    : withChat
+      ? available
+      : CLIENT_PACKAGES
   if (specs.length === 0) {
-    throw new Error(`不认识的包名：${only}（可选 protocol、core）`)
+    throw new Error(`不认识的包名：${only}（可选 protocol、core、chat-ui）`)
   }
   if (!skipBuild) {
-    buildClientPackages({ only })
+    if (specs.some((spec) => spec !== chatPackage)) buildClientPackages({ only })
+    if (specs.includes(chatPackage)) buildChatPackage()
   }
 
   const packages = []
@@ -161,6 +167,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const result = await packageClientPackages({
     outDir: option('--out') ?? join(repo, '.artifacts', 'client-packages'),
     only: option('--only'),
+    withChat: process.argv.includes('--with-chat'),
     skipBuild: process.argv.includes('--no-build'),
   })
   for (const item of result.packages) {

@@ -589,7 +589,7 @@ function sameHarnesses(a: SessionHarnesses, b: SessionHarnesses): boolean {
 export function createReplica(
   channel: CoreChannel,
   activity?: SidebarActivity,
-  options: { globalPins?: boolean } = {},
+  options: { globalPins?: boolean; conversationDeviceId?: string } = {},
 ): Replica {
   const store = new KeyedStore()
   const decisionListeners = new Set<(manager: ManagerView, decision: ManagerDecisionView) => void>()
@@ -1204,11 +1204,18 @@ export function createReplica(
       const before = store.get<DeviceView>(keys.device(op.device.id))
       store.set(keys.device(op.device.id), op.device)
       if (!ids.includes(op.device.id)) store.set(keys.devices, [...ids, op.device.id])
-      watchSidebar(op.device.id)
-      watchTerminals(op.device.id)
-      watchTasks(op.device.id)
-      watchSuggestions(op.device.id)
-      watchManagers(op.device.id)
+      // 嵌入对话只需目标设备的会话摘要、项目根和提及候选，不启动其他桌面面板。
+      if (
+        options.conversationDeviceId === undefined ||
+        options.conversationDeviceId === op.device.id
+      )
+        watchSidebar(op.device.id)
+      if (options.conversationDeviceId === undefined) {
+        watchTerminals(op.device.id)
+        watchTasks(op.device.id)
+        watchSuggestions(op.device.id)
+        watchManagers(op.device.id)
+      }
       // 断了又连上：正看着的文件树重新对一遍（断着的时候取的都是“没连上”）
       if (before && before.connection !== 'online' && op.device.connection === 'online') {
         files.reconnected(op.device.id)
@@ -1296,6 +1303,7 @@ export function createReplica(
             status: op.status,
             durationMs: op.durationMs,
             ...(op.error === undefined ? {} : { error: op.error }),
+            ...(op.accountIssue === undefined ? {} : { accountIssue: op.accountIssue }),
             ...(op.origin === undefined ? {} : { origin: op.origin }),
           })
         return
@@ -1451,24 +1459,27 @@ export function createReplica(
         },
       )
       // 本机整理：所有窗口订阅同一份，核心写完推过来
-      const stopOrganizer = channel.subscribe(
-        { kind: 'organizer' },
-        {
-          snapshot(view: OrganizerView) {
-            store.set(keys.organizer, view)
-          },
-          delta(ops: OrganizerOp[]) {
-            const last = ops.at(-1)
-            if (last) store.set(keys.organizer, last.view)
-          },
-        },
-      )
+      const stopOrganizer =
+        options.conversationDeviceId !== undefined
+          ? undefined
+          : channel.subscribe(
+              { kind: 'organizer' },
+              {
+                snapshot(view: OrganizerView) {
+                  store.set(keys.organizer, view)
+                },
+                delta(ops: OrganizerOp[]) {
+                  const last = ops.at(-1)
+                  if (last) store.set(keys.organizer, last.view)
+                },
+              },
+            )
       return () => {
         stopActivity?.()
         activity?.view(null)
         activity?.flush()
         stopApp()
-        stopOrganizer()
+        stopOrganizer?.()
         for (const deviceId of [...sidebars.keys()]) dropSidebar(deviceId)
       }
     },

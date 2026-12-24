@@ -1,6 +1,7 @@
 import { memo, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { Check, Close, Icon } from '../app/icons.tsx'
+import { useEmbed } from '../embed/context.ts'
 import { drawMermaid, firstLine, useLook } from './mermaid.ts'
 import { SearchCodeContext } from './search/context.ts'
 
@@ -28,6 +29,7 @@ export const MermaidBlock = memo(function MermaidBlock({
 }: MermaidBlockProps) {
   const t = useT()
   const look = useLook(bounded)
+  const root = useEmbed()?.root
   const [source, setSource] = useState(false)
   const searchSource = useContext(SearchCodeContext)
   const [zoomed, setZoomed] = useState(false)
@@ -39,14 +41,14 @@ export const MermaidBlock = memo(function MermaidBlock({
   useEffect(() => {
     if (open) return
     let alive = true
-    drawMermaid(text, look, bounded).then(
+    drawMermaid(text, look, bounded, root).then(
       (svg) => alive && setDrawn({ look, text, svg }),
       (error: unknown) => alive && setDrawn({ look, text, error: firstLine(error) }),
     )
     return () => {
       alive = false
     }
-  }, [text, look, open, bounded])
+  }, [text, look, open, bounded, root])
 
   // 换了外观、正在重画时先留着上一张，免得块的高度来回跳
   const current = !open && drawn?.text === text ? drawn : null

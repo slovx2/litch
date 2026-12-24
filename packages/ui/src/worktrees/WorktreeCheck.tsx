@@ -3,6 +3,7 @@
 import { type DeviceView, keys } from '@litch/core'
 import { useT } from '../app/appearance.ts'
 import { useKey } from '../app/services.tsx'
+import { useEmbed } from '../embed/context.ts'
 
 export function WorktreeCheck({
   deviceId,
@@ -16,8 +17,7 @@ export function WorktreeCheck({
   onChange: (checked: boolean) => void
 }) {
   const t = useT()
-  const device = useKey<DeviceView>(keys.device(deviceId))
-  if (!device?.worktrees) return null
+  if (!useWorktreesOn(deviceId)) return null
   return (
     <label className="wt-check" title={t('worktree.check.hint')}>
       <input
@@ -33,5 +33,8 @@ export function WorktreeCheck({
 }
 
 /** 设备能不能建工作树：能的话卡片上的开关算数，按钮把它带上 */
-export const useWorktreesOn = (deviceId: string): boolean =>
-  useKey<DeviceView>(keys.device(deviceId))?.worktrees === true
+export function useWorktreesOn(deviceId: string): boolean {
+  const embed = useEmbed()
+  const device = useKey<DeviceView>(keys.device(deviceId))
+  return embed?.profile !== 'consumer' && device?.worktrees === true
+}

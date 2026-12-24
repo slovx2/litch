@@ -16,6 +16,9 @@ When an ACP agent provides a command summary, desktop and phone show that summar
 
 Claude 明确返回安全拒答时，对话区显示“被 Claude 安全策略拦截”和可取得的原文，回合标为失败，侧栏显示错误。重新打开仍保留该结果；新的成功回合会恢复正常状态。自动收尾提醒如果失败，也会显示错误。Litch 不会自动绕过拦截。
 
+遇到模型请求错误，桌面对话区会显示重试原因；不再重试时直接显示错误原文和可用详情。失败回合的结束通知没有附原因时，保留此前收到的错误。嵌入其他应用的对话如提供“账号设置”，可从认证或额度错误直接前往对应账号。
+Desktop conversations show the retry reason or the original error and available details. If the failed turn ends without a reason, the earlier error stays visible. Embedded conversations may offer Account settings for authentication or usage limits.
+
 When Claude reports a safety refusal, the conversation shows “Blocked by Claude safety policy” and any available original message. The turn is marked failed and the sidebar shows an error. Reopening preserves the result; a later successful turn clears the error state. Failed automatic wrap-up reminders also show their error. Litch does not bypass the refusal.
 回合结束后若仍有后台任务，继续显示后台任务标识。
 重新载入会话时，即使只能只读打开，设备返回的后台任务也会同步到侧栏和输入框上方的后台任务条。载入期间任务已结束的，以设备发来的最新状态为准。

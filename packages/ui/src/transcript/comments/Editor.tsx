@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { useT } from '../../app/appearance.ts'
+import { usePortalRoot } from '../../embed/context.ts'
 
 export interface EditorProps {
   quote: string
@@ -40,6 +41,7 @@ const mac = () => /Mac|iPhone|iPad/.test(navigator.platform)
 export function CommentEditor(props: EditorProps) {
   const { quote, mode, side, onSave, onSend } = props
   const t = useT()
+  const portalRoot = usePortalRoot()
   const [note, setNote] = useState(props.note ?? '')
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
   const [unfolded, setUnfolded] = useState(false)
@@ -211,6 +213,6 @@ export function CommentEditor(props: EditorProps) {
         </button>
       </div>
     </div>,
-    document.body,
+    portalRoot,
   )
 }

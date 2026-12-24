@@ -4,6 +4,7 @@
 // 菜单项里的问号另见 HelpTip.tsx（那里问号在按钮里面，不能再套一个按钮）。
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useEmbed } from '../embed/context.ts'
 import { useT } from './appearance.ts'
 import { Help } from './icons.tsx'
 
@@ -23,7 +24,8 @@ export function InfoTip({ text, label }: { text: string; label?: string }) {
   const shown = peek || pinned
   /** 说明挂在 body 下；挂上以后才有（服务端渲染、首帧没有 document） */
   const [host, setHost] = useState<HTMLElement | null>(null)
-  useEffect(() => setHost(document.body), [])
+  const root = useEmbed()?.root
+  useEffect(() => setHost(root ?? document.body), [root])
 
   // 钉住时：Esc、点别处收起
   useEffect(() => {

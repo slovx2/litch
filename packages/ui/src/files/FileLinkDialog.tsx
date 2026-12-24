@@ -2,6 +2,7 @@ import type { FileLinkResolution, FileLinkTarget } from '@litch/core'
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useT } from '../app/appearance.ts'
+import { usePortalRoot } from '../embed/context.ts'
 import { runFileAction } from './actions.ts'
 import { FileLinkDetails } from './FileLinkDetails.tsx'
 
@@ -16,6 +17,7 @@ export function FileLinkDialog({
   onPick(target: FileLinkTarget): void
 }) {
   const t = useT()
+  const portalRoot = usePortalRoot()
   const dialog = useRef<HTMLDialogElement>(null)
   const failure = result.failures[0]
   const target = result.path || failure?.path || result.href
@@ -65,6 +67,6 @@ export function FileLinkDialog({
         </button>
       </div>
     </dialog>,
-    document.body,
+    portalRoot,
   )
 }

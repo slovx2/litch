@@ -1434,6 +1434,8 @@ export const en: Record<MessageKey, Entry> = {
 
   'turn.broken': 'This turn can’t be displayed.',
   'turn.failed': 'Failed',
+  'turn.accountSettings': 'Account settings',
+  'composer.attachFolder': 'Attach folder',
   'turn.interrupted': 'Interrupted',
   'turn.completed': 'Done',
   'turn.working': '{name} is working',

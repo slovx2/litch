@@ -14,6 +14,7 @@ import { useT } from '../app/appearance.ts'
 import { badgeOf } from '../app/device.ts'
 import { Caret, Icon } from '../app/icons.tsx'
 import { useKey, useKeys, useServices } from '../app/services.tsx'
+import { useEmbed } from '../embed/context.ts'
 import { CompactRow } from '../transcript/CompactRow.tsx'
 import { Stamp } from '../transcript/Stamp.tsx'
 import { useToggle } from '../transcript/state.ts'
@@ -22,6 +23,8 @@ import { RequestCard } from './RequestCard.tsx'
 import { requestLabel } from './request-label.ts'
 
 export function ChildRequests({ deviceId, sessionId }: { deviceId: string; sessionId: string }) {
+  const embed = useEmbed()
+  const navigate = embed ? embed.host.onOpenSession : requestOpenSession
   const t = useT()
   const device = useKey<DeviceView>(keys.device(deviceId))
   const children = useKey<SessionChildren>(keys.children(deviceId))?.[sessionId] ?? []
@@ -65,13 +68,15 @@ export function ChildRequests({ deviceId, sessionId }: { deviceId: string; sessi
                       </span>
                       <Caret />
                     </button>
-                    <button
-                      type="button"
-                      className="mini"
-                      onClick={() => requestOpenSession({ deviceId, sessionId: child.id })}
-                    >
-                      {t('tree.child.open')}
-                    </button>
+                    {navigate ? (
+                      <button
+                        type="button"
+                        className="mini"
+                        onClick={() => navigate({ deviceId, sessionId: child.id })}
+                      >
+                        {t('tree.child.open')}
+                      </button>
+                    ) : null}
                   </div>
                   {open ? <ChildRequest deviceId={deviceId} child={child} /> : null}
                 </div>

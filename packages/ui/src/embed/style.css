@@ -1,0 +1,62 @@
+/* 仅加载对话及其弹层依赖。构建对所有 CSS（含按需组件和 KaTeX）统一加作用域。 */
+@import "../styles/theme.css";
+@import "../styles/skins/standard.css";
+@import "../styles/base.css";
+@import "../styles/modal-select.css";
+@import "../styles/scrollbar.css";
+@import "../styles/shell.css";
+@import "../styles/transcript.css";
+@import "../styles/transcript-prose.css";
+@import "../styles/ask.css";
+@import "../styles/dock.css";
+@import "../styles/compose.css";
+@import "../styles/comments.css";
+@import "../styles/files.css";
+@import "../styles/diff.css";
+@import "../styles/devices.css";
+@import "../styles/machine.css";
+@import "../styles/tree.css";
+@import "../styles/info-tip.css";
+@import "../styles/background.css";
+@import "../styles/goal.css";
+@import "../styles/text-size.css";
+@import "../styles/timed.css";
+
+:scope {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  isolation: isolate;
+}
+
+.chat-preview.modal[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(90vw, 1100px);
+  height: 85vh;
+}
+
+.chat-preview > .modal-head {
+  display: flex;
+  align-items: center;
+}
+
+:scope .cmp-hint.err {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+:scope[data-profile="consumer"]
+  :is(.file-link-details, [data-tool="link-info"], .prop-cwd, .act-fork) {
+  display: none;
+}
+
+:scope .running-line.slot:has(.running-retry) {
+  flex-wrap: wrap;
+  height: auto;
+}
+:scope .running-retry {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

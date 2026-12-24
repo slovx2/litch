@@ -26,6 +26,7 @@ import { useT } from '../../app/appearance.ts'
 import { whyNot } from '../../app/errors.ts'
 import { Icon } from '../../app/icons.tsx'
 import { useKey, useServices } from '../../app/services.tsx'
+import { useEmbed } from '../../embed/context.ts'
 import { type FileAction, runFileAction } from '../actions.ts'
 import { CodeView } from '../CodeView.tsx'
 import { useFileWatching } from '../content.ts'
@@ -74,6 +75,7 @@ export function PreviewPanel({
 }) {
   const t = useT()
   const { channel } = useServices()
+  const openFile = useEmbed()?.openFile ?? openInFiles
   const watching = useFileWatching()
   const place = useContext(FileBrowserPlace)
   const device = useKey<DeviceView>(keys.device(deviceId))
@@ -235,7 +237,7 @@ export function PreviewPanel({
                     setLinkError(t(`files.link.error.${result.failures[0]?.reason ?? 'read'}`))
                     return
                   }
-                  openInFiles({
+                  openFile({
                     deviceId,
                     workspaceId: place?.workspaceId ?? null,
                     sessionId: place?.sessionId ?? null,

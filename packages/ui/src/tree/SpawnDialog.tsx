@@ -24,7 +24,7 @@ import { useAgyAccounts } from '../devices/hconfig/useAgyAccounts.ts'
 import { useBoardFormKeys } from '../manager/form-submit-keys.ts'
 import { submitQuestionOnEnter } from '../manager/post-presentation.ts'
 import { PathPicker } from '../path-picker/PathPicker.tsx'
-import { WorktreeCheck } from '../worktrees/WorktreeCheck.tsx'
+import { useWorktreesOn, WorktreeCheck } from '../worktrees/WorktreeCheck.tsx'
 import { ModelLimitNotice } from './ModelLimitNotice.tsx'
 import { type ModelLimitFailureView, modelLimitOf } from './model-limit.ts'
 import { proposalOperation, withProposalNote } from './proposal-operation.ts'
@@ -60,6 +60,7 @@ export function SpawnDialog({
   const t = useT()
   const dialog = useRef<HTMLDialogElement>(null)
   const device = useKey<DeviceView>(keys.device(deviceId))
+  const worktrees = useWorktreesOn(deviceId)
   const workspaces = useKey<WorkspaceView[]>(keys.workspaces(deviceId)) ?? NO_WORKSPACES
   const ready = (device?.harnesses ?? []).filter((entry) => entry.state === 'ready')
   const parentSettings = useKey<SessionSettings>(keys.settings(deviceId, parent.id))
@@ -78,7 +79,7 @@ export function SpawnDialog({
     deviceId,
     parent.id,
     proposal?.id,
-    device?.worktrees === true && fields.worktree,
+    worktrees && fields.worktree,
     fields.cwd.trim(),
   )
   const { roster } = useAgyAccounts(
@@ -138,11 +139,7 @@ export function SpawnDialog({
     if (proposal) {
       const operation = proposalOperation(channel, deviceId, parent.id, proposal.id)
       const sent = operation.start(
-        withProposalNote(
-          proposal.prompt,
-          note,
-          overridesOf(used, parent, proposal, device?.worktrees === true),
-        ),
+        withProposalNote(proposal.prompt, note, overridesOf(used, parent, proposal, worktrees)),
       )
       onClose()
       return sent.then((result) => {
@@ -152,7 +149,7 @@ export function SpawnDialog({
     const sent = channel.command('session.spawn', {
       deviceId,
       parentId: parent.id,
-      ...spawnParams(used, parent, device?.worktrees === true),
+      ...spawnParams(used, parent, worktrees),
     })
     return sent
       .then(({ sessionId }) => {

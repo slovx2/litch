@@ -1,7 +1,9 @@
 // 外观和语言：皮肤、明暗、密度、对话区宽度、界面缩放、区域字号、界面语言。记在本机，改了立刻生效。
 // 首帧由 public/prepaint.js 先按同样的规则写到根元素上（那是个赶在样式之前跑的普通脚本，逻辑要和这里保持一致）。
 import { useMemo, useSyncExternalStore } from 'react'
+import { useEmbed } from '../embed/context.ts'
 import { type Lang, type Translator, translator } from '../i18n/index.ts'
+import { standalone } from './standalone.ts'
 
 export const SKINS = ['retro', 'human', 'standard'] as const
 export const THEMES = ['system', 'light', 'dark'] as const
@@ -73,8 +75,9 @@ function readOverrides(): Partial<Appearance> {
   return result
 }
 
-const overrides = readOverrides()
-const saved = readSaved()
+// 只有独立桌面入口拥有整个文档；嵌入构建不读写宿主外观，也不安装菜单。
+const overrides = standalone ? readOverrides() : {}
+const saved = standalone ? readSaved() : {}
 
 /**
  * 语言没有“跟随系统”这一档：第一次启动时按系统语言替用户选好并记下来，之后就是用户自己的选择，
@@ -98,7 +101,9 @@ let current: Appearance = {
   zoom: pick(ZOOMS, saved.zoom, DEFAULTS.zoom),
   treeText: pick(TEXT_SCALES, saved.treeText, DEFAULTS.treeText),
   chatText: pick(TEXT_SCALES, saved.chatText, DEFAULTS.chatText),
-  lang: overrides.lang ?? (LANGS.includes(saved.lang as Lang) ? (saved.lang as Lang) : firstLang()),
+  lang: standalone
+    ? (overrides.lang ?? (LANGS.includes(saved.lang as Lang) ? (saved.lang as Lang) : firstLang()))
+    : 'en',
 }
 const listeners = new Set<() => void>()
 
@@ -159,7 +164,8 @@ export const useAppearance = (): Appearance => useSyncExternalStore(subscribe, (
 /** 取当前语言的文案函数。语言一换，用它的组件会重画 */
 export function useT(): Translator {
   const { lang } = useAppearance()
-  return useMemo(() => translator(lang), [lang])
+  const embedded = useEmbed()?.t
+  return useMemo(() => embedded ?? translator(lang), [embedded, lang])
 }
 
 /**
@@ -177,13 +183,15 @@ declare global {
   }
 }
 
-window.__litchLook = { get: () => current, set: setAppearance }
+if (standalone) {
+  window.__litchLook = { get: () => current, set: setAppearance }
 
-// 应用菜单“显示”里的放大、缩小、实际大小：外壳只转告是哪一项，走哪一档由这里定
-window.litchShell?.onMenu?.((action) => {
-  if (action === 'zoom.in') stepZoom('in')
-  else if (action === 'zoom.out') stepZoom('out')
-  else if (action === 'zoom.reset') stepZoom('reset')
-})
+  // 应用菜单“显示”里的放大、缩小、实际大小：外壳只转告是哪一项，走哪一档由这里定
+  window.litchShell?.onMenu?.((action) => {
+    if (action === 'zoom.in') stepZoom('in')
+    else if (action === 'zoom.out') stepZoom('out')
+    else if (action === 'zoom.reset') stepZoom('reset')
+  })
 
-apply()
+  apply()
+}

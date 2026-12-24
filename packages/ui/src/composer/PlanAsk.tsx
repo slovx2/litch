@@ -12,6 +12,7 @@ import { useMemo, useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { whyNot } from '../app/errors.ts'
 import { useKey, useKeys, useServices } from '../app/services.tsx'
+import { useEmbed } from '../embed/context.ts'
 import { latestPlanTurn, planAskedIn, planToConfirm, settledPlan, settlePlan } from './plan-ask.ts'
 
 interface PlanAskProps {
@@ -21,6 +22,7 @@ interface PlanAskProps {
 
 export function PlanAsk({ deviceId, sessionId }: PlanAskProps) {
   const { channel, replica } = useServices()
+  const root = useEmbed()?.root
   const t = useT()
   const session = `${deviceId}:${sessionId}`
   const settings = useKey<SessionSettings>(keys.settings(deviceId, sessionId))
@@ -59,7 +61,7 @@ export function PlanAsk({ deviceId, sessionId }: PlanAskProps) {
       .finally(() => setSending(null))
   }
   const revise = () => {
-    document.querySelector<HTMLTextAreaElement>('.main .dock textarea.cmp-text')?.focus()
+    ;(root ?? document).querySelector<HTMLTextAreaElement>('.main .dock textarea.cmp-text')?.focus()
   }
   const dismiss = () => {
     settlePlan(session, planId)

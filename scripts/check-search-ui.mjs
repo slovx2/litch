@@ -283,12 +283,13 @@ try {
     false,
   )
   report.checks.push({ name: '退出恢复思考折叠' })
+  const modifier = (await evaluate('/mac/i.test(navigator.platform)')) ? 'metaKey' : 'ctrlKey'
   await evaluate(
-    `document.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyF',key:'f',metaKey:true,bubbles:true}))`,
+    `document.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyF',key:'f',${modifier}:true,bubbles:true}))`,
   )
   await until(() => evaluate(`!!document.querySelector('.search-bar input')`), 'Ctrl+F')
   await evaluate(
-    `document.querySelector('.search-bar input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));document.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyF',key:'f',metaKey:true,shiftKey:true,bubbles:true}))`,
+    `document.querySelector('.search-bar input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));document.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyF',key:'f',${modifier}:true,shiftKey:true,bubbles:true}))`,
   )
   await until(() => evaluate(`!!document.querySelector('.search-dialog[open]')`), '全局搜索')
   await evaluate(

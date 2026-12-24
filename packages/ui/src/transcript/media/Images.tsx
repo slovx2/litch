@@ -2,6 +2,7 @@ import { type FilePreview, transcriptImageTarget } from '@litch/core'
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react'
 import { useT } from '../../app/appearance.ts'
 import { useServices } from '../../app/services.tsx'
+import { useEmbed } from '../../embed/context.ts'
 import type { PreviewScope } from '../../files/preview/contract.ts'
 import { PreviewResources } from '../../files/preview/resources.ts'
 import { usePreviewImage } from '../../files/preview/use-image.ts'
@@ -151,6 +152,7 @@ function LoadedImage({
 }) {
   const t = useT()
   const host = useRef<HTMLSpanElement>(null)
+  const openFile = useEmbed()?.openFile ?? openInFiles
   const [visible, setVisible] = useState(false)
   const [content, setContent] = useState<FilePreview | null>(null)
   const [readFailed, setReadFailed] = useState(false)
@@ -203,7 +205,7 @@ function LoadedImage({
         ? {}
         : {
             reveal: () =>
-              openInFiles({ deviceId, root, path, workspaceId: null, alt: null, line: null }),
+              openFile({ deviceId, root, path, workspaceId: null, alt: null, line: null }),
             save: window.litchShell?.saveFile
               ? (host?: HTMLElement) => saveToLocal({ deviceId, root, path }, host)
               : undefined,
@@ -215,7 +217,7 @@ function LoadedImage({
     return () => {
       if (gallery.entries.get(id) === entry) gallery.entries.delete(id)
     }
-  }, [image, failure, gallery, id, alt, href, external, deviceId, root, path])
+  }, [image, failure, gallery, id, alt, href, external, deviceId, root, path, openFile])
   const shown = image && !failure
   return (
     <span

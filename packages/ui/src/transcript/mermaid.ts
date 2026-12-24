@@ -3,6 +3,7 @@
 // 颜色、字体从当前皮肤取，所以皮肤或明暗一换就要重画：结果按“外观 + 原文”记着，换回来不用再画。
 import { useSyncExternalStore } from 'react'
 import { onAppearanceChange } from '../app/appearance.ts'
+import { useEmbed } from '../embed/context.ts'
 
 type Library = typeof import('mermaid').default
 
@@ -21,14 +22,21 @@ const drawn = new Map<string, Promise<string>>()
 const KEEP = 60
 
 /** 画一张图，给回 SVG 的原文。语法错时抛出画图库的错误 */
-export function drawMermaid(source: string, look: string, bounded = false): Promise<string> {
-  const key = `${bounded}:${look}\n${source}`
+export function drawMermaid(
+  source: string,
+  look: string,
+  bounded = false,
+  root?: HTMLElement,
+): Promise<string> {
+  // 宿主可分别覆写皮肤变量，不能复用另一挂载点的配色。
+  const colors = root ? palette(root) : undefined
+  const key = `${bounded}:${look}:${JSON.stringify(colors)}\n${source}`
   const known = drawn.get(key)
   if (known) return known
   const job = queue.then(async () => {
     const mermaid = await load()
     mermaid.initialize({
-      ...config(look),
+      ...config(look, colors),
       ...(bounded ? { maxTextSize: 20_000, maxEdges: 200 } : {}),
     })
     serial += 1
@@ -54,10 +62,10 @@ export function firstLine(error: unknown): string {
   )
 }
 
-function config(look: string) {
+function config(look: string, colors?: ReturnType<typeof palette>) {
   const dark = look.endsWith(':dark')
-  const color = palette()
-  const font = getComputedStyle(document.documentElement).getPropertyValue('--ui').trim()
+  const color = colors ?? palette()
+  const font = color.font
   return {
     startOnLoad: false,
     securityLevel: 'strict' as const,
@@ -119,10 +127,10 @@ function config(look: string) {
  * 当前皮肤的几种颜色，都换成不透明的十六进制（画图库的主题只认这种写法）：
  * 皮肤里的线色是带透明度的墨色，按代码块的底色（--sunken）叠出来。
  */
-function palette() {
+function palette(root: HTMLElement = document.body) {
   const probe = document.createElement('span')
   probe.hidden = true
-  document.body.append(probe)
+  root.append(probe)
   const read = (name: string): number[] => {
     probe.style.color = `var(--${name})`
     return channels(getComputedStyle(probe).color)
@@ -130,6 +138,7 @@ function palette() {
   const base = read('sunken')
   const hex = (name: string) => toHex(read(name), base)
   const color = {
+    font: getComputedStyle(root).getPropertyValue('--ui').trim(),
     sunken: toHex(base, base),
     panel: hex('panel'),
     raised: hex('raised'),
@@ -183,5 +192,8 @@ function subscribe(listener: () => void): () => void {
 }
 
 const documentLook = (): string => currentLook(true)
-export const useLook = (bounded = false): string =>
-  useSyncExternalStore(subscribe, bounded ? documentLook : currentLook)
+export function useLook(bounded = false): string {
+  const embed = useEmbed()
+  const look = useSyncExternalStore(subscribe, bounded ? documentLook : currentLook)
+  return embed ? `standard:1:${embed.theme ?? (darkQuery()?.matches ? 'dark' : 'light')}` : look
+}

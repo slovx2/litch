@@ -30,7 +30,10 @@ export interface Choice {
 export const ownsKey = (event: KeyboardEvent, card: HTMLElement | null): boolean => {
   if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return false
   const target = event.target
-  return target === document.body || (target instanceof Node && !!card?.contains(target))
+  return (
+    (target === document.body && !card?.closest('.litch-chat')) ||
+    (target instanceof Node && !!card?.contains(target))
+  )
 }
 
 export function showGoneRequest(error: unknown): boolean {

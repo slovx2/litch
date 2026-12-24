@@ -359,6 +359,7 @@ export type SessionOp =
       durationMs: number | null
       /** 不带这个字段表示出错原因不变 */
       error?: string | null
+      accountIssue?: TurnView['accountIssue']
       /** 回合的来历（TurnView.origin）。不带表示不变：有的入口只在回合结束时才给 */
       origin?: NonNullable<TurnView['origin']>
     }

@@ -894,8 +894,9 @@ export interface TurnView {
   /** 毫秒时间戳。对面没给就是 null */
   startedAt: number | null
   durationMs: number | null
-  /** 回合失败时给人看的原因 */
+  /** 回合失败时给人看的原因。不可重试通知可能早于终态。 */
   error: string | null
+  accountIssue?: 'authentication' | 'limit' | null
   /** 不是用户发起的回合是怎么开始的（后台任务结束后接着做、定时任务触发）。用户发的不带 */
   origin?: Exclude<TurnOrigin, 'user'>
   /** 目标续跑开头被隐藏的代发输入原始标识；增量回显时只过滤这一条。 */

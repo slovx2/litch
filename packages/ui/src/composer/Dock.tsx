@@ -17,6 +17,8 @@ import { downHarness, downText, wireStyle } from '../app/device.ts'
 import { useKey, useServices } from '../app/services.tsx'
 import { ArchiveBar } from '../archived/ArchiveBar.tsx'
 import { BackgroundBar } from '../background/BackgroundBar.tsx'
+import { AccountAction } from '../embed/AccountAction.tsx'
+import { useEmbed } from '../embed/context.ts'
 import { GoalBar } from '../goal/GoalBar.tsx'
 import { DeferredMachineCards } from '../machine/DeferredMachineCards.tsx'
 import { TimedBar } from '../timed/TimedBar.tsx'
@@ -34,6 +36,7 @@ interface DockProps {
 
 /** 输入区。有没有请求等着，它都在 */
 export function Dock({ deviceId, sessionId }: DockProps) {
+  const embed = useEmbed()
   const t = useT()
   const device = useKey<DeviceView>(keys.device(deviceId))
   const meta = useKey<SessionMeta>(keys.session(deviceId, sessionId))
@@ -58,22 +61,30 @@ export function Dock({ deviceId, sessionId }: DockProps) {
     body = (
       <div className="cmp off">
         <div className="cmp-text">{meta.note ? t.text(meta.note) : t('composer.offline')}</div>
+        <AccountAction harness={meta.harness} message={meta.note ? t.text(meta.note) : null} />
       </div>
     )
   } else {
     body = (
       <>
-        <DeferredMachineCards key={deviceId} deviceId={deviceId} sessionId={sessionId} />
-        {meta.note ? <div className="cmp-hint err">{t.text(meta.note)}</div> : null}
+        {!embed && (
+          <DeferredMachineCards key={deviceId} deviceId={deviceId} sessionId={sessionId} />
+        )}
+        {meta.note ? (
+          <div className="cmp-hint err">
+            {t.text(meta.note)}
+            <AccountAction harness={meta.harness} message={t.text(meta.note)} />
+          </div>
+        ) : null}
         {/* 摆着的是上次留下的内容（meta.stale）：照样能发，核心先排着，最新的载入完再发 */}
         {meta.stale && !blocked ? <div className="cmp-hint">{t('composer.syncing')}</div> : null}
         {/* 会话有持续目标：一行，状态、目标和用量，点开右侧的“目标”页 */}
-        <GoalBar deviceId={deviceId} sessionId={sessionId} />
+        {!embed && <GoalBar deviceId={deviceId} sessionId={sessionId} />}
         {/* 后台还有任务在跑（回合在不在跑都一样）：只说有几个，点开右侧的“后台任务”页；
             右边是还排着、没交给模型的子会话回报，几条合成一个，点开往上弹出。两样都没有时这一行不占地方 */}
         <div className="dock-bars">
-          <BackgroundBar deviceId={deviceId} sessionId={sessionId} />
-          <TimedBar deviceId={deviceId} sessionId={sessionId} />
+          {!embed && <BackgroundBar deviceId={deviceId} sessionId={sessionId} />}
+          {!embed && <TimedBar deviceId={deviceId} sessionId={sessionId} />}
           <QueuedNotesChip deviceId={deviceId} sessionId={sessionId} />
         </div>
         <SessionComposer deviceId={deviceId} sessionId={sessionId} blocked={blocked} />
@@ -93,6 +104,7 @@ export function Dock({ deviceId, sessionId }: DockProps) {
  * 没有请求的时候这个位置留给“计划写好了，要不要执行”（PlanAsk.tsx）。
  */
 export function Requests({ deviceId, sessionId }: DockProps) {
+  const root = useEmbed()?.root
   const device = useKey<DeviceView>(keys.device(deviceId))
   const meta = useKey<SessionMeta>(keys.session(deviceId, sessionId))
   const pending = useKey<RequestView[]>(keys.requests(deviceId, sessionId))
@@ -124,10 +136,10 @@ export function Requests({ deviceId, sessionId }: DockProps) {
     asked.current = false
     const active = document.activeElement
     if (active && active !== document.body) return
-    document
+    ;(root ?? document)
       .querySelector<HTMLElement>('.main .dock textarea.cmp-text')
       ?.focus({ preventScroll: true })
-  }, [asking])
+  }, [asking, root])
 
   // 引擎自己来问“要不要执行计划”了：记下是在哪个回合里问的，这个回合结束之后客户端不再问一遍
   const { replica } = useServices()

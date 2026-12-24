@@ -46,6 +46,8 @@ import {
   withNotes,
 } from '../diff/annotations.ts'
 import { noteWords, PendingNotes } from '../diff/Notes.tsx'
+import { AccountAction } from '../embed/AccountAction.tsx'
+import { useEmbed } from '../embed/context.ts'
 import { useGoalSend } from '../goal/send.ts'
 import { AsIssueButton } from '../manager/issue-v2/AsIssueButton.tsx'
 import { type IssueCapture, useIssueCapture } from '../manager/issue-v2/capture.ts'
@@ -194,6 +196,7 @@ export function Composer(props: ComposerProps) {
     onUnqueue,
   } = props
   const { failure, onSteer } = props
+  const embed = useEmbed()
   const t = useT()
   const { channel, replica } = useServices()
   const accountId = agyAccountOf(sessionId ?? '')
@@ -202,10 +205,13 @@ export function Composer(props: ComposerProps) {
   const blocked = hostBlocked ?? (agyBlock ? t(agyBlock.key) : null)
   const blockedAction =
     props.blockedAction ??
-    (agyBlock?.manageable
+    (agyBlock?.manageable && (!embed || embed.host.onOpenAccountSettings)
       ? {
           label: t('agy.manageAccounts'),
-          run: () => requestDevice(deviceId, 'harness:agy:accounts'),
+          run: () =>
+            embed
+              ? embed.host.onOpenAccountSettings?.('agy')
+              : requestDevice(deviceId, 'harness:agy:accounts'),
           tip: agyBlock.tipKey ? t(agyBlock.tipKey) : undefined,
         }
       : null)
@@ -448,7 +454,7 @@ export function Composer(props: ComposerProps) {
     ],
     compact: props.compact,
     goal: sessionId ? sessionMeta?.can.goals === true && sessionMeta.live : undefined,
-    onNew: props.onNew,
+    onNew: embed ? embed.host.onNewSession : props.onNew,
     plan: options?.plan
       ? {
           on: props.settings.mode === 'plan',
@@ -1163,6 +1169,30 @@ export function Composer(props: ComposerProps) {
               event.target.value = ''
             }}
           />
+          {embed?.host.onSelectDirectory && sessionId ? (
+            <button
+              type="button"
+              className="ibtn"
+              data-act="attach-folder"
+              title={t('composer.attachFolder')}
+              aria-label={t('composer.attachFolder')}
+              onClick={async () => {
+                if (extras.length >= EXTRAS_LIMIT)
+                  return setError(t('composer.extra.count', { max: EXTRAS_LIMIT }))
+                try {
+                  const full = await embed.host.onSelectDirectory?.({ deviceId, sessionId })
+                  if (full)
+                    setExtras((current) =>
+                      mergeExtras(current, [fileExtra({ full, dir: true }, cwd, pathTwin(os))]),
+                    )
+                } catch (reason) {
+                  setError(reasonOf(reason, t))
+                }
+              }}
+            >
+              <Icon name="folder" />
+            </button>
+          ) : null}
           {props.lead}
           <SettingsBar
             projectPermission={props.projectPermission}
@@ -1288,6 +1318,10 @@ export function Composer(props: ComposerProps) {
                 ? t(noImages ? 'composer.image.harness' : 'composer.image.unsupported')
                 : blocked)}
           </span>
+          <AccountAction
+            harness={props.harness}
+            message={error ?? (!blockedAction ? blocked : null)}
+          />
           {!stopError && !error && !imageStorageError && !imagesRefused && blockedAction ? (
             <button
               type="button"

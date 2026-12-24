@@ -7,6 +7,7 @@ import { downHarness } from '../app/device.ts'
 import { whyNot } from '../app/errors.ts'
 import { useKey } from '../app/services.tsx'
 import { showToast } from '../app/toasts.tsx'
+import { useEmbed } from '../embed/context.ts'
 import { GOAL_PREFIX } from '../goal/logic.ts'
 import type { MessageKey } from '../i18n/index.ts'
 import { togglePanel } from '../terminal/panel.ts'
@@ -98,6 +99,12 @@ function openPicker(area: HTMLTextAreaElement | null, kind: string): void {
 }
 
 export function useSuggest(host: SuggestHost): SuggestControl {
+  const embed = useEmbed()
+  const terminal = embed
+    ? embed.profile === 'developer'
+      ? embed.host.onOpenTerminal
+      : undefined
+    : togglePanel
   const { deviceId, harness, cwd, text, input } = host
   const t = useT()
   const [caret, setCaret] = useState<number | null>(null)
@@ -141,20 +148,22 @@ export function useSuggest(host: SuggestHost): SuggestControl {
   const query = slash?.query ?? ''
   const commands: SuggestEntry[] = slash
     ? builtinCommands({
-        inSession: Boolean(host.onNew),
+        inSession: Boolean(host.sessionId || host.onNew),
         canCompact: Boolean(host.compact?.able && !host.compact.busy),
         plan: Boolean(host.plan),
         goal: host.goal ?? declared?.goals === true,
         pickers: host.pickers,
         alone: standsAlone(text, slash),
-      }).map((id) => ({
-        id: `cmd:${id}`,
-        kind: 'command',
-        title: `/${id}`,
-        // /plan 是个开关：单子上写的是按下去会怎样
-        note: t(id === 'plan' && host.plan?.on ? 'slash.plan.off' : COMMAND_TEXT[id]),
-        words: [id, t(COMMAND_TEXT[id])],
-      }))
+      })
+        .filter((id) => (id !== 'terminal' || terminal) && (id !== 'new' || host.onNew))
+        .map((id) => ({
+          id: `cmd:${id}`,
+          kind: 'command',
+          title: `/${id}`,
+          // /plan 是个开关：单子上写的是按下去会怎样
+          note: t(id === 'plan' && host.plan?.on ? 'slash.plan.off' : COMMAND_TEXT[id]),
+          words: [id, t(COMMAND_TEXT[id])],
+        }))
     : []
 
   const listed: SkillOption[] =
@@ -225,7 +234,7 @@ export function useSuggest(host: SuggestHost): SuggestControl {
 
   const run = (id: BuiltinId) => {
     if (id === 'new') return host.onNew?.()
-    if (id === 'terminal') return togglePanel()
+    if (id === 'terminal') return terminal?.()
     if (id === 'plan') return host.plan?.toggle()
     if (id === 'compact') {
       host.compact?.run().catch((error: unknown) => {

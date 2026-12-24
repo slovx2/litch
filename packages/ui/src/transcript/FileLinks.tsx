@@ -28,6 +28,7 @@ import {
 } from 'react'
 import { useT } from '../app/appearance.ts'
 import { useKey, useServices } from '../app/services.tsx'
+import { useEmbed } from '../embed/context.ts'
 import { FileLinkDialog } from '../files/FileLinkDialog.tsx'
 import { openInFiles } from '../files/state.ts'
 import { ExternalLink } from './ExternalLink.tsx'
@@ -55,6 +56,7 @@ export function useSessionFileLinks(
 ): FileLinks | null {
   const workspaces = useKey<WorkspaceView[]>(keys.workspaces(deviceId))
   const { channel } = useServices()
+  const openFile = useEmbed()?.openFile ?? openInFiles
   const device = useKey<DeviceView>(keys.device(deviceId))
   const os = device?.os
   const connection = device?.connection
@@ -75,7 +77,7 @@ export function useSessionFileLinks(
       scope,
       resolve: (ref, href) => channel.command('files.resolve', { deviceId, root, ref, href }),
       open: (ref, target, result) =>
-        openInFiles({
+        openFile({
           deviceId,
           ...(result ? { link: result } : {}),
           workspaceId,
@@ -96,6 +98,7 @@ export function useSessionFileLinks(
     workspaceId,
     cwd,
     rootsKey,
+    openFile,
     os,
     channel,
     connection,

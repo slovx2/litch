@@ -223,7 +223,7 @@ function SourceFileBody({
   )
 }
 
-function FileBody(props: { deviceId: string; root: string; uiKey: string; tab: OpenFile }) {
+export function FileBody(props: { deviceId: string; root: string; uiKey: string; tab: OpenFile }) {
   const t = useT()
   const [unavailable, setUnavailable] = useState(false)
   const onUnsupported = useCallback(() => setUnavailable(true), [])

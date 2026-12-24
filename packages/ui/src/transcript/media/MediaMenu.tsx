@@ -2,6 +2,7 @@ import { type MouseEvent, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useT } from '../../app/appearance.ts'
 import { showToast } from '../../app/toasts.tsx'
+import { useEmbed } from '../../embed/context.ts'
 import { runFileAction } from '../../files/actions.ts'
 import { ContextMenu } from '../../files/ContextMenu.tsx'
 import { revealLabel } from '../../files/destination.ts'
@@ -25,6 +26,7 @@ export function useMediaMenu(
   openedFiles?: () => void,
 ) {
   const t = useT()
+  const embed = useEmbed()
   const file = mediaFile(subject.source)
   const destination = useFileDestination(file ? { ...file, relative: file.path } : null)
   const [menu, setMenu] = useState<{
@@ -62,7 +64,7 @@ export function useMediaMenu(
       if (action === 'save' && subject.source.kind === 'file' && file)
         return saveToLocal(file, toastHost)
       if (action === 'files' && file) {
-        openInFiles({ ...file, workspaceId: null, alt: null, line: null })
+        ;(embed?.openFile ?? openInFiles)({ ...file, workspaceId: null, alt: null, line: null })
         openedFiles?.()
         return
       }
@@ -75,6 +77,7 @@ export function useMediaMenu(
         return
       }
       if (action === 'browser' && subject.source.kind === 'url') {
+        if (embed?.host.onOpenExternalUrl) return embed.host.onOpenExternalUrl(subject.source.href)
         if (!clickLink(subject.source.href, { button: 0, metaKey: false, ctrlKey: false }))
           openSystemLink(subject.source.href)
         return
@@ -109,7 +112,8 @@ export function useMediaMenu(
           event.target instanceof Element
             ? (event.target.closest<HTMLElement>('button, a, [tabindex]') ?? event.currentTarget)
             : event.currentTarget,
-        host: event.currentTarget.closest<HTMLElement>('dialog[open]') ?? document.body,
+        host:
+          event.currentTarget.closest<HTMLElement>('dialog[open]') ?? embed?.root ?? document.body,
       })
     },
     menu: menu
