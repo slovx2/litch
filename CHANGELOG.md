@@ -5,6 +5,30 @@ The project is still private in `package.json`; this file tracks release notes
 for maintainers preparing the next public release and does not change package
 versioning or publishing metadata.
 
+## 0.62.0（2026-12-24）
+
+### 中文
+
+> **macOS 升级提醒：** 使用 Antigravity 官方 ACP 标准目录布局时，Litch 现在将已保存账号的登录文件与设备默认登录分开。如果升级时选中的是非默认的已保存账号，请在「设置 → 设备 → Antigravity → 账号」的**原账号行**选择「重新登录」，用**原 Google 邮箱**登录一次。之后可以继续原有会话。
+
+- Antigravity 切换账号等待空闲时，可确认「停止并切换」，结束当前账号运行中的回合和后台任务。修复了接回会话时工具清单超时和模型列表暂时为空后不恢复的问题。桌面使用简体中文时，新建的非受限会话会请求中文工具摘要。
+- 桌面和手机的经理看板都可以按多个来源筛选议题，区分本人创建、经理创建和外部来源，并在详情中修改来源。修复手机评论时键盘遮挡输入区的问题。
+- 桌面经理菜单新增「派出工作线」页面，可以为本次派出调整引擎、模型、权限和工作树。手动派出的子会话沿用父会话的项目和目录。对话树中同级会话对齐，折叠数量显示在同一行。
+- 可以单独停止一项后台任务。macOS 的电脑操作优先在后台操作目标窗口，减少焦点切换。修复 Android 上横向滚动宽表格时被外层点击和链接打断的问题。
+- 飞书和钉钉支持配置多个机器人、管理员路由、受限服务和收发自测。私人助手默认只接待本人。设备管理员可以在本机逐回合授权受限服务并下发规则。
+- 设备服务支持直连 WSS，可按明确配置的权限范围授予远端拥有者管理权限。经授权的工作机可在本机执行电脑操作。
+
+### English
+
+> **macOS upgrade notice:** With the standard directory layout of the official Antigravity ACP, Litch now keeps saved sign-ins separate from the device’s default sign-in. If a saved, non-default account is selected when you upgrade, go to Settings → Devices → Antigravity → Accounts. Choose **Sign in again** on the **existing account row** and use the **same Google email address** once. You can then continue your previous conversations.
+
+- When Antigravity is waiting to switch accounts, you can now confirm “Stop and switch” to end the current account’s active turns and background tasks. Fixed tool-list timeouts on resume and model lists that stayed empty after a temporary outage. New unrestricted sessions request Chinese tool summaries when the desktop language is Simplified Chinese.
+- Filter manager board issues by multiple sources on desktop and mobile, distinguish issues created by you or the manager from external reports, and edit the source in issue details. The mobile keyboard no longer covers the comment field.
+- Start a workline from the desktop manager menu and adjust the engine, model, permissions and worktree for that run. Manually started child sessions inherit their parent’s project and directory. Sibling conversations now line up in the tree, with collapsed counts shown inline.
+- Stop individual background tasks. Computer Use on macOS now targets windows in the background when possible to reduce focus changes. On Android, links and tap handlers no longer interrupt horizontal scrolling in wide tables.
+- Feishu and DingTalk now support multiple bots, administrator routing, restricted services and send/receive checks. Personal assistants respond only to their owner by default. Local device administrators can authorize each restricted turn and supply its rules.
+- Device services support direct WSS connections. Explicit scopes can grant remote owners administrator access. Authorized work machines can run Computer Use locally.
+
 ## 0.61.1（2026-12-19）
 
 ### 中文
