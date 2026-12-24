@@ -1,14 +1,3 @@
-// 复用 react-native-enriched-markdown 已锁定的 JUnit/Robolectric 版本，不向发布构建引入测试依赖。
-gradle.beforeProject { project ->
-  if (project.name == 'litch-scroll') {
-    project.plugins.withId('com.android.library') {
-      project.android.testOptions.unitTests.includeAndroidResources = true
-      project.dependencies.add('testImplementation', 'junit:junit:4.13.2')
-      project.dependencies.add('testImplementation', 'org.robolectric:robolectric:4.14.1')
-    }
-  }
-}
-
 gradle.projectsEvaluated {
   def markdown = gradle.rootProject.findProject(':react-native-enriched-markdown')
   if (markdown != null) {
