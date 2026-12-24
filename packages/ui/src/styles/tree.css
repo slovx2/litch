@@ -793,6 +793,10 @@ button.sysm-from {
   font: 500 calc(10.5px * var(--fs)) / 1 var(--mono);
   font-variant-numeric: tabular-nums;
 }
+/* 浅色填底的计数用二级墨色；复古皮肤只有边框。 */
+:is([data-skin="human"], [data-skin="standard"]) .tree-count {
+  color: var(--L, var(--ink-2)) var(--D, var(--ink-3));
+}
 .ss-row.sel .tree-count {
   color: var(--ink-2);
 }
