@@ -34,9 +34,15 @@ export interface Translator {
   lang: Lang
 }
 
-export function translator(lang: Lang): Translator {
-  const t = ((key, args) => translate(lang, key, args)) as Translator
-  t.text = (value) => (typeof value === 'string' ? value : translate(lang, value.key, value.args))
+export function translator(
+  lang: Lang,
+  override?: (key: MessageKey, args: Args, fallback: string) => string | undefined,
+): Translator {
+  const t = ((key, args = {}) => {
+    const fallback = translate(lang, key, args)
+    return override?.(key, args, fallback) ?? fallback
+  }) as Translator
+  t.text = (value) => (typeof value === 'string' ? value : t(value.key, value.args))
   t.said = (value) => (typeof value === 'string' ? value : value[lang])
   t.harness = (id, name) => (id === 'acp' ? t('harness.otherAcp') : name || id)
   t.lang = lang

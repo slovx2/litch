@@ -19,6 +19,7 @@ import {
 import { createPortal } from 'react-dom'
 import { useT } from '../../app/appearance.ts'
 import { useKey, useServices } from '../../app/services.tsx'
+import { usePortalRoot } from '../../embed/context.ts'
 import { flash } from '../../tree/proposals.ts'
 import { Prose } from '../FileLinks.tsx'
 import { MentionScope } from '../SessionMentions.tsx'
@@ -106,6 +107,7 @@ export function CiteText({ text }: { text: string }) {
 
 function Cite({ scope, comment }: { scope: CiteValue; comment: ParsedComment }) {
   const t = useT()
+  const portalRoot = usePortalRoot()
   const { store } = useServices().replica
   const button = useRef<HTMLButtonElement>(null)
   const [peek, setPeek] = useState<DOMRect | null>(null)
@@ -151,7 +153,7 @@ function Cite({ scope, comment }: { scope: CiteValue; comment: ParsedComment }) 
               <span className="cmt-peek-quote">{comment.quote}</span>
               {comment.note ? <span className="cmt-peek-note">{comment.note}</span> : null}
             </div>,
-            document.body,
+            portalRoot,
           )
         : null}
     </>

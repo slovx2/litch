@@ -13,6 +13,7 @@ test('文件链接失败只显示一个主要原因，诊断默认折叠，复�
     'react-dom': { createPortal: (node) => node },
     'react/jsx-runtime': { jsx: element, jsxs: element },
     '../app/appearance.ts': { useT: () => (key) => key },
+    '../embed/context.ts': { usePortalRoot: () => ({}) },
     './FileLinkDetails.tsx': { FileLinkDetails: 'details' },
     './actions.ts': { runFileAction: (...args) => copied.push(args) },
   }

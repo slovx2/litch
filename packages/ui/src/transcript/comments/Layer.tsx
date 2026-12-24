@@ -12,6 +12,7 @@ import { quoteToParent, startAside, useAside } from '../../aside/state.ts'
 import { requestCommentFocus } from '../../composer/comment-focus.ts'
 import type { DraftComment } from '../../composer/drafts.ts'
 import { useRunningSend } from '../../composer/send-mode.ts'
+import { usePortalRoot } from '../../embed/context.ts'
 import { CommentEditor } from './Editor.tsx'
 import { originRange } from './locate.ts'
 import {
@@ -124,6 +125,7 @@ export const CommentLayer = memo(function CommentLayer({
   parentId,
 }: LayerProps) {
   const t = useT()
+  const portalRoot = usePortalRoot()
   const services = useServices()
   const { channel } = services
   const meta = useKey<SessionMeta>(keys.session(deviceId, sessionId))
@@ -430,7 +432,7 @@ export const CommentLayer = memo(function CommentLayer({
                 {t(copied ? 'code.copied' : 'code.copy')}
               </button>
             </div>,
-            document.body,
+            portalRoot,
           )
         : null}
       {editor}

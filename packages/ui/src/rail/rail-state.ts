@@ -1,6 +1,7 @@
 // 右边常驻的信息栏眼下把哪个会话的待办接过去了。对话区据此决定还要不要在回合里画待办卡片：
 // 栏里有了就不在对话里再画一遍；栏放不下、收起来的时候，待办照旧回到对话里。
 import { useSyncExternalStore } from 'react'
+import { standalone } from '../app/standalone.ts'
 
 let shown: string | null = null
 const listeners = new Set<() => void>()
@@ -33,13 +34,14 @@ declare global {
   }
 }
 
-window.__litchRail = {
-  set(next: boolean) {
-    if (allowed === next) return
-    allowed = next
-    for (const listener of allowListeners) listener()
-  },
-}
+if (standalone)
+  window.__litchRail = {
+    set(next: boolean) {
+      if (allowed === next) return
+      allowed = next
+      for (const listener of allowListeners) listener()
+    },
+  }
 
 /** 信息栏这会儿允不允许出来 */
 function subscribeAllowed(listener: () => void): () => void {

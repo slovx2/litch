@@ -17,6 +17,7 @@ import { useT } from '../app/appearance.ts'
 import { reasonOf } from '../app/errors.ts'
 import { Icon } from '../app/icons.tsx'
 import { useKey, useKeys, useServices } from '../app/services.tsx'
+import { useEmbed } from '../embed/context.ts'
 import { FileDestination } from '../files/FileDestination.tsx'
 import { FileLinkDialog } from '../files/FileLinkDialog.tsx'
 import { openInFiles } from '../files/state.ts'
@@ -42,6 +43,7 @@ export function FileCard({
 }) {
   const t = useT()
   const { channel } = useServices()
+  const openFile = useEmbed()?.openFile ?? openInFiles
   const device = useKey<DeviceView>(keys.device(deviceId ?? ''))
   const ids = useKey<string[]>(keys.devices) ?? []
   const devices = useKeys<DeviceView>(file.client ? ids.map((id) => keys.device(id)) : [])
@@ -98,7 +100,7 @@ export function FileCard({
       })
       const target = found.candidates[0]
       if (found.status === 'ready' && target) {
-        openInFiles({ deviceId: targetId, workspaceId: null, ...target, link: found })
+        openFile({ deviceId: targetId, workspaceId: null, ...target, link: found })
       } else {
         setResolvedDevice(targetId)
         setResult(found)
@@ -160,7 +162,7 @@ export function FileCard({
           onClose={() => setResult(null)}
           onPick={(target) => {
             if (resolvedDevice)
-              openInFiles({ deviceId: resolvedDevice, workspaceId: null, ...target, link: result })
+              openFile({ deviceId: resolvedDevice, workspaceId: null, ...target, link: result })
             setResult(null)
           }}
         />

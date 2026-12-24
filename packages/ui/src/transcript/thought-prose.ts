@@ -1,6 +1,7 @@
 // “Antigravity 思考按正文显示”记在这台电脑的界面里（litch.agyThoughtAsProse），全局一份、不经核心。
 // 验收和开发时可在控制台里经 window.__litchAgyThoughtAsProse 切换（走的就是设置页用的函数）。
 import { useSyncExternalStore } from 'react'
+import { standalone } from '../app/standalone.ts'
 import { readAgyThoughtAsProse } from './thought-prose-logic.ts'
 
 const STORAGE_KEY = 'litch.agyThoughtAsProse'
@@ -13,7 +14,7 @@ function readSaved(): boolean {
   }
 }
 
-let current = readSaved()
+let current = standalone && readSaved()
 const listeners = new Set<() => void>()
 const publish = (next: boolean) => {
   if (next === current) return
@@ -22,7 +23,7 @@ const publish = (next: boolean) => {
 }
 
 // 别的窗口改了这一项：跟着变
-if (typeof window !== 'undefined') {
+if (standalone && typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
     if (event.key === STORAGE_KEY) publish(readSaved())
   })
@@ -59,6 +60,6 @@ declare global {
   }
 }
 
-if (typeof window !== 'undefined') {
+if (standalone && typeof window !== 'undefined') {
   window.__litchAgyThoughtAsProse = { get: () => current, set: setAgyThoughtAsProse }
 }

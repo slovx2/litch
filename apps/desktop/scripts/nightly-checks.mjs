@@ -7,6 +7,7 @@ export const nightlyChecks = [
   ['scroll', `${desktop}smoke.mjs`, '--scroll'],
   ['scroll:wheel', `${desktop}check-scroll-wheel.mjs`],
   ['compose', `${desktop}smoke.mjs`, '--compose'],
+  ['chat-ui', 'scripts/check-chat-ui.mjs'],
   ['user-bubble', 'scripts/check-user-bubble.mjs'],
   ['long-command', 'scripts/check-long-command.mjs'],
   ['smoke:entry', `${desktop}smoke.mjs`, '--entry'],

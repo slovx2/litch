@@ -1366,6 +1366,8 @@ export const zhCN = {
 
   'turn.broken': '此回合无法显示。',
   'turn.failed': '出错',
+  'turn.accountSettings': '账号设置',
+  'composer.attachFolder': '添加文件夹',
   'turn.interrupted': '已中断',
   'turn.completed': '完成',
   'turn.working': '{name} 正在工作',

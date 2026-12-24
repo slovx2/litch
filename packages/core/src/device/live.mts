@@ -60,7 +60,13 @@ import {
   type RequestChoice,
   type RequestTerms,
 } from '../projection/requests.mjs'
-import { itemKey, originOf, projectThread, projectTurn } from '../projection/session.mjs'
+import {
+  itemKey,
+  originOf,
+  projectThread,
+  projectTurn,
+  projectTurnError,
+} from '../projection/session.mjs'
 import {
   projectMode,
   projectSettings,
@@ -826,7 +832,8 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
         turnId: viewId,
         status: turn.status === 'inProgress' ? 'running' : turn.status,
         durationMs: turn.durationMs ?? null,
-        error: turn.error?.message ?? null,
+        ...projectTurnError(turn.error, turn.status === 'failed' ? existing : undefined),
+        ...(existing.accountIssue && turn.status !== 'failed' ? { accountIssue: null } : {}),
         ...originOf(turn),
       },
     ]
@@ -1252,9 +1259,10 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
         emit(live, [{ op: 'turn.recovery', turnId: id, recovery }])
     },
     error: (live, { error, willRetry, turnId }) => {
-      if (willRetry) {
-        const id = viewTurn(live, turnId)
-        if (live.view?.turns.some((turn) => turn.id === id && turn.status === 'running'))
+      const id = viewTurn(live, turnId)
+      const current = live.view?.turns.find((turn) => turn.id === id)
+      if (current?.status === 'running') {
+        if (willRetry) {
           emit(live, [
             {
               op: 'turn.retry',
@@ -1264,12 +1272,24 @@ export function createLiveSessions(host: LiveHost): LiveSessions {
                 maxRetries: null,
                 reason: 'other',
                 httpStatus: null,
-                message: error.message,
+                message: projectTurnError(error).error ?? error.message,
               },
             },
           ])
+        } else {
+          // 不抢先结束回合或放行队列；完成通知可能只有 failed，没有原因。
+          emit(live, [
+            { op: 'turn.retry', turnId: id, retry: null },
+            {
+              op: 'turn.status',
+              turnId: id,
+              status: 'running',
+              durationMs: current.durationMs,
+              ...projectTurnError(error),
+            },
+          ])
+        }
       }
-      // 不再重试的错误，随后的“回合结束”里带着同样的原因；这里只留个记录
       host.log(
         `会话 ${live.id} 的回合 ${turnId} 报错（${willRetry ? '会重试' : '不再重试'}）：${error.message}`,
       )

@@ -71,6 +71,37 @@ const running = () =>
     ],
   })
 
+test('不可重试的认证错误立即呈现，完成事件没有原因也不丢详情，不提前结束回合', async () => {
+  const { core, peer } = setup([running()])
+  core.start()
+  await settle()
+  const session = watchSession(core)
+  await settle()
+  const current = () => session.seen.view?.turns[0]
+  const server = peer.last()
+  server.notify('error', {
+    threadId: 'a',
+    turnId: 't1',
+    willRetry: false,
+    error: {
+      message: 'Unauthorized',
+      codexErrorInfo: 'unauthorized',
+      additionalDetails: 'Invalid API key',
+    },
+  })
+  await settle()
+  assert.equal(current()?.status, 'running')
+  assert.equal(current()?.error, 'Unauthorized\nInvalid API key')
+  server.notify('turn/completed', {
+    threadId: 'a',
+    turn: turn('t1', [], { status: 'failed', error: null }),
+  })
+  await settle()
+  assert.equal(current()?.status, 'failed')
+  assert.equal(current()?.error, 'Unauthorized\nInvalid API key')
+  assert.equal(current()?.accountIssue, 'authentication')
+})
+
 test('原生 willRetry 展示原话，不猜次数；新进展和回合结束清除', async () => {
   const { core, peer } = setup([running()])
   core.start()

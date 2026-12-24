@@ -266,7 +266,11 @@ export async function checkSearchReview({ cdp, evaluate, query, report, output, 
   await until(() => evaluate(`!!document.querySelector('.tb .search-entry')`), '标题栏查找入口')
   assert.ok(
     await evaluate(
-      `document.querySelector('.tb .search-entry').title.includes('⌘F') && document.querySelector('.search-sidebar').getAttribute('aria-keyshortcuts')==='Meta+Shift+F'`,
+      `(() => {
+        const mac = /mac/i.test(navigator.platform)
+        return document.querySelector('.tb .search-entry').title.includes(mac ? '⌘F' : 'Ctrl+F')
+          && document.querySelector('.search-sidebar').getAttribute('aria-keyshortcuts') === (mac ? 'Meta+Shift+F' : 'Control+Shift+F')
+      })()`,
     ),
   )
   assert.equal(await evaluate(`!!document.querySelector('.main > .search-entry')`), false)

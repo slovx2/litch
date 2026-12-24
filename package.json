@@ -82,6 +82,7 @@
     "build:client-packages": "node scripts/build-client-packages.mjs",
     "package:client-packages": "node scripts/package-client-packages.mjs",
     "check:client-packages": "node scripts/check-client-packages.mjs",
+    "check:chat-ui": "node scripts/check-chat-ui.mjs",
     "test:dsh-ssh": "npm run build --prefix packages/dsh && node scripts/dsh-poc-serve.mjs --verify",
     "client:setup": "npm run automation:setup && npm ci --prefix packages/ui && npm ci --prefix apps/desktop",
     "client:typecheck": "npm run typecheck --prefix packages/protocol && npm run typecheck --prefix packages/core && npm run typecheck --prefix third_party/litch-automation/packages/browser && npm run typecheck --prefix packages/ui && npm run typecheck --prefix apps/desktop",

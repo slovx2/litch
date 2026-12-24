@@ -3,7 +3,8 @@ import type { ClientAskRequest, SignInAskView } from '@litch/core'
 import { useEffect, useRef, useState } from 'react'
 import { useT } from '../app/appearance.ts'
 import { InfoTip } from '../app/InfoTip.tsx'
-import { type BrowserSignInAnswer, browserBridge } from '../side/browser/bridge.ts'
+import { useEmbed } from '../embed/context.ts'
+import { browserBridge } from '../side/browser/bridge.ts'
 import { SignInExpiry, SignInOrigin, useSignIns } from '../side/browser/SignInParts.tsx'
 import { BROWSER_TAB, chooseBrowserTab } from '../side/browser/store.ts'
 import { showSideTab } from '../side/side.ts'
@@ -15,6 +16,7 @@ export function SignInAskCard(props: CardProps<ClientAskRequest> & { ask: SignIn
   const t = useT()
   const card = useRef<HTMLElement>(null)
   const bridge = browserBridge()
+  const handoff = useEmbed()?.host.onBrowserSignIn
   const core = useRespond(props)
   // 面板上那张：要它的标签（“我自己登录”换过去）
   const live = useSignIns(bridge?.signIn).find((one) => one.id === ask.id)
@@ -23,11 +25,11 @@ export function SignInAskCard(props: CardProps<ClientAskRequest> & { ask: SignIn
   const locked = busy || core.busy
 
   /** 经外壳答；答到了主进程会撤掉这一张，不用放开 */
-  const answer = (choice: BrowserSignInAnswer) => {
-    if (!bridge) return
+  const answer = (choice: 'self' | 'cancel') => {
+    const result = handoff ? handoff(ask, choice) : bridge?.signIn.answer(ask.id, choice)
+    if (!result) return
     setBusy(true)
-    void bridge.signIn
-      .answer(ask.id, choice)
+    void result
       .catch(() => false)
       .then((ok) => {
         if (ok) return
@@ -35,7 +37,7 @@ export function SignInAskCard(props: CardProps<ClientAskRequest> & { ask: SignIn
       })
   }
   const decline = () => {
-    if (bridge) answer('cancel')
+    if (bridge || handoff) answer('cancel')
     else {
       const option = request.options.find((one) => one.role === 'decline')
       if (option) core.respond({ optionId: option.id })
@@ -44,6 +46,7 @@ export function SignInAskCard(props: CardProps<ClientAskRequest> & { ask: SignIn
   /** 我自己登录：告诉主进程，再打开浏览器面板换到那个标签 */
   const self = () => {
     answer('self')
+    if (handoff) return
     if (live) chooseBrowserTab({ deviceId, threadId: sessionId }, live.tabId)
     showSideTab(BROWSER_TAB)
   }
@@ -100,7 +103,7 @@ export function SignInAskCard(props: CardProps<ClientAskRequest> & { ask: SignIn
         <div className="req-why">
           {t('browser.signIn.claim', { site: ask.site, reason: ask.reason || '—' })}
         </div>
-        {!bridge ? (
+        {!bridge && !handoff ? (
           <div className="req-why" data-desktop-only>
             {t('signInAsk.desktopOnly')}
           </div>
@@ -117,7 +120,7 @@ export function SignInAskCard(props: CardProps<ClientAskRequest> & { ask: SignIn
         ) : null}
       </div>
       <div className="req-actions">
-        {bridge ? (
+        {bridge || handoff ? (
           <button
             type="button"
             className="btn"

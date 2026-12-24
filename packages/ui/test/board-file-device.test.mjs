@@ -91,6 +91,7 @@ for (const known of [false, true])
       react,
       'react/jsx-runtime': jsx,
       '../app/services.tsx': { useKey, useServices: () => ({ channel }) },
+      '../embed/context.ts': { useEmbed: () => null },
       '../app/appearance.ts': { useT: () => (key) => key },
       '../files/FileLinkDialog.tsx': {},
       './ExternalLink.tsx': { ExternalLink: 'external' },

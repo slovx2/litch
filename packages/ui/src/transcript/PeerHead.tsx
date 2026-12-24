@@ -6,6 +6,7 @@ import type { PeerView } from '@litch/core'
 import { requestOpenSession } from '../app/actions.ts'
 import { useT } from '../app/appearance.ts'
 import { Icon } from '../app/icons.tsx'
+import { useEmbed } from '../embed/context.ts'
 import type { MessageKey } from '../i18n/index.ts'
 
 // Claude 桌面端会话的深链（桌面端自己给会话的 link 就是这个形状）
@@ -27,16 +28,18 @@ export function PeerLinks({
 }) {
   const t = useT()
   const link = desktopSessionLink(peer.session)
+  const embed = useEmbed()
+  const navigate = embed ? embed.host.onOpenSession : requestOpenSession
   const shell = typeof window === 'undefined' ? undefined : window.litchShell
   const thread = peer.thread
   return (
     <>
-      {thread ? (
+      {thread && navigate ? (
         <button
           type="button"
           className="peer-open"
           title={t(hints.litch)}
-          onClick={() => requestOpenSession({ deviceId, sessionId: thread })}
+          onClick={() => navigate({ deviceId, sessionId: thread })}
         >
           {t('peer.openLitch')}
         </button>

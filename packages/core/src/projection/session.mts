@@ -104,6 +104,29 @@ export const originOf = (turn: Turn): { origin?: NonNullable<TurnView['origin']>
   return origin ? { origin } : {}
 }
 
+/** 实时通知和历史使用相同的错误正文。部分入口只在通知里提供详细原因。 */
+export function projectTurnError(
+  failure: Turn['error'],
+  previous?: TurnView,
+): Pick<TurnView, 'error' | 'accountIssue'> {
+  const info = failure?.codexErrorInfo
+  const accountIssue =
+    info === 'unauthorized'
+      ? 'authentication'
+      : info === 'rateLimitExceeded' || info === 'usageLimitExceeded'
+        ? 'limit'
+        : previous?.accountIssue
+  const messages = [failure?.message, failure?.additionalDetails, previous?.error]
+  const lines: string[] = []
+  for (const text of messages) {
+    if (!text?.trim()) continue
+    const known = lines.join('\n')
+    if (known && text.includes(known)) lines.splice(0, lines.length, text)
+    else if (!known.includes(text)) lines.push(text)
+  }
+  return { error: lines.join('\n') || null, ...(accountIssue ? { accountIssue } : {}) }
+}
+
 export function projectTurn(
   turn: Turn,
   viewId = turn.id,
@@ -141,7 +164,7 @@ export function projectTurn(
       itemIds: items.map((item) => item.id),
       startedAt: toMs(turn.startedAt),
       durationMs: turn.durationMs ?? null,
-      error: turn.error?.message ?? null,
+      ...projectTurnError(turn.error),
       ...origin,
       ...(origin.origin === 'goal' && turn.items?.[0]?.type === 'userMessage'
         ? { hiddenInputId: turn.items[0].id }

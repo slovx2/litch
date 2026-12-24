@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { until } from './chrome-m0/cdp.mjs'
 
 export async function checkSearchR3({ cdp, evaluate, query, report, output, base }) {
+  const findModifier = (await evaluate('/mac/i.test(navigator.platform)')) ? 4 : 2
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const key = async (key, code, modifiers = 0) => {
     const windowsVirtualKeyCode = { Escape: 27, Enter: 13, KeyF: 70, Tab: 9 }[code]
@@ -96,7 +97,7 @@ export async function checkSearchR3({ cdp, evaluate, query, report, output, base
   )
   await key('Escape', 'Escape')
   await evaluate(`document.querySelector('.aside-view textarea.cmp-text').focus()`)
-  await key('f', 'KeyF', 4)
+  await key('f', 'KeyF', findModifier)
   await query('SearchAsideNeedle')
   assert.equal(await evaluate(`document.querySelectorAll('.search-bar').length`), 1)
   await shot('r3-exclusive-aside')
@@ -121,7 +122,7 @@ export async function checkSearchR3({ cdp, evaluate, query, report, output, base
     )
   for (const entry of ['keyboard', 'button']) {
     await board()
-    if (entry === 'keyboard') await key('f', 'KeyF', 4)
+    if (entry === 'keyboard') await key('f', 'KeyF', findModifier)
     else await evaluate(`document.querySelector('.tb .search-entry').click()`)
     await until(
       () =>
@@ -255,7 +256,7 @@ export async function checkSearchR3({ cdp, evaluate, query, report, output, base
     ),
   )
   await evaluate(`document.querySelector('.agents-view .search-entry').focus()`)
-  await key('f', 'KeyF', 4)
+  await key('f', 'KeyF', findModifier)
   await until(
     () =>
       evaluate(

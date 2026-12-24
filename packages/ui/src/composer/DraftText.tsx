@@ -2,6 +2,7 @@
 import type { MessageExtra } from '@litch/core'
 import { Fragment, type ReactNode } from 'react'
 import { requestOpenSession } from '../app/actions.ts'
+import { useEmbed } from '../embed/context.ts'
 import { ActionsProvider } from '../transcript/actions.tsx'
 import { SessionPill } from '../transcript/SessionMentions.tsx'
 import { mentionRanges } from './mention-field.ts'
@@ -18,6 +19,7 @@ export function DraftText({
   text: string
   extras: readonly MessageExtra[]
 }) {
+  const embed = useEmbed()
   const ranges = mentionRanges(
     text,
     extras.flatMap((extra) => (extra.kind === 'session' ? [extra] : [])),
@@ -32,5 +34,9 @@ export function DraftText({
     at = range.end
   }
   if (at < text.length) parts.push(<Fragment key={`t${at}`}>{text.slice(at)}</Fragment>)
-  return <ActionsProvider value={OPEN}>{parts}</ActionsProvider>
+  return (
+    <ActionsProvider value={embed ? { busy: false, open: embed.host.onOpenSession } : OPEN}>
+      {parts}
+    </ActionsProvider>
+  )
 }
