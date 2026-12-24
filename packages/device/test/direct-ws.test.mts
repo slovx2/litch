@@ -8,24 +8,42 @@ import type { TLSSocket } from 'node:tls'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { WebSocket } from 'ws'
 import {
+  DEVICE_COMPUTER_USE_CONFIGURE,
   DEVICE_COMPUTER_USE_EXTENSION,
   DEVICE_COMPUTER_USE_STATUS,
 } from '../../protocol/src/device-computer-use.mjs'
+import { HARNESS_INSTALL_METHOD } from '../../protocol/src/device-harness-install.mjs'
+import {
+  DEVICE_DIAGNOSTICS_RUN,
+  DEVICE_LOGS_READ,
+  DEVICE_SETTINGS_READ,
+} from '../../protocol/src/device-settings.mjs'
+import { DINGTALK_EXTENSION, DINGTALK_METHOD } from '../../protocol/src/dingtalk.mjs'
 import {
   DIRECT_WS_EXTENSION,
   DIRECT_WS_INFO,
   type DirectWsEndpointInfo,
   type DirectWsPrincipal,
 } from '../../protocol/src/direct-ws.mjs'
+import { FEISHU_EXTENSION, FEISHU_METHOD } from '../../protocol/src/feishu.mjs'
+import {
+  RESTRICTED_AUTHORIZER_EXTENSION,
+  RESTRICTED_AUTHORIZER_METHOD,
+} from '../../protocol/src/restricted-authorizer.mjs'
+import { REVIEWS_EXTENSION, REVIEWS_METHOD } from '../../protocol/src/reviews.mjs'
 import { parseArgs } from '../src/args.mjs'
 import {
   certSha256,
+  evaluateDirectWsDeviceAdmin,
   listLocalCandidateIps,
   loadOrCreateDirectWsIdentity,
+  maskPrincipalSub,
   normalizeCertSha256,
   signDirectWsToken,
 } from '../src/direct-ws-auth.mjs'
 import { listenDirectWs } from '../src/direct-ws-server.mjs'
+import { listenDeviceEndpoints } from '../src/sockets.mjs'
+import { FakeControl, managed } from './fake-control.mjs'
 import { FakeUpstream } from './fake-upstream.mjs'
 import { REPO, rig, TestClient, tempDir } from './helpers.mjs'
 
@@ -92,15 +110,20 @@ function connectWss(
 
 async function rpcCall(ws: WebSocket, id: number, method: string, params: unknown = {}) {
   return new Promise<Record<string, unknown>>((resolve, reject) => {
+    const onClose = () => {
+      ws.off('message', onMessage)
+      reject(new Error('closed before reply'))
+    }
     const onMessage = (data: Buffer | string) => {
       const parsed = JSON.parse(String(data)) as Record<string, unknown>
       if (parsed.id === id) {
         ws.off('message', onMessage)
+        ws.off('close', onClose)
         resolve(parsed)
       }
     }
     ws.on('message', onMessage)
-    ws.once('close', () => reject(new Error('closed before reply')))
+    ws.once('close', onClose)
     ws.send(JSON.stringify({ id, method, params }))
   })
 }
@@ -156,7 +179,349 @@ test('CLI 参数解析：直连 WSS 默认关闭，显式传参才开启', () =>
     port: 8443,
     allowedIssuers: ['https://cp.example.com'],
     issuerKeys: [{ kid: 'k1', publicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' }],
+    adminScopes: [],
   })
+
+  const withScopes = parseArgs([
+    '--listen',
+    'unix:///tmp/a.sock',
+    '--state',
+    '/tmp/state',
+    '--direct-ws-port',
+    '8443',
+    '--direct-ws-admin-scope',
+    'device:admin,ops:admin',
+    '--direct-ws-admin-scope',
+    'device:admin',
+  ])
+  assert.deepEqual(withScopes.directWs?.adminScopes, ['device:admin', 'ops:admin'])
+
+  // 仅给 --direct-ws-admin-scope 缺 --direct-ws-port、空项、空白、受限 scope 一律拒绝
+  for (const badArgs of [
+    ['--direct-ws-admin-scope', 'device:admin'],
+    ['--direct-ws-port', '0', '--direct-ws-admin-scope', '   '],
+    ['--direct-ws-port', '0', '--direct-ws-admin-scope', 'device:admin,'],
+    ['--direct-ws-port', '0', '--direct-ws-admin-scope', 'device admin'],
+    ['--direct-ws-port', '0', '--direct-ws-admin-scope', 'restricted'],
+    ['--direct-ws-port', '0', '--direct-ws-admin-scope', 'restricted:session'],
+    ['--direct-ws-port', '0', '--direct-ws-admin-scope', 'session:restricted'],
+  ]) {
+    assert.throws(() =>
+      parseArgs(['--listen', 'unix:///tmp/a.sock', '--state', '/tmp/state', ...badArgs]),
+    )
+  }
+})
+
+test('adminScopes 策略判定与主体脱敏：默认关闭、仅 owner+匹配 scope、严防受限通道提权', () => {
+  const base: DirectWsPrincipal = {
+    iss: 'https://control.litch.test',
+    sub: 'owner-alice-9988',
+    tenant_id: 'tenant-acme',
+    role: 'owner',
+    scopes: ['session:use', 'device:admin'],
+    jti: 'jti-1',
+    iat: 100,
+    exp: 160,
+  }
+  // 默认未配置 adminScopes（undefined / 空数组）：即便 owner + device:admin 也一律拒绝
+  assert.deepEqual(evaluateDirectWsDeviceAdmin(base), { deviceAdmin: false, matchedScopes: [] })
+  assert.deepEqual(evaluateDirectWsDeviceAdmin(base, []), { deviceAdmin: false, matchedScopes: [] })
+
+  // 配置 adminScopes: ['device:admin'] 后：仅 owner + 匹配 scope 放行
+  assert.deepEqual(evaluateDirectWsDeviceAdmin(base, ['device:admin']), {
+    deviceAdmin: true,
+    matchedScopes: ['device:admin'],
+  })
+  // operator / member / 伪造 role / 大小写不符 / 缺少 scope 一律拒绝
+  for (const denied of [
+    { ...base, role: 'operator' },
+    { ...base, role: 'member' },
+    { ...base, role: 'admin' },
+    { ...base, role: 'OWNER' },
+    { ...base, scopes: ['session:use'] },
+    { ...base, scopes: ['device:admin', 'restricted:im'] },
+    { ...base, scopes: ['device:admin', 'session:restricted'] },
+    { ...base, session_mode: 'restricted' },
+    { ...base, restricted: true },
+  ]) {
+    assert.deepEqual(evaluateDirectWsDeviceAdmin(denied, ['device:admin']), {
+      deviceAdmin: false,
+      matchedScopes: [],
+    })
+  }
+  // 即使误配置受限 scope，也绝不允许受限 scope 授予管理员权限
+  assert.deepEqual(
+    evaluateDirectWsDeviceAdmin({ ...base, scopes: ['restricted:admin'] }, ['restricted:admin']),
+    { deviceAdmin: false, matchedScopes: [] },
+  )
+
+  // 审计脱敏不泄漏完整 sub 且过滤控制字符
+  assert.equal(maskPrincipalSub('a'), '***')
+  assert.equal(maskPrincipalSub('ab'), '***')
+  assert.equal(maskPrincipalSub('alice'), 'a***e')
+  assert.equal(maskPrincipalSub('owner-alice-9988'), 'own***988')
+  assert.equal(maskPrincipalSub('owner\nfake'), 'own***ake')
+})
+
+test('直连 WSS 管理员权限矩阵：默认关闭；配置 adminScopes 后仅远端 owner 可调管理 RPC 并写脱敏审计日志', async () => {
+  const issuer = generateKeyPairSync('ed25519')
+  const extensions = [
+    'harness',
+    'deviceSettings',
+    'harnessInstall',
+    DIRECT_WS_EXTENSION,
+    DEVICE_COMPUTER_USE_EXTENSION,
+    FEISHU_EXTENSION,
+    DINGTALK_EXTENSION,
+    REVIEWS_EXTENSION,
+    RESTRICTED_AUTHORIZER_EXTENSION,
+  ]
+
+  const startDevice = async (adminScopes?: string[]) => {
+    const home = tempDir()
+    const logs: string[] = []
+    const traces: { event: string; fields: Record<string, unknown> }[] = []
+    const pi = new FakeUpstream('pi')
+    const control = new FakeControl([managed('pi')])
+    control.handlers['harness.versions'] = () => ({ harnesses: [] })
+    const env = rig(
+      {},
+      {},
+      {
+        control,
+        dial: () => pi.connector,
+        feishu: {},
+        dingtalk: {},
+        computerUse: {
+          enabled: false,
+          probeDesktop: async () => 'interactive',
+          deviceId: 'direct-ws-admin-test',
+          hostLabel: 'Worker',
+          platform: 'darwin',
+        },
+        log: (line) => logs.push(line),
+        trace: (event, fields) => traces.push({ event, fields }),
+      },
+    )
+    const sock =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\litch-dws-admin-${randomUUID()}`
+        : join(env.stateDir, 'device.sock')
+    let endpointUrl = ''
+    let deviceId = ''
+    const listeners = await listenDeviceEndpoints(
+      sock,
+      undefined,
+      (wire, admin, principal) => env.device.attach(wire, admin, principal ?? null),
+      undefined,
+      {
+        adapterHome: home,
+        bind: '127.0.0.1',
+        port: 0,
+        auth: {
+          issuerKeys: [{ kid: 'k1', publicKey: issuer.publicKey }],
+          allowedIssuers: ['https://control.litch.test'],
+          ...(adminScopes ? { adminScopes } : {}),
+        },
+        log: (line) => logs.push(line),
+        onReady: (listener) => {
+          endpointUrl = listener.url
+          deviceId = listener.identity.device_id
+          env.device.setDirectWsInfo(() => listener.info())
+        },
+      },
+    )
+    return {
+      env,
+      logs,
+      traces,
+      endpointUrl,
+      deviceId,
+      async close() {
+        await Promise.all(listeners.map((listener) => listener.close()))
+        await env.close()
+        rmSync(home, { recursive: true, force: true })
+      },
+    }
+  }
+
+  const connectAs = async (url: string, deviceId: string, claims: Record<string, unknown>) => {
+    const token = signDirectWsToken(makeClaims(deviceId, claims), issuer.privateKey, { kid: 'k1' })
+    const { ws } = await connectWss(url, { headers: { Authorization: `Bearer ${token}` } })
+    const init = await rpcCall(ws, 1, 'initialize', {
+      clientInfo: { name: 'remote-desktop', version: '1.0.0' },
+      capabilities: { litchExtensions: extensions },
+    })
+    assert.ok(init.result, JSON.stringify(init))
+    return { ws, token }
+  }
+
+  // 1. 默认未配置 adminScopes：即便 owner 携带 device:admin 也一律被 deviceAdminRequired 拒绝
+  const defaultOff = await startDevice()
+  try {
+    const { ws } = await connectAs(defaultOff.endpointUrl, defaultOff.deviceId, {
+      sub: 'owner-default-off',
+      role: 'owner',
+      scopes: ['session:use', 'device:admin'],
+    })
+    try {
+      const feishuList = await rpcCall(ws, 2, FEISHU_METHOD.appList, {})
+      assert.equal((feishuList.result as { admin: boolean }).admin, false)
+      const dingtalkList = await rpcCall(ws, 3, DINGTALK_METHOD.botList, {})
+      assert.equal((dingtalkList.result as { admin: boolean }).admin, false)
+      for (const [id, method, params] of [
+        [4, DEVICE_COMPUTER_USE_CONFIGURE, { enabled: true }],
+        [5, DEVICE_SETTINGS_READ, {}],
+        [6, DEVICE_DIAGNOSTICS_RUN, {}],
+        [7, DEVICE_LOGS_READ, { source: 'device' }],
+        [8, HARNESS_INSTALL_METHOD.versions, {}],
+        [9, FEISHU_METHOD.appRemove, { appId: 'cli_a', expectedRevision: 1 }],
+        [10, DINGTALK_METHOD.botEnable, { botId: 'b1', enabled: true, expectedRevision: 1 }],
+        [11, REVIEWS_METHOD.decide, { reviewId: 'A-1', decision: 'approve', expectedRevision: 1 }],
+        [12, RESTRICTED_AUTHORIZER_METHOD.register, {}],
+      ] as const) {
+        const denied = await rpcCall(ws, id, method, params)
+        assert.partialDeepStrictEqual(
+          denied.error,
+          { data: { litch: 'deviceAdminRequired' } },
+          `${method} 默认未配 adminScopes 时应拒绝`,
+        )
+      }
+    } finally {
+      ws.close()
+    }
+  } finally {
+    await defaultOff.close()
+  }
+
+  // 2. 配置 adminScopes: ['device:admin']
+  const enabled = await startDevice(['device:admin'])
+  try {
+    // 2a. 远端 owner + device:admin：获得 deviceAdmin = true，可调 IM/CU/settings/diagnostics/logs/install/reviews
+    const rawSub = 'owner-secret-user-7890'
+    const { ws: ownerWs, token: ownerToken } = await connectAs(
+      enabled.endpointUrl,
+      enabled.deviceId,
+      {
+        sub: rawSub,
+        role: 'owner',
+        scopes: ['session:use', 'device:admin'],
+      },
+    )
+    try {
+      const feishuList = await rpcCall(ownerWs, 2, FEISHU_METHOD.appList, {})
+      assert.equal((feishuList.result as { admin: boolean }).admin, true)
+      const dingtalkList = await rpcCall(ownerWs, 3, DINGTALK_METHOD.botList, {})
+      assert.equal((dingtalkList.result as { admin: boolean }).admin, true)
+
+      const cuEnabled = await rpcCall(ownerWs, 4, DEVICE_COMPUTER_USE_CONFIGURE, { enabled: true })
+      assert.equal((cuEnabled.result as { enabled: boolean }).enabled, true)
+
+      const settings = await rpcCall(ownerWs, 5, DEVICE_SETTINGS_READ, {})
+      assert.ok(settings.result, JSON.stringify(settings))
+      const diag = await rpcCall(ownerWs, 6, DEVICE_DIAGNOSTICS_RUN, {})
+      assert.ok(diag.result, JSON.stringify(diag))
+      const logsReply = await rpcCall(ownerWs, 7, DEVICE_LOGS_READ, { source: 'device' })
+      assert.ok(logsReply.result, JSON.stringify(logsReply))
+      const versions = await rpcCall(ownerWs, 8, HARNESS_INSTALL_METHOD.versions, {})
+      assert.ok(versions.result, JSON.stringify(versions))
+
+      // reviews/decide 越过管理员门禁（因无该单据返回业务错误 review_not_found，而非 deviceAdminRequired）
+      const decide = await rpcCall(ownerWs, 9, REVIEWS_METHOD.decide, {
+        reviewId: 'A-1',
+        decision: 'approve',
+        expectedRevision: 1,
+      })
+      assert.notEqual(
+        (decide.error as { data?: { litch?: string } } | undefined)?.data?.litch,
+        'deviceAdminRequired',
+      )
+
+      // 物理本机回环专有能力（litch/restricted/authorizer/*）即使远端 owner 也绝不可调用
+      const runtime = await rpcCall(ownerWs, 10, 'runtime/info')
+      assert.equal(
+        (runtime.result as { device: { extensions: string[] } }).device.extensions.includes(
+          RESTRICTED_AUTHORIZER_EXTENSION,
+        ),
+        false,
+      )
+      const localOnlyDenied = await rpcCall(ownerWs, 11, RESTRICTED_AUTHORIZER_METHOD.register, {})
+      assert.partialDeepStrictEqual(localOnlyDenied.error, {
+        data: { litch: 'deviceAdminRequired' },
+      })
+
+      // 审计日志包含脱敏 sub、scope 与 remote=true，绝不打印原始 sub 或令牌
+      const combinedLogs = enabled.logs.join('\n')
+      assert.match(combinedLogs, /remote=true/)
+      assert.match(combinedLogs, /sub=own\*\*\*890/)
+      assert.match(combinedLogs, /device:admin/)
+      assert.match(combinedLogs, /method=litch\/device\/settings\/read/)
+      assert.match(combinedLogs, /method=litch\/deviceComputerUse\/configure/)
+      assert.equal(combinedLogs.includes(rawSub), false, '审计日志绝不能包含未脱敏的 sub')
+      assert.equal(combinedLogs.includes(ownerToken), false, '审计日志绝不能包含 JWS 令牌')
+      assert.ok(
+        enabled.traces.some(
+          (item) =>
+            item.event === 'audit.remoteAdmin' &&
+            item.fields.remote === true &&
+            item.fields.sub === 'own***890' &&
+            item.fields.method === DEVICE_SETTINGS_READ,
+        ),
+      )
+    } finally {
+      ownerWs.close()
+    }
+
+    // 2b. operator / 缺 scope / 伪造 role / 受限会话通道：一律被 deviceAdminRequired 拒绝
+    const deniedPrincipals: { label: string; claims: Record<string, unknown> }[] = [
+      { label: 'operator+adminScope', claims: { role: 'operator', scopes: ['device:admin'] } },
+      { label: 'member+adminScope', claims: { role: 'member', scopes: ['device:admin'] } },
+      { label: 'forged-admin-role', claims: { role: 'admin', scopes: ['device:admin'] } },
+      { label: 'forged-upper-role', claims: { role: 'OWNER', scopes: ['device:admin'] } },
+      { label: 'owner-no-adminScope', claims: { role: 'owner', scopes: ['session:use'] } },
+      {
+        label: 'owner-restricted-mode',
+        claims: { role: 'owner', scopes: ['device:admin'], session_mode: 'restricted' },
+      },
+      {
+        label: 'owner-restricted-flag',
+        claims: { role: 'owner', scopes: ['device:admin'], restricted: true },
+      },
+      {
+        label: 'owner-restricted-scope',
+        claims: { role: 'owner', scopes: ['device:admin', 'restricted:session'] },
+      },
+    ]
+    for (const tc of deniedPrincipals) {
+      const { ws } = await connectAs(enabled.endpointUrl, enabled.deviceId, {
+        sub: `denied-${tc.label}`,
+        ...tc.claims,
+      })
+      try {
+        const feishuList = await rpcCall(ws, 2, FEISHU_METHOD.appList, {})
+        assert.equal((feishuList.result as { admin: boolean }).admin, false, tc.label)
+        for (const [id, method, params] of [
+          [3, DEVICE_COMPUTER_USE_CONFIGURE, { enabled: false }],
+          [4, DEVICE_SETTINGS_READ, {}],
+          [5, FEISHU_METHOD.appRemove, { appId: 'cli_a', expectedRevision: 1 }],
+          [6, DINGTALK_METHOD.botEnable, { botId: 'b1', enabled: true, expectedRevision: 1 }],
+          [7, REVIEWS_METHOD.decide, { reviewId: 'A-1', decision: 'approve', expectedRevision: 1 }],
+          [8, 'litch/harness/config/read', { harness: 'pi' }],
+        ] as const) {
+          const denied = await rpcCall(ws, id, method, params)
+          assert.partialDeepStrictEqual(
+            denied.error,
+            { data: { litch: 'deviceAdminRequired' } },
+            `${tc.label} 调用 ${method} 应被 deviceAdminRequired 拒绝`,
+          )
+        }
+      } finally {
+        ws.close()
+      }
+    }
+  } finally {
+    await enabled.close()
+  }
 })
 
 test('自环回 WSS 端到端集成：有效令牌走通 RPC、证书指纹核对、主体绑定与全部拒绝路径', async () => {
@@ -218,13 +583,23 @@ test('自环回 WSS 端到端集成：有效令牌走通 RPC、证书指纹核�
     assert.equal(peerCertSha256, info.tls_cert_sha256)
     const init = await rpcCall(ws, 1, 'initialize', {
       clientInfo: { name: 'neon-direct-test', version: '1.0.0' },
-      capabilities: { litchExtensions: ['harness', DIRECT_WS_EXTENSION] },
+      capabilities: {
+        litchExtensions: ['harness', DIRECT_WS_EXTENSION, RESTRICTED_AUTHORIZER_EXTENSION],
+      },
     })
     assert.ok(init.result, JSON.stringify(init))
     const runtimeInfo = await rpcCall(ws, 2, 'runtime/info')
     const deviceExtensions = (runtimeInfo.result as { device: { extensions: string[] } }).device
       .extensions
     assert.ok(deviceExtensions.includes(DIRECT_WS_EXTENSION))
+    assert.ok(!deviceExtensions.includes(RESTRICTED_AUTHORIZER_EXTENSION))
+    for (const method of [
+      RESTRICTED_AUTHORIZER_METHOD.register,
+      RESTRICTED_AUTHORIZER_METHOD.unregister,
+    ]) {
+      const denied = await rpcCall(ws, 4, method)
+      assert.partialDeepStrictEqual(denied.error, { data: { litch: 'deviceAdminRequired' } })
+    }
     const queriedInfo = await rpcCall(ws, 3, DIRECT_WS_INFO)
     const endpoint = queriedInfo.result as DirectWsEndpointInfo
     assert.equal(endpoint.device_id, info.device_id)
@@ -449,6 +824,8 @@ test('端到端：Go CLI device-start 透传 --direct-ws-* 拉起真实设备服
       '127.0.0.1',
       '--direct-ws-port',
       '0',
+      '--direct-ws-admin-scope',
+      'device:admin',
     )
     assert.equal(started.code, 0, `device-start 失败：\n${started.stderr}`)
     assert.equal(started.result?.ready, true)
@@ -461,11 +838,13 @@ test('端到端：Go CLI device-start 透传 --direct-ws-* 拉起真实设备服
       bindIdx >= 0,
       `service.options 缺少 --direct-ws-bind: ${JSON.stringify(recordedOptions)}`,
     )
-    assert.deepEqual(recordedOptions.slice(bindIdx, bindIdx + 4), [
+    assert.deepEqual(recordedOptions.slice(bindIdx, bindIdx + 6), [
       '--direct-ws-bind',
       '127.0.0.1',
       '--direct-ws-port',
       '0',
+      '--direct-ws-admin-scope',
+      'device:admin',
     ])
 
     client = await TestClient.overSocket(started.result.socket)

@@ -3,6 +3,10 @@ import { mkdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { type FeishuServiceConfig, FEISHU_METHOD as M } from '../../protocol/src/feishu.mjs'
+import {
+  RESTRICTED_AUTHORIZER_METHOD as AUTH,
+  RESTRICTED_AUTHORIZER_EXTENSION,
+} from '../../protocol/src/restricted-authorizer.mjs'
 import { RESTRICTED_IM_TOOLS_NAMESPACE as im } from '../src/restricted-session.mjs'
 import { FakeEngine, failureOf, resultOf } from './fake-engine.mjs'
 import { FeishuFakeHarness } from './feishu-harness.mjs'
@@ -61,6 +65,40 @@ async function setup(t: TestContext) {
   }
   return { pi, h, admin, fake, app, env, feishu, service, dm, route, register }
 }
+
+test('飞书服务注册要求外置鉴权：离线拒绝，注册后按本条私聊身份办理', async (t) => {
+  const { h, env, service, register, dm, feishu, pi } = await setup(t)
+  service.requireExternalAuthorizer = true
+  await register()
+  const failures: string[] = []
+  feishu.onRestrictedUnhandled = (f) => {
+    failures.push(f.code)
+  }
+  await dm(alice)
+  await h.until(() => failures.length === 1)
+  assert.deepEqual(failures, ['IM_TURN_DENIED'])
+  assert.equal(pi.sent('thread/start').length, 0)
+  const client = new TestClient((wire) =>
+    env.device.attach({ ...wire, localDeviceSocket: true }, true),
+  )
+  t.after(() => client.close())
+  await client.initialize(['harness', RESTRICTED_AUTHORIZER_EXTENSION])
+  await client.call(AUTH.register, {})
+  await dm(alice)
+  const frame = await client.waitFor((f) => f.method === AUTH.authorizeTurn)
+  assert.partialDeepStrictEqual(frame.params, {
+    platform: 'feishu',
+    botId: appId,
+    serviceId,
+    senderOpenId: alice,
+    chatKind: 'p2p',
+  })
+  client.answer(frame.id, { allowed: true, rules: 'live-policy' })
+  const { threadId } = await h.until(() => pi.sent('turn/start')[0])
+  assert.match(JSON.stringify(pi.sent('thread/start')[0]), /live-policy/)
+  pi.end(threadId)
+  await env.device.restrictedIm.queue.drainIdle()
+})
 
 test('品牌配对：按确认时的私聊目标和成员范围显示名称', async (t) => {
   const { admin, fake, feishu, dm, service, env } = await setup(t)
@@ -410,4 +448,63 @@ test('探针仅发给授权成员，平台确认、幂等和本人引用回复�
     (await admin.fails(M.testSend, { appId, operationId: 'probe-error', openId: alice })).message,
     'feishu_not_found_230002',
   )
+})
+
+test('受限飞书群聊：允许 reply 且守则未写工具提示时自动兜底回群，显式调用 reply 不重复发信', async (t) => {
+  const { admin, fake, app, env, feishu, pi, h, service } = await setup(t)
+  await admin.call(M.serviceRegister, {
+    appId,
+    service: {
+      ...service,
+      allowedTools: ['read_message', 'reply'],
+      rules: '仅回答口令，不提工具。',
+    },
+  })
+  await admin.call(M.routeSet, { appId, expectedRevision: 1, target })
+  await admin.call(M.chatAccess, {
+    appId,
+    chatId,
+    expectedRevision: feishu.chats.get(appId, chatId).revision,
+    speech: 'free',
+    wakeBound: false,
+    wakers: [],
+    retentionDays: 30,
+    reviewTtlHours: 24,
+  })
+  await feishu.records.idle()
+  const askGroup = async (text: string) => {
+    const message = fake.postMessage({
+      chatId,
+      sender: alice,
+      text: `@_user_1 ${text}`,
+      mentions: [{ openId: app.botOpenId, name: '测试机器人' }],
+    })
+    await fake.push(appId, 'im.message.receive_v1', fake.receiveEvent(message))
+    return message.message_id
+  }
+
+  // 1. 仅输出最终回答未调 reply -> 兜底发回原群
+  const firstId = await askGroup('请报口令')
+  await h.until(() => pi.sent('turn/start').length === 1)
+  assert.match(
+    String(pi.sent('turn/start')[0]?.input?.[0]?.text ?? ''),
+    /litch_restricted_im\.reply/,
+  )
+  const threadId = pi.sent('turn/start')[0].threadId as string
+  pi.end(threadId, 'completed', '飞书口令 9527')
+  await env.device.restrictedIm.queue.drainIdle()
+  assert.equal(fake.sent.length, 1)
+  assert.equal(fake.sent[0]?.path, `/open-apis/im/v1/messages/${firstId}/reply`)
+  assert.equal(JSON.parse(String(fake.sent[0]?.body.content)).text, '飞书口令 9527')
+
+  // 2. 显式调用 reply 后再结束 -> 不重复发送
+  const secondId = await askGroup('再来一次')
+  await h.until(() => pi.sent('turn/start').length === 2)
+  const called = await pi.callTool(threadId, im, 'reply', { text: '飞书显式回复' })
+  assert.equal(called?.answer?.result?.success, true)
+  pi.end(threadId, 'completed', '已完成回复')
+  await env.device.restrictedIm.queue.drainIdle()
+  assert.equal(fake.sent.length, 2)
+  assert.equal(fake.sent[1]?.path, `/open-apis/im/v1/messages/${secondId}/reply`)
+  assert.equal(JSON.parse(String(fake.sent[1]?.body.content)).text, '飞书显式回复')
 })

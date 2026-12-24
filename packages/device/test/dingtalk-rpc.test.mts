@@ -3,6 +3,10 @@ import { mkdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { DINGTALK_EXTENSION, DINGTALK_METHOD as M } from '../../protocol/src/dingtalk.mjs'
+import {
+  RESTRICTED_AUTHORIZER_METHOD as AUTH,
+  RESTRICTED_AUTHORIZER_EXTENSION,
+} from '../../protocol/src/restricted-authorizer.mjs'
 import type { AuthorizeTurn, TurnAuthorizationRequest } from '../src/restricted-authorization.mjs'
 import { APP_KEY, CORP, EMPLOYEE, FakeDingTalk, GROUP, ROBOT, SECRET } from './dingtalk-fake.mjs'
 import { FakeEngine } from './fake-engine.mjs'
@@ -267,6 +271,54 @@ test('服务版本、目录隔离和群准入：恢复后按覆盖办理，撤�
   assert.equal(next.env.device.restrictedIm.getService('delivery'), null)
 })
 
+test('钉钉服务更新后重启保留强制鉴权，Stream 逐条传递企业、员工和统一身份', async (t) => {
+  const { start, admin, service, restart, fake, pi } = await setup(t)
+  await start()
+  await admin.call(M.serviceUpdate, {
+    ...version(1),
+    service: { ...service, requireExternalAuthorizer: true },
+  })
+  const { env } = await restart()
+  await until(() => fake.connections === 2, '重新连接')
+  const dt = env.device.dingtalk
+  assert.ok(dt)
+  const failures: string[] = []
+  dt.onRestrictedUnhandled = (f) => {
+    failures.push(f.code)
+  }
+  await fake.push(fake.message('absent'))
+  await until(() => failures.length === 1, '无鉴权连接')
+  const client = new TestClient((wire) =>
+    env.device.attach({ ...wire, localDeviceSocket: true }, true),
+  )
+  t.after(() => client.close())
+  await client.initialize(['harness', RESTRICTED_AUTHORIZER_EXTENSION])
+  await client.call(AUTH.register, {})
+  await fake.push(fake.message('deny', { senderUnionId: 'union' }))
+  const frame = await client.waitFor((f) => f.method === AUTH.authorizeTurn)
+  assert.partialDeepStrictEqual(frame.params, {
+    platform: 'dingtalk',
+    botId,
+    serviceId,
+    corpId: CORP,
+    staffId: EMPLOYEE,
+    unionId: 'union',
+    senderOpenId: EMPLOYEE,
+    senderUserId: EMPLOYEE,
+    senderUnionId: 'union',
+  })
+  client.answer(frame.id, { allowed: false })
+  await until(() => failures.length === 2, '外置拒绝')
+  assert.deepEqual(failures, ['IM_TURN_DENIED', 'IM_TURN_DENIED'])
+  assert.equal(pi.sent('thread/start').length, 0)
+  await fake.push(fake.message('allow'))
+  const next = await client.waitFor((f) => f.method === AUTH.authorizeTurn && f.id !== frame.id)
+  client.answer(next.id, { allowed: true })
+  await until(() => pi.sent('turn/start').length === 1, '重新授权')
+  pi.end(pi.sent('turn/start')[0].threadId)
+  await env.device.restrictedIm.queue.drainIdle()
+})
+
 test('回环钉钉 Stream 到设备鉴权：成员不符、拒绝、抛错、超时均不进引擎，下一条重新授权', async (t) => {
   let count = 0
   const { start, dt, env, pi, fake } = await setup(t, async () => {
@@ -366,4 +418,178 @@ test('机器人独立报告在线时间、停用缺口与重新连接；复用�
     (await admin.fails(M.botEnable, { ...version(1), enabled: false })).message,
     'dingtalk_revision_conflict',
   )
+})
+
+test('首次绑定与目标来回切换保留本人成员、群准入与连接记录；test/send 一次通过且隔离旧经理请求', async (t) => {
+  const { admin, env, dt, fake, service } = await setup(t)
+  env.device.managers.store.saveManager({
+    id: managerId,
+    status: 'active',
+    name: '私人助手',
+    threadId: 't-mgr',
+  } as never)
+  await admin.call(M.botConfigure, bot)
+  await until(() => fake.connections === 1, '首次连接在线')
+  const registered = (
+    await admin.call(M.memberSet, { ...version(1), userId: EMPLOYEE, name: '本人' })
+  ).bot
+  assert.equal(registered.members.length, 1)
+  const withGroup = (await admin.call(M.groupSet, { ...group, expectedRevision: 2 })).bot
+  assert.equal(withGroup.groups.length, 1)
+
+  // 从 target:null 首次绑定到私人助手：成员与群不丢失，test/send 与 test/get 一次通过
+  await admin.call(M.routeSet, { ...version(3), target: manager })
+  const afterBind = (await admin.call(M.botGet, { botId })).bot
+  assert.deepEqual(afterBind.members, [{ userId: EMPLOYEE, name: '本人' }])
+  assert.deepEqual(afterBind.groups, [{ id: GROUP, name: '群', mode: 'free' }])
+  const probe1 = (
+    await admin.call(M.testSend, { botId, operationId: 'probe_first_bind', userId: EMPLOYEE })
+  ).receipt
+  assert.equal(probe1.status, 'sent')
+  const code1 = JSON.parse(String(fake.sent[0]?.body.msgParam)).content.split('\n').at(-1)
+  await fake.push(fake.message('probe-reply-1', { text: { content: code1 } }))
+  assert.equal(
+    (await admin.call(M.testGet, { botId, operationId: 'probe_first_bind' })).receipt.reply
+      .messageId,
+    'probe-reply-1',
+  )
+
+  // 私人助手收一条旧消息，后续切换目标后旧记录必须隔离
+  await fake.push(fake.message('old-manager-dm', { text: { content: '旧私聊' } }))
+  const scopeBeforeSwitch = dt.store.bot(botId)?.scope
+  assert.ok(scopeBeforeSwitch)
+  const oldRecords = dt.store.records(scopeBeforeSwitch)
+  assert.equal(oldRecords.length, 1)
+  const [firstOld] = oldRecords
+  assert.ok(firstOld)
+  assert.equal(dt.allowed(firstOld), true)
+
+  // 切到受限服务与群路由覆盖：成员与准入群保留，可直接配置按群覆盖
+  await admin.call(M.serviceRegister, { botId, service })
+  await admin.call(M.serviceRegister, {
+    botId,
+    service: { ...service, serviceId: 'finance' },
+  })
+  await admin.call(M.routeSet, { ...version(4), target })
+  const inRestricted = (await admin.call(M.botGet, { botId })).bot
+  assert.deepEqual(inRestricted.members, [{ userId: EMPLOYEE, name: '本人' }])
+  assert.deepEqual(inRestricted.groups, [{ id: GROUP, name: '群', mode: 'free' }])
+  const overridden = (
+    await admin.call(M.routeGroupSet, {
+      ...version(5),
+      groupId: GROUP,
+      serviceId: 'finance',
+    })
+  ).route
+  assert.equal(overridden.target.groupRouteOverrides[GROUP], 'finance')
+
+  // 从受限服务/群路由切回私人助手：成员与群依然不丢失，test/send 一次通过，且旧经理请求不可再用
+  await admin.call(M.routeSet, { ...version(6), target: manager })
+  const backToManager = (await admin.call(M.botGet, { botId })).bot
+  assert.deepEqual(backToManager.members, [{ userId: EMPLOYEE, name: '本人' }])
+  assert.deepEqual(backToManager.groups, [{ id: GROUP, name: '群', mode: 'free' }])
+  assert.equal(dt.allowed(firstOld), false, '切回私人助手后旧 scope 请求保持隔离')
+  const probe2 = (
+    await admin.call(M.testSend, { botId, operationId: 'probe_after_return', userId: EMPLOYEE })
+  ).receipt
+  assert.equal(probe2.status, 'sent')
+
+  // 同身份 configureBot 变更目标保留成员；换新 appKey 的不同身份重置成员
+  await admin.call(M.botConfigure, { ...bot, expectedRevision: 7, target: null })
+  assert.equal((await admin.call(M.botGet, { botId })).bot.members.length, 1)
+  await admin.call(M.serviceRemove, { ...version(1), serviceId })
+  await admin.call(M.serviceRemove, { ...version(1), serviceId: 'finance' })
+  await admin.call(M.botConfigure, {
+    ...bot,
+    appKey: 'brand-new-app-key',
+    expectedRevision: 8,
+    target: null,
+  })
+  assert.equal((await admin.call(M.botGet, { botId })).bot.members.length, 0)
+})
+
+test('受限钉钉群聊：守则不含工具提示词时底座指令明确要求回群，仅输出文本安全兜底且不重复、不泄露推理', async (t) => {
+  const { admin, fake, pi, env, service } = await setup(t)
+  const restrictedService = {
+    ...service,
+    allowedTools: ['read_message', 'reply'],
+    rules: '回复必须以青岚七开头，后跟口令。',
+  }
+  await admin.call(M.botConfigure, bot)
+  await admin.call(M.serviceRegister, { botId, service: restrictedService })
+  await admin.call(M.routeSet, { ...version(1), target })
+  await admin.call(M.groupSet, { ...group, expectedRevision: 2 })
+  await until(() => fake.connections === 1, '受限钉钉机器人连接')
+
+  const pushGroup = (msgId: string, content: string) =>
+    fake.push(
+      fake.message(msgId, {
+        conversationType: '2',
+        conversationId: GROUP,
+        isInAtList: true,
+        text: { content },
+      }),
+    )
+
+  // 1. 模型仅输出 reasoning + commentary + 最终 agentMessage，未调用 reply 工具 -> 安全兜底回发最终文本，绝不泄露推理/旁白
+  await pushGroup('g-fallback', '请报口令')
+  await until(() => pi.sent('turn/start').length === 1, '第 1 回合开始')
+  const startCall = pi.sent('thread/start')[0]
+  const imToolSpec = (startCall.dynamicTools as { name: string; instructions?: string }[]).find(
+    (spec) => spec.name === 'litch_restricted_im',
+  )
+  assert.match(String(imToolSpec?.instructions ?? ''), /litch_restricted_im\.reply/)
+  const promptText = String(pi.sent('turn/start')[0]?.input?.[0]?.text ?? '')
+  assert.match(promptText, /litch_restricted_im\.reply/)
+  const threadId = pi.sent('turn/start')[0].threadId as string
+  const turn1 = pi.current(threadId)
+  assert.ok(turn1)
+  pi.notify('item/completed', {
+    threadId,
+    turnId: turn1.id,
+    item: { type: 'reasoning', id: 'r1', text: '内部推理：不要外泄' },
+  })
+  pi.notify('item/completed', {
+    threadId,
+    turnId: turn1.id,
+    item: { type: 'agentMessage', id: 'c1', phase: 'commentary', text: '正在查口令，请稍候' },
+  })
+  pi.end(threadId, 'completed', '青岚七 碧瓦5296')
+  await env.device.restrictedIm.queue.drainIdle()
+  assert.equal(fake.sent.length, 1, '未调 reply 工具时兜底回发一次')
+  const sent1 = JSON.parse(String(fake.sent[0]?.body.msgParam)).content
+  assert.equal(sent1, '青岚七 碧瓦5296')
+  assert.doesNotMatch(JSON.stringify(fake.sent), /内部推理|正在查口令/)
+
+  // 2. 模型主动调用 litch_restricted_im.reply 后又产出最终文本 -> 只发送一次，绝不重复发送
+  await pushGroup('g-explicit-reply', '再报一次口令')
+  await until(() => pi.sent('turn/start').length === 2, '第 2 回合开始')
+  const replyCall = await pi.callTool(threadId, 'litch_restricted_im', 'reply', {
+    text: '青岚七 星砂8147',
+  })
+  assert.equal(replyCall?.answer?.result?.success, true)
+  pi.end(threadId, 'completed', '已在群里回复：青岚七 星砂8147')
+  await env.device.restrictedIm.queue.drainIdle()
+  assert.equal(fake.sent.length, 2, '已调 reply 工具后不再兜底重复发送')
+  assert.equal(JSON.parse(String(fake.sent[1]?.body.msgParam)).content, '青岚七 星砂8147')
+
+  // 3. 回合失败或仅有 commentary 旁白时不兜底发送
+  await pushGroup('g-failed', '失败回合')
+  await until(() => pi.sent('turn/start').length === 3, '第 3 回合开始')
+  pi.end(threadId, 'failed', '半截失败文本', 'boom')
+  await env.device.restrictedIm.queue.drainIdle()
+  assert.equal(fake.sent.length, 2, '失败回合绝不兜底发信')
+
+  await pushGroup('g-commentary-only', '仅旁白')
+  await until(() => pi.sent('turn/start').length === 4, '第 4 回合开始')
+  const turn4 = pi.current(threadId)
+  assert.ok(turn4)
+  pi.notify('item/completed', {
+    threadId,
+    turnId: turn4.id,
+    item: { type: 'agentMessage', id: 'c4', phase: 'commentary', text: '仅内部过程说明' },
+  })
+  pi.end(threadId, 'completed')
+  await env.device.restrictedIm.queue.drainIdle()
+  assert.equal(fake.sent.length, 2, '仅有 commentary 旁白时不外发')
 })

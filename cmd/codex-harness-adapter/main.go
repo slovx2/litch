@@ -105,7 +105,7 @@ func usage() string {
 			"原生 Codex: 检测到本机装有 codex 时启用（在 Litch 的设置里可以关掉），用它起一个 app-server，只经聚合面提供，没有 SSH 入口\n"+
 			"公共选项: --home DIR --node PATH --root DIR\n"+
 			"SSH 入口: --ssh=on|off（默认 on）；off 时不启动给 Codex 桌面端的内置 SSH 服务，不占端口\n"+
-			"直连 WSS 入口（可选，默认关闭）: start / device-start 支持 --direct-ws-port PORT（启用时必选，0 由系统分配）、--direct-ws-bind HOST（默认 127.0.0.1）、--direct-ws-jwks-url URL、--direct-ws-issuer-key [kid=]base64url（可重复）、--direct-ws-issuer ISS（可重复）\n"+
+			"直连 WSS 入口（可选，默认关闭）: start / device-start 支持 --direct-ws-port PORT（启用时必选，0 由系统分配）、--direct-ws-bind HOST（默认 127.0.0.1）、--direct-ws-jwks-url URL、--direct-ws-issuer-key [kid=]base64url（可重复）、--direct-ws-issuer ISS（可重复）、--direct-ws-admin-scope SCOPE（可重复或逗号分隔，默认关闭）\n"+
 			"给 Litch 客户端: version 打印版本号；device-start 让常驻服务在后台运行（已在运行就直接成功）；device-proxy 把标准输入输出接到聚合面\n"+
 			"设备服务自启: device-autostart get|enable|disable；变更参数以 JSON 从标准输入提供\n"+
 			"操作用户的 Litch 桌面端: machine（短名 litch-machine）经设备服务请连着的 Litch 执行命令、读写文件，详见 litch-machine --help\n"+
@@ -126,7 +126,7 @@ func usage() string {
 			"Native Codex: on when codex is installed on this machine (it can be turned off in Litch's settings); an app-server is started with it, offered through the aggregate endpoint only, with no SSH entry\n"+
 			"Common options: --home DIR --node PATH --root DIR\n"+
 			"SSH entries: --ssh=on|off (default on); off starts none of the built-in SSH servers for the Codex desktop app and takes no port\n"+
-			"Direct WSS entry (optional, off by default): start and device-start accept --direct-ws-port PORT (required to enable, 0 for an ephemeral port), --direct-ws-bind HOST (default 127.0.0.1), --direct-ws-jwks-url URL, --direct-ws-issuer-key [kid=]base64url (repeatable), and --direct-ws-issuer ISS (repeatable)\n"+
+			"Direct WSS entry (optional, off by default): start and device-start accept --direct-ws-port PORT (required to enable, 0 for an ephemeral port), --direct-ws-bind HOST (default 127.0.0.1), --direct-ws-jwks-url URL, --direct-ws-issuer-key [kid=]base64url (repeatable), --direct-ws-issuer ISS (repeatable), and --direct-ws-admin-scope SCOPE (repeatable or comma-separated, off by default)\n"+
 			"For the Litch client: version prints the version; device-start keeps the service running in the background (succeeds at once if it already is); device-proxy connects stdin and stdout to the aggregate endpoint\n"+
 			"Device autostart: device-autostart get|enable|disable; pass mutation parameters as JSON on stdin\n"+
 			"Operating the user's Litch desktop: machine (short name litch-machine) asks the connected Litch to run commands and read or write files through the device service; see litch-machine --help\n"+

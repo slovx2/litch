@@ -4,6 +4,7 @@
 // Windows 上套接字都是命名管道，地址写成 pipe://\\.\pipe\<名字>（internal/hostplatform/platform_windows.go）。
 import { isAbsolute } from 'node:path'
 import type { ProcessLimits } from './device-processes.mjs'
+import { isRestrictedDirectWsScope } from './direct-ws-auth.mjs'
 import { parseSocketUrl } from './sockets.mjs'
 
 export interface DeviceArgs {
@@ -25,6 +26,7 @@ export interface DeviceArgs {
     jwksUrl?: string
     issuerKeys: { kid?: string; publicKey: string }[]
     allowedIssuers: string[]
+    adminScopes: string[]
   }
 }
 
@@ -44,6 +46,7 @@ export const USAGE = [
   '  --direct-ws-jwks-url URL   可选控制面 JWKS 刷新地址',
   '  --direct-ws-issuer-key K   可选静态 Ed25519 公钥（[kid=]base64url，可重复）',
   '  --direct-ws-issuer ISS     可选允许签发者（可重复）',
+  '  --direct-ws-admin-scope S  可选远端拥有者管理员 scope（可重复或逗号分隔，默认关闭）',
 ].join('\n')
 
 const HARNESS_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
@@ -76,6 +79,8 @@ export function parseArgs(argv: string[]): DeviceArgs {
   let directWsJwksUrl: string | undefined
   const directWsIssuerKeys: { kid?: string; publicKey: string }[] = []
   const directWsIssuers: string[] = []
+  const directWsAdminScopes: string[] = []
+  const seenAdminScopes = new Set<string>()
   for (let index = 0; index < argv.length; index++) {
     const flag = argv[index]
     const value = argv[index + 1]
@@ -131,6 +136,23 @@ export function parseArgs(argv: string[]): DeviceArgs {
       index++
       continue
     }
+    if (flag === '--direct-ws-admin-scope') {
+      if (!value?.trim() || /[\x00-\x1f\x7f]/.test(value))
+        throw new Error(`--direct-ws-admin-scope 后面缺少有效 scope\n${USAGE}`)
+      for (const rawPart of value.split(',')) {
+        const scope = rawPart.trim()
+        if (!scope || /\s/.test(scope))
+          throw new Error(`--direct-ws-admin-scope 包含无效 scope: ${value}\n${USAGE}`)
+        if (isRestrictedDirectWsScope(scope))
+          throw new Error(`--direct-ws-admin-scope 不能使用受限会话 scope: ${scope}\n${USAGE}`)
+        if (!seenAdminScopes.has(scope)) {
+          seenAdminScopes.add(scope)
+          directWsAdminScopes.push(scope)
+        }
+      }
+      index++
+      continue
+    }
     if (flag !== '--listen' && flag !== '--state' && flag !== '--upstream')
       throw new Error(`不认识的参数 ${flag}\n${USAGE}`)
     if (value === undefined) throw new Error(`${flag} 后面缺少值\n${USAGE}`)
@@ -155,7 +177,8 @@ export function parseArgs(argv: string[]): DeviceArgs {
     directWsPort !== null ||
     directWsJwksUrl !== undefined ||
     directWsIssuerKeys.length > 0 ||
-    directWsIssuers.length > 0
+    directWsIssuers.length > 0 ||
+    directWsAdminScopes.length > 0
   if (hasDirectWs && directWsPort === null) {
     throw new Error(`启用直连 WSS 时必须指定 --direct-ws-port\n${USAGE}`)
   }
@@ -173,6 +196,7 @@ export function parseArgs(argv: string[]): DeviceArgs {
             ...(directWsJwksUrl ? { jwksUrl: directWsJwksUrl } : {}),
             issuerKeys: directWsIssuerKeys,
             allowedIssuers: directWsIssuers,
+            adminScopes: directWsAdminScopes,
           },
         }
       : {}),

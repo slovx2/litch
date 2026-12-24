@@ -130,7 +130,12 @@ To expose the optional direct WSS/TLS endpoint on the device service (off by def
 `--direct-ws-port <0-65535>` (required when enabling; `0` picks an ephemeral port) to
 `codex-harness-adapter start` or `device-start`, optionally with `--direct-ws-bind <host>`
 (default `127.0.0.1`), `--direct-ws-jwks-url <url>` (`https`, or `http` only on loopback),
-repeatable `--direct-ws-issuer-key [kid=]<base64url>`, and repeatable `--direct-ws-issuer <iss>`.
+repeatable `--direct-ws-issuer-key [kid=]<base64url>`, repeatable `--direct-ws-issuer <iss>`,
+and repeatable or comma-separated `--direct-ws-admin-scope <scope>`.
+Without `--direct-ws-admin-scope`, remote direct WSS connections never receive device-admin
+privileges; when configured, only verified `owner` tokens holding a matching scope (and never
+restricted-session connections) gain remote device-admin access, while local restricted-authorizer
+registration remains restricted to the local socket.
 The running service preserves these options across device-process restarts and reports them in
 `service.options`.
 

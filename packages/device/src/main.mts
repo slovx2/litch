@@ -200,11 +200,18 @@ async function main(): Promise<void> {
               ...(args.directWs.jwksUrl ? { jwksUrl: args.directWs.jwksUrl } : {}),
               issuerKeys: args.directWs.issuerKeys,
               allowedIssuers: args.directWs.allowedIssuers,
+              adminScopes: args.directWs.adminScopes,
             },
             log,
             onReady: (listener) => {
               device.setDirectWsInfo(() => listener.info())
-              log(`直连 WSS 已开启：${listener.url}（device_id=${listener.identity.device_id}）`)
+              const adminSuffix =
+                args.directWs && args.directWs.adminScopes.length > 0
+                  ? `，adminScopes=${args.directWs.adminScopes.join(',')}`
+                  : ''
+              log(
+                `直连 WSS 已开启：${listener.url}（device_id=${listener.identity.device_id}${adminSuffix}）`,
+              )
             },
           }
         : undefined,

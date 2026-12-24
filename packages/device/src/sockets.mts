@@ -119,18 +119,22 @@ export async function listenDeviceEndpoints(
   directWs?: DirectWsEndpointOptions,
 ): Promise<Listener[]> {
   const listeners: Listener[] = []
-  const accept = (wire: Wire) => attach(wire, true, null)
   try {
-    listeners.push(await listenUnix(local, accept))
+    listeners.push(
+      await listenUnix(local, (wire) => attach({ ...wire, localDeviceSocket: true }, true, null)),
+    )
     if (proxy && proxy !== local)
-      listeners.push(await listenUnix(proxy, accept, proxyHeartbeat, PROXY_DEFLATE))
+      listeners.push(
+        await listenUnix(proxy, (wire) => attach(wire, true, null), proxyHeartbeat, PROXY_DEFLATE),
+      )
     if (directWs) {
       const { onReady, ...wsOptions } = directWs
       const listener = await listenDirectWs({
         ...wsOptions,
         heartbeat: wsOptions.heartbeat ?? proxyHeartbeat,
-        // 直连 WSS 连接默认不赋予本机管理员权限，已核验的 principal 绑定到连接上下文供权限策略消费
-        attach: (wire, principal) => attach(wire, false, principal),
+        // 直连 WSS 默认关闭管理员权限（adminScopes 为空时 deviceAdmin 恒为 false）；
+        // 仅在显式配置 adminScopes 且主体满足 owner + scope + 非受限通道时才授予 deviceAdmin = true
+        attach: (wire, principal, deviceAdmin) => attach(wire, deviceAdmin, principal),
       })
       onReady?.(listener)
       listeners.push(listener)

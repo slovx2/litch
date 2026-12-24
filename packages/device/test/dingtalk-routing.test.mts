@@ -22,6 +22,7 @@ test('持久化失败发送失败 ACK；原生引用与编号有歧义时完整�
   const fake = new FakeDingTalk()
   await fake.start()
   const pi = new FakeEngine('pi')
+  pi.handlers['thread/name/set'] = () => ({})
   const env = rig({ pi }, {}, { dingtalk: { fixture: { origin: fake.origin, batchSeconds: 60 } } })
   const admin = new TestClient((wire) => env.device.attach(wire, true))
   t.after(async () => {
@@ -43,6 +44,7 @@ test('持久化失败发送失败 ACK；原生引用与编号有歧义时完整�
     rules: '',
     firstTask: '',
   })
+  await until(() => pi.running(threadId), '经理首回合')
   const configure = (appSecret: string) =>
     admin.call(DINGTALK_UPDATE, {
       action: 'configure',
@@ -119,10 +121,17 @@ test('持久化失败发送失败 ACK；原生引用与编号有歧义时完整�
   assert.ok(remoteQuote)
   assert.equal(requestDetails(dt, remoteQuote).quote, '平台随引用携带的原文')
 
-  await until(() => pi.running(threadId), '经理回合')
+  pi.end(threadId)
+  await until(
+    () => env.device.managers.manager(manager.id).reset?.phase === 'ready',
+    '经理自动换绑并安装钉钉工具',
+    5000,
+  )
+  const activeThreadId = env.device.managers.manager(manager.id).threadId
+  await until(() => pi.running(activeThreadId), '经理回合')
   const child = await startChild(
     env.device.sessionTree,
-    threadId,
+    activeThreadId,
     {
       kind: 'fresh',
       title: '测试钉钉工作线',
@@ -147,7 +156,7 @@ test('持久化失败发送失败 ACK；原生引用与编号有歧义时完整�
   }
   const denied = await invoke(childId, 'reply', { requestId: 'DT-4', text: '尚未获授权' })
   assert.equal(failureOf(denied), 'invalid')
-  await invoke(threadId, 'delegate', { requestId: 'DT-4', threadId: childId })
+  await invoke(activeThreadId, 'delegate', { requestId: 'DT-4', threadId: childId })
   assert.equal(resultOf(await invoke(childId, 'read', { requestId: 'DT-4' })).id, 'DT-4')
   assert.equal(failureOf(await invoke(childId, 'read', { requestId: 'DT-1' })), 'invalid')
   assert.equal(
@@ -155,6 +164,6 @@ test('持久化失败发送失败 ACK；原生引用与编号有歧义时完整�
     'queued',
   )
   await until(() => fake.sent.length === 1, '获授权的工作线回复')
-  await invoke(threadId, 'delegate', { requestId: 'DT-4', threadId: childId, revoke: true })
+  await invoke(activeThreadId, 'delegate', { requestId: 'DT-4', threadId: childId, revoke: true })
   assert.equal(failureOf(await invoke(childId, 'read', { requestId: 'DT-4' })), 'invalid')
 })

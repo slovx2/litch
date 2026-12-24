@@ -21,6 +21,7 @@ import { RestrictedImDispatcher } from './im-dual-mode.mjs'
 import type { ImWakeHost } from './im-wake-policy.mjs'
 import { DeviceModelRanking } from './model-ranking.mjs'
 import type { AuthorizeTurn } from './restricted-authorization.mjs'
+import { RestrictedAuthorizer } from './restricted-authorizer.mjs'
 import { ResumeTools } from './resume-tools.mjs'
 import { reserveSessionWork } from './session-capacity.mjs'
 import { prepareSessionTools } from './session-client-tools.mjs'
@@ -848,7 +849,9 @@ export class DeviceServer {
     this.turnPolicies = new TurnPrincipalRegistry()
     this.sessionTree.restricted = this.restrictedSessions
     this.sessionTree.turnPolicies = this.turnPolicies
+    const restrictedAuthorizer = new RestrictedAuthorizer()
     this.restrictedIm = new RestrictedImDispatcher({
+      externalAuthorizer: () => restrictedAuthorizer.current,
       ...(options.authorizeTurn ? { authorizeTurn: options.authorizeTurn } : {}),
       restrictedSessions: this.restrictedSessions,
       turnPolicies: this.turnPolicies,
@@ -1286,6 +1289,7 @@ export class DeviceServer {
       resumeTools: this.resumeTools,
       clientTools: router,
       clientInvoke,
+      restrictedAuthorizer,
       tasks: this.tasks,
       managers: this.managers,
       ...(this.external ? { external: new DeviceExternalRpc(this.external, autostart) } : {}),
@@ -1619,7 +1623,7 @@ export class DeviceServer {
       agent.feishu = feishu.cli
       feishu.cli.current = (actor) => agent.current(actor)
     }
-    const { bound, host } = this.imWakeHost(FEISHU_TOOLS_NAMESPACE)
+    const { bound, host } = this.imWakeHost(FEISHU_TOOLS_NAMESPACE, { allowOverlay: true })
     feishu.managerBound = bound
     feishu.wake.host = host
     const tools = new FeishuManagerTools(feishu, {
@@ -1637,7 +1641,10 @@ export class DeviceServer {
     this.deviceTools.register(FEISHU_TOOLS_NAMESPACE, tools.handle)
   }
 
-  private imWakeHost(namespace: string) {
+  private imWakeHost(
+    namespace: string,
+    autoRefreshOptions: { allowOverlay?: boolean; allowReplace?: boolean } = {},
+  ) {
     const managers = this.managers
     const installed = (managerId: string) => {
       const manager = managers.store.manager(managerId)
@@ -1649,13 +1656,13 @@ export class DeviceServer {
       )
     }
     const bound = (managerId: string) => {
-      if (!installed(managerId)) managers.resets.autoRefresh(managerId)
+      if (!installed(managerId)) managers.resets.autoRefresh(managerId, autoRefreshOptions)
     }
     const host: ImWakeHost = {
       manager: (managerId) => managers.store.manager(managerId),
       deliveryBlock: (manager) => managers.tree.externalDeliveryBlock(manager.threadId, true),
       toolsInstalled: (manager) => installed(manager.id),
-      installTools: (manager) => managers.resets.autoRefresh(manager.id),
+      installTools: (manager) => managers.resets.autoRefresh(manager.id, autoRefreshOptions),
       send: async ({ manager, prepare, beforeSend, onBlocked }) => {
         let turnId: string | undefined
         try {
@@ -1681,7 +1688,10 @@ export class DeviceServer {
     managers.dingtalk = service
     service.restrictedDispatcher = this.restrictedIm
     service.services.restore(this.restrictedIm)
-    const { bound, host } = this.imWakeHost(DINGTALK_TOOLS_NAMESPACE)
+    const { bound, host } = this.imWakeHost(DINGTALK_TOOLS_NAMESPACE, {
+      allowOverlay: true,
+      allowReplace: true,
+    })
     service.host = host
     service.managerBound = bound
     const attachedLine = (managerId: string, threadId: string) => {
