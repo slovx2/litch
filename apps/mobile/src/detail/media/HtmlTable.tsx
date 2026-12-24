@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react'
 import { ScrollView, useWindowDimensions, View } from 'react-native'
 import type { HtmlElement, HtmlPart } from '../../../../../packages/ui/src/transcript/markdown-html'
+import { NestedHorizontalScrollGuard } from '../../../modules/litch-scroll/src'
 import { useTheme } from '../../ui/theme'
 
 interface Cell {
@@ -53,42 +54,44 @@ export function HtmlTable({
   if (!columns) return null
   const columnWidth = Math.max(110, Math.min(240, (width - 48) / columns))
   return (
-    <ScrollView horizontal nestedScrollEnabled>
-      <View style={{ borderLeftWidth: 1, borderTopWidth: 1, borderColor: c.line2 }}>
-        {grid.map((cells, row) => {
-          const slots: ReactNode[] = []
-          let col = 0
-          while (col < columns) {
-            const cell = cells.get(col)
-            const span = cell?.cols ?? 1
-            slots.push(
-              <View
-                key={col}
-                style={{
-                  width: span * columnWidth,
-                  borderBottomWidth: !cell || row === cell.row + cell.rows - 1 ? 1 : 0,
-                  borderRightWidth: 1,
-                  borderColor: c.line2,
-                  backgroundColor: cell?.node.tag === 'th' ? c.press : undefined,
-                }}
-              >
-                {cell?.row === row ? (
-                  <View style={{ paddingHorizontal: 8, paddingVertical: 6 }}>
-                    {render(cell.node.children, cell.node)}
-                  </View>
-                ) : null}
-              </View>,
+    <NestedHorizontalScrollGuard>
+      <ScrollView horizontal nestedScrollEnabled>
+        <View style={{ borderLeftWidth: 1, borderTopWidth: 1, borderColor: c.line2 }}>
+          {grid.map((cells, row) => {
+            const slots: ReactNode[] = []
+            let col = 0
+            while (col < columns) {
+              const cell = cells.get(col)
+              const span = cell?.cols ?? 1
+              slots.push(
+                <View
+                  key={col}
+                  style={{
+                    width: span * columnWidth,
+                    borderBottomWidth: !cell || row === cell.row + cell.rows - 1 ? 1 : 0,
+                    borderRightWidth: 1,
+                    borderColor: c.line2,
+                    backgroundColor: cell?.node.tag === 'th' ? c.press : undefined,
+                  }}
+                >
+                  {cell?.row === row ? (
+                    <View style={{ paddingHorizontal: 8, paddingVertical: 6 }}>
+                      {render(cell.node.children, cell.node)}
+                    </View>
+                  ) : null}
+                </View>,
+              )
+              col += span
+            }
+            // 高度由原生文本决定；跨行格在延续行保留同一列和底色，只在末行画底线。
+            return (
+              <View key={row} style={{ flexDirection: 'row', minHeight: 36 }}>
+                {slots}
+              </View>
             )
-            col += span
-          }
-          // 高度由原生文本决定；跨行格在延续行保留同一列和底色，只在末行画底线。
-          return (
-            <View key={row} style={{ flexDirection: 'row', minHeight: 36 }}>
-              {slots}
-            </View>
-          )
-        })}
-      </View>
-    </ScrollView>
+          })}
+        </View>
+      </ScrollView>
+    </NestedHorizontalScrollGuard>
   )
 }

@@ -78,11 +78,20 @@ test('Android 图片选择器不阻断已有的 iOS 构建，平台声明和原�
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const ssh = join(root, 'modules/litch-ssh')
   const images = join(root, 'modules/litch-images')
+  const scroll = join(root, 'modules/litch-scroll')
   mkdirSync(join(ssh, 'ios'), { recursive: true })
   writeFileSync(join(ssh, 'expo-module.config.json'), JSON.stringify({ platforms: ['apple'] }))
   writeFileSync(join(ssh, 'ios/Module.podspec'), 'spec')
   writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: {} }))
   mkdirSync(images)
+  mkdirSync(scroll)
+  writeFileSync(
+    join(scroll, 'expo-module.config.json'),
+    JSON.stringify({
+      platforms: ['android'],
+      android: { modules: ['dev.litch.scroll.LitchScrollModule'] },
+    }),
+  )
   const android = {
     platforms: ['android'],
     android: { modules: ['dev.litch.images.LitchImagesModule'] },

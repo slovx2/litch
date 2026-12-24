@@ -1,0 +1,8 @@
+{
+  "name": "litch-scroll",
+  "version": "0.0.0",
+  "private": true,
+  "description": "为 Android 上嵌套在 Pressable 与竖向列表内的横向滚动容器提供原生手势保护",
+  "license": "MIT",
+  "main": "src/index.ts"
+}

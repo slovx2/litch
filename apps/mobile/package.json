@@ -19,6 +19,7 @@
     "test": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ./test/register.mjs --test test/*.test.mjs",
     "test:markdown": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ./test/register.mjs --test test/native/markdown-cjk.test.mjs test/native/media.test.mjs test/native/markdown-document.test.mjs",
     "test:selection": "cd android && ./gradlew -I ../test/native/selection-scroll.init.gradle :react-native-enriched-markdown:testReleaseUnitTest --tests '*SelectionScrollTest'",
+    "test:table-scroll": "cd android && ./gradlew -I ../test/native/table-scroll.init.gradle :react-native-enriched-markdown:testReleaseUnitTest --tests '*TableHorizontalScrollTest' :litch-scroll:testReleaseUnitTest --tests '*NestedHorizontalScrollGuardTest'",
     "postinstall": "patch-package"
   },
   "dependencies": {

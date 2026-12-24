@@ -23,3 +23,14 @@ npm run test:selection
 
 把手图形裁剪使用 Android 10 起公开的图形 setter，和组件原有的把手着色 API 一致；
 更早的 Android 仍使用系统把手。滚动坐标修复不依赖这个 API。
+
+## Android 宽表格横滑回归
+
+`TableHorizontalScrollTest.kt` 与 `modules/litch-scroll/.../NestedHorizontalScrollGuardTest.kt`
+覆盖原生 `NestedHorizontalScrollView` 与 `HtmlTable` 外层 `NestedHorizontalScrollGuardView` 的触摸仲裁
+（包含真实手指起手停顿与外层 `Pressable` JSResponder 抢占、单元格链接释锁与斜滑、竖向交还父列表、窄表不拦截）：
+
+```sh
+npm run prebuild
+npm run test:table-scroll
+```
