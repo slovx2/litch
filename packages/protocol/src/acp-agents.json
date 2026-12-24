@@ -1,6 +1,7 @@
 {
   "gemini": { "command": "gemini", "args": ["--acp"] },
   "qwen": { "command": "qwen", "args": ["--acp"] },
+  "workbuddy": { "command": "codebuddy-acp-server", "args": [] },
   "agy": { "command": "agy", "args": ["acp"] },
   "acp": { "command": "", "args": [] }
 }

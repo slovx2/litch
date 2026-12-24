@@ -6,6 +6,7 @@
   "opencode": { "displayName": "OpenCode", "badge": "OC" },
   "gemini": { "displayName": "Gemini CLI", "badge": "GE" },
   "qwen": { "displayName": "Qwen Code", "badge": "QW" },
+  "workbuddy": { "displayName": "WorkBuddy", "badge": "WB" },
   "agy": { "displayName": "Antigravity", "badge": "AG" },
   "acp": { "displayName": "Other ACP agent", "badge": "AC" }
 }

@@ -21,6 +21,7 @@ func TestInstallTable(t *testing.T) {
 		"dsh":         {installNPM, "@deepseek-ai/dsh", baseline.Verified("dshVerified"), "0.2.0-rc.2"},
 		"opencode":    {installScript, "opencode-ai", baseline.Verified("opencodeVerified"), "1.18.0"},
 		"gemini":      {installNPM, "@google/gemini-cli", "", ""},
+		"workbuddy":   {installNPM, "@tencent-ai/codebuddy-code", "2.191.6", "2.191.6"},
 		"qwen":        {installNPM, "@qwen-code/qwen-code", "", ""},
 		"agy":         {installScript, "", "", ""},
 		nativeCodex:   {installNPM, "@openai/codex", baseline.Verified("codexVerified"), minimumCodexVersion},

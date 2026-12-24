@@ -24,6 +24,7 @@ const INTROS: Record<string, MessageKey> = {
   dsh: 'onboard.intro.dsh',
   opencode: 'onboard.intro.opencode',
   gemini: 'onboard.intro.gemini',
+  workbuddy: 'onboard.intro.workbuddy',
   qwen: 'onboard.intro.qwen',
   acp: 'onboard.intro.acp',
 }
@@ -37,6 +38,7 @@ const NAMES: Record<string, string> = {
   dsh: 'dsh',
   opencode: 'OpenCode',
   gemini: 'Gemini CLI',
+  workbuddy: 'WorkBuddy',
   qwen: 'Qwen Code',
   acp: 'Other ACP agent',
 }

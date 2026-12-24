@@ -160,6 +160,11 @@ func runDiagnostic(ctx context.Context, c configuration, flag string) ([]byte, e
 		message = both("OpenCode 版本低于适配器要求的下限，请升级 opencode 后重试", "OpenCode is older than the minimum this adapter requires; upgrade opencode and retry")
 	case strings.Contains(stderr.String(), "无法读取宿主 OpenCode CLI 版本"):
 		message = both("无法读取 OpenCode 版本，请先确认 opencode --version 可以正常运行", "Cannot read the OpenCode version; make sure opencode --version runs first")
+	case strings.Contains(stderr.String(), "WorkBuddy CLI 版本不符"):
+		kind = "versionTooLow"
+		message = both("请将 WorkBuddy 升级到 2.191.6 或更高版本", "Upgrade WorkBuddy to 2.191.6 or later.")
+	case c.harness == "workbuddy" && strings.Contains(stderr.String(), "没有完成 ACP 握手"):
+		message = both("WorkBuddy 连接失败，请检查 Node.js 版本并重新安装 WorkBuddy", "Could not connect to WorkBuddy. Check the Node.js version and reinstall WorkBuddy.")
 	case strings.Contains(stderr.String(), "ACP 协议版本不符"):
 		// 适配器说的是 ACP 协议第 1 版；对面回的不是这一版，多半是 agent 太旧
 		kind = "versionTooLow"

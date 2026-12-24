@@ -6,7 +6,7 @@ description: "Litch manual and configuration assistant: devices, harnesses, sess
 # Litch manual
 
 Litch is a desktop client (macOS, Windows) that gathers coding-agent harnesses (Claude Code, Codex, Pi,
-DSH, OpenCode, Gemini CLI, Qwen Code and other ACP agents) from this computer and from remote machines
+DSH, OpenCode, WorkBuddy, Gemini CLI, Qwen Code and other ACP agents) from this computer and from remote machines
 reached over SSH into one window. This skill is its manual: what everything is, where it lives in the UI,
 and how to change it for the user with the `litch config` command. The Android app connects to the
 same devices; its own preferences and user-only approvals stay on the phone.

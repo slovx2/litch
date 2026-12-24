@@ -89,6 +89,10 @@ var (
 		method: installNPM, windowsMethod: installNPM, npmPackage: "@google/gemini-cli",
 		docsURL: "https://github.com/google-gemini/gemini-cli", commands: []string{"gemini"},
 	}
+	workbuddyInstall = &installSpec{
+		method: installNPM, windowsMethod: installNPM, npmPackage: "@tencent-ai/codebuddy-code",
+		docsURL: "https://www.workbuddy.cn/", commands: []string{"codebuddy-acp-server"}, verifiedKey: "workbuddyVerified", minimum: "2.191.6",
+	}
 	qwenInstall = &installSpec{
 		method: installNPM, windowsMethod: installNPM, npmPackage: "@qwen-code/qwen-code",
 		docsURL: "https://github.com/QwenLM/qwen-code", commands: []string{"qwen"},
@@ -132,6 +136,9 @@ var exactVersion = regexp.MustCompile(`^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-
 
 // 给人看、给人复制的那条官方命令。version 为空时装最新版。
 func (s *installSpec) manual(version string) string {
+	if s == workbuddyInstall {
+		return ""
+	}
 	if s != nil && s.latestOnly {
 		if installGOOS == "windows" {
 			return fmt.Sprintf("& ([scriptblock]::Create((irm %s)))", s.windowsScript)
@@ -406,6 +413,13 @@ func fetchLatest(ctx context.Context, registry, pkg string) (string, error) {
 	return body.Version, nil
 }
 
+func (s *installSpec) latestFailure(err error) bilingual {
+	if s == workbuddyInstall {
+		return both("无法查询 WorkBuddy 最新版，请检查网络", "Could not check for WorkBuddy updates. Check your connection.")
+	}
+	return latestFailure(err)
+}
+
 func latestFailure(err error) bilingual {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return both("查最新版超时（%d 秒）", "Looking up the latest version timed out (%d seconds)").with(int(latestTimeout / time.Second))
@@ -465,6 +479,9 @@ func (v *versionCache) latest(ctx context.Context, registry, pkg string, refresh
 		outcome := latestOutcome{version: version}
 		if err != nil {
 			failure := latestFailure(err)
+			if pkg == workbuddyInstall.npmPackage {
+				failure = workbuddyInstall.latestFailure(err)
+			}
 			outcome = latestOutcome{failure: &failure}
 		}
 		v.mu.Lock()

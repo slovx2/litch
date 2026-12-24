@@ -1,18 +1,20 @@
 // 这个 ACP 引擎扮演哪一个 harness、起哪个命令。
 //
-// 一个引擎包管三个标识（gemini、qwen、acp），由命令行用 CHA_ACP_AGENT 告诉它这一次是哪一个。
+// 一个引擎包管多个标识，由命令行用 CHA_ACP_AGENT 告诉它这一次是哪一个。
 // 命令和参数先看用户给的 CHA_<标识>_CLI、CHA_<标识>_ARGS，
 // 没给的用 packages/protocol/src/acp-agents.json 里的预设；acp 这一项没有预设命令，必须由用户给。
 // agent 本体不随适配器分发，一律用用户自己装的。
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import presets from '../../protocol/src/acp-agents.json' with { type: 'json' }
 import { HARNESS_IDENTITY } from '../../protocol/src/harness-identity.mjs'
 import { cliCommand, resolveHostCli } from '../../shared/src/host-cli.mjs'
+import { isVersionAtLeast } from '../../shared/src/min-version.mjs'
 
 export type AcpAgentId = keyof typeof presets
 
-/** 认识的三个标识，顺序就是文档里写的顺序 */
+/** 认识的标识，顺序就是文档里写的顺序 */
 export const AGENT_IDS = Object.keys(presets) as AcpAgentId[]
 
 export interface AgentSpec {
@@ -116,17 +118,36 @@ export function resolveAgent(env: NodeJS.ProcessEnv = process.env): ResolvedAgen
         ? '@google/gemini-cli'
         : spec.id === 'qwen'
           ? '@qwen-code/qwen-code'
-          : spec.command,
+          : spec.id === 'workbuddy'
+            ? '@tencent-ai/codebuddy-code'
+            : spec.command,
       '',
       env,
       spec.source.command === 'env',
     )
   } catch {
+    if (spec.id === 'workbuddy')
+      throw new Error('WorkBuddy 的 CLI 不可执行或未找到，请在设备设置中安装 WorkBuddy')
     throw new Error(
       `${spec.displayName} 的 CLI 不可执行或未找到: ${spec.command}；请先安装，或配置 ${variable} 或当前用户 PATH`,
     )
   }
+  if (spec.id === 'workbuddy') {
+    const build = workbuddyBuild(cli)
+    if (build && !isVersionAtLeast(build, '2.191.6'))
+      throw new Error('WorkBuddy CLI 版本不符，请升级到 2.191.6 或更高版本')
+  }
   return { spec, cli, argv: cliCommand(cli, spec.args) }
+}
+
+// 官方 --version 和握手回报的是嵌入引擎的版本，不是安装包版本。
+export function workbuddyBuild(cli: string): string | undefined {
+  try {
+    const pkg = JSON.parse(readFileSync(join(dirname(cli), '..', 'package.json'), 'utf8'))
+    if (pkg.name === '@tencent-ai/codebuddy-code' && typeof pkg.version === 'string')
+      return pkg.version
+  } catch {}
+  return undefined
 }
 
 /** agy 的原生后台命令可能占住回合；独立的 Litch 后台工具可以在结束后唤醒会话。 */

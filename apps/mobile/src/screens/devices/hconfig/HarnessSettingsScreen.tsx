@@ -62,7 +62,10 @@ export function HarnessSettingsScreen({ route, navigation }: Props) {
   const tabs = TABS.filter((one) =>
     one === 'runtime'
       ? device?.manageable
-      : ready && (one !== 'models' || ready.config.data?.modelCatalog === true),
+      : ready &&
+        (harnessId === 'workbuddy'
+          ? one === 'accounts'
+          : one !== 'models' || ready.config.data?.modelCatalog === true),
   )
   // 模型标签没了（重读后说没有了）：回到配置
   const shown: Tab = tabs.includes(tab) ? tab : (tabs[0] ?? 'config')

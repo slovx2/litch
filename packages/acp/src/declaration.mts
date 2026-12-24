@@ -194,6 +194,7 @@ export function declarationFor(
       EXTENSION.threadCapabilities,
       EXTENSION.acpControls,
       EXTENSION.backgroundTasks,
+      ...(id === 'workbuddy' ? [EXTENSION.harnessConfig] : []),
     ],
     features: {
       ...featuresOf(caps),

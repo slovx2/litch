@@ -108,6 +108,8 @@ import { AcpStore } from './store.mjs'
 import { TerminalLogin } from './terminal-login.mjs'
 import { echoContent, promptContent, withStopNoticeBlocks } from './turn.mjs'
 import { TurnTiming, timeAgentRequest, turnTimingLog } from './turn-timing.mjs'
+import { WorkBuddyConfig } from './workbuddy-config.mjs'
+import { WorkBuddyError } from './workbuddy-profile.mjs'
 
 // 调试用：CHA_ACP_TRACE 指向文件时逐行记录与客户端往来的协议消息，默认关闭。
 const tracePath = process.env.CHA_ACP_TRACE
@@ -308,6 +310,7 @@ export class AcpServer {
     this.notify(threadId, method, params),
   )
   private readonly timingLog: JsonlLog | null
+  readonly workbuddy?: WorkBuddyConfig
   private accountGuard?: AgyStartupGuard
   private readonly env: NodeJS.ProcessEnv
 
@@ -324,6 +327,22 @@ export class AcpServer {
     this.agyDeviceSocket = env.LITCH_DEVICE_SOCKET ?? ''
     this.agyThreadPrefix = agyThreadPrefix
     this.store = new AcpStore(home, historyOnly)
+    if (this.agentId === 'workbuddy')
+      this.workbuddy = new WorkBuddyConfig({
+        home,
+        env,
+        busy: () => this.accountBusy(),
+        changed: () => this.accountChanged(),
+        announce: (method, params, owner) => {
+          for (const peer of this.peers.values()) {
+            if (
+              (!owner || peer.id === owner) &&
+              this.declared.get(peer.id)?.has(EXTENSION.harnessConfig)
+            )
+              peer.send({ method, params } as WireMessage)
+          }
+        },
+      })
     this.projects = new ProjectStore(this.store.db, {
       find: (id) => this.thread(id),
       recency: (ids) => {
@@ -597,14 +616,14 @@ export class AcpServer {
       )
     )
       return
-    if (tracePath && !this.peers.has(peer.id)) {
+    if (!this.workbuddy && tracePath && !this.peers.has(peer.id)) {
       const send = peer.send.bind(peer)
       peer.send = (outgoing) => {
         trace('out', outgoing)
         send(outgoing)
       }
     }
-    trace('in', message)
+    if (!this.workbuddy) trace('in', message)
     this.peers.set(peer.id, peer)
     if (!('method' in message)) {
       this.requests.answer(peer, message as any)
@@ -638,18 +657,25 @@ export class AcpServer {
       peer.send({ id: message.id, result: this.shape(peer.id, result) } as any)
     } catch (error) {
       const code = error instanceof ProtocolError ? error.code : -32603
-      const text = error instanceof Error ? error.message : String(error)
+      const text =
+        this.workbuddy && !(error instanceof ProtocolError)
+          ? 'WorkBuddy 请求失败，请检查账号和运行设置'
+          : error instanceof Error
+            ? error.message
+            : String(error)
       // 会话不在这里不记：那是正常的应答（官方桌面端找置顶会话在哪台机器上时，拿别处的会话号向每个入口都问）
       if (!(error instanceof ThreadNotFound))
         console.error(`[${this.agentId}] ${message.method} 失败（${code}）: ${text}`)
       // 预览错误详情只返回给声明了该扩展的读取请求，其他错误保持原样。
       const data =
-        error instanceof ProtocolError &&
-        message.method === 'fs/readFile' &&
-        this.declared.get(peer.id)?.has(EXTENSION.filePreview) &&
-        'data' in error
+        error instanceof WorkBuddyError
           ? { data: error.data }
-          : {}
+          : error instanceof ProtocolError &&
+              message.method === 'fs/readFile' &&
+              this.declared.get(peer.id)?.has(EXTENSION.filePreview) &&
+              'data' in error
+            ? { data: error.data }
+            : {}
       peer.send({ id: message.id, error: { code, message: text, ...data } } as any)
     } finally {
       // 这次请求可能让这条连接订阅了某个会话：把还在等人回答的请求补送给它
@@ -804,6 +830,11 @@ export class AcpServer {
     const name = agent.resolved.spec.displayName
     if (!(error instanceof AcpError))
       return new ProtocolError(-32603, error instanceof Error ? error.message : String(error))
+    if (this.workbuddy) {
+      if (error.code === -32000 || /authenticat|sign.in|not logged/i.test(error.message))
+        return new ProtocolError(-32600, '请在 WorkBuddy 的“账号”页登录或设置 API Key')
+      return new ProtocolError(error.code, 'WorkBuddy 请求失败，请检查账号、模型及网络设置')
+    }
     const issue = this.agentId === 'agy' ? agyRpcFailure(error) : null
     if (issue?.kind === 'verification') {
       this.noteAgyVerification(agent, issue.text)
@@ -3161,6 +3192,7 @@ export class AcpServer {
 
   closePeer(peer: RpcPeer): void {
     if (this.powerObserver.close(peer)) return
+    this.workbuddy?.close(peer.id)
     this.peers.delete(peer.id)
     this.declared.delete(peer.id)
     this.resumeToolsPeers.delete(peer)
@@ -3186,6 +3218,7 @@ export class AcpServer {
     this.agyBackground?.close()
     this.agyNativeBackground?.close()
     for (const id of this.unsolicited.keys()) this.finishUnsolicited(id, true)
+    this.workbuddy?.close()
     await this.terminalLogin.close()
     this.requests.reject(() => true, '适配器正在关闭')
     await this.shells?.close()

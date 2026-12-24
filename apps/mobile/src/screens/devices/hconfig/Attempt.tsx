@@ -92,9 +92,11 @@ export function AttemptView({
         ) : (
           <>
             <Note text={step.message ? t.said(step.message) : t('hc.auth.openUrl')} />
-            {mono(step.url)}
+            {harness !== 'workbuddy' && mono(step.url)}
             <View style={styles.acts}>
-              <Button kind="plain" label={t('hc.auth.copy')} onPress={() => copy(step.url)} />
+              {harness !== 'workbuddy' && (
+                <Button kind="plain" label={t('hc.auth.copy')} onPress={() => copy(step.url)} />
+              )}
               <Button
                 label={t('hc.auth.open')}
                 testID={`${tid}:open`}

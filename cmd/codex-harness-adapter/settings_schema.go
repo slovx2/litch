@@ -262,7 +262,7 @@ func harnessSettingTexts(id string) harnessTexts {
 		return codexSettingTexts()
 	}
 	name := harnessNames[id]
-	if specOf(id).acp {
+	if specOf(id).acp && id != "workbuddy" {
 		return acpSettingTexts(id)
 	}
 	if id == "agy" {

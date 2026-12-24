@@ -16,7 +16,7 @@ func TestNewerHarnessOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, port := range map[string]int{"claude-code": 7331, "pi": 7332, "dsh": 7333, "opencode": 7334, "gemini": 7335, "qwen": 7336, "acp": 7337} {
+	for id, port := range map[string]int{"claude-code": 7331, "pi": 7332, "dsh": 7333, "opencode": 7334, "gemini": 7335, "qwen": 7336, "acp": 7337, "workbuddy": 7339} {
 		if cfg.forHarness(id).port != port {
 			t.Fatalf("%s 的默认端口应是 %d: %d", id, port, cfg.forHarness(id).port)
 		}
@@ -26,7 +26,7 @@ func TestNewerHarnessOptions(t *testing.T) {
 			t.Fatalf("应拒绝 %v", args)
 		}
 	}
-	paths := map[string]string{"opencode": "opencode", "gemini": "acp", "qwen": "acp", "acp": "acp"}
+	paths := map[string]string{"opencode": "opencode", "gemini": "acp", "qwen": "acp", "acp": "acp", "workbuddy": "acp"}
 	for id, pkg := range paths {
 		cfg, err := parseConfiguration([]string{"--home", t.TempDir(), "--harness", id})
 		if err != nil {

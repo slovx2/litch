@@ -136,7 +136,11 @@ func harnessCLICandidates(id, configured string, env []string) []harnessCLICandi
 		probes.Add(1)
 		go func() {
 			defer probes.Done()
-			candidates[index].Version = cachedCLIVersion(context.Background(), candidates[index].Path, env)
+			path := candidates[index].Path
+			if id == "workbuddy" {
+				path = workbuddyVersionCLI(path)
+			}
+			candidates[index].Version = cachedCLIVersion(context.Background(), path, env)
 		}()
 	}
 	probes.Wait()
@@ -179,6 +183,16 @@ func cliFallbackPaths(spec harnessSpec, env []string) []string {
 		return []string{filepath.Join(local, "agy", "bin", "agy")}
 	}
 	paths := []string{}
+	if spec.id == "workbuddy" {
+		switch installGOOS {
+		case "darwin":
+			paths = append(paths, "/opt/homebrew/bin/codebuddy-acp-server", "/usr/local/bin/codebuddy-acp-server")
+		case "windows":
+			if roaming := envValue(env, "APPDATA", "AppData"); roaming != "" {
+				paths = append(paths, filepath.Join(roaming, "npm", "codebuddy-acp-server"))
+			}
+		}
+	}
 	if home != "" {
 		for _, fallback := range spec.fallbacks {
 			paths = append(paths, filepath.Join(home, fallback))
@@ -191,11 +205,23 @@ func newerCLINote(id, path, version string, env []string) bilingual {
 	notes := []string{}
 	for _, candidate := range harnessCLICandidates(id, path, env) {
 		if order, valid := compareVersions(candidate.Version, version); valid && order > 0 {
-			notes = append(notes, candidate.Version+" · "+candidate.Path)
+			if id == "workbuddy" {
+				notes = append(notes, candidate.Version)
+			} else {
+				notes = append(notes, candidate.Version+" · "+candidate.Path)
+			}
 		}
 	}
 	if len(notes) == 0 {
 		return both("", "")
 	}
 	return both("；其他位置有更新版本：%s；请修改命令行路径设置", "; newer copies: %s; change the CLI path setting").with(strings.Join(notes, ", "))
+}
+
+// ACP 入口的 --version 是内置协议服务的独立版本，安装与升级用同目录的主命令版本。
+func workbuddyVersionCLI(server string) string {
+	if server == "" {
+		return ""
+	}
+	return lookPath(filepath.Dir(server), "codebuddy")
 }

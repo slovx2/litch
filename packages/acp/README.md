@@ -1,10 +1,11 @@
 # ACP 引擎（实验性）
 
-把说 ACP（Agent Client Protocol，第 1 版）的编码 agent 接到 Codex app-server 协议上。一个包管四个 harness 标识，入口都是 `dist/acp/src/adapter.mjs`，由命令行用 `CHA_ACP_AGENT` 告诉它这一次扮演哪一个：
+把说 ACP（Agent Client Protocol，第 1 版）的编码 agent 接到 Codex app-server 协议上。一个包管多个 harness 标识，入口都是 `dist/acp/src/adapter.mjs`，由命令行用 `CHA_ACP_AGENT` 告诉它这一次扮演哪一个：
 
 | 标识 | 默认命令 | 说明 |
 |---|---|---|
 | `gemini` | `gemini --acp` | Gemini CLI |
+| `workbuddy` | WorkBuddy 官方 ACP 服务 | WorkBuddy |
 | `qwen` | `qwen --acp` | Qwen Code |
 | `agy` | `agy acp` | Antigravity 订阅后端，由外壳路由到本入口 |
 | `acp` | 无，必须配置 | 用户指定的任意 ACP agent（比如 `opencode acp`） |
@@ -15,7 +16,8 @@
 
 `<ID>` 是标识的大写（`GEMINI`、`QWEN`、`AGY`、`ACP`）：
 
-- `CHA_ACP_AGENT`：扮演哪一个，`gemini`、`qwen`、`agy`、`acp` 之一，没设按 `acp`。
+- WorkBuddy 的会话入口用 ACP v1，握手同时声明表单和 URL 征询。账号管理走 `harnessConfig`；官方登录和退出才临时启动 v2 托管认证，状态查询不启动进程。登录完成或切换服务商后，下次连接用新账号。
+- `CHA_ACP_AGENT`：扮演哪一个，`gemini`、`qwen`、`workbuddy`、`agy`、`acp` 之一，没设按 `acp`。
 - `CHA_<ID>_CLI`：命令（路径或 PATH 里的名字），没设用预设。`acp` 没有预设，不设就报“CLI 不可执行或未找到”。
 - `CHA_<ID>_ARGS`：参数，整行按空白切开，双引号里的空白不切，`\"` 是字面的引号；设了就整个替换预设（设成空串就是不带参数）。
 - `CHA_<ID>_HOME`：适配器给这个标识的状态目录（库、`agent.log`），默认 `~/.codex-harness-adapter/<id>`。不是 agent 自己的数据目录。agy 单独使用 `CHA_ACP_HOME`，缺省为 `~/.codex-harness-adapter/agy/acp`，不与 SDK 共库。

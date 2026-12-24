@@ -46,7 +46,7 @@ export const ENGINES = {
 }
 
 /** 经 ACP 接的几个 harness：夹具不起 gemini、qwen（要真的 agent、会花钱），一律在设置里停用；acp 要了才开 */
-const ACP_HARNESSES = ['gemini', 'qwen', 'acp']
+const ACP_HARNESSES = ['gemini', 'qwen', 'workbuddy', 'acp']
 
 /** 回环上连不通的地址：npm 源和代理都指到这里，OpenCode 想往外连（装插件包之类）一律连不出去 */
 const DEAD_END = 'http://127.0.0.1:9'

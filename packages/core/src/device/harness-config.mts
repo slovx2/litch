@@ -282,6 +282,7 @@ export function createHarnessConfig(host: HarnessConfigHost): HarnessConfig {
   /** 读一块。正在读的时候又要读：读完再读一遍（中间那次变化可能没赶上） */
   const load = async (entry: Entry, part: HcPart): Promise<void> => {
     if (!host.online() || !supported(entry.harness)) return
+    if (entry.harness === 'workbuddy' && part !== 'providers') return
     if (part === 'models' && entry.slots.config.data?.modelCatalog !== true) {
       // 还不知道有没有（config 没读到）或者没有：读 config，有的话它读完接着读 models
       entry.withModels = true
@@ -469,7 +470,7 @@ export function createHarnessConfig(host: HarnessConfigHost): HarnessConfig {
   const overview = async (): Promise<InstructionsOverview> => {
     if (!host.online()) throw new ChannelError('offline', '设备未连接')
     if (!host.deviceSupported()) throw new ChannelError('unsupported', '此设备不支持详情设置')
-    const harnesses = host.configurable()
+    const harnesses = host.configurable().filter((id) => id !== 'workbuddy')
     const read = await Promise.all(
       harnesses.map(async (harness) => {
         try {
@@ -648,7 +649,7 @@ export function createHarnessConfig(host: HarnessConfigHost): HarnessConfig {
         host.request(
           HARNESS_CONFIG_METHOD.providersUpsert,
           { harness, providerId, templateId, definition, expectedVersion } as never,
-          { timeoutMs: WAIT_MS },
+          { timeoutMs: WAIT_MS, sensitive: true },
         ),
       )
       needsRestart(harness, result?.restartRequired === true)
@@ -720,7 +721,7 @@ export function createHarnessConfig(host: HarnessConfigHost): HarnessConfig {
         response = await host.request(
           HARNESS_CONFIG_METHOD.authStart,
           { harness, providerId, methodId, ...(inputs ? { inputs } : {}) },
-          { timeoutMs: WAIT_MS },
+          { timeoutMs: WAIT_MS, sensitive: true },
         )
       } catch (error) {
         throw fail(error)
@@ -738,7 +739,7 @@ export function createHarnessConfig(host: HarnessConfigHost): HarnessConfig {
         const step = await host.request(
           HARNESS_CONFIG_METHOD.authContinue,
           { harness, attemptId, inputs },
-          { timeoutMs: WAIT_MS },
+          { timeoutMs: WAIT_MS, sensitive: true },
         )
         advance(entry, attempt, projectStep(step))
       } catch (error) {

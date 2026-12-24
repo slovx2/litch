@@ -59,6 +59,7 @@ export const enOnboard: Record<keyof typeof zhOnboard, Entry> = {
   'onboard.intro.dsh': 'DeepSeek’s coding assistant (DeepSeek Harness). Experimental.',
   'onboard.intro.opencode': 'An open-source coding assistant that supports many model providers.',
   'onboard.intro.gemini': 'Google’s CLI assistant, connected over ACP.',
+  'onboard.intro.workbuddy': 'WorkBuddy by Tencent. Sign in or use an API key.',
   'onboard.intro.qwen': 'Qwen’s CLI assistant, connected over ACP.',
   'harness.otherAcp': 'Other ACP agent',
   'onboard.intro.acp':

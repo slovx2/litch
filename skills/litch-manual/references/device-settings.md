@@ -17,13 +17,13 @@ and redo the change. Devices that only have Codex (no device service) have no se
 
 ## Keys
 
-`<id>` is a harness id: `claude-code`, `codex`, `pi`, `dsh`, `opencode`, `gemini`, `qwen`, `agy`, `acp`.
+`<id>` is a harness id: `claude-code`, `codex`, `pi`, `dsh`, `opencode`, `gemini`, `qwen`, `agy`, `workbuddy`, `acp`.
 
 ### Harnesses (one group per harness; changes restart unless stated otherwise)
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `harness.<id>.enabled` | boolean | on for Claude Code and Pi; on when installed for DSH, OpenCode and Codex; off for Gemini CLI, Qwen Code and ACP | Offer this harness on the device. Off stops its runtime; the harness's own saved sessions are not touched |
+| `harness.<id>.enabled` | boolean | on for Claude Code and Pi; on when installed for DSH, OpenCode, WorkBuddy and Codex; off for Gemini CLI, Qwen Code and ACP | Offer this harness on the device. Off stops its runtime; the harness's own saved sessions are not touched |
 | `harness.<id>.cliPath` | path | empty | Absolute path of the harness's command. Empty means look it up on the login `PATH` (and a few usual places). For `acp` it is required: the command of the ACP agent to run |
 | `harness.<id>.env` | environment | empty | Environment variables only for this harness: proxy, API endpoint, API keys, `CODEX_HOME` for Codex. They override the service's own environment and the adapter's `env` file. Values can be marked secret |
 | `harness.<id>.taskCards` | boolean | on | Suggested tasks, new-session offers, wrap-up and reminders for this harness; applies immediately to existing sessions too. Explicitly authorized sub-session starts remain available |
@@ -51,7 +51,7 @@ The ACP entries take their arguments from an environment variable in their own `
 | Key | Default | Meaning |
 |---|---|---|
 | `ssh.<id>.enabled` | off when Litch started the service (Local, and remote services Litch starts); on for a service started by hand with `codex-harness-adapter start` | A built-in SSH server on `127.0.0.1` that lets the official Codex desktop app reach this harness. Litch itself never uses them |
-| `ssh.<id>.port` | 7331 Claude Code, 7332 Pi, 7333 DSH, 7334 OpenCode, 7335 Gemini CLI, 7336 Qwen Code, 7337 ACP | Port on 127.0.0.1; every entry needs its own. Changing it drops existing connections; the Codex app's ssh config must follow |
+| `ssh.<id>.port` | 7331 Claude Code, 7332 Pi, 7333 DSH, 7334 OpenCode, 7335 Gemini CLI, 7336 Qwen Code, 7337 ACP, 7338 Antigravity, 7339 WorkBuddy | Port on 127.0.0.1; every entry needs its own. Changing it drops existing connections; the Codex app's ssh config must follow |
 
 There is no entry for Codex itself. `scripts/litch diagnose ssh-config <device>` prints the ssh config
 snippet for entries that are on and running (see `troubleshooting.md`).

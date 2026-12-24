@@ -53,6 +53,7 @@ export const zhOnboard = {
   'onboard.intro.dsh': 'DeepSeek 的编程助手（DeepSeek Harness），处于试验阶段。',
   'onboard.intro.opencode': '开源的编程助手，支持多家模型。',
   'onboard.intro.gemini': 'Google 的命令行助手（通过 ACP 接入）。',
+  'onboard.intro.workbuddy': '腾讯 WorkBuddy，支持账号登录或 API Key。',
   'onboard.intro.qwen': '通义千问的命令行助手（通过 ACP 接入）。',
   'harness.otherAcp': '其他 ACP Agent',
   'onboard.intro.acp':

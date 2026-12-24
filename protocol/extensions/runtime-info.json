@@ -10,7 +10,7 @@
     "required": ["engine", "protocolVersion", "cliBuild", "capabilities", "releaseReady"],
     "properties": {
       "engine": {
-        "enum": ["claude-code", "pi", "dsh", "opencode", "gemini", "qwen", "acp", "agy"]
+        "enum": ["claude-code", "pi", "dsh", "opencode", "gemini", "qwen", "workbuddy", "acp", "agy"]
       },
       "protocolVersion": {
         "const": "0.163.0"
@@ -142,7 +142,7 @@
       {
         "properties": {
           "engine": {
-            "enum": ["gemini", "qwen", "acp", "agy"]
+            "enum": ["gemini", "qwen", "workbuddy", "acp", "agy"]
           }
         },
         "required": ["nodeVersion"]

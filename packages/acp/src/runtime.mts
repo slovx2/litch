@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGY_ACP_SHELL_ENVIRONMENT } from '../../shared/src/device-github-environment.mjs'
 import { takeLogDir } from '../../shared/src/log-file.mjs'
-import { type ResolvedAgent, resolveAgent } from './agent.mjs'
+import { type ResolvedAgent, resolveAgent, workbuddyBuild } from './agent.mjs'
 import { agyIdentity } from './agy-identity.mjs'
 import {
   AcpConnection,
@@ -15,6 +15,7 @@ import {
 import { type AgentCapabilities, capabilitiesOf } from './declaration.mjs'
 import { threadHookEnv } from './thread-hook-settings.mjs'
 import { versions } from './versions.mjs'
+import { workbuddyEnvironment } from './workbuddy-profile.mjs'
 
 export interface AgentHandle {
   connection: AcpConnection
@@ -171,12 +172,15 @@ export class AcpRuntime {
   private async start(resolved = resolveAgent(this.env)): Promise<AgentHandle> {
     mkdirSync(this.home, { recursive: true, mode: 0o700 })
     const [command, ...args] = resolved.argv as [string, ...string[]]
-    this.log(`\n[${new Date().toISOString()}] 启动 ${resolved.argv.join(' ')}\n`)
+    const workbuddy = resolved.spec.id === 'workbuddy'
+    if (!workbuddy) this.log(`\n[${new Date().toISOString()}] 启动 ${resolved.argv.join(' ')}\n`)
     this.stderrTail = ''
     this.startedAccount = this.events.account?.()
     // 和适配器同一个进程组：适配器被强杀时，命令行给整组发的信号也送到 agent
     // Gemini、Qwen 的工具前钩子：已注入的会话的 shell 命令带上会话号（thread-hook-settings.mts）
-    const env = { ...this.env, ...threadHookEnv(resolved.spec.id, this.env, this.home) }
+    const env = workbuddy
+      ? workbuddyEnvironment(this.home, this.env)
+      : { ...this.env, ...threadHookEnv(resolved.spec.id, this.env, this.home) }
     // agy 自己起的 shell 没有会话号，范围由所在的 ACP 进程决定。
     if (resolved.spec.id === 'agy')
       env[AGY_ACP_SHELL_ENVIRONMENT] = this.managedAgyShell ? '1' : 'host'
@@ -201,6 +205,7 @@ export class AcpRuntime {
     })
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', (chunk: string) => {
+      if (workbuddy) return
       this.log(chunk)
       this.stderrTail = (this.stderrTail + chunk).slice(-2000)
     })
@@ -246,7 +251,7 @@ export class AcpRuntime {
                 !this.isolatedProfile && {
                   fs: { readTextFile: true, writeTextFile: true },
                   terminal: true,
-                  elicitation: { form: {} },
+                  elicitation: { form: {}, url: {} },
                   subagents: {},
                 }),
               session: { configOptions: { boolean: {} } },
@@ -261,10 +266,13 @@ export class AcpRuntime {
       ])
     } catch (error) {
       child.kill('SIGKILL')
+      if (workbuddy)
+        throw new Error('WorkBuddy 没有完成 ACP 握手，请检查 Node.js 版本并重新安装 WorkBuddy')
       const message = error instanceof Error ? error.message : String(error)
       throw new Error(`${resolved.spec.displayName} 没有完成 ACP 握手：${message}${this.tail()}`)
     }
     const caps = capabilitiesOf(response)
+    if (workbuddy && caps.agentInfo) caps.agentInfo.version = workbuddyBuild(resolved.cli) ?? null
     // 协议版本只认这一个。命令行的诊断按“ACP 协议版本不符”这几个字认原因，改要两边一起改。
     if (caps.protocolVersion !== versions.acpProtocol) {
       child.kill('SIGKILL')

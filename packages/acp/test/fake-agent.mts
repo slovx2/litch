@@ -553,6 +553,17 @@ async function prompt(params: any): Promise<object> {
         usage: { totalTokens: 9000, inputTokens: 8800, outputTokens: 200 },
       }
     }
+    case 'ask-url': {
+      const reply = await request('elicitation/create', {
+        sessionId,
+        mode: 'url',
+        elicitationId: 'browser-1',
+        message: '浏览器授权',
+        url: 'https://example.org/auth',
+      })
+      say(JSON.stringify(reply))
+      break
+    }
     case 'ask-cancel': {
       const requestId = nextId
       const result = request('elicitation/create', {

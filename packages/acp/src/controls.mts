@@ -12,6 +12,17 @@ import type { AgentHandle } from './runtime.mjs'
 import type { AcpServer } from './server.mjs'
 
 export async function readAuth(s: AcpServer): Promise<AgyAccountProof> {
+  if (s.workbuddy)
+    return {
+      pid: undefined,
+      identity: null,
+      view: {
+        status: s.workbuddy.signedIn() ? 'signedIn' : 'signedOut',
+        methods: [],
+        logout: false,
+        instruction: null,
+      },
+    }
   const agent = await s.runtime.agent()
   const result = await readAgentAuth(s, agent)
   if (s.agentId === 'agy' && !s.runtime.isCurrentAccount(agent)) {
