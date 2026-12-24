@@ -9,6 +9,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -29,7 +31,7 @@ import {
 
 const supplied = process.env.TEST_AGY_CLI
 assert.ok(process.platform === 'darwin' && supplied?.startsWith('/'))
-const root = mkdtempSync('/tmp/laga-')
+const root = realpathSync(mkdtempSync('/tmp/laga-'))
 process.env.TMPDIR = root
 const artifacts = fileURLToPath(new URL('../.artifacts/', import.meta.url))
 mkdirSync(artifacts, { recursive: true })
@@ -127,7 +129,7 @@ const version = execFileSync(process.execPath, [wrapper, '--version'], {
   env,
   encoding: 'utf8',
 }).trim()
-assert.match(version, /1\.5\.(?:2[56]|30)(?!\d)/)
+assert.match(version, /1\.5\.(?:2[56]|30|32)(?!\d)/)
 console.log(`官方 agy ${version}，仅回环模型`)
 const open = async () => {
   router = new AntigravityRouter(join(root, 'router'), { env })
@@ -298,8 +300,47 @@ try {
     const value = await client.call('account/rateLimits/read', scope(id))
     assert.equal(value.rateLimitsByLimitId['agy:model-5h'].primary.usedPercent, percent)
   }
+  const original = await start('default')
+  await turn(original, 'ACCOUNT_ORIGINAL_D')
+  expectKey('ACCOUNT_ORIGINAL_D', 'default')
   await login(a, 'A')
   await select(a)
+  const shared = join(root, '.gemini', 'antigravity-cli')
+  const deviceToken = join(shared, 'antigravity-oauth-token')
+  const active = join(shared, 'litch-account-credentials', 'active', '.gemini', 'antigravity-cli')
+  const summary = 'conversation_summaries.db'
+  assert.equal(realpathSync(join(active, summary)), realpathSync(join(shared, summary)))
+  assert.ok(!readdirSync(active).some((name) => name.startsWith(`${summary}-`)))
+  // 模拟独立的普通 agy 在 A 生效时把设备登录 D 刷回原位，再让所有 ACP 重新读取。
+  writeFileSync(deviceToken, 'D')
+  await close()
+  await open()
+  await waitDevice()
+  await client.call('thread/resume', { threadId: original })
+  await turn(original, 'ACCOUNT_AFTER_REFRESH_A')
+  expectKey('ACCOUNT_AFTER_REFRESH_A', 'A')
+  assert.ok(
+    requests.some(
+      (row) =>
+        row.prompt.includes('ACCOUNT_AFTER_REFRESH_A') &&
+        row.context.includes('ACCOUNT_ORIGINAL_D'),
+    ),
+  )
+  assert.ok((await client.call('model/list', scope(a))).data.length > 0)
+  const restricted = await client.call('thread/start', {
+    ...scope(a),
+    cwd: work,
+    dynamicTools: [
+      {
+        type: 'namespace',
+        name: 'litch_isolated_skills',
+        description: 'Restricted',
+        instructions: 'Fixture',
+        tools: [],
+      },
+    ],
+  })
+  assert.ok(restricted.thread.id)
   const ordinary = await start(a)
   assert.equal(agyAccountOf(ordinary), 'default')
   await turn(ordinary, 'ACCOUNT_FIRST_A')
@@ -331,6 +372,22 @@ try {
   await until(() => !dev.device.sessionTree.isActive(line.threadId), '工作线空闲')
   expectKey('ACCOUNT_MANAGER_A', 'A')
   expectKey('ACCOUNT_LINE_A', 'A')
+  const launches = readFileSync(join(root, 'launches'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+  for (const kind of ['session', 'managed', 'restricted', 'quota', 'catalog']) {
+    assert.ok(
+      launches.some(
+        (item) =>
+          item.kind === kind &&
+          item.identity === 'A' &&
+          item.path === join(active, 'antigravity-oauth-token'),
+      ),
+      JSON.stringify({ kind, launches }),
+    )
+  }
+  console.log('通过：普通、受管、受限、模型目录与额度均指向同一私有登录。')
 
   await login(b, 'B')
   assert.equal((await client.call('litch/acp/accounts/list', { harness: 'agy' })).current, a)
@@ -419,6 +476,8 @@ try {
   await select(a)
   await select('default')
   await turn(ordinary, 'ACCOUNT_NATIVE_AGAIN')
+  assert.equal(readFileSync(deviceToken, 'utf8'), 'D')
+  console.log('通过：设备登录刷新后重启，原会话、模型目录、额度使用所选账号；新旧会话共享原库。')
   expectKey('ACCOUNT_NATIVE_AGAIN', 'default')
   assert.ok(hasHistory('ACCOUNT_NATIVE_AGAIN', 'ACCOUNT_ROLLBACK_A'))
 

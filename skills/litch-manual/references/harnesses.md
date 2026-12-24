@@ -295,6 +295,7 @@ Antigravity 订阅使用你安装的官方 `agy acp`。在桌面或手机打开 
 - **等待与取消**：切换、更新、退出或删除当前账号时，如果 Antigravity 有回合、后台任务或其他操作正在进行，请保持账号页和登录框打开，空闲后会自动继续。点「取消等待」或离开页面可停止等待。已经提交的操作请刷新状态确认结果。登录失败时按提示处理，再点「重试」获取新链接。
 - **停止并切换**：仅当设备支持强制切换、正在切换账号（含默认账号「核验并切换」）且设备明确回报需等待空闲时，等待行才会额外出现「停止并切换」。点选后会暂停自动重试并弹出一次确认，说明将停止当前设备上当前账号正在运行的 Antigravity 回合与看护，已停止的工作无法回滚且不会自动恢复，若切换或核验失败仍保留原账号。取消确认会恢复等待空闲；确认后只发送一次强制切换请求，失败直接报错且不再自动重试；旧版设备服务不支持时会提示等待空闲或升级设备服务。登录、重新登录、退出和删除账号不提供停止并切换。
 - **默认账号**：使用设备原有的 agy 登录。列表里的「当前」只影响 Litch 启动的 agy。终端里的 agy 仍使用设备的登录；退出默认账号也会让它退出。
+- **macOS 设备升级**：使用官方 ACP 默认目录时，已保存账号的登录与设备默认登录分开续期。若升级时选中的是已保存账号，请在该行选「重新登录」，用原 Google 邮箱授权一次。核验通过前该账号保持选中，不能发送消息。其他已保存账号和原会话仍可使用。
 - **切回默认账号时身份冲突**：若设备上的 agy 登录已变成某个已保存账号，Litch 会保留当前账号。无需退出或删除它。在默认账号一行选「重新登录并切换」，授权该行原来的 Google 邮箱；若设备已恢复原登录，直接选「核验并切换」。旧版显示「未登录」时也可这样操作。重新授权会更新设备上的官方登录，Litch 只能在空闲且核验通过后切换，无法撤销官方登录的变化。
 - **退出或删除**：清除本设备保存的该账号登录，保留共享会话。账号过期、身份不符或当前 agy 版本不能确认文件凭据模式时，请使用原 Google 账号重新登录，或切回默认账号。
 - **从独立账号目录升级**：共享目录里的会话仍可继续；之前独立账号的会话保留原目录和备份。Litch 已记录的旧会话仍显示在列表中，只供查看；这些账号首次使用新版时需要重新登录。
@@ -330,6 +331,10 @@ you gave the account. On mobile, tap a row for its actions.
 - **Default account:** Uses agy's existing device sign-in. The **Current** badge applies to agy started
   by Litch. agy in your terminal keeps its device sign-in; signing out of the default account also
   signs it out.
+- **Upgrading a Mac:** With the standard ACP directory, saved accounts now renew their sign-in
+  separately from the device account. If a saved account was current during the upgrade, choose
+  **Sign in again** on that row once with the original Google email. It stays selected but cannot
+  send messages until verified. Other saved accounts and existing conversations remain available.
 - **Conflict when switching back:** If agy on the device now uses a saved account, Litch keeps your
   current account. On the default row, choose **Sign in again and switch** with its original Google email, or
   **Verify and switch** if you already restored that sign-in. This also works if an earlier version

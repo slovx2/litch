@@ -207,33 +207,55 @@ export class AntigravityRouter implements Backend {
     this.vault = this.dataDir ? new AgyCredentialVault(this.dataDir) : undefined
     try {
       this.vault?.recover(this.accounts.transaction)
+      const current = this.accounts.current()
+      if (
+        this.vault?.privateHome &&
+        current !== AGY_DEFAULT_ACCOUNT &&
+        this.accounts.find(current).state === 'ready' &&
+        !this.vault.activeFile()
+      )
+        this.accounts.change(current, 'unavailable')
     } catch {
       // 恢复不确定时禁止启动 agy，让用户可以查看历史与诊断。
       this.blocked = true
     }
   }
-  private environment(id: string): NodeJS.ProcessEnv {
+  private environment(
+    id: string,
+    purpose: 'session' | 'quota' | 'login' = 'session',
+  ): NodeJS.ProcessEnv {
     const env = this.options.env ?? process.env
-    return id === AGY_DEFAULT_ACCOUNT
-      ? env
-      : {
-          ...env,
-          [FORCE_FILE_TOKEN]: 'true',
-          AGY_ADC_AUTH: undefined,
-          GOOGLE_APPLICATION_CREDENTIALS: undefined,
-        }
+    if (id === AGY_DEFAULT_ACCOUNT) return env
+    const saved = {
+      ...env,
+      [FORCE_FILE_TOKEN]: 'true',
+      AGY_ADC_AUTH: undefined,
+      GOOGLE_APPLICATION_CREDENTIALS: undefined,
+    }
+    const home = this.vault?.privateHome
+    if (!home || purpose === 'login') return saved
+    if (purpose === 'quota') return { ...saved, HOME: home, USERPROFILE: home }
+    return { ...saved, CHA_AGY_ARGS: this.vault?.acpArgs() }
   }
   private quota(id: string): AccountQuota {
     let quota = this.quotas.get(id)
     if (!quota) {
       quota = new AccountQuota(
         (signal) => {
-          if (this.switching || this.nativeLogin || id !== this.accounts.current())
+          if (
+            this.switching ||
+            this.nativeLogin ||
+            this.blocked ||
+            id !== this.accounts.current() ||
+            (this.vault?.privateHome &&
+              id !== AGY_DEFAULT_ACCOUNT &&
+              (this.accounts.find(id).state !== 'ready' || !this.vault.activeFile()))
+          )
             return Promise.resolve(null)
           this.work++
           const query =
             this.options.quota?.(id, signal) ??
-            queryQuota(join(this.settings.home, 'quota'), this.environment(id), signal)
+            queryQuota(join(this.settings.home, 'quota'), this.environment(id, 'quota'), signal)
           return query.finally(() => {
             this.finishWork()
           })
@@ -285,10 +307,18 @@ export class AntigravityRouter implements Backend {
           )
         })
         .then((resolved) => {
-          if (id === 'acp' && account !== AGY_DEFAULT_ACCOUNT) {
-            if (!resolved.setAccountGuard || !resolved.ensureAccount)
+          if (id === 'acp' && (account !== AGY_DEFAULT_ACCOUNT || this.vault?.privateHome)) {
+            if (
+              (account !== AGY_DEFAULT_ACCOUNT || this.guardDefault()) &&
+              (!resolved.setAccountGuard || !resolved.ensureAccount)
+            )
               throw new ProtocolError(-32004, '无法核验 Antigravity 登录')
-            resolved.setAccountGuard(() => this.guardAccount(account, created))
+            // 后端可能先于第一个保存账号创建；每次真正起进程时再决定是否需要核验默认身份。
+            resolved.setAccountGuard?.((profile) =>
+              account === AGY_DEFAULT_ACCOUNT && !this.guardDefault()
+                ? undefined
+                : this.guardAccount(account, created, profile),
+            )
           }
           // 活跃 ACP 后端首次启动或切换账号重建后，把所有已握手的连接都挂上，
           // 避免未重新发 ACP 请求的客户端或设备编排连接收不到状态与后台任务广播。
@@ -438,6 +468,8 @@ export class AntigravityRouter implements Backend {
       throw new AccountFailure('agy 未留下有效的文件凭据，请重新登录此账号', {
         state: 'unavailable',
       })
+    // 官方 CLI 更新后若在私有目录另开 WAL 或替换了链接，在发布此进程之前停止。
+    if (!isolated && id !== AGY_DEFAULT_ACCOUNT) this.vault?.prepareSession()
     try {
       const reported = seen.conflict ? { conflict: true } : identity
       if (seen.loginEmail) this.accounts.verify(id, reported, seen.loginEmail, false)
@@ -457,10 +489,21 @@ export class AntigravityRouter implements Backend {
     return id === this.accounts.current() ? !!this.vault?.activeFile() : !!this.vault?.has(id)
   }
 
+  // 旧版可能在默认位置留有已保存账号。切回后新起的普通、受管进程也不能误用它。
+  private guardDefault(): boolean {
+    return (
+      !!this.vault?.privateHome &&
+      this.accounts
+        .list()
+        .some((row) => row.id !== AGY_DEFAULT_ACCOUNT && (row.email || row.identityVerified))
+    )
+  }
+
   // 进程可以由列表、动态工具或后台唤醒在路由请求之外换代。每次启动都独立记录
   // 日志起点，核验失败只拒绝这个候选进程，不关闭承载后台命令和订阅的 ACP 后端。
-  private guardAccount(id: string, owner: Promise<Backend>) {
-    const observe = this.observe()
+  private guardAccount(id: string, owner: Promise<Backend>, profile?: string) {
+    if (id !== AGY_DEFAULT_ACCOUNT) this.vault?.prepareSession()
+    const observe = profile ? observeAgyLog(profile) : this.observe()
     return (proof: AgyAccountProof) => {
       if (
         this.closed ||
@@ -468,6 +511,8 @@ export class AntigravityRouter implements Backend {
         (this.swap?.target ?? this.accounts.current()) !== id
       )
         throw new ProtocolError(-32004, 'Antigravity 当前账号已变化，请重新读取账号')
+      // 登录过程不能被设备原先的冲突身份挡住；提交时仍由 inspect 核验新身份。
+      if (id === AGY_DEFAULT_ACCOUNT && this.nativeLogin) return
       try {
         const identity = this.validate(id, proof, observe(proof.pid))
         if (this.swap) {
@@ -476,7 +521,7 @@ export class AntigravityRouter implements Backend {
         }
         const state = this.accounts.find(id).state
         if (state !== 'ready') {
-          if (!this.recoverable(id))
+          if (id !== AGY_DEFAULT_ACCOUNT && !this.recoverable(id))
             throw new ProtocolError(-32004, '此 Antigravity 账号不可用，请重新登录或切换账号')
           this.accounts.remember(id, identity.verified, identity.email)
         }
@@ -499,17 +544,20 @@ export class AntigravityRouter implements Backend {
       throw new ProtocolError(-32004, 'Antigravity 账号正在切换，请稍后重试')
     const id = this.accounts.current()
     const account = this.accounts.find(id)
-    if (id === AGY_DEFAULT_ACCOUNT && account.state !== 'mismatch') return
+    if (id === AGY_DEFAULT_ACCOUNT && account.state !== 'mismatch') {
+      if (this.guardDefault()) await this.ensureActiveAccount()
+      return
+    }
     if (account.state !== 'ready' && !this.recoverable(id))
       throw new ProtocolError(-32004, '此 Antigravity 账号不可用，请重新登录或切换账号')
     if (!this.vault?.activeFile()) {
       this.accounts.change(id, 'unavailable')
       throw new ProtocolError(-32004, 'Antigravity 文件凭据已缺失，请重新登录或切换账号')
     }
-    await this.ensureSavedAccount()
+    await this.ensureActiveAccount()
   }
 
-  private async ensureSavedAccount() {
+  private async ensureActiveAccount() {
     const server = await this.backend('acp')
     if (!server.ensureAccount) throw new ProtocolError(-32004, '无法核验 Antigravity 登录')
     await server.ensureAccount()
@@ -518,7 +566,7 @@ export class AntigravityRouter implements Backend {
   private async inspectSwap(id: string, peer: RpcPeer) {
     if (id === AGY_DEFAULT_ACCOUNT) return this.inspect(id, peer, this.observe())
     // 事务期间只有目标后端能启动。复用启动时已核验的身份，不再请求一次 session/list。
-    await this.ensureSavedAccount()
+    await this.ensureActiveAccount()
     if (this.swap?.target !== id || !this.swap.identity)
       throw new ProtocolError(-32004, '无法核验 Antigravity 登录')
     return this.swap.identity
@@ -865,7 +913,7 @@ export class AntigravityRouter implements Backend {
         attempt.isolated = isolated
         const { home, data } = isolated
         const env = {
-          ...this.environment(id),
+          ...this.environment(id, 'login'),
           HOME: home,
           USERPROFILE: home,
           APPDATA: join(home, 'AppData', 'Roaming'),
@@ -1002,7 +1050,19 @@ export class AntigravityRouter implements Backend {
           }
         }
         const observe = this.observe()
-        const { view, identity, pid } = await this.probe(peer)
+        let proof: AgyAccountProof
+        try {
+          proof = await this.probe(peer)
+        } catch (error) {
+          if (!(error instanceof AccountFailure)) throw error
+          return (
+            error.view ?? {
+              ...signedOutView,
+              issue: { kind: 'authenticationRequired', text: error.message },
+            }
+          )
+        }
+        const { view, identity, pid } = proof
         if (view.status === 'signedIn') {
           const fresh = observe(pid)
           const seen = fresh.email ? fresh : (this.defaultObservation?.(pid) ?? fresh)
@@ -1387,6 +1447,14 @@ export class AntigravityRouter implements Backend {
       this.blocked ||
       (this.accounts.find(current).state === 'unavailable' && !this.recoverable(current))
     ) {
+      if (
+        !accountReads.has(method) &&
+        this.vault?.privateHome &&
+        current !== AGY_DEFAULT_ACCOUNT &&
+        !this.blocked &&
+        !this.nativeLogin
+      )
+        throw new ProtocolError(-32004, 'Antigravity 私有凭据已缺失，请用原邮箱重新登录此账号一次')
       if (!accountReads.has(method))
         throw new ProtocolError(-32004, 'Antigravity 账号正在切换或需要重新登录')
       return this.forward(peer, method, { ...params, litchLocalAccountHistory: true }, backend)

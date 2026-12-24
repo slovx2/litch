@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -70,7 +77,7 @@ async function mockFixture(
   const home = await mkdtemp(join(tmpdir(), 'litch-agy-force-mock-'))
   const data = join(home, '.gemini', 'antigravity-cli')
   const state = join(home, 'adapter')
-  const token = join(data, 'antigravity-oauth-token')
+  const token = join(new AgyCredentialVault(data).active, 'antigravity-oauth-token')
   const cli = join(home, 'fake-agy')
   writeFileSync(cli, '#!/bin/sh\n# v1.5.30\n', { mode: 0o700 })
   let generation = 0
@@ -114,7 +121,8 @@ async function mockFixture(
       const isolated = env.HOME !== home
       assert.ok(env.HOME)
       const dir = join(env.HOME, '.gemini', 'antigravity-cli')
-      const path = join(dir, 'antigravity-oauth-token')
+      const app = env.CHA_AGY_ARGS?.match(/--app-data-dir=(\S+)/)?.[1] ?? 'antigravity-cli'
+      const path = join(env.HOME, '.gemini', app, 'antigravity-oauth-token')
       const pid = ++generation
       const log = join(dir, 'log', `acp-server-20261222_140000-${pid}.log`)
       let guard: Parameters<NonNullable<Backend['setAccountGuard']>>[0] | undefined
@@ -169,7 +177,9 @@ async function mockFixture(
         async ensureAccount() {
           if (verified) return
           assert.ok(guard)
-          guard()(await probeAccount())
+          const validate = guard()
+          assert.ok(validate)
+          validate(await probeAccount())
           verified = true
         },
         closePeer() {},
@@ -567,10 +577,12 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 const baseHome = process.env.TEST_SHARED_HOME || process.env.HOME
-const data = join(baseHome, '.gemini', 'antigravity-cli')
+const app = process.argv.findLast(arg => arg.startsWith('--app-data-dir='))?.split('=')[1] ?? 'antigravity-cli'
+const profile = process.argv.findLast(arg => arg.startsWith('--cli_dir_name='))?.split('=')[1] ?? '.'
+const data = join(process.env.HOME, '.gemini', app)
 const tokenPath = join(data, 'antigravity-oauth-token')
 const eventsPath = join(baseHome, 'cli-events.jsonl')
-const logDir = join(data, 'log')
+const logDir = join(data, profile, 'log')
 mkdirSync(logDir, { recursive: true })
 const token = existsSync(tokenPath) ? readFileSync(tokenPath, 'utf8') : ''
 const identity = token.split(':')[0] || ''
@@ -615,7 +627,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         agentCapabilities: {
           loadSession: true,
           sessionCapabilities: { list: {}, resume: {}, close: {} },
-          _meta: { systemPromptAppend: true },
+          _meta: { antigravity: { systemPrompt: { append: true } } },
         },
       },
     })
@@ -731,7 +743,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 `
 
 test('真实 AcpServer 强切：覆盖普通/受管/隔离回合、审批、后台看护与命令，抑制续跑、不误停 SDK、支持重接历史与核验失败回滚', async (t) => {
-  const home = await mkdtemp(join(tmpdir(), 'litch-agy-force-acp-'))
+  const home = realpathSync(await mkdtemp(join(tmpdir(), 'litch-agy-force-acp-')))
   const data = join(home, '.gemini', 'antigravity-cli')
   const state = join(home, 'adapter')
   const cli = join(home, 'force-agy.mjs')
@@ -833,7 +845,7 @@ test('真实 AcpServer 强切：覆盖普通/受管/隔离回合、审批、后�
       dynamicTools: [
         {
           type: 'namespace',
-          name: 'litch_restricted_skills',
+          name: 'litch_isolated_skills',
           description: 'isolated skills',
           tools: [],
         },
@@ -891,6 +903,7 @@ test('真实 AcpServer 强切：覆盖普通/受管/隔离回合、审批、后�
     .split('\n')
     .map((line) => JSON.parse(line))
   const oldPids = [...new Set(eventsBefore.map((e) => e.pid as number))]
+  assert.ok(eventsBefore.some((e) => e.isolated && e.identity === 'alpha'))
   assert.ok(oldPids.length >= 3, `应同时存在普通/受管/隔离进程: ${JSON.stringify(oldPids)}`)
 
   // 普通切换必须仍然报 -32071
@@ -907,7 +920,10 @@ test('真实 AcpServer 强切：覆盖普通/受管/隔离回合、审批、后�
   })
   assert.deepEqual(switched, { current: b })
   assert.equal(sdkClosed, false)
-  assert.equal(readFileSync(join(data, 'antigravity-oauth-token'), 'utf8'), 'beta:v1')
+  assert.equal(
+    readFileSync(join(new AgyCredentialVault(data).active, 'antigravity-oauth-token'), 'utf8'),
+    'beta:v1',
+  )
 
   // 确认旧 agy 进程全部退出，后台 shell 进程已停且没有续跑
   for (const pid of oldPids) assert.equal(pidAlive(pid), false, `旧 agy 进程 ${pid} 应已退出`)
@@ -985,7 +1001,10 @@ test('真实 AcpServer 强切：覆盖普通/受管/隔离回合、审批、后�
     /与所选账号不符/,
   )
   assert.equal((await c.call('litch/acp/accounts/list')).current, b)
-  assert.equal(readFileSync(join(data, 'antigravity-oauth-token'), 'utf8'), 'beta:v1')
+  assert.equal(
+    readFileSync(join(new AgyCredentialVault(data).active, 'antigravity-oauth-token'), 'utf8'),
+    'beta:v1',
+  )
   // 回滚后 B 仍可重接同一会话继续工作
   const rollbackTurn = (
     await c.call('turn/start', {
@@ -1160,7 +1179,7 @@ test('X-35 协作回归：账号失效时可列停现存看护与命令且不启
   }, '看护进入阻塞回读 session/load')
 
   // 此时令账号失效（删除活跃凭据文件，并将账号状态标为 unavailable）
-  await rm(join(data, 'antigravity-oauth-token'), { force: true })
+  await rm(join(new AgyCredentialVault(data).active, 'antigravity-oauth-token'), { force: true })
   await assert.rejects(
     liveClient.call('turn/start', { threadId, input: [{ type: 'text', text: 'must-fail' }] }),
     /凭据已缺失|需要重新登录/,
@@ -1226,7 +1245,9 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 const data = join(process.env.HOME, '.gemini', 'antigravity-cli')
 mkdirSync(join(data, 'log'), { recursive: true })
-const token = existsSync(join(data, 'antigravity-oauth-token')) ? readFileSync(join(data, 'antigravity-oauth-token'), 'utf8') : ''
+const app = process.argv.find(arg => arg.startsWith('--app-data-dir='))?.split('=')[1] ?? 'antigravity-cli'
+const path = join(process.env.HOME, '.gemini', app, 'antigravity-oauth-token')
+const token = existsSync(path) ? readFileSync(path, 'utf8') : ''
 const id = token.split(':')[0] || ''
 const log = join(data, 'log', 'acp-server-' + process.pid + '.log')
 appendFileSync(log, 'Using file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set\\n')
@@ -1317,5 +1338,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   )
   assert.ok(Date.now() - t0 < 8_000, '强切停止超时后应迅速返回，绝不无限等待')
   assert.equal((await c.call('litch/acp/accounts/list')).current, sa)
-  assert.equal(readFileSync(join(data, 'antigravity-oauth-token'), 'utf8'), 'alpha:v1')
+  assert.equal(
+    readFileSync(join(new AgyCredentialVault(data).active, 'antigravity-oauth-token'), 'utf8'),
+    'alpha:v1',
+  )
 })

@@ -145,6 +145,7 @@ export class AgyCatalog {
       throw new ProtocolError(-32603, '无法隔离 AGY 用户配置目录')
     return {
       root,
+      profile,
       args: [
         '--gemini-dir=.gemini',
         '--app-data-dir=' + dataArg,

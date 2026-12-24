@@ -715,8 +715,8 @@ export class AcpServer {
         this.agentNotification(method, params, agent),
       closed: (error: Error, agent: AgentHandle) => this.agentClosed(error, agent, own),
       retirable: (agent: AgentHandle) => this.idleIn(agent),
-      beforeStart: () => {
-        const check = this.accountGuard?.()
+      beforeStart: (profile?: string) => {
+        const check = this.accountGuard?.(profile)
         if (!check) return
         return async (candidate: AgentHandle) => {
           const proof = await readAgentAuth(this, candidate, () => !candidate.connection.closed)

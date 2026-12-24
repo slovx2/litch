@@ -14,16 +14,30 @@ import { isAbsolute, join, relative } from 'node:path'
 import { createInterface } from 'node:readline'
 
 const { HOME: home, AGY_ACCOUNTS_FIXTURE: root, AGY_ACCOUNTS_REAL: binary } = process.env
-assert.ok(root?.startsWith('/tmp/laga-'))
+assert.ok(/^\/(?:private\/)?tmp\/laga-/.test(root))
 assert.ok(home && !relative(root, home).startsWith('..') && isAbsolute(binary ?? ''))
 assert.match(process.env.GOOGLE_GEMINI_BASE_URL ?? '', /^http:\/\/127\.0\.0\.1:\d+/)
 const args = process.argv.slice(2)
-const data = join(home, '.gemini', 'antigravity-cli')
+// 与官方 ACP 一致：目录探测、受限会话会在末尾覆盖路径；/usage 只认 HOME。
+const pathArg = (names, fallback) => {
+  const index = args.findLastIndex((arg) =>
+    names.some((name) => arg === name || arg.startsWith(`${name}=`)),
+  )
+  return index < 0
+    ? fallback
+    : args[index].includes('=')
+      ? args[index].split('=')[1]
+      : args[index + 1]
+}
+const dataRoot = pathArg(['--app-data-dir', '--app_data_dir'], 'antigravity-cli')
+const gemini = pathArg(['--gemini-dir', '--gemini_dir'], '.gemini')
+const data = join(isAbsolute(gemini) ? gemini : join(home, gemini), dataRoot)
+assert.ok(!relative(root, data).startsWith('..'))
 const forced = process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === 'true'
 const path = join(data, 'antigravity-oauth-token')
 const native = join(root, 'fixture-native')
 const fakeLog = (identity) => {
-  const logs = join(data, 'log')
+  const logs = join(data, pathArg(['--cli_dir_name'], '.'), 'log')
   mkdirSync(logs, { recursive: true })
   const mode = forced
     ? 'Using file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set\n'
@@ -57,6 +71,21 @@ const hashKeys = {
   B: 'fixture-account-b',
   C: 'fixture-account-c',
   D: 'fixture-device',
+}
+if (forced && identity) {
+  const kind = args.includes('/usage')
+    ? 'quota'
+    : args.includes('--sandbox')
+      ? 'restricted'
+      : args.includes('--log-file')
+        ? 'catalog'
+        : process.env.LITCH_AGY_ACP_SHELL === '1'
+          ? 'managed'
+          : 'session'
+  appendFileSync(
+    join(root, 'launches'),
+    `${JSON.stringify({ kind, identity, path: realpathSync(path) })}\n`,
+  )
 }
 if (args.includes('/usage')) {
   process.stdout.write(
@@ -95,28 +124,7 @@ const profile = `(version 1)
 (deny file-read* file-write* (subpath "/Users"))
 (deny process-exec (literal "/usr/bin/open" "/usr/bin/security"))
 `
-const pathArg = (names, fallback) => {
-  const index = args.findIndex((arg) =>
-    names.some((name) => arg === name || arg.startsWith(`${name}=`)),
-  )
-  return index < 0
-    ? fallback
-    : args[index].includes('=')
-      ? args[index].split('=')[1]
-      : args[index + 1]
-}
-const dataRoot = pathArg(['--app-data-dir', '--app_data_dir'], 'antigravity-cli')
-const gemini = pathArg(['--gemini-dir', '--gemini_dir'], '.gemini')
-const authenticate =
-  !!identity &&
-  !existsSync(
-    join(
-      isAbsolute(gemini) ? gemini : join(home, gemini),
-      dataRoot,
-      'cache',
-      'acp-auth-state.json',
-    ),
-  )
+const authenticate = !!identity && !existsSync(join(data, 'cache', 'acp-auth-state.json'))
 const cliArgs = args[0] === 'acp' ? [...args, '--disable-telemetry'] : args
 const child = spawn('/usr/bin/sandbox-exec', ['-p', profile, binary, ...cliArgs], {
   env: { ...process.env, ...(identity ? { GEMINI_API_KEY: hashKeys[identity] } : {}) },

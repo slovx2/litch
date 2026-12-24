@@ -9,7 +9,6 @@ import { AntigravityRouter } from '../src/router.mjs'
 
 test('订阅会话、目录探测、额度查询和两种账号的登录进程继承自动更新设置', async () => {
   const root = await mkdtemp(join(tmpdir(), 'litch-agy-updater-'))
-  const home = join(root, 'home')
   const cli = join(root, 'agy.mjs')
   const log = join(root, 'spawns.jsonl')
   const quota = {
@@ -21,7 +20,6 @@ test('订阅会话、目录探测、额度查询和两种账号的登录进程�
       },
     },
   }
-  await mkdir(home)
   await writeFile(
     cli,
     `import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -76,6 +74,8 @@ else if (kind === 'login') {
   await chmod(cli, 0o700)
   try {
     for (const disable of [undefined, 'true']) {
+      const home = join(root, `home-${disable}`)
+      await mkdir(home)
       await writeFile(log, '')
       const router = new AntigravityRouter(join(root, disable ?? 'default'), {
         env: {

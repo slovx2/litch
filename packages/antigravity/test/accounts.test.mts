@@ -7,7 +7,9 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
+  symlinkSync,
   unlinkSync,
   utimesSync,
   writeFileSync,
@@ -60,11 +62,12 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
   const home = await mkdtemp(join(tmpdir(), 'litch-agy-shared-test-'))
   const data = join(home, '.gemini', 'antigravity-cli')
   const state = join(home, 'adapter')
-  const token = join(data, 'antigravity-oauth-token')
+  const token = join(new AgyCredentialVault(data).active, 'antigravity-oauth-token')
   const cli = join(home, 'fake-agy')
   writeFileSync(cli, '#!/bin/sh\n# v1.5.28\n', { mode: 0o700 })
   const threads = new Map<string, string[]>()
   const observations: Array<{ input: string; credential: string; history: string[] }> = []
+  const quotaRequests: string[] = []
   let generation = 0
   let running = false
   let ignoreFlag = false
@@ -74,7 +77,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
   let native = 'device'
   let hideNativeIdentity = false
   const writeToken = (value: string) => {
-    mkdirSync(data, { recursive: true })
+    mkdirSync(dirname(token), { recursive: true })
     writeFileSync(token, value, { mode: 0o600 })
   }
   const active = (force: boolean, path: string) =>
@@ -82,13 +85,15 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
   const factory = () =>
     new AntigravityRouter(state, {
       env: { HOME: home, USERPROFILE: home, CHA_AGY_CLI: cli },
+      quota: async (id) => quotaRequests.push(id),
       acp: async (id, env): Promise<Backend> => {
         assert.equal(env[FORCE_FILE_TOKEN], id === 'default' ? undefined : 'true')
         const forced = env[FORCE_FILE_TOKEN] === 'true'
         const isolated = env.HOME !== home
         assert.ok(env.HOME)
         const data = join(env.HOME, '.gemini', 'antigravity-cli')
-        const path = join(data, 'antigravity-oauth-token')
+        const dir = env.CHA_AGY_ARGS?.match(/--app-data-dir=(\S+)/)?.[1] ?? 'antigravity-cli'
+        const path = join(env.HOME, '.gemini', dir, 'antigravity-oauth-token')
         const pid = ++generation
         const log = join(data, 'log', `acp-server-20261214_144633-${pid}.log`)
         if (!isolated) activeGeneration = generation
@@ -142,6 +147,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
             if (activeGeneration !== null && verifiedGeneration === activeGeneration) return
             assert.ok(guard)
             const validate = guard()
+            assert.ok(validate)
             validate(await probeAccount())
             verifiedGeneration = activeGeneration
           },
@@ -226,6 +232,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
     writeToken,
     completed: () => channel.completed(),
     observations,
+    quotaRequests,
     disconnect: () => channel.disconnect(),
     generation: () => activeGeneration,
     holdProbe() {
@@ -339,6 +346,112 @@ test('手动 A → B → A：同一会话、经理和工作线保留 ID，回到
   }
   await f.act(b, 'litch/acp/accounts/delete')
   assert.equal(new AgyCredentialVault(f.data).has(b), false)
+})
+
+const mac = { skip: process.platform !== 'darwin' }
+
+test('macOS 升级：保留选中的账号和设备登录，原邮箱重登后不受设备续期影响', mac, async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  const b = await f.add('B')
+  await f.login(a, 'a:old')
+  await f.authorize(b, 'b:saved')
+  const { thread } = await f.call('thread/start')
+  const native = join(f.data, 'antigravity-oauth-token')
+  const parked = join(f.data, 'litch-account-credentials', 'default', 'cache')
+  mkdirSync(parked, { recursive: true })
+  writeFileSync(join(parked, 'acp-auth-state.json'), 'legacy')
+  f.removeActiveToken()
+  writeFileSync(native, 'device:refreshed')
+  await f.restart()
+  const list = () => f.call('litch/acp/accounts/list')
+  const select = (id: string) => f.act(id, 'litch/acp/accounts/select')
+  assert.equal((await list()).current, a)
+  assert.equal((await list()).accounts[1].state, 'unavailable')
+  assert.deepEqual((await f.act(a, 'account/rateLimits/read')).rateLimitsByLimitId, {})
+  assert.equal(f.quotaRequests.length, 0)
+  await assert.rejects(f.call('turn/start', { threadId: thread.id, input: 'blocked' }), /原邮箱/)
+  assert.equal(f.observations.length, 0)
+  await assert.rejects(f.authorize(a, 'device'), /已在列表中/)
+  assert.equal(f.readActiveToken(), null)
+  await f.authorize(a, 'a:again')
+  assert.equal(readFileSync(native, 'utf8'), 'device:refreshed')
+  writeFileSync(native, 'device:next')
+  await f.restart()
+  await f.call('turn/start', { threadId: thread.id, input: 'again' })
+  assert.equal(f.observations.at(-1)?.credential, 'a:again')
+  await select(b)
+  assert.equal(f.readActiveToken(), 'b:saved')
+  await select('default')
+  assert.equal(readFileSync(native, 'utf8'), 'device:next')
+  assert.equal(readFileSync(join(parked, 'acp-auth-state.json'), 'utf8'), 'legacy')
+  f.setNative('a')
+  await f.restart()
+  await assert.rejects(f.call('turn/start', { threadId: thread.id, input: 'wrong' }), /重复/)
+  assert.equal((await list()).accounts[0].state, 'mismatch')
+  await f.authorize('default', 'device')
+  assert.equal((await list()).accounts[0].state, 'ready')
+})
+
+test('macOS 旧版当前行 mismatch：不把共享位置残留的保存账号认成默认身份', mac, async (t) => {
+  const f = await fixture(t)
+  const id = await f.add('A')
+  await f.login(id, 'a:old')
+  f.removeActiveToken()
+  new AgyAccounts(f.state).change(id, 'mismatch')
+  const native = join(f.data, 'antigravity-oauth-token')
+  writeFileSync(native, 'a:old')
+  f.setNative('a')
+  await f.restart()
+  await assert.rejects(f.act('default', 'litch/acp/accounts/select'), /重复/)
+  assert.equal((await f.call('litch/acp/accounts/list')).current, id)
+  await f.authorize(id, 'a:new')
+  assert.equal(f.readActiveToken(), 'a:new')
+  assert.equal(readFileSync(native, 'utf8'), 'a:old')
+})
+
+test('macOS 仅链接原库和会话目录，拒绝替换链接、独立 WAL 或重定向凭据目录', mac, async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  await f.login(a, 'a')
+  const vault = new AgyCredentialVault(f.data)
+  const brain = join(vault.active, 'brain')
+  assert.equal(realpathSync(brain), realpathSync(join(f.data, 'brain')))
+  const wal = join(vault.active, 'conversation_summaries.db-wal')
+  writeFileSync(wal, 'unexpected')
+  assert.throws(() => vault.prepareSession(), /重定向或不一致/)
+  unlinkSync(wal)
+  unlinkSync(brain)
+  symlinkSync(f.home, brain)
+  assert.throws(() => vault.prepareSession(), /重定向或不一致/)
+  assert.equal(f.readActiveToken(), 'a')
+  const cache = join(vault.active, 'cache')
+  symlinkSync(f.home, cache)
+  assert.throws(() => vault.activeFile(), /重定向或不一致/)
+})
+
+test('macOS 遇旧版中断的激活事务时闭锁，不回收设备原位文件', mac, async (t) => {
+  const f = await fixture(t)
+  const id = await f.add('A')
+  await f.authorize(id, 'a')
+  const path = join(f.data, 'litch-account-credentials', 'transition.json')
+  const native = join(f.data, 'antigravity-oauth-token')
+  writeFileSync(native, 'device')
+  writeFileSync(
+    path,
+    JSON.stringify({
+      id: 'f8ae4b5a-8dda-4f1d-a977-c1ee0da07872',
+      from: 'default',
+      to: id,
+      owner: process.pid,
+      temporary: false,
+      phase: 'activating',
+    }),
+  )
+  await f.restart()
+  await assert.rejects(f.act(id, 'litch/acp/accounts/select'), /账号状态未能恢复/)
+  assert.equal(readFileSync(native, 'utf8'), 'device')
+  assert.ok(existsSync(path))
 })
 
 test('升级后若 agy 忽略文件模式，拒绝切换、回滚且不让新回合使用默认登录', async (t) => {
@@ -548,7 +661,7 @@ test('提交前重启回收在共享目录的候选文件，提交后重启保�
   const vault = new AgyCredentialVault(data)
   const a = 'f8ae4b5a-8dda-4f1d-a977-c1ee0da07872'
   const b = '36540bd5-bd59-4089-9207-a0f2709b2532'
-  const token = join(data, 'antigravity-oauth-token')
+  const token = join(vault.active, 'antigravity-oauth-token')
   const protectedToken = join(
     home,
     '.gemini',
@@ -801,7 +914,8 @@ import { createInterface } from 'node:readline'
 const home = process.env.HOME
 const data = join(home, '.gemini', 'antigravity-cli')
 const mode = process.env.LITCH_AGY_ACP_SHELL
-const token = readFileSync(join(data, 'antigravity-oauth-token'), 'utf8')
+const app = process.argv.find(arg => arg.startsWith('--app-data-dir='))?.split('=')[1] ?? 'antigravity-cli'
+const token = readFileSync(join(home, '.gemini', app, 'antigravity-oauth-token'), 'utf8')
 const identity = token.split(':')[0]
 const log = join(data, 'log', 'acp-server-' + process.pid + '.log')
 mkdirSync(join(data, 'log'), { recursive: true })

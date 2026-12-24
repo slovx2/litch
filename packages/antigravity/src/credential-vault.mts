@@ -6,12 +6,14 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { isAgyAccountId } from '../../protocol/src/agy-accounts.mjs'
 import { ProtocolError } from '../../shared/src/protocol-contract.mjs'
 
@@ -44,6 +46,7 @@ function move(from: string, to: string): void {
 }
 
 type Journal = {
+  privateActive?: true
   id: string
   from: string
   to: string
@@ -57,11 +60,61 @@ export class AgyCredentialVault {
   private readonly journal: string
 
   private readonly data: string
+  readonly active: string
+  readonly privateHome: string | undefined
 
   constructor(data: string) {
     this.data = data
     this.root = join(data, 'litch-account-credentials')
     this.journal = join(this.root, 'transition.json')
+    // 仅在验证过 SQLite 会将主库、WAL 和 SHM 一起解析到原目录的平台启用。
+    if (process.platform === 'darwin') this.privateHome = join(this.root, 'active')
+    this.active = this.privateHome ? join(this.privateHome, '.gemini', 'antigravity-cli') : data
+  }
+
+  /** 普通和受管 ACP 保留宿主 HOME、设置及日志；不支持目录参数的 /usage 单独改 HOME。 */
+  acpArgs(): string | undefined {
+    if (!this.privateHome) return undefined
+    return `acp --app-data-dir=${relative(dirname(this.data), this.active)} --cli_dir_name=${relative(this.active, this.data)}`
+  }
+
+  private activeLayout(create: boolean): boolean {
+    if (!this.privateHome) return true
+    for (const dir of [this.privateHome, dirname(this.active), this.active]) {
+      if (!checkedDirectory(dir)) {
+        if (!create) return false
+        mkdirSync(dir, { mode: 0o700 })
+      }
+    }
+    file(join(this.active, filenames[1]))
+    return true
+  }
+
+  // 仅链接会话目录和摘要库。SQLite 自己解析主库软链，不能硬链或单独映射 WAL/SHM。
+  private history(create: boolean): void {
+    if (!this.privateHome) return
+    const summary = 'conversation_summaries.db'
+    for (const suffix of ['-wal', '-shm', '-journal']) {
+      if (stat(join(this.active, summary + suffix))) throw unsafe()
+      file(join(this.data, summary + suffix))
+    }
+    for (const name of [summary, 'conversations', 'brain', 'annotations', 'implicit']) {
+      const target = join(this.data, name)
+      const link = join(this.active, name)
+      if (name === summary) file(target)
+      else if (!checkedDirectory(target) && create) mkdirSync(target, { mode: 0o700 })
+      const expected = relative(this.active, target)
+      const entry = stat(link)
+      if (entry) {
+        if (!entry.isSymbolicLink() || readlinkSync(link) !== expected) throw unsafe()
+      } else if (create) symlinkSync(expected, link)
+    }
+  }
+
+  prepareSession(): void {
+    if (!this.privateHome) return
+    if (!this.activeFile()) throw unsafe()
+    this.history(true)
   }
 
   private layout(create: boolean): boolean {
@@ -71,7 +124,7 @@ export class AgyCredentialVault {
       if (create) mkdirSync(dir, { mode: 0o700, recursive: true })
     }
     if (create && process.platform !== 'win32') chmodSync(this.root, 0o700)
-    checkedDirectory(join(this.data, 'cache'))
+    if (!this.privateHome) checkedDirectory(join(this.data, 'cache'))
     return true
   }
 
@@ -87,6 +140,8 @@ export class AgyCredentialVault {
   }
 
   activeFile(): boolean {
+    if (this.privateHome)
+      return this.layout(false) && this.activeLayout(false) && file(join(this.active, filenames[0]))
     return (
       checkedDirectory(dirname(this.data)) &&
       checkedDirectory(this.data) &&
@@ -98,6 +153,8 @@ export class AgyCredentialVault {
     if (!this.layout(false) || !file(this.journal, false)) return undefined
     const value = JSON.parse(readFileSync(this.journal, 'utf8')) as Journal
     if (
+      // 不用新布局解释中断的旧事务，尤其不能将设备登录当成候选凭据收回。
+      value.privateActive !== (this.privateHome ? true : undefined) ||
       !isAgyAccountId(value.id) ||
       value.id === 'default' ||
       !isAgyAccountId(value.from) ||
@@ -130,29 +187,36 @@ export class AgyCredentialVault {
     if (!hasRoot) {
       checkedDirectory(dirname(this.data))
       checkedDirectory(this.data)
-      checkedDirectory(join(this.data, 'cache'))
+      if (!this.privateHome) checkedDirectory(join(this.data, 'cache'))
     }
-    const fromPath = this.location(from),
-      toPath = this.location(to)
-    if (resolve(fromPath) === resolve(toPath) || (hasRoot && this.read())) throw unsafe()
+    if (hasRoot && this.read()) throw unsafe()
+    const fromPath = this.parked(from),
+      toPath = this.parked(to)
+    if (from === to || (fromPath && toPath && resolve(fromPath) === resolve(toPath))) throw unsafe()
+    const active = this.activeLayout(false)
+    if (toPath) this.history(false)
     for (const name of filenames) {
-      file(join(this.data, name))
-      file(join(toPath, name))
-      if (file(join(fromPath, name))) throw unsafe()
+      if (active && file(join(this.active, name)) && !fromPath) throw unsafe()
+      if (toPath) file(join(toPath, name))
+      if (fromPath && file(join(fromPath, name))) throw unsafe()
     }
+  }
+
+  // 独立布局下默认登录完全由设备管理，旧私库里的 default 也不参与交换。
+  private parked(id: string): string | undefined {
+    if (this.privateHome && id === 'default') return undefined
+    return this.location(id)
   }
 
   begin(from: string, to: string, temporary = false): string {
     this.layout(true)
-    const fromPath = this.location(from),
-      toPath = this.location(to)
-    if (resolve(fromPath) === resolve(toPath) || this.read()) throw unsafe()
-    for (const name of filenames) {
-      file(join(this.data, name))
-      file(join(toPath, name))
-      if (file(join(fromPath, name))) throw unsafe()
-    }
+    this.preflight(from, to)
+    const fromPath = this.parked(from),
+      toPath = this.parked(to)
+    this.activeLayout(true)
+    if (toPath) this.history(true)
     const journal: Journal = {
+      ...(this.privateHome ? { privateActive: true } : {}),
       id: randomUUID(),
       from,
       to,
@@ -162,9 +226,10 @@ export class AgyCredentialVault {
     }
     this.write(journal, true)
     try {
-      for (const name of filenames) move(join(this.data, name), join(fromPath, name))
+      if (fromPath)
+        for (const name of filenames) move(join(this.active, name), join(fromPath, name))
       this.write({ ...journal, phase: 'activating' })
-      for (const name of filenames) move(join(toPath, name), join(this.data, name))
+      if (toPath) for (const name of filenames) move(join(toPath, name), join(this.active, name))
     } catch (error) {
       this.recover(undefined)
       throw error
@@ -186,19 +251,20 @@ export class AgyCredentialVault {
       if (alive) throw unsafe()
     }
     if (journal.id !== committed) {
-      const from = this.location(journal.from),
-        to = this.location(journal.to)
-      if (journal.phase === 'activating') {
+      if (!this.activeLayout(false)) throw unsafe()
+      const from = this.parked(journal.from),
+        to = this.parked(journal.to)
+      if (journal.phase === 'activating' && to) {
         // 回滚过程中也允许被打断：先完整收回目标文件，再记阶段，最后恢复原账号。
         for (const name of filenames) {
-          const active = join(this.data, name),
+          const active = join(this.active, name),
             parked = join(to, name)
           if (file(active) && file(parked)) throw unsafe()
           move(active, parked)
         }
         this.write({ ...journal, phase: 'parking' })
       }
-      for (const name of filenames) move(join(from, name), join(this.data, name))
+      if (from) for (const name of filenames) move(join(from, name), join(this.active, name))
     }
     if (journal.temporary) this.deleteParked(journal.id === committed ? journal.from : journal.to)
     unlinkSync(this.journal)

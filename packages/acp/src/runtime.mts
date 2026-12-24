@@ -44,7 +44,7 @@ export interface RuntimeEvents {
   retirable?(agent: AgentHandle): boolean
   /** 登录状态的标记（只看登录文件的元数据）；和进程启动时的不一样，说明在别处换过账号 */
   account?(): string
-  beforeStart?(): ((candidate: AgentHandle) => Promise<void>) | undefined
+  beforeStart?(profile?: string): ((candidate: AgentHandle) => Promise<void>) | undefined
 }
 
 /** 握手的时限：有的 agent 起来要装载一大堆东西（Gemini CLI 冷启动要好几秒） */
@@ -63,7 +63,9 @@ export class AcpRuntime {
   private readonly env: NodeJS.ProcessEnv
   private readonly catalogOnly: boolean
   private readonly managedAgyShell: boolean
-  private readonly isolatedProfile?: (() => { root: string; args: string[] }) | undefined
+  private readonly isolatedProfile?:
+    | (() => { root: string; profile: string; args: string[] })
+    | undefined
   private starting: Promise<AgentHandle> | null = null
   private startingChild: ChildProcess | null = null
   private sealed = false
@@ -87,7 +89,7 @@ export class AcpRuntime {
     generations = { value: 0 },
     catalogOnly = false,
     managedAgyShell = false,
-    isolatedProfile?: () => { root: string; args: string[] },
+    isolatedProfile?: () => { root: string; profile: string; args: string[] },
   ) {
     this.home = home
     this.events = events
@@ -184,8 +186,9 @@ export class AcpRuntime {
     // agy 自己起的 shell 没有会话号，范围由所在的 ACP 进程决定。
     if (resolved.spec.id === 'agy')
       env[AGY_ACP_SHELL_ENVIRONMENT] = this.managedAgyShell ? '1' : 'host'
-    if (this.isolatedProfile) {
-      const { root, args: profileArgs } = this.isolatedProfile()
+    const isolated = this.isolatedProfile?.()
+    if (isolated) {
+      const { root, args: profileArgs } = isolated
       Object.assign(env, {
         HOME: root,
         USERPROFILE: root,
@@ -197,7 +200,7 @@ export class AcpRuntime {
         throw new Error('AGY 启动参数与受限模式冲突')
       args.push(...profileArgs, '--include-default-customizations=false', '--sandbox')
     }
-    const verify = this.events.beforeStart?.()
+    const verify = this.events.beforeStart?.(isolated?.profile)
     const child = spawn(command, args, {
       cwd: this.home,
       env,
