@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,14 +18,26 @@ type harnessCLICandidate struct {
 	Selected bool   `json:"selected"`
 }
 
+const (
+	// 脚本、shim、JS 包装入口通常只有几十字节到几 KB；在此上限内附加内容摘要，
+	// 避免同 tick 原地等长覆写或保留 mtime 解包命中旧缓存，同时不读取数百 MB 的原生二进制。
+	cliVersionDigestLimit = 64 << 10
+	// 未做内容摘要的大文件在 mtime 接近当前时间时，下一次写入可能落入同一文件系统时间戳粒度
+	// （如 Linux 粗粒度时钟 4ms、Windows ~15.6ms、FAT/HFS+ 1~2s），窗口内不把 (size, mtime) 当作稳定命中。
+	cliVersionRacyWindow = 2 * time.Second
+)
+
 type cliVersionKey struct {
 	path     string
 	size     int64
 	modified int64
+	hashed   bool
+	digest   [sha256.Size]byte
 }
 
 type cliVersionResult struct {
 	ready   chan struct{}
+	file    os.FileInfo
 	version string
 	retryAt time.Time
 }
@@ -33,20 +47,70 @@ var cliVersions = struct {
 	values map[cliVersionKey]*cliVersionResult
 }{values: map[cliVersionKey]*cliVersionResult{}}
 
+func cliFileSnapshot(real string) (cliVersionKey, os.FileInfo, bool, bool) {
+	now := time.Now()
+	var (
+		file   os.FileInfo
+		hashed bool
+		digest [sha256.Size]byte
+	)
+	if handle, err := os.Open(real); err == nil {
+		defer handle.Close()
+		info, err := handle.Stat()
+		if err != nil {
+			return cliVersionKey{}, nil, false, false
+		}
+		file = info
+		if info.Mode().IsRegular() && info.Size() <= cliVersionDigestLimit {
+			if data, err := io.ReadAll(io.LimitReader(handle, cliVersionDigestLimit+1)); err == nil && int64(len(data)) == info.Size() && int64(len(data)) <= cliVersionDigestLimit {
+				digest = sha256.Sum256(data)
+				hashed = true
+			}
+		}
+	} else {
+		info, err := os.Stat(real)
+		if err != nil {
+			return cliVersionKey{}, nil, false, false
+		}
+		// Windows 上 os.Stat 惰性加载文件 ID；提前触发一次，避免后续在持锁或文件已被替换后才打开。
+		_ = os.SameFile(info, info)
+		file = info
+	}
+	key := cliVersionKey{
+		path:     real,
+		size:     file.Size(),
+		modified: file.ModTime().UnixNano(),
+		hashed:   hashed,
+		digest:   digest,
+	}
+	delta := now.Sub(file.ModTime())
+	racy := !hashed && delta >= -cliVersionRacyWindow && delta <= cliVersionRacyWindow
+	return key, file, racy, true
+}
+
 // 每次 stat 跟随符号链接，既能识别替换链接，也能识别原地升级。短暂失败不随每个连接重复探测。
 func cachedCLIVersion(ctx context.Context, path string, env []string) string {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return ""
 	}
-	file, err := os.Stat(real)
-	if err != nil {
+	key, file, racy, ok := cliFileSnapshot(real)
+	if !ok {
 		return ""
 	}
-	key := cliVersionKey{real, file.Size(), file.ModTime().UnixNano()}
+	if racy {
+		cliVersions.Lock()
+		for previous := range cliVersions.values {
+			if previous.path == real {
+				delete(cliVersions.values, previous)
+			}
+		}
+		cliVersions.Unlock()
+		return probeVersion(ctx, path, env)
+	}
 	cliVersions.Lock()
 	if cached, found := cliVersions.values[key]; found {
-		if cached.retryAt.IsZero() || time.Now().Before(cached.retryAt) {
+		if os.SameFile(cached.file, file) && (cached.retryAt.IsZero() || time.Now().Before(cached.retryAt)) {
 			cliVersions.Unlock()
 			select {
 			case <-cached.ready:
@@ -56,7 +120,7 @@ func cachedCLIVersion(ctx context.Context, path string, env []string) string {
 			}
 		}
 	}
-	cached := &cliVersionResult{ready: make(chan struct{})}
+	cached := &cliVersionResult{ready: make(chan struct{}), file: file}
 	for previous := range cliVersions.values {
 		if previous.path == real {
 			delete(cliVersions.values, previous)
