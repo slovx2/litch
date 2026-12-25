@@ -152,6 +152,8 @@ export class Projection {
   private replaying = false
   // 正在流的那一段话或思考：别的条目一来就收尾
   private current: { item: any; messageId: string | null } | null = null
+  // WorkBuddy 的整段定稿可能晚于工具开始，此时 current 已关闭。
+  private workbuddyStream: { id: string; text: string } | null = null
   /** 回放时刚认出的后台结果那段话：紧跟着来的同一条消息的分块接着吞掉，中间隔了别的更新就不算了 */
   private eventChunk: { messageId: string | null } | null = null
   private readonly sessionMessages = new Map<string, any>()
@@ -347,6 +349,13 @@ export class Projection {
     const turn = this.active
     const text = blockText(chunk?.content)
     if (!turn || !text) return
+    if (
+      this.server === 'workbuddy' &&
+      kind === 'message' &&
+      chunk.content?.type === 'text' &&
+      this.workbuddyEcho(chunk._meta, text)
+    )
+      return
     const messageId = typeof chunk.messageId === 'string' ? chunk.messageId : null
     const type = kind === 'message' ? 'agentMessage' : 'reasoning'
     const current = this.current
@@ -377,6 +386,22 @@ export class Projection {
         delta: text,
       })
     }
+  }
+
+  // 2.191.6 的 v1 出口把增量和完整 agent_message 都转为 chunk，只有定稿带时间戳。
+  // 仅跳过同一模型消息逐字相同的定稿，不按内容合并相邻增量或历史里的独立消息。
+  private workbuddyEcho(meta: any, text: string): boolean {
+    const id = meta?.['codebuddy.ai/llmMessageId']
+    if (typeof id !== 'string' || !id) return false
+    if (typeof meta['codebuddy.ai/timestamp'] === 'string') {
+      const previous = this.workbuddyStream
+      if (previous?.id !== id) return false
+      this.workbuddyStream = null
+      return previous.text === text
+    }
+    if (this.workbuddyStream?.id === id) this.workbuddyStream.text += text
+    else this.workbuddyStream = { id, text }
+    return false
   }
 
   // 回放时用户的话：上一回合 agent 已经答过了就收尾、另起一回合；话分几块来的接在一起
@@ -948,6 +973,7 @@ export class Projection {
     if (!turn) return
     // 工具或插话会关闭之前的流，不能拿中途的思考或说明当作回合终点。
     const anchor = this.current?.messageId
+    this.workbuddyStream = null
     this.closeCurrent(notify, true)
     if ('usage' in outcome) this.promptUsage(outcome.usage, notify)
     turn.status =

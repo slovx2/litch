@@ -5,7 +5,7 @@ import type { AgyAccountProof } from '../../shared/src/agy-account-proof.mjs'
 import { ProtocolError, requiredString } from '../../shared/src/protocol-contract.mjs'
 import { agyRpcFailure } from './agy-failure.mjs'
 import { agyIdentity } from './agy-identity.mjs'
-import { choices } from './catalog.mjs'
+import { choices, configOptionParams } from './catalog.mjs'
 import { AcpError } from './connection.mjs'
 import { settings } from './envelope.mjs'
 import type { AgentHandle } from './runtime.mjs'
@@ -137,12 +137,11 @@ export async function control(s: AcpServer, method: string, params: any): Promis
       : !choices(option).some((entry) => entry.value === params.value)
   )
     throw new ProtocolError(-32602, '配置值不在 agent 声明范围内')
-  const result = await s.ask(agent, 'session/set_config_option', {
-    sessionId: params.threadId,
-    configId,
-    value: params.value,
-    ...(option.type === 'boolean' ? { type: 'boolean' } : {}),
-  })
+  const result = await s.ask(
+    agent,
+    'session/set_config_option',
+    configOptionParams(s.agentId, params.threadId, configId, params.value),
+  )
   if (!Array.isArray(result?.configOptions))
     throw new ProtocolError(-32603, 'agent 未返回完整 configOptions')
   live.projection.configOptions = result.configOptions

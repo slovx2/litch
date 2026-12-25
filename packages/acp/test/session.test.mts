@@ -42,10 +42,10 @@ test('模型、强度、计划模式：先记下，下一回合前交给 agent�
     assert.equal(updated.threadSettings.reasoningEffort, 'high')
     const sent = (await s.received()).filter((m) => m.method === 'session/set_config_option')
     assert.deepEqual(
-      sent.map((m) => [m.params.configId, m.params.value]),
+      sent.map((m) => m.params),
       [
-        ['model', 'fake-large'],
-        ['effort', 'high'],
+        { sessionId: thread.id, configId: 'model', value: 'fake-large' },
+        { sessionId: thread.id, configId: 'effort', value: 'high' },
       ],
     )
     // 计划模式跟着回合走：进计划模式、再出来换回原来的模式
