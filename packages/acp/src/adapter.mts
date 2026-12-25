@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { resolve } from 'node:path'
-import { backgroundShellEnabled } from '../../shared/src/background-shell.mjs'
 import { isVersionAtLeast } from '../../shared/src/min-version.mjs'
 import { ProcessRpc } from '../../shared/src/process-rpc.mjs'
 import { codexCliVersion } from '../../shared/src/runtime-version.mjs'
@@ -12,10 +11,10 @@ import {
   startWebSocketTransport,
 } from '../../shared/src/transports.mjs'
 import type { RpcPeer } from '../../shared/src/types.mjs'
-import { agentId, agentSpec, BACKGROUND_SHELL_AGENTS, resolveAgent } from './agent.mjs'
-import { AcpRuntime } from './runtime.mjs'
+import { agentId, agentSpec } from './agent.mjs'
+import { probeRuntime } from './runtime-check.mjs'
 import { AcpServer } from './server.mjs'
-import { runtimeInfo, versions } from './versions.mjs'
+import { versions } from './versions.mjs'
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2)
@@ -28,7 +27,7 @@ async function main(): Promise<void> {
   if (args[0] === '--runtime-info') {
     if (!isVersionAtLeast(process.versions.node, versions.node))
       throw new Error(`需要 Node >= ${versions.node}`)
-    await runtimeCheck()
+    process.stdout.write(`${JSON.stringify(await probeRuntime(process.env))}\n`)
     return
   }
   if (args[0] === '--pty-self-check') {
@@ -75,28 +74,6 @@ async function main(): Promise<void> {
     process.once(signal, () => void close(true).then(() => process.exit(0)))
   // 没走到收场就退出的（未捕获的异常等）：同步杀掉还在跑的后台命令，免得留下孤儿进程组
   process.once('exit', () => server.shells?.killAllSync())
-}
-
-/**
- * --runtime-info：起 agent 握一次手（只 initialize，不建会话、不发提示词），按它报的能力打出声明。
- * 没装、命令不对、协议版本不符都在这里报错（标准错误里的字样命令行的诊断要认，见 agent.mts、runtime.mts）。
- */
-async function runtimeCheck(): Promise<void> {
-  const id = agentId()
-  const runtime = new AcpRuntime(resolve(agentSpec().home), {
-    request: async () => null,
-    notification: () => {},
-    closed: () => {},
-  })
-  try {
-    const agent = await runtime.agent()
-    const shell = BACKGROUND_SHELL_AGENTS.has(id) && backgroundShellEnabled()
-    process.stdout.write(
-      `${JSON.stringify({ ...runtimeInfo(id, agent.caps, shell), cliPath: resolveAgent().cli })}\n`,
-    )
-  } finally {
-    await runtime.close()
-  }
 }
 
 async function ptyCheck(): Promise<void> {

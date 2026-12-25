@@ -286,7 +286,8 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
       })
       channel = client(router, 'owner')
       await channel.init()
-      await call('runtime/info')
+      // 元数据探测不再创建业务后端，显式核验后再访问该后端的后台命令。
+      assert.equal((await call('litch/acp/auth/read')).status, 'signedIn')
       return acp as Backend & {
         shells: { start(id: string, options: object, cwd: string): { status: string } }
       }

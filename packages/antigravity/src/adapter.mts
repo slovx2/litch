@@ -10,7 +10,10 @@ import {
   startWebSocketTransport,
 } from '../../shared/src/transports.mjs'
 import type { RpcPeer } from '../../shared/src/types.mjs'
+import { routerInfo, runtimeInfo } from './declaration.mjs'
 import { AntigravityRouter } from './router.mjs'
+import { RouterSettings } from './router-settings.mjs'
+import { probeAcp } from './runtime-check.mjs'
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2)
@@ -22,23 +25,10 @@ async function main(): Promise<void> {
     return
   }
   if (args[0] === '--runtime-info') {
-    const router = new AntigravityRouter(home)
-    const peer: RpcPeer = {
-      id: 'info',
-      close() {},
-      send(message) {
-        if (!('method' in message) && message.id === 2) {
-          if (message.error) throw new Error(message.error.message)
-          console.log(JSON.stringify(message.result))
-        }
-      },
-    }
-    try {
-      await router.handle(peer, { id: 1, method: 'initialize', params: {} })
-      await router.handle(peer, { id: 2, method: 'runtime/info' })
-    } finally {
-      await router.close()
-    }
+    // Go 启动前的检查只读鉴权方式，不打开账号清单或恢复凭据事务。
+    const info =
+      new RouterSettings(home).backend() === 'sdk' ? runtimeInfo() : await probeAcp(process.env)
+    console.log(JSON.stringify(routerInfo(info)))
     return
   }
   if (args[0] !== 'app-server')

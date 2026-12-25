@@ -1,3 +1,4 @@
+import { AGY_ACCOUNTS } from '../../protocol/src/agy-accounts.mjs'
 import type { HarnessDeclaration } from '../../protocol/src/harness-capabilities.mjs'
 import { HARNESS_IDENTITY } from '../../protocol/src/harness-identity.mjs'
 import { builtinPreset, PRESET } from '../../shared/src/harness-declaration.mjs'
@@ -53,3 +54,20 @@ export const runtimeInfo = () => ({
   releaseReady: false,
   ...declaration,
 })
+
+export function routerInfo(info: HarnessDeclaration) {
+  return {
+    ...info,
+    ...HARNESS_IDENTITY.agy,
+    engine: 'agy',
+    extensions: [
+      ...new Set([
+        ...(info.extensions ?? []),
+        'harnessConfig',
+        'threadCapabilities',
+        'acpControls',
+        AGY_ACCOUNTS,
+      ]),
+    ],
+  }
+}

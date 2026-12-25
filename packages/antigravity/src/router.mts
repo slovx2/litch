@@ -10,7 +10,6 @@ import {
   type AgyAccountState,
 } from '../../protocol/src/agy-accounts.mjs'
 import type { HarnessDeclaration } from '../../protocol/src/harness-capabilities.mjs'
-import { HARNESS_IDENTITY } from '../../protocol/src/harness-identity.mjs'
 import type { AgyAccountProof } from '../../shared/src/agy-account-proof.mjs'
 import { backgroundTerminalsPage } from '../../shared/src/background-report.mjs'
 import { declaredExtensions } from '../../shared/src/harness-declaration.mjs'
@@ -30,7 +29,7 @@ import { AccountIdentityError, AgyAccounts, sharedDataDir } from './accounts.mjs
 import { observeAgyLog } from './agy-email.mjs'
 import { type Backend, loadAcp } from './backend-loader.mjs'
 import { AgyCredentialVault, FORCE_FILE_TOKEN, removeLegacyLogin } from './credential-vault.mjs'
-import { declaration } from './declaration.mjs'
+import { declaration, routerInfo, runtimeInfo } from './declaration.mjs'
 import {
   accountFor,
   type BackendId,
@@ -40,6 +39,7 @@ import {
   threadReferences,
 } from './id-space.mjs'
 import { RouterSettings } from './router-settings.mjs'
+import { isolatedEnv, probeAcp } from './runtime-check.mjs'
 import { AntigravityServer } from './server.mjs'
 
 interface Connection {
@@ -195,6 +195,7 @@ export class AntigravityRouter implements Backend {
     { backend: BackendId; id: string | number | null; holders: Set<string> }
   >()
   private readonly declarations = new Map<BackendId, HarnessDeclaration>([['sdk', declaration]])
+  private acpInfo: Promise<HarnessDeclaration> | undefined
   private closed = false
   private readonly quotaPeers = new Set<string>()
   private readonly scopedQuotaPeers = new Map<string, Set<string>>()
@@ -220,10 +221,7 @@ export class AntigravityRouter implements Backend {
       this.blocked = true
     }
   }
-  private environment(
-    id: string,
-    purpose: 'session' | 'quota' | 'login' = 'session',
-  ): NodeJS.ProcessEnv {
+  private environment(id: string, purpose: 'session' | 'quota' = 'session'): NodeJS.ProcessEnv {
     const env = this.options.env ?? process.env
     if (id === AGY_DEFAULT_ACCOUNT) return env
     const saved = {
@@ -233,7 +231,7 @@ export class AntigravityRouter implements Backend {
       GOOGLE_APPLICATION_CREDENTIALS: undefined,
     }
     const home = this.vault?.privateHome
-    if (!home || purpose === 'login') return saved
+    if (!home) return saved
     if (purpose === 'quota') return { ...saved, HOME: home, USERPROFILE: home }
     return { ...saved, CHA_AGY_ARGS: this.vault?.acpArgs() }
   }
@@ -397,6 +395,7 @@ export class AntigravityRouter implements Backend {
     }
     this.acp.delete('acp')
     this.declarations.delete('acp')
+    this.acpInfo = undefined
     for (const peer of this.peers.keys()) this.connections.delete(`acp:${peer}`)
     for (const [id, request] of this.requests)
       if (request.backend === 'acp') this.requests.delete(id)
@@ -912,20 +911,7 @@ export class AntigravityRouter implements Backend {
         const isolated = this.vault.createLogin()
         attempt.isolated = isolated
         const { home, data } = isolated
-        const env = {
-          ...this.environment(id, 'login'),
-          HOME: home,
-          USERPROFILE: home,
-          APPDATA: join(home, 'AppData', 'Roaming'),
-          LOCALAPPDATA: join(home, 'AppData', 'Local'),
-          XDG_CONFIG_HOME: join(home, '.config'),
-          XDG_DATA_HOME: join(home, '.local', 'share'),
-          XDG_CACHE_HOME: join(home, '.cache'),
-          XDG_STATE_HOME: join(home, '.local', 'state'),
-          ...(process.platform === 'linux'
-            ? { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/dev/null/litch-agy' }
-            : {}),
-        }
+        const env = isolatedEnv(this.options.env ?? process.env, home)
         const observe = observeAgyLog(data)
         attempt.server = await (this.options.acp?.(id, env) ?? loadAcp(home, env))
         await this.loginCall(attempt, peer, 'initialize', this.peers.get(peer.id)?.initialize)
@@ -1248,6 +1234,8 @@ export class AntigravityRouter implements Backend {
   }
   private async capabilities(backend: BackendId, peer: RpcPeer): Promise<HarnessDeclaration> {
     const info = await this.call(backend, peer, 'runtime/info', {})
+    // 业务后端握手后优先用它的最新目录和能力。
+    if (backend === 'acp') this.acpInfo = Promise.resolve(info)
     const value = Object.fromEntries(
       capabilityKeys.filter((key) => info[key] !== undefined).map((key) => [key, info[key]]),
     ) as HarnessDeclaration
@@ -1255,8 +1243,10 @@ export class AntigravityRouter implements Backend {
     return value
   }
   private async config(peer: RpcPeer): Promise<any> {
+    // 订阅模式只有外壳的鉴权方式，ACP 不实现 harness/config/read。
+    if (this.settings.backend() === 'acp') return blankConfig
     try {
-      return await this.call(this.settings.backend(), peer, 'litch/harness/config/read', {
+      return await this.call('sdk', peer, 'litch/harness/config/read', {
         harness: 'agy',
       })
     } catch {
@@ -1422,6 +1412,17 @@ export class AntigravityRouter implements Backend {
     const selected = params[AGY_ACCOUNT_FIELD] !== undefined
     if (selected && (!scopedMethods.has(method) || refs.length))
       throw new ProtocolError(-32602, 'Antigravity 账号字段只能用于新建会话或目录查询')
+    if (method === 'runtime/info') {
+      if (this.settings.backend() === 'sdk') return routerInfo(runtimeInfo())
+      // 设备靠这次握手发现设置和账号页。并发连接共享一次独立探测，不触发账号核验。
+      const info = (this.acpInfo ??= probeAcp(this.options.env ?? process.env))
+      try {
+        return routerInfo(await info)
+      } catch (error) {
+        if (this.acpInfo === info) this.acpInfo = undefined
+        throw error
+      }
+    }
     const backend = refs[0]?.backend ?? this.settings.backend()
     if (refs.some((ref) => ref.backend !== backend))
       throw new ProtocolError(-32602, '不能跨 Antigravity 后端操作会话')
@@ -1526,23 +1527,6 @@ export class AntigravityRouter implements Backend {
     params: any,
     backend: BackendId,
   ): Promise<any> {
-    if (method === 'runtime/info') {
-      const info = await this.call(backend, peer, method, params)
-      return {
-        ...info,
-        ...HARNESS_IDENTITY.agy,
-        engine: 'agy',
-        extensions: [
-          ...new Set([
-            ...(info.extensions ?? []),
-            'harnessConfig',
-            'threadCapabilities',
-            'acpControls',
-            AGY_ACCOUNTS,
-          ]),
-        ],
-      }
-    }
     if (
       ['thread/start', 'thread/read', 'thread/resume', 'thread/fork'].includes(method) &&
       !params.litchLocalAccountHistory

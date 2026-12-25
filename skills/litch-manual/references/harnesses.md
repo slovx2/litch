@@ -288,6 +288,9 @@ duplicate submission.
 Antigravity 订阅使用你安装的官方 `agy acp`。在桌面或手机打开 **设置 → 设备 → Antigravity → 账号**。
 账号列表显示 Google 邮箱或你起的名字；手机上点一行打开操作菜单。
 
+未登录、身份冲突或升级后缺少已保存账号的登录时，仍可启动 Antigravity 并打开账号页。
+在当前行用原 Google 邮箱重新登录，或选择其他账号并通过核验。核验前 Litch 不会改用默认账号发送消息。
+
 - **添加账号**：在当前桌面或手机打开授权链接，登录对应的 Google 账号，再把授权码或完整回调地址粘贴回 Litch。执行设备可以是本机或远程设备。成功后保存该账号，当前账号保持不变。
 - **凭据续期**：已保存账号的 agy 进程重启时，Litch 会自动核对身份。核对通过后，即使有后台命令在运行，也可以继续原会话。
 - **重新登录**：添加账号、重新登录或删除非当前的已保存账号，无需等待回合结束，也不会切换账号。重新登录当前的已保存账号时，可以先完成浏览器授权，登录在 Antigravity 空闲后生效。
@@ -303,6 +306,11 @@ Antigravity 订阅使用你安装的官方 `agy acp`。在桌面或手机打开 
 The subscription integration uses your installed copy of official `agy acp`. On desktop or mobile,
 go to **Settings → Devices → Antigravity → Accounts**. The list shows each Google email or the name
 you gave the account. On mobile, tap a row for its actions.
+
+You can start Antigravity and open **Accounts** even if you’re signed out, the identity doesn’t
+match, or a saved sign-in is missing after an upgrade. Sign in again with the original Google
+email or switch to another verified account. Litch won’t send messages using the default account
+as a fallback.
 
 - **Credential renewal:** When agy restarts for a saved account, Litch verifies its identity automatically.
   Once verified, you can continue the same session while background commands are running.
