@@ -5,7 +5,7 @@
 // 开着这一页才订阅（harnessConfig 主题），核心这时才去设备上读。
 // 配置、模型有没保存的改动时，切标签、返回之前先问“保存 / 放弃 / 取消”（leave.tsx）。
 import type { DeviceView } from '@litch/core'
-import { keys } from '@litch/core'
+import { harnessConfigParts, keys } from '@litch/core'
 import type { NativeStackScreenProps } from '@react-navigation/native-stack'
 import { useEffect, useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
@@ -59,10 +59,9 @@ export function HarnessSettingsScreen({ route, navigation }: Props) {
   )
   const state = pageState(view)
   const ready = state === 'ready' && view !== undefined && view !== 'error' ? view : null
+  const parts = harnessConfigParts(harnessId, ready?.config.data)
   const tabs = TABS.filter((one) =>
-    one === 'runtime'
-      ? device?.manageable
-      : ready && (one !== 'models' || ready.config.data?.modelCatalog === true),
+    one === 'runtime' ? device?.manageable : ready && (one === 'accounts' || parts.includes(one)),
   )
   // 模型标签没了（重读后说没有了）：回到配置
   const shown: Tab = tabs.includes(tab) ? tab : (tabs[0] ?? 'config')

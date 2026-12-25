@@ -319,6 +319,19 @@ export interface HcSlot<T> {
 
 export type HcPart = 'config' | 'providers' | 'mcp' | 'instructions' | 'models'
 
+/** 未读到配置时只返回可以直接读的分块。agy 订阅账号走专用接口，只有 SDK 提供 Gemini 密钥设置。 */
+export function harnessConfigParts(
+  harness: string,
+  config?: HcConfigView | null,
+): readonly HcPart[] {
+  if (harness === 'agy') {
+    return config?.values.authenticationMode === 'apiKey' ? ['config', 'providers'] : ['config']
+  }
+  return config?.modelCatalog
+    ? ['config', 'providers', 'mcp', 'instructions', 'models']
+    : ['config', 'providers', 'mcp', 'instructions']
+}
+
 /**
  * harnessConfig 主题的快照：一台设备上一个 harness 的详情设置。
  * supported：设备和这个 harness 都声明了 harnessConfig。还没连上过是 null；false 时界面说“这个 harness 还不支持”

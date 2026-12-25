@@ -37,12 +37,13 @@ export function AccountsTab({
   if (harnessId === 'agy' && view.config.data?.values.authenticationMode === 'subscription')
     return <AgyAccounts key={deviceId} deviceId={deviceId} />
   if (!data) {
+    const part = harnessId === 'agy' && !view.config.data ? 'config' : 'providers'
     return (
       <SlotState
-        slot={slot}
+        slot={view[part]}
         onRetry={() =>
           void channel
-            .command('harnessConfig.reload', { deviceId, harness: harnessId, part: 'providers' })
+            .command('harnessConfig.reload', { deviceId, harness: harnessId, part })
             .catch(() => {})
         }
       />

@@ -542,7 +542,19 @@ export function sampleAgy({ home }: SampleHome): SampleHc {
   )
   return {
     config,
-    providers: { providers: [], switchable: false, templates: [], version: 'p1' },
+    providers: {
+      providers: [
+        provider(
+          'gemini',
+          t('Gemini API', 'Gemini API'),
+          [method('apiKey', 'env', t('API key', 'API key'), { envName: 'GEMINI_API_KEY' })],
+          { active: true },
+        ),
+      ],
+      switchable: false,
+      templates: [],
+      version: 'p1',
+    },
     mcp: {
       servers: [],
       transports: ['stdio', 'http'],

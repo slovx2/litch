@@ -26,6 +26,7 @@ import type {
   InstructionsLinkResult,
   InstructionsOverview,
 } from '../model-harness-config.mjs'
+import { harnessConfigParts } from '../model-harness-config.mjs'
 import { copyValue } from '../value.mjs'
 import { refreshClaudeContext, sampleClaude } from './sample-hc-claude.mjs'
 import { CODEX_CALLBACK_PORT, sampleCodex } from './sample-hc-codex.mjs'
@@ -208,10 +209,11 @@ export function createMockHarnessConfig(host: MockHarnessConfigHost): MockHarnes
 
   const view = (state: State): HarnessConfigTopicView => {
     const failed = running(state)
+    const parts = harnessConfigParts(state.harness, state.sample.config)
     const slot = <T,>(part: HcPart, data: T) => ({
-      data: failed ? null : data,
+      data: !parts.includes(part) || failed ? null : data,
       loading: false,
-      error: failed ? failed.toShape() : null,
+      error: parts.includes(part) && failed ? failed.toShape() : null,
       revision: state.revision[part],
     })
     const providers = {
@@ -448,7 +450,12 @@ export function createMockHarnessConfig(host: MockHarnessConfigHost): MockHarnes
     const device = host.device(deviceId)
     if (!device) throw new ChannelError('notFound', `没有这台设备：${deviceId}`)
     const entries = device.harnesses
-      .filter((one) => one.configurable && SAMPLES[one.id])
+      .filter(
+        (one) =>
+          one.configurable &&
+          SAMPLES[one.id] &&
+          harnessConfigParts(one.id).includes('instructions'),
+      )
       .map((one) => {
         try {
           const state = reach(deviceId, one.id)

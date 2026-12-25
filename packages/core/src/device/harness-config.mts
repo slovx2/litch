@@ -1,7 +1,7 @@
 // 客户端通过 harnessConfig 协议扩展读写一台设备上各 harness 的详情设置。
 // 权威在 harness 自己的原生配置里，读写由设备上的引擎（原生 codex 由设备进程翻译）做；核心只是转运：
-// - 每个 harness 一份数据，harnessConfig 主题开着（详情设置页）才去读；四块各读各的，谁读不成不耽误别的；
-//   config 读回来说有模型清单（modelCatalog）才接着读第五块 models，没有就让它空着；
+// - 每个 harness 一份数据，harnessConfig 主题开着才读；独立分块并行读，
+//   模型清单和 agy 的供应商要先由 config 确认支持；
 // - 别处改了（litch/harness/config/changed）重读那一块并记一次“被动过”，自己刚写的那一下引出来的不算；
 // - 带版本的写入撞上版本冲突：重读那一块，以 conflict 结束，界面留着用户的改动再确认；
 // - 登录（auth/start、mcp/login）的每一步记在 attempts 里，后来的进展跟着 litch/harness/auth/updated；
@@ -40,6 +40,7 @@ import type {
   InstructionsLinkResult,
   InstructionsOverview,
 } from '../model-harness-config.mjs'
+import { harnessConfigParts } from '../model-harness-config.mjs'
 import type { EnvEntryView } from '../model-manage.mjs'
 import {
   outgoingMcp,
@@ -155,8 +156,6 @@ export interface HarnessConfig {
 }
 
 const PARTS: readonly HcPart[] = ['config', 'providers', 'mcp', 'instructions', 'models']
-/** 打开、重连、重启后直接读的四块；models 跟在 config 后面读（要先知道有没有模型清单） */
-const BASIC: readonly HcPart[] = ['config', 'providers', 'mcp', 'instructions']
 /** 自己写完多久之内到的“变了”的通知算是自己引出来的 */
 const OWN_ECHO_MS = 2_000
 /** 登录、写入都可能要对面跑一阵（起命令行、写钥匙串），默认的三十秒不够 */
@@ -174,8 +173,8 @@ interface Entry {
     instructions: HcSlot<HcInstructionsView>
     models: HcSlot<HcModelsView>
   }
-  /** 下一次 config 读完要不要接着重读 models（整个重读时为真；平常只在 models 还没读过时才接着读） */
-  withModels: boolean
+  /** 整个重读时，config 确认支持后，依赖它的分块也要重读 */
+  withDependent: boolean
   /** 每一块正在读的那一趟，和“读的途中又说要读”（再读一遍） */
   reading: Partial<Record<HcPart, boolean>>
   again: Partial<Record<HcPart, boolean>>
@@ -232,7 +231,7 @@ export function createHarnessConfig(host: HarnessConfigHost): HarnessConfig {
           instructions: emptySlot(),
           models: emptySlot(),
         },
-        withModels: false,
+        withDependent: false,
         reading: {},
         again: {},
         writing: {},
@@ -272,19 +271,31 @@ export function createHarnessConfig(host: HarnessConfigHost): HarnessConfig {
 
   const fail = (error: unknown) => hcFailure(error, host.fail)
 
-  const reachable = (harness: string) => {
+  const reachable = (harness: string, operation: HcPart | 'env' | 'action' = 'config') => {
     if (!host.online()) throw new ChannelError('offline', '设备未连接')
     if (!supported(harness)) {
       throw new ChannelError('unsupported', `${host.nameOf(harness)} 暂不支持详情设置`)
+    }
+    // agy 只有配置可写；API key 通过设备环境变量设置，不走供应商编辑或登录。
+    if (harness === 'agy' && operation !== 'config') {
+      const config = entries.get(harness)?.slots.config.data
+      if (operation === 'env' && harnessConfigParts(harness, config).includes('providers')) return
+      throw new ChannelError('unsupported', `${host.nameOf(harness)} 不支持此设置`)
     }
   }
 
   /** 读一块。正在读的时候又要读：读完再读一遍（中间那次变化可能没赶上） */
   const load = async (entry: Entry, part: HcPart): Promise<void> => {
     if (!host.online() || !supported(entry.harness)) return
-    if (part === 'models' && entry.slots.config.data?.modelCatalog !== true) {
+    const config = entry.slots.config
+    if (entry.harness === 'agy' && part === 'providers' && config.loading) {
+      entry.withDependent = true
+      return
+    }
+    if (!harnessConfigParts(entry.harness, config.data).includes(part)) {
+      if (part !== 'models' || entry.harness === 'agy') return
       // 还不知道有没有（config 没读到）或者没有：读 config，有的话它读完接着读 models
-      entry.withModels = true
+      entry.withDependent = true
       return load(entry, 'config')
     }
     if (entry.reading[part]) {
@@ -294,39 +305,39 @@ export function createHarnessConfig(host: HarnessConfigHost): HarnessConfig {
     const mine = epoch
     entry.reading[part] = true
     const slot = entry.slots[part]
+    const current = () => mine === epoch && slot === entry.slots[part]
     slot.loading = true
     emit(entry)
     const params = { harness: entry.harness }
     try {
       if (part === 'config') {
         const raw = await host.request(HARNESS_CONFIG_METHOD.configRead, params)
-        if (mine === epoch) {
-          entry.slots.config.data = projectConfig(raw)
-          followModels(entry)
-        }
+        if (current()) entry.slots.config.data = projectConfig(raw)
       } else if (part === 'models') {
         const raw = await host.request(HARNESS_CONFIG_METHOD.modelsRead, params)
-        if (mine === epoch) entry.slots.models.data = projectModels(raw)
+        if (current()) entry.slots.models.data = projectModels(raw)
       } else if (part === 'providers') {
         const raw = await host.request(HARNESS_CONFIG_METHOD.providersRead, params)
-        if (mine === epoch) entry.slots.providers.data = projectProviders(raw)
+        if (current()) entry.slots.providers.data = projectProviders(raw)
       } else if (part === 'mcp') {
         const raw = await host.request(HARNESS_CONFIG_METHOD.mcpRead, params)
-        if (mine === epoch) entry.slots.mcp.data = projectMcp(raw)
+        if (current()) entry.slots.mcp.data = projectMcp(raw)
       } else {
         const raw = await host.request(HARNESS_CONFIG_METHOD.instructionsRead, params)
-        if (mine === epoch) entry.slots.instructions.data = projectInstructions(raw)
+        if (current()) entry.slots.instructions.data = projectInstructions(raw)
       }
-      if (mine === epoch) slot.error = null
+      if (current()) slot.error = null
     } catch (error) {
-      if (mine === epoch) {
+      if (current()) {
         host.log(`读 ${entry.harness} 的 ${part} 失败：${String(error)}`)
         slot.error = fail(error).toShape()
+        if (part === 'config' && entry.harness === 'agy') config.data = null
       }
     } finally {
-      if (mine === epoch) {
+      if (current()) {
         entry.reading[part] = false
         slot.loading = false
+        if (part === 'config' && (!slot.error || entry.harness === 'agy')) followConfig(entry)
         emit(entry)
         if (entry.again[part]) {
           entry.again[part] = false
@@ -336,30 +347,37 @@ export function createHarnessConfig(host: HarnessConfigHost): HarnessConfig {
     }
   }
 
-  /** config 刚读到：有模型清单就接着读 models（整个重读、或者还没读过时）；没有就清空那一块 */
-  const followModels = (entry: Entry) => {
-    const models = entry.slots.models
-    if (entry.slots.config.data?.modelCatalog !== true) {
-      entry.withModels = false
-      models.data = null
-      models.error = null
-      return
-    }
-    if (entry.withModels || (models.data === null && !entry.reading.models)) {
-      entry.withModels = false
-      void load(entry, 'models')
+  /** 切换后端时换掉旧槽，之前发出的读取即使迟到，也不能再填入数据或错误。 */
+  const followConfig = (entry: Entry) => {
+    const part = entry.harness === 'agy' ? 'providers' : 'models'
+    const refresh = entry.withDependent
+    if (!entry.again.config) entry.withDependent = false
+    if (!harnessConfigParts(entry.harness, entry.slots.config.data).includes(part)) {
+      entry.slots[part] = emptySlot<never>()
+      entry.reading[part] = false
+      entry.again[part] = false
+    } else if (
+      !entry.again.config &&
+      (refresh || (!entry.slots[part].data && !entry.reading[part]))
+    ) {
+      void load(entry, part)
     }
   }
 
   const loadAll = (entry: Entry) => {
     entry.stale = false
-    entry.withModels = true
-    for (const part of BASIC) void load(entry, part)
+    entry.withDependent = true
+    for (const part of harnessConfigParts(entry.harness)) void load(entry, part)
   }
 
   /** 写一块：成了之后重读那一块；版本冲突也重读，再以 conflict 结束 */
-  const writing = async <T,>(harness: string, part: HcPart, run: () => Promise<T>): Promise<T> => {
-    reachable(harness)
+  const writing = async <T,>(
+    harness: string,
+    operation: HcPart | 'action',
+    run: () => Promise<T>,
+  ): Promise<T> => {
+    reachable(harness, operation)
+    const part = operation === 'action' ? 'config' : operation
     const entry = entryOf(harness)
     entry.writing[part] = (entry.writing[part] ?? 0) + 1
     try {
@@ -469,7 +487,9 @@ export function createHarnessConfig(host: HarnessConfigHost): HarnessConfig {
   const overview = async (): Promise<InstructionsOverview> => {
     if (!host.online()) throw new ChannelError('offline', '设备未连接')
     if (!host.deviceSupported()) throw new ChannelError('unsupported', '此设备不支持详情设置')
-    const harnesses = host.configurable()
+    const harnesses = host
+      .configurable()
+      .filter((id) => harnessConfigParts(id).includes('instructions'))
     const read = await Promise.all(
       harnesses.map(async (harness) => {
         try {
@@ -502,7 +522,10 @@ export function createHarnessConfig(host: HarnessConfigHost): HarnessConfig {
       const first = entry.sinks.size === 0
       entry.sinks.add(sink)
       sink.snapshot(view(entry))
-      if ((first && entry.stale) || BASIC.every((part) => entry.slots[part].data === null)) {
+      if (
+        (first && entry.stale) ||
+        harnessConfigParts(harness).every((part) => entry.slots[part].data === null)
+      ) {
         if (host.online()) loadAll(entry)
       }
       return () => {
@@ -627,7 +650,7 @@ export function createHarnessConfig(host: HarnessConfigHost): HarnessConfig {
     },
 
     async action(harness, actionId, expectedVersion) {
-      await writing(harness, 'config', () =>
+      await writing(harness, 'action', () =>
         host.request(
           HARNESS_CONFIG_METHOD.configAction,
           { harness, actionId, ...(expectedVersion === undefined ? {} : { expectedVersion }) },
@@ -639,8 +662,10 @@ export function createHarnessConfig(host: HarnessConfigHost): HarnessConfig {
     async reload(harness, part) {
       reachable(harness)
       const entry = entryOf(harness)
-      if (!part) entry.withModels = true
-      await Promise.all((part ? [part] : BASIC).map((one) => load(entry, one)))
+      if (!part) entry.withDependent = true
+      await Promise.all(
+        (part ? [part] : harnessConfigParts(harness)).map((one) => load(entry, one)),
+      )
     },
 
     async upsertProvider(harness, providerId, templateId, definition, expectedVersion) {
@@ -668,7 +693,7 @@ export function createHarnessConfig(host: HarnessConfigHost): HarnessConfig {
     },
 
     async discoverModels(harness, providerId) {
-      reachable(harness)
+      reachable(harness, 'providers')
       let response: { models?: unknown } | undefined
       try {
         response = await host.request(
@@ -714,7 +739,7 @@ export function createHarnessConfig(host: HarnessConfigHost): HarnessConfig {
     },
 
     async startAuth(harness, providerId, methodId, inputs) {
-      reachable(harness)
+      reachable(harness, 'providers')
       let response: HarnessAuthStartResponse
       try {
         response = await host.request(
@@ -781,7 +806,7 @@ export function createHarnessConfig(host: HarnessConfigHost): HarnessConfig {
     },
 
     async setEnv(harness, name, value) {
-      reachable(harness)
+      reachable(harness, 'env')
       return setEnvVar(harness, name, value, 0)
     },
 
@@ -815,7 +840,7 @@ export function createHarnessConfig(host: HarnessConfigHost): HarnessConfig {
     },
 
     async loginMcp(harness, name) {
-      reachable(harness)
+      reachable(harness, 'mcp')
       let response: HarnessAuthStartResponse
       try {
         response = await host.request(

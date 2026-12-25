@@ -35,6 +35,23 @@ void app.whenReady().then(async () => {
     await wait(q(selector))
     await run(`${q(selector)}.click()`)
   }
+  const checkTabs = async () => {
+    const tabs = await run(
+      "[...document.querySelectorAll('.hc-tabs [data-tab]')].map(e=>e.dataset.tab)",
+    )
+    assert.deepEqual(tabs, ['runtime', 'config', 'accounts'])
+  }
+  const switchMode = async (mode) => {
+    await click('.hc-tabs [data-tab="config"]')
+    const select = q('[data-hc-key="authenticationMode"] select')
+    await wait(select)
+    await run(
+      `${select}.value = '${mode}'; ${select}.dispatchEvent(new Event('change', {bubbles:true}))`,
+    )
+    await click('[data-act="hc-save"]')
+    await wait("!document.querySelector('[data-hc-save]')")
+    await click('.hc-tabs [data-tab="accounts"]')
+  }
   const shot = async (name) => {
     await run('document.fonts.ready')
     await run('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
@@ -64,6 +81,32 @@ void app.whenReady().then(async () => {
     const mobile = process.env.LITCH_AGY_MOBILE_URL
     if (mobile) {
       window.setSize(390, 844)
+      if (strict) {
+        await window.loadURL(`${mobile}/?app=1&scene=device&lang=zh-CN`)
+        const id = (name) => `[data-testid="${name}"]`
+        await click(id('harness:agy:settings'))
+        const checkMobileTabs = async () => {
+          const tabs = await run(
+            `[...document.querySelectorAll('[data-testid^="hc:tab:"][data-testid$=":pick"]')].map(e=>e.dataset.testid)`,
+          )
+          assert.deepEqual(tabs, [
+            'hc:tab:runtime:pick',
+            'hc:tab:config:pick',
+            'hc:tab:accounts:pick',
+          ])
+        }
+        await click(id('hc:tab:accounts:pick'))
+        await wait(q(id('hc:agy:accounts')))
+        await checkMobileTabs()
+        await click(id('hc:tab:config:pick'))
+        await click(id('hc:key:authenticationMode:apiKey'))
+        await click(id('hc:save'))
+        await wait(`!${q(id('hc:saveBar'))}`)
+        await click(id('hc:tab:accounts:pick'))
+        await wait(q(id('hc:provider:gemini:method:apiKey')))
+        await checkMobileTabs()
+        console.log('PASS 手机两种鉴权方式下的设置页签和账号入口')
+      }
       for (const theme of ['light', 'dark']) {
         await window.loadURL(
           `${mobile}/?app=1&scene=agy-accounts&appearance=${theme}&lang=zh-CN&skin=retro`,
@@ -106,6 +149,7 @@ void app.whenReady().then(async () => {
       await click('[data-harness-block="agy"] [data-act="harness-settings"]')
       await click('.hc-tabs [data-tab="accounts"]')
       await wait(q('[data-agy-accounts]'))
+      if (strict) await checkTabs()
       if (strict)
         await wait("document.querySelector('[data-agy-accounts]').innerText.includes('@')")
       else await delay(1500)
@@ -147,6 +191,13 @@ void app.whenReady().then(async () => {
         ),
         '窄窗口账号行无横向溢出',
       )
+      await switchMode('apiKey')
+      await wait(q('[data-hc-provider="gemini"] [data-kind="env"]'))
+      await checkTabs()
+      await switchMode('subscription')
+      await wait(q('[data-agy-accounts]'))
+      await checkTabs()
+      console.log('PASS 两种鉴权方式下的设置页签、Gemini 密钥入口和切回订阅')
     }
     console.log(`PASS 桌面账号页截图（${tag}）`)
     app.exit(0)

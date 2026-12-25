@@ -482,6 +482,13 @@ ACP 的 `allow_always` / `reject_always` 表示让 agent 记住选择，规范�
 选到此类选项时，Litch 会再明确说明实际范围并请求确认；未确认不会发送持久决定。
 ## Antigravity（实验性）
 
+桌面和手机的 Antigravity 设置中，在「配置」选择鉴权方式并保存。「账号」随之显示 Google 订阅账号或
+Gemini API key。两种方式都不提供 MCP 和指令文件设置，Antigravity 也不参与统一指令。
+
+On desktop and mobile, choose and save an authentication method under **Antigravity → Config**.
+**Accounts** then shows your Google subscription accounts or the Gemini API key setting. Neither mode
+offers MCP or instruction file settings, and Antigravity is excluded from unified instructions.
+
 详情设置的“鉴权方式”选择 Gemini API key 或 Google 订阅（官方 ACP）。切换后按提示重启，
 只改变新建会话的默认后端；打开已有会话仍使用原后端。两边会话汇总显示，但不能互相恢复上下文。
 订阅模式使用用户安装并登录的官方 `agy` CLI，默认参数 `acp`；设备设置的“命令行路径”指定

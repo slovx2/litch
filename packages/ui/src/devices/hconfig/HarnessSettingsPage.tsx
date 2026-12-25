@@ -4,7 +4,7 @@
 // 内容全按对面的声明画，界面不认识哪一项是干什么的。改过要重启才生效的，顶上一直提示，可以就地重启。
 // 开着这一页才订阅（harnessConfig 主题），核心这时才去设备上读。
 // 配置、模型、指令文件三个标签有没保存的改动时，切标签、回设备详情、去别的页之前先问（app/leave-guard.tsx）。
-import type { DeviceView, HarnessConfigTopicView } from '@litch/core'
+import { type DeviceView, type HarnessConfigTopicView, harnessConfigParts } from '@litch/core'
 import { useEffect, useState } from 'react'
 import { useT } from '../../app/appearance.ts'
 import { Confirm } from '../../app/Confirm.tsx'
@@ -84,9 +84,9 @@ export function HarnessSettingsPage({ device, harnessId, initialTab, onBack, onC
   }, [onBack])
 
   const ready = view !== undefined && view !== 'error' && view.supported === true
-  const catalog = ready && view.config.data?.modelCatalog === true
+  const parts = harnessConfigParts(harnessId, ready ? view.config.data : null)
   const tabs = TABS.filter((one) =>
-    one === 'runtime' ? device.manageable : ready && (one !== 'models' || catalog),
+    one === 'runtime' ? device.manageable : ready && (one === 'accounts' || parts.includes(one)),
   )
   // 模型标签没了（重读后说没有了）：回到配置
   const shown: Tab = tabs.includes(tab) ? tab : (tabs[0] ?? 'config')

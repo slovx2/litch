@@ -78,6 +78,7 @@ function world(options: { deviceExtension?: boolean; target?: RemoteTarget | nul
   const fake = fakeDevice([
     harness('pi', { declaration: { extensions: ['harnessConfig'] } }),
     harness('claude-code', { declaration: { extensions: ['harnessConfig'] } }),
+    harness('agy', { declaration: { extensions: ['harnessConfig'] } }),
     harness('dsh', { declaration: { extensions: [] } }),
   ])
   fake.device.extensions = [
@@ -91,6 +92,10 @@ function world(options: { deviceExtension?: boolean; target?: RemoteTarget | nul
     model: 'a',
     signedIn: false,
     conflictNext: false,
+    mode: 'subscription',
+    configFailed: false,
+    agyProviders: (): HarnessProvidersReadResponse | Promise<HarnessProvidersReadResponse> =>
+      PROVIDERS(false),
     /** pi 有没有模型清单 */
     catalog: false,
     models: null as HarnessModelEntry[] | null,
@@ -103,12 +108,15 @@ function world(options: { deviceExtension?: boolean; target?: RemoteTarget | nul
   const peer = fakeOpener({
     ...fake.handlers,
     ...settings.handlers,
-    'litch/harness/config/read': (params) => ({
-      ...CONFIG(state.version, state.model),
-      ...((params as { harness: string }).harness === 'pi' && state.catalog
-        ? { modelCatalog: true }
-        : {}),
-    }),
+    'litch/harness/config/read': (params) => {
+      const { harness } = params as { harness: string }
+      const config = CONFIG(state.version, state.model)
+      if (harness === 'agy') {
+        if (state.configFailed) throw new RpcFailure(-32000, '配置不可读')
+        return { ...config, values: { authenticationMode: state.mode } }
+      }
+      return harness === 'pi' && state.catalog ? { ...config, modelCatalog: true } : config
+    },
     'litch/harness/models/read': (): HarnessModelsReadResponse => ({
       custom: state.models !== null,
       entries: state.models ?? [],
@@ -159,7 +167,10 @@ function world(options: { deviceExtension?: boolean; target?: RemoteTarget | nul
         throw new RpcFailure(-32000, 'conflict', { litch: 'versionConflict', harness: 'pi' })
       return {}
     },
-    'litch/harness/providers/read': () => PROVIDERS(state.signedIn),
+    'litch/harness/providers/read': (params) =>
+      (params as { harness: string }).harness === 'agy'
+        ? state.agyProviders()
+        : PROVIDERS(state.signedIn),
     'litch/harness/mcp/read': () => ({
       servers: [{ name: 'fetch', transport: 'stdio', enabled: true, command: 'uvx' }],
       transports: ['stdio'],
@@ -266,7 +277,7 @@ test('握手声明 harnessConfig；两级都声明了才算有详情设置', asy
   const configurable = Object.fromEntries(
     (app.devices[0]?.harnesses ?? []).map((entry) => [entry.id, entry.configurable]),
   )
-  assert.deepEqual(configurable, { pi: true, 'claude-code': true, dsh: false })
+  assert.deepEqual(configurable, { pi: true, 'claude-code': true, agy: true, dsh: false })
 
   const dsh = w.watch('dsh')
   await drain()
@@ -315,6 +326,100 @@ test('打开才读四块；别处改了重读并记一次，自己写的回声�
   assert.equal(pi.seen.view?.config.data?.values.model, 'c')
   assert.equal(pi.seen.view?.config.revision, 1, '自己写的那一下不算被别处改过')
   assert.equal(pi.seen.view?.restartRequired, true)
+})
+
+test('agy 订阅只读配置；重载、通知和统一指令都跳过不支持的分块', async () => {
+  const w = await started()
+  const agy = w.watch('agy')
+  await drain()
+  assert.equal(agy.seen.view?.config.data?.values.authenticationMode, 'subscription')
+  assert.equal(agy.seen.view?.providers.data, null)
+  await w.command('harnessConfig.reload', { harness: 'agy' })
+  for (const part of ['providers', 'mcp', 'instructions']) {
+    w.broadcast('litch/harness/config/changed', { harness: 'agy', part })
+    await w.command('harnessConfig.reload', { harness: 'agy', part })
+  }
+  await w.command('instructions.overview')
+  await drain()
+  for (const part of ['providers', 'mcp', 'instructions']) {
+    assert.equal(
+      w.sent(`litch/harness/${part}/read`).some((p) => p.harness === 'agy'),
+      false,
+    )
+  }
+  await assert.rejects(
+    w.command('harnessConfig.instructions.write', {
+      harness: 'agy',
+      content: 'test',
+      expectedHash: 'h1',
+    }),
+    { code: 'unsupported' },
+  )
+  assert.equal(w.sent('litch/harness/instructions/write').length, 0)
+})
+
+test('agy 只在 API key 模式跟读供应商，切回订阅后丢弃在途结果', async () => {
+  const w = await started()
+  w.state.mode = 'apiKey'
+  const agy = w.watch('agy')
+  await drain()
+  assert.ok(agy.seen.view?.providers.data)
+  assert.equal(w.sent('litch/harness/mcp/read').length, 0)
+  assert.equal(w.sent('litch/harness/instructions/read').length, 0)
+  let fail!: (error: Error) => void
+  w.state.agyProviders = () =>
+    new Promise((_, reject) => {
+      fail = reject
+    })
+  w.broadcast('litch/harness/config/changed', { harness: 'agy', part: 'providers' })
+  await drain()
+  assert.equal(w.sent('litch/harness/providers/read').length, 2)
+  w.state.mode = 'subscription'
+  w.broadcast('litch/harness/config/changed', { harness: 'agy', part: 'config' })
+  await drain()
+  assert.equal(agy.seen.view?.providers.loading, false)
+  fail(new RpcFailure(-32001, '已切换账号'))
+  await drain()
+  const afterSwitch = agy.seen.view?.providers
+  assert.equal(afterSwitch?.data, null)
+  assert.equal(afterSwitch?.error, null)
+  w.state.mode = 'apiKey'
+  w.state.agyProviders = () => PROVIDERS(true)
+  w.broadcast('litch/harness/config/changed', { harness: 'agy', part: 'config' })
+  await drain()
+  assert.equal(agy.seen.view?.providers.data?.providers[0]?.auth.signedIn, true)
+})
+
+test('agy 重开时先核对鉴权方式，失败不沿用上次的密钥入口；重试后可设置密钥', async () => {
+  const w = await started()
+  w.state.mode = 'apiKey'
+  const first = w.watch('agy')
+  await drain()
+  first.close()
+  w.state.configFailed = true
+  const agy = w.watch('agy')
+  await drain()
+  assert.ok(agy.seen.view?.config.error)
+  assert.equal(agy.seen.view?.providers.data, null)
+  assert.equal(w.sent('litch/harness/providers/read').length, 1)
+  const key = { harness: 'agy', name: 'GEMINI_API_KEY', value: 'fixture' }
+  await assert.rejects(w.command('harnessConfig.env.set', key), { code: 'unsupported' })
+  assert.equal(w.settings.settings.writes.length, 0)
+  w.state.configFailed = false
+  await w.command('harnessConfig.reload', { harness: 'agy', part: 'config' })
+  await drain()
+  assert.equal(w.sent('litch/harness/providers/read').length, 2)
+  const env = w.settings.settings.schema.settings.find((spec) => spec.type === 'env')
+  assert.ok(env)
+  w.settings.settings.schema.settings.push({
+    ...env,
+    key: 'harness.agy.env',
+    scope: { kind: 'harness', harness: 'agy' },
+  })
+  await w.command('harnessConfig.env.set', key)
+  assert.deepEqual(w.settings.settings.writes.at(-1)?.edits, [
+    { key: 'harness.agy.env', value: [{ name: key.name, value: key.value, secret: true }] },
+  ])
 })
 
 test('版本冲突：以 conflict 结束，那一块重读', async () => {
