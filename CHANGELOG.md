@@ -5,6 +5,22 @@ The project is still private in `package.json`; this file tracks release notes
 for maintainers preparing the next public release and does not change package
 versioning or publishing metadata.
 
+## 0.62.1（2026-12-25）
+
+### 中文
+
+> **macOS 升级提醒：** 使用 Antigravity 官方 ACP 标准目录布局时，如果升级后当前选中的非默认已保存账号提示需要重新登录，请在「设置 → 设备 → Antigravity → 账号」的**原账号行**选择「重新登录」，用**原 Google 邮箱**登录一次。核验通过后即可继续原有会话。
+
+- 修复 Antigravity 在未登录、账号身份不符或缺少已保存的登录凭据时无法启动、打不开账号页的问题。现在可以进入设置重新登录，核验前不会改用默认账号发送消息。
+- 修复桌面和手机打开 Antigravity 设置时读取不支持的配置而报错的问题。「账号」按鉴权方式显示 Google 订阅账号或 Gemini API key 设置，不再显示不支持的 MCP 和指令文件页签。
+
+### English
+
+> **macOS upgrade notice:** If you use the standard directory layout of the official Antigravity ACP and your selected non-default saved account needs to sign in again after the upgrade, go to Settings → Devices → Antigravity → Accounts. Choose **Sign in again** on the **existing account row** and use the **same Google email address**. Once verified, you can continue your previous conversations.
+
+- Fixed an issue that prevented Antigravity from starting and blocked access to Accounts when you were signed out, a saved sign-in was missing, or the account identity didn’t match. You can now sign in again from Settings. Litch won’t send messages through the default account as a fallback.
+- Fixed errors when opening Antigravity settings on desktop and mobile. Accounts now shows Google subscription accounts or the Gemini API key setting based on your authentication method. Unsupported MCP and instruction file tabs are hidden.
+
 ## 0.62.0（2026-12-24）
 
 ### 中文
