@@ -185,3 +185,37 @@ test('~/ 使用目标设备 home；项目权限预检、会话与落库路径一
     rmSync(deviceHome, { recursive: true, force: true })
   }
 })
+
+test('litch/manager/create 指定 harness: workbuddy 成功创建经理会话并挂载工具', async () => {
+  const workbuddy = new FakeEngine('workbuddy')
+  workbuddy.handlers['model/list'] = () => ({ data: [], nextCursor: null })
+  const env = rig({ workbuddy })
+  try {
+    const client = env.connect()
+    await client.initialize(['harness', 'litchManager'])
+    const { manager, threadId } = await client.call('litch/manager/create', {
+      ...settings(env.stateDir),
+      harness: 'workbuddy',
+      model: null,
+      effort: null,
+      dispatch: {
+        ...settings(env.stateDir).dispatch,
+        harness: 'workbuddy',
+        model: null,
+        effort: null,
+      },
+    })
+    assert.equal(manager.harness, 'workbuddy')
+    assert.ok(threadId)
+    const namespaces = ((workbuddy.thread(threadId).dynamicTools ?? []) as any[]).map(
+      (entry) => entry.name,
+    )
+    assert.ok(namespaces.includes('litch_manager'))
+    assert.ok(namespaces.includes('litch_sessions'))
+    const summaryCall = await workbuddy.callTool(threadId, 'litch_manager', 'summary', {})
+    assert.ok(summaryCall)
+    assert.equal(summaryCall.answer.result.success, true)
+  } finally {
+    await env.close()
+  }
+})

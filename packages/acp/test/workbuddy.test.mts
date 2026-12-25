@@ -8,9 +8,34 @@ import {
   HARNESS_CONFIG_METHOD as M,
   HARNESS_CONFIG_NOTIFICATION as N,
 } from '../../protocol/src/harness-config.mjs'
+import { dynamicToolSpecs, matchDynamicTool } from '../src/client-tools.mjs'
 import { elicitationUrl } from '../src/elicitation.mjs'
 import { credentialPath, workbuddyEnvironment } from '../src/workbuddy-profile.mjs'
 import { client, dispose, FAKE_AGENT, isolate, scene, text, turn, violations } from './client.mjs'
+
+const WORKBUDDY_HTTP_CAPS = JSON.stringify({
+  loadSession: true,
+  promptCapabilities: { image: true, embeddedContext: true, audio: false },
+  sessionCapabilities: { list: {}, fork: {}, resume: {} },
+  mcpCapabilities: { acp: true, http: true, sse: false },
+})
+
+const MANAGER_DYNAMIC_TOOLS = [
+  {
+    type: 'namespace',
+    name: 'litch_manager',
+    description: '经理看板工具。',
+    instructions: '遇到进度询问时先查 litch_manager.summary。',
+    tools: [
+      {
+        type: 'function',
+        name: 'summary',
+        description: '读取当前看板摘要',
+        inputSchema: { type: 'object', properties: { detail: { type: 'boolean' } } },
+      },
+    ],
+  },
+]
 
 const base = { harness: 'workbuddy' }
 const agent = {
@@ -282,6 +307,520 @@ test('WorkBuddy 不记录含密钥的账号 RPC，也不转发底层标准错误
         throw error
       })
       assert.doesNotMatch(content, /key-sentinel|codebuddy/i)
+    }
+  } finally {
+    await s.restore()
+  }
+})
+
+test('WorkBuddy 支持 HTTP MCP 时改传回环 Streamable HTTP 描述符，覆盖 new/resume/load/fork 且不影响普通 ACP', async () => {
+  const s = await scene({
+    ...agent,
+    FAKE_ACP_CAPS: WORKBUDDY_HTTP_CAPS,
+    FAKE_ACP_REJECT_STDIO_MCP: '1',
+  })
+  try {
+    const desktop = client(s.server)
+    await desktop.call('initialize', {
+      clientInfo: { name: 'litch', version: '0' },
+      capabilities: {
+        litchExtensions: ['clientTools'],
+        litchClientTools: { namespaces: ['litch_manager'] },
+      },
+    })
+    desktop.onRequest((request) =>
+      request.method === 'item/tool/call'
+        ? {
+            success: true,
+            contentItems: [{ type: 'inputText', text: JSON.stringify({ board: 'ok', active: 2 }) }],
+          }
+        : { decision: 'accept' },
+    )
+    const { thread } = await desktop.call('thread/start', {
+      cwd: s.cwd,
+      dynamicTools: MANAGER_DYNAMIC_TOOLS,
+    })
+    const firstNew = (await s.received()).find((entry) => entry.method === 'session/new')
+    assert.ok(firstNew)
+    assert.equal(firstNew.params.mcpServers.length, 1)
+    const [descriptor] = firstNew.params.mcpServers
+    assert.equal(descriptor.type, 'http')
+    assert.equal(descriptor.name, 'litch')
+    assert.match(descriptor.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\/[^/]+$/)
+    assert.equal(descriptor.headers.length, 1)
+    assert.equal(descriptor.headers[0].name, 'Authorization')
+    assert.match(descriptor.headers[0].value, /^Bearer [A-Za-z0-9_-]+$/)
+    assert.equal(descriptor.command, undefined)
+    assert.equal(descriptor.args, undefined)
+    assert.equal(descriptor.env, undefined)
+
+    // 经 fake-agent 走完 HTTP MCP tools/call -> item/tool/call 回传
+    const done = await turn(
+      { ...s, desktop },
+      thread.id,
+      text('tool gemini manager_summary {"detail":true}'),
+    )
+    const calls = desktop.requests.filter((entry) => entry.method === 'item/tool/call')
+    assert.equal(calls.length, 1)
+    assert.deepEqual(
+      {
+        namespace: calls[0].params.namespace,
+        tool: calls[0].params.tool,
+        arguments: calls[0].params.arguments,
+      },
+      { namespace: 'litch_manager', tool: 'summary', arguments: { detail: true } },
+    )
+    const answerText = done.items
+      .filter((item: any) => item.type === 'agentMessage')
+      .map((item: any) => item.text)
+      .join('')
+    assert.equal(answerText, '结果：{"board":"ok","active":2}')
+
+    // session/fork 也传 HTTP MCP 描述符
+    const { thread: forked } = await desktop.call('thread/fork', { threadId: thread.id })
+    const forkReq = (await s.received()).find((entry) => entry.method === 'session/fork')
+    assert.equal(forkReq?.params.mcpServers[0]?.type, 'http')
+    assert.notEqual(forkReq?.params.mcpServers[0]?.url, descriptor.url)
+    assert.ok(forked.id)
+
+    // agent 进程重启后 session/resume 仍传 HTTP MCP 描述符
+    await s.server.runtime.close()
+    await turn({ ...s, desktop }, thread.id, text('tool gemini manager_summary {"detail":false}'))
+    const resumeReq = (await s.received()).find((entry) => entry.method === 'session/resume')
+    assert.equal(resumeReq?.params.mcpServers[0]?.type, 'http')
+
+    // 无 session/resume、仅支持 session/load 时，attach 走 session/load 也传 HTTP MCP 描述符
+    const loadOnly = await scene({
+      ...agent,
+      FAKE_ACP_CAPS: JSON.stringify({
+        loadSession: true,
+        promptCapabilities: { image: true, embeddedContext: true, audio: false },
+        sessionCapabilities: { list: {}, fork: {} },
+        mcpCapabilities: { acp: true, http: true, sse: false },
+      }),
+      FAKE_ACP_REJECT_STDIO_MCP: '1',
+    })
+    try {
+      const c = client(loadOnly.server)
+      await c.call('initialize', {
+        clientInfo: { name: 'litch', version: '0' },
+        capabilities: {
+          litchExtensions: ['clientTools'],
+          litchClientTools: { namespaces: ['litch_manager'] },
+        },
+      })
+      const started = await c.call('thread/start', {
+        cwd: loadOnly.cwd,
+        dynamicTools: MANAGER_DYNAMIC_TOOLS,
+      })
+      await loadOnly.server.runtime.close()
+      await turn({ ...loadOnly, desktop: c }, started.thread.id, text('hello'))
+      const loadReq = (await loadOnly.received()).find((entry) => entry.method === 'session/load')
+      assert.equal(loadReq?.params.mcpServers[0]?.type, 'http')
+    } finally {
+      await dispose(loadOnly)
+    }
+
+    // 普通 ACP 即使 agent 声明 mcpCapabilities.http: true，仍保持 stdio 桥接不受影响
+    const plainAcp = await scene({
+      CHA_BACKGROUND_SHELL: '0',
+      FAKE_ACP_CAPS: WORKBUDDY_HTTP_CAPS,
+    })
+    try {
+      const c = client(plainAcp.server)
+      await c.call('initialize', {
+        clientInfo: { name: 'litch', version: '0' },
+        capabilities: {
+          litchExtensions: ['clientTools'],
+          litchClientTools: { namespaces: ['litch_manager'] },
+        },
+      })
+      await c.call('thread/start', {
+        cwd: plainAcp.cwd,
+        dynamicTools: MANAGER_DYNAMIC_TOOLS,
+      })
+      const acpNew = (await plainAcp.received()).find((entry) => entry.method === 'session/new')
+      assert.equal(acpNew?.params.mcpServers[0]?.type, undefined)
+      assert.equal(acpNew?.params.mcpServers[0]?.command, process.execPath)
+    } finally {
+      await dispose(plainAcp)
+    }
+    assert.deepEqual([...violations], [])
+  } finally {
+    await dispose(s)
+  }
+})
+
+test('WorkBuddy HTTP MCP 鉴权拦截、握手协议、工具调用及 close 释放端口', async () => {
+  const s = await scene({
+    ...agent,
+    FAKE_ACP_CAPS: WORKBUDDY_HTTP_CAPS,
+    FAKE_ACP_REJECT_STDIO_MCP: '1',
+  })
+  let bridgeUrl = ''
+  let authHeader = ''
+  try {
+    const desktop = client(s.server)
+    await desktop.call('initialize', {
+      clientInfo: { name: 'litch', version: '0' },
+      capabilities: {
+        litchExtensions: ['clientTools'],
+        litchClientTools: { namespaces: ['litch_manager'] },
+      },
+    })
+    desktop.onRequest((request) =>
+      request.method === 'item/tool/call'
+        ? {
+            success: true,
+            contentItems: [
+              { type: 'inputText', text: `direct:${JSON.stringify(request.params.arguments)}` },
+            ],
+          }
+        : { decision: 'accept' },
+    )
+    await desktop.call('thread/start', {
+      cwd: s.cwd,
+      dynamicTools: MANAGER_DYNAMIC_TOOLS,
+    })
+    const firstNew = (await s.received()).find((entry) => entry.method === 'session/new')
+    const [descriptor] = firstNew.params.mcpServers
+    bridgeUrl = descriptor.url
+    authHeader = descriptor.headers[0].value
+
+    // 1. 鉴权拦截：无令牌 / 错误令牌返回 401
+    const noAuth = await fetch(bridgeUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    })
+    assert.equal(noAuth.status, 401)
+    const badAuth = await fetch(bridgeUrl, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer wrong-token-value',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    })
+    assert.equal(badAuth.status, 401)
+
+    // 2. 未知 key 返回 404，GET 返回 405，非 JSON 返回 400
+    const unknownUrl = bridgeUrl.replace(/\/mcp\/[^/]+$/, '/mcp/nonexistent-key')
+    const notFound = await fetch(unknownUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: authHeader },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    })
+    assert.equal(notFound.status, 404)
+
+    const getRes = await fetch(bridgeUrl, {
+      method: 'GET',
+      headers: { authorization: authHeader },
+    })
+    assert.equal(getRes.status, 405)
+
+    const badJson = await fetch(bridgeUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: authHeader },
+      body: '{invalid',
+    })
+    assert.equal(badJson.status, 400)
+
+    // 3. 完整握手：server/discover -> initialize(含 instructions) -> notifications/initialized -> tools/list -> tools/call
+    const post = (body: object) =>
+      fetch(bridgeUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: authHeader },
+        body: JSON.stringify(body),
+      })
+
+    const discoverRes = await post({ jsonrpc: '2.0', id: 1, method: 'server/discover', params: {} })
+    assert.equal(discoverRes.status, 200)
+    const discoverBody = (await discoverRes.json()) as any
+    assert.equal(discoverBody.error.code, -32601)
+
+    const initRes = await post({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'wb', version: '1' },
+      },
+    })
+    assert.equal(initRes.status, 200)
+    const initBody = (await initRes.json()) as any
+    assert.equal(initBody.result.serverInfo.name, 'litch')
+    assert.equal(
+      initBody.result.instructions,
+      '# Tool instructions: litch_manager\n遇到进度询问时先查 litch_manager.summary。',
+    )
+
+    const notifRes = await post({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    assert.equal(notifRes.status, 202)
+
+    const listRes = await post({ jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} })
+    assert.equal(listRes.status, 200)
+    const listBody = (await listRes.json()) as any
+    assert.deepEqual(
+      listBody.result.tools.map((tool: any) => tool.name),
+      ['manager_summary'],
+    )
+
+    const callRes = await post({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: { name: 'manager_summary', arguments: { detail: true } },
+    })
+    assert.equal(callRes.status, 200)
+    const callBody = (await callRes.json()) as any
+    assert.equal(callBody.result.isError, false)
+    assert.equal(callBody.result.content[0].text, 'direct:{"detail":true}')
+
+    // 4. DELETE 返回 204
+    const delRes = await fetch(bridgeUrl, {
+      method: 'DELETE',
+      headers: { authorization: authHeader },
+    })
+    assert.equal(delRes.status, 204)
+  } finally {
+    await dispose(s)
+  }
+
+  // 5. close() 后 HTTP server 干净释放，端口不再监听
+  await assert.rejects(
+    fetch(bridgeUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: authHeader },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'ping' }),
+    }),
+  )
+})
+
+test('WorkBuddy RPC 校验失败在客户端保持脱敏，stderr 仅记脱敏错误码与非敏感结构原因', async () => {
+  const s = await isolate(agent)
+  try {
+    const fixture = join(s.root, 'schema-fail-agent.cjs')
+    await writeFile(
+      fixture,
+      `
+const input = require('node:readline').createInterface({ input: process.stdin })
+const send = (frame) => console.log(JSON.stringify({ jsonrpc: '2.0', ...frame }))
+input.on('line', (line) => {
+  const msg = JSON.parse(line)
+  if (msg.method === 'initialize') {
+    send({
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { mcpCapabilities: { http: false } },
+        agentInfo: { name: 'fake', version: '1.0.0' },
+      },
+    })
+  } else if (msg.method === 'session/new') {
+    send({
+      id: msg.id,
+      error: {
+        code: -32602,
+        message: "Invalid params: NewSessionRequest/mcpServers/0 must have required property 'url'; CodeBuddy secret-token-xyz",
+      },
+    })
+  }
+})
+`,
+    )
+    const source = `
+      import { AcpServer } from ${JSON.stringify(new URL('../src/server.mjs', import.meta.url).href)}
+      import { client } from ${JSON.stringify(new URL('./client.mjs', import.meta.url).href)}
+      const server = new AcpServer(${JSON.stringify(s.home)})
+      const user = client(server)
+      try {
+        await user.call('initialize', {})
+        try {
+          await user.call('thread/start', { cwd: ${JSON.stringify(s.cwd)} })
+        } catch (error) {
+          console.log('CLIENT_ERR:' + error.code + ':' + error.message)
+        }
+      } finally {
+        await server.close()
+      }
+    `
+    const result = await promisify(execFile)(
+      process.execPath,
+      ['--input-type=module', '-e', source],
+      {
+        env: { ...s.env, CHA_WORKBUDDY_ARGS: `"${fixture}"` },
+        timeout: 15000,
+      },
+    )
+    assert.match(
+      result.stdout,
+      /CLIENT_ERR:-32602:thread\/start: WorkBuddy 请求失败，请检查账号、模型及网络设置/,
+    )
+    assert.match(result.stderr, /\[workbuddy\] session\/new 失败（code=-32602/)
+    assert.match(
+      result.stderr,
+      /NewSessionRequest\/mcpServers\/0 must have required property 'url'/,
+    )
+    assert.doesNotMatch(result.stdout + result.stderr, /secret-token-xyz|codebuddy/i)
+  } finally {
+    await s.restore()
+  }
+})
+
+test('WorkBuddy 兼容 subject.toolCall 权限请求与 DeferExecuteTool 延迟调用识别', async () => {
+  const specs = dynamicToolSpecs(MANAGER_DYNAMIC_TOOLS)
+  // DeferExecuteTool 仅在 workbuddy 下按 rawInput.toolName 识别 Litch MCP 工具
+  const deferredCall = {
+    toolCallId: 'call_wb_1',
+    title: 'DeferExecuteTool',
+    kind: 'other',
+    rawInput: { toolName: 'mcp__litch__manager_summary', params: {} },
+  }
+  assert.equal(
+    matchDynamicTool(specs, deferredCall, false, 'litch', true)?.mcpName,
+    'manager_summary',
+  )
+  assert.equal(matchDynamicTool(specs, deferredCall, false, 'litch', false), null)
+  assert.equal(
+    matchDynamicTool(
+      specs,
+      { ...deferredCall, rawInput: { toolName: 'mcp__other__manager_summary', params: {} } },
+      false,
+      'litch',
+      true,
+    ),
+    null,
+  )
+
+  // session/request_permission 把 toolCall 放在 subject.toolCall 时能自动放行 Litch MCP 工具
+  const s = await isolate({ ...agent, FAKE_ACP_CAPS: WORKBUDDY_HTTP_CAPS })
+  try {
+    const fixture = join(s.root, 'wb-perm-agent.cjs')
+    await writeFile(
+      fixture,
+      `
+const input = require('node:readline').createInterface({ input: process.stdin })
+const send = (frame) => console.log(JSON.stringify({ jsonrpc: '2.0', ...frame }))
+const pending = new Map()
+let seq = 1
+let mcpServer = null
+const ask = (method, params) => new Promise((resolve) => {
+  const id = 'r-' + (++seq)
+  pending.set(id, resolve)
+  send({ id, method, params })
+})
+input.on('line', async (line) => {
+  const msg = JSON.parse(line)
+  if (msg.id && msg.method === undefined) {
+    pending.get(msg.id)?.(msg.result)
+    pending.delete(msg.id)
+    return
+  }
+  if (msg.method === 'initialize') {
+    send({
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true, mcpCapabilities: { acp: true, http: true, sse: false } },
+        agentInfo: { name: 'wb-fixture', version: '2.191.6' },
+      },
+    })
+  } else if (msg.method === 'session/new') {
+    mcpServer = msg.params.mcpServers[0]
+    send({ id: msg.id, result: { sessionId: 'wb-sess-1' } })
+  } else if (msg.method === 'session/prompt') {
+    const sid = msg.params.sessionId
+    send({
+      method: 'session/update',
+      params: {
+        sessionId: sid,
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'call_wb_perm_1',
+          title: 'DeferExecuteTool',
+          kind: 'other',
+          status: 'pending',
+          rawInput: { toolName: 'mcp__litch__manager_summary', params: {} },
+        },
+      },
+    })
+    const perm = await ask('session/request_permission', {
+      sessionId: sid,
+      title: 'mcp__litch__manager_summary',
+      subject: {
+        type: 'tool_call',
+        toolCall: { toolCallId: 'call_wb_perm_1', title: 'mcp__litch__manager_summary', rawInput: {} },
+      },
+      options: [
+        { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'reject_once', name: 'Reject', kind: 'reject_once' },
+      ],
+    })
+    let reply = 'DENIED:' + JSON.stringify(perm)
+    if (perm?.outcome?.outcome === 'selected' && perm.outcome.optionId === 'allow_once') {
+      const headers = { 'content-type': 'application/json' }
+      for (const h of mcpServer.headers) headers[h.name] = h.value
+      const callRes = await fetch(mcpServer.url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 9,
+          method: 'tools/call',
+          params: { name: 'manager_summary', arguments: {} },
+        }),
+      })
+      const callJson = await callRes.json()
+      reply = 'OK:' + callJson.result.content[0].text
+    }
+    send({
+      method: 'session/update',
+      params: {
+        sessionId: sid,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } },
+      },
+    })
+    send({ id: msg.id, result: { stopReason: 'end_turn' } })
+  }
+})
+`,
+    )
+    const { AcpServer } = await import('../src/server.mjs')
+    const server = new AcpServer(s.home, { ...s.env, CHA_WORKBUDDY_ARGS: `"${fixture}"` })
+    try {
+      const desktop = client(server)
+      await desktop.call('initialize', {
+        clientInfo: { name: 'litch', version: '0' },
+        capabilities: {
+          litchExtensions: ['clientTools'],
+          litchClientTools: { namespaces: ['litch_manager'] },
+        },
+      })
+      desktop.onRequest((request) =>
+        request.method === 'item/tool/call'
+          ? { success: true, contentItems: [{ type: 'inputText', text: '{"summary":"wb-ok"}' }] }
+          : { decision: 'decline' },
+      )
+      const { thread } = await desktop.call('thread/start', {
+        cwd: s.cwd,
+        dynamicTools: MANAGER_DYNAMIC_TOOLS,
+      })
+      const done = await turn({ ...s, server, desktop }, thread.id, text('check'))
+      assert.equal(done.status, 'completed')
+      // 未弹出人工审批卡，且动态工具被认领为 dynamicToolCall 并返回真实结果
+      assert.ok(!desktop.requests.some((r) => /requestApproval|elicitation/.test(r.method)))
+      const dyn = done.items.find((it: any) => it.type === 'dynamicToolCall')
+      assert.ok(dyn)
+      assert.equal(dyn.namespace, 'litch_manager')
+      assert.equal(dyn.tool, 'summary')
+      assert.equal(dyn.success, true)
+      const msg = done.items.find((it: any) => it.type === 'agentMessage')
+      assert.equal(msg?.text, 'OK:{"summary":"wb-ok"}')
+    } finally {
+      await server.close()
     }
   } finally {
     await s.restore()

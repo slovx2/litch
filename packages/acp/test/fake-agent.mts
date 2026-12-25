@@ -15,7 +15,7 @@
 //   FAKE_ACP_COMPACT_MS   “/compact”（照 agy 的压缩）要等多久才回，默认立刻
 // 建会话、接回会话时带了 stdio 的 MCP 服务就起起来，握手、列工具（记一行 { mcp: … } 到 FAKE_ACP_LOG），
 // 回合里按“tool…”那几句调它的工具（见 callTool）。
-import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   existsSync,
@@ -158,11 +158,12 @@ const request = (method: string, params: object): Promise<any> => {
   )
 }
 
-// ---------- MCP（会话挂的 stdio 服务） ----------
+// ---------- MCP（会话挂的 stdio / http 服务） ----------
 
 interface McpClient {
   name: string
-  child: ChildProcess
+  alive(): boolean
+  close(): void
   request(method: string, params: object): Promise<any>
   tools: any[]
   instructions: string | null
@@ -174,6 +175,51 @@ const mcp = new Map<string, McpClient[]>()
 const cachedMcp = new Map<string, McpClient>()
 /** FAKE_ACP_SKIP_FIRST_RESUME_MCP=1 时记录首个在 resume 阶段卡住不发 tools/list 的服务名 */
 let stalledResumeMcpName: string | null = null
+
+async function connectHttpMcp(server: any): Promise<McpClient> {
+  const headers: Record<string, string> = { 'content-type': 'application/json' }
+  for (const entry of server.headers ?? []) headers[entry.name] = entry.value
+  let id = 0
+  let closed = false
+  const post = async (payload: object) => {
+    const response = await fetch(server.url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    })
+    if (response.status === 202) return null
+    const text = await response.text()
+    if (!response.ok) throw { code: -32603, message: `HTTP ${response.status}: ${text}` }
+    const message = JSON.parse(text)
+    if (message.error) throw message.error
+    return message.result
+  }
+  const request = (method: string, params: object) =>
+    post({ jsonrpc: '2.0', id: ++id, method, params })
+  // 对齐 WorkBuddy 实测握手顺序：先探测 server/discover（返回 -32601 后回退标准 initialize）
+  try {
+    await request('server/discover', {})
+  } catch (error: any) {
+    if (error?.code !== -32601) throw error
+  }
+  const hello = await request('initialize', {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'fake-acp', version: '9.9.9' },
+  })
+  await post({ jsonrpc: '2.0', method: 'notifications/initialized' })
+  const { tools } = await request('tools/list', {})
+  return {
+    name: server.name,
+    alive: () => !closed,
+    close: () => {
+      closed = true
+    },
+    request,
+    tools,
+    instructions: typeof hello?.instructions === 'string' ? hello.instructions : null,
+  }
+}
 
 async function connectMcp(server: any): Promise<McpClient> {
   const env = { ...process.env }
@@ -210,7 +256,10 @@ async function connectMcp(server: any): Promise<McpClient> {
   const { tools } = await request('tools/list', {})
   return {
     name: server.name,
-    child,
+    alive: () => !child.killed && child.exitCode === null,
+    close: () => {
+      child.kill()
+    },
     request,
     tools,
     instructions: typeof hello?.instructions === 'string' ? hello.instructions : null,
@@ -220,14 +269,23 @@ async function connectMcp(server: any): Promise<McpClient> {
 /** 照参数里的 mcpServers 把会话的 MCP 服务换成新的一批 */
 async function mountMcp(sessionId: string, servers: unknown, fromResume = false): Promise<void> {
   const cacheByName = process.env.FAKE_ACP_CACHE_MCP_BY_NAME === '1'
+  if (Array.isArray(servers) && process.env.FAKE_ACP_REJECT_STDIO_MCP === '1') {
+    for (const [index, server] of servers.entries()) {
+      if (server?.type !== 'http' || typeof server?.url !== 'string')
+        throw {
+          code: -32602,
+          message: `Invalid params: NewSessionRequest/mcpServers/${index} must have required property 'url'`,
+        }
+    }
+  }
   const list =
     Array.isArray(servers) && process.env.FAKE_ACP_SKIP_MCP !== '1'
-      ? servers.filter((server) => server?.command)
+      ? servers.filter((server) => server?.command || (server?.type === 'http' && server?.url))
       : []
   const keepNames = cacheByName ? new Set(list.map((server) => String(server.name ?? ''))) : null
   for (const old of mcp.get(sessionId) ?? []) {
     if (keepNames?.has(old.name) && cachedMcp.get(old.name) === old) continue
-    old.child.kill()
+    old.close()
   }
   const clients: McpClient[] = []
   for (const server of list) {
@@ -241,11 +299,12 @@ async function mountMcp(sessionId: string, servers: unknown, fromResume = false)
       continue
     }
     const existing = cacheByName ? cachedMcp.get(name) : undefined
-    if (existing && !existing.child.killed && existing.child.exitCode === null) {
+    if (existing?.alive()) {
       clients.push(existing)
       continue
     }
-    const connected = await connectMcp(server)
+    const connected =
+      server?.type === 'http' ? await connectHttpMcp(server) : await connectMcp(server)
     if (cacheByName) cachedMcp.set(name, connected)
     clients.push(connected)
   }
