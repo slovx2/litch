@@ -821,18 +821,22 @@ export class AcpServer {
     try {
       return await agent.connection.request(method, params, limit, timing)
     } catch (error) {
-      throw this.failure(agent, error)
+      throw this.failure(agent, error, method)
     }
   }
 
-  private failure(agent: AgentHandle, error: unknown): ProtocolError {
+  private failure(agent: AgentHandle, error: unknown, method?: string): ProtocolError {
     if (error instanceof ProtocolError) return error
     const name = agent.resolved.spec.displayName
     if (!(error instanceof AcpError))
       return new ProtocolError(-32603, error instanceof Error ? error.message : String(error))
     if (this.workbuddy) {
-      if (error.code === -32000 || /authenticat|sign.in|not logged/i.test(error.message))
-        return new ProtocolError(-32600, '请在 WorkBuddy 的“账号”页登录或设置 API Key')
+      const auth = error.code === -32000 || /authenticat|sign.in|not logged/i.test(error.message)
+      const detail = workbuddyFailureDetail(error, auth)
+      console.error(
+        `[workbuddy] ${method ?? 'rpc'} 失败（code=${error.code}${detail ? `, detail=${detail}` : ''}）`,
+      )
+      if (auth) return new ProtocolError(-32600, '请在 WorkBuddy 的“账号”页登录或设置 API Key')
       return new ProtocolError(error.code, 'WorkBuddy 请求失败，请检查账号、模型及网络设置')
     }
     const issue = this.agentId === 'agy' ? agyRpcFailure(error) : null
@@ -1123,8 +1127,13 @@ export class AcpServer {
         // 回放、或者会话不在这里打开着：没有人能答，当取消
         if (!attached || signal.aborted || this.stoppedUnsolicited.has(sessionId))
           return { outcome: { outcome: 'cancelled' } }
+        // WorkBuddy（codebuddy-acp-server）在 session/request_permission 里把工具信息放在 subject.toolCall。
+        const toolCall =
+          params?.toolCall ??
+          (params?.subject?.type === 'tool_call' ? params.subject.toolCall : undefined)
+        if (!params?.toolCall && toolCall) params = { ...params, toolCall }
         // 设备或客户端工具的审批由执行方负责；这里只同意启动 MCP 调用本身。
-        const deviceTool = this.clientTools.detectPermission(sessionId, params?.toolCall)
+        const deviceTool = this.clientTools.detectPermission(sessionId, toolCall)
         const commandTool =
           deviceTool?.namespace === AGY_EXTERNAL_NAMESPACE && deviceTool.tool !== 'feishu'
         if (deviceTool && !commandTool) {
@@ -1554,7 +1563,13 @@ export class AcpServer {
     meta: ReturnType<typeof systemPromptMeta>
   }> {
     const append = agent.caps.systemPromptAppend
-    const { servers, key } = await this.clientTools.mount(threadId, raw, !append, agent.generation)
+    const { servers, key } = await this.clientTools.mount(
+      threadId,
+      raw,
+      !append,
+      agent.generation,
+      agent.caps.mcpHttp,
+    )
     if (omitMeta || !append) return { servers, key, meta: {} }
     const stored = threadId !== null && this.store.getMeta(SYSTEM_PROMPT_META, threadId) === true
     const hasShellRule =
@@ -3286,4 +3301,75 @@ function threadOf(record: SessionRecord): AcpThread {
     forkedFromId: record.forkedFromId,
     ephemeral: false,
   }
+}
+
+const WORKBUDDY_SAFE_TOKEN = /^[A-Za-z0-9_./#-]{1,80}$/
+const WORKBUDDY_SAFE_PHRASES = [
+  'Invalid params',
+  'Method not found',
+  'Invalid Request',
+  'Parse error',
+  'Internal error',
+  'Session not found',
+  'Resource not found',
+]
+const WORKBUDDY_SCHEMA_CLAUSE =
+  /(?:^|[\s;,([])([A-Za-z0-9_./-]{1,80}\s+must\s+(?:have required property\s+'[A-Za-z0-9_.-]{1,60}'|be\s+[A-Za-z0-9_.-]{1,40}|match\s+(?:exactly one|a)\s+schema(?:\s+in\s+[A-Za-z0-9_.-]{1,20})?|NOT\s+have\s+additional\s+properties))/gi
+const WORKBUDDY_NET_CODE = /\b(?:ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE)\b/g
+const WORKBUDDY_HTTP_STATUS = /\b(?:HTTP|status(?:\s+code)?)[:=\s]+([45]\d\d)\b/gi
+
+/** 仅按白名单提取 WorkBuddy RPC 错误中的非敏感结构化原因写入 runtime.log，绝不透出密钥或底层厂商名。 */
+function workbuddyFailureDetail(error: AcpError, auth: boolean): string {
+  if (auth) return 'auth_required'
+  const parts: string[] = []
+  const push = (value: string) => {
+    const trimmed = value.trim()
+    if (!trimmed || /codebuddy/i.test(trimmed) || parts.includes(trimmed)) return
+    parts.push(trimmed)
+  }
+  const scanText = (text: string) => {
+    for (const phrase of WORKBUDDY_SAFE_PHRASES)
+      if (text.toLowerCase().includes(phrase.toLowerCase())) push(phrase)
+    for (const match of text.matchAll(WORKBUDDY_SCHEMA_CLAUSE)) if (match[1]) push(match[1])
+    for (const match of text.matchAll(WORKBUDDY_NET_CODE)) push(match[0])
+    for (const match of text.matchAll(WORKBUDDY_HTTP_STATUS)) if (match[1]) push(`HTTP ${match[1]}`)
+  }
+  const scanData = (data: unknown, depth = 0) => {
+    if (depth > 2 || data == null) return
+    if (typeof data === 'string') {
+      scanText(data)
+      return
+    }
+    if (Array.isArray(data)) {
+      for (const item of data.slice(0, 5)) scanData(item, depth + 1)
+      return
+    }
+    if (typeof data !== 'object') return
+    const record = data as Record<string, unknown>
+    const instancePath =
+      typeof record.instancePath === 'string' && WORKBUDDY_SAFE_TOKEN.test(record.instancePath)
+        ? record.instancePath
+        : ''
+    const keyword =
+      typeof record.keyword === 'string' && WORKBUDDY_SAFE_TOKEN.test(record.keyword)
+        ? record.keyword
+        : ''
+    const params = record.params as Record<string, unknown> | undefined
+    const prop =
+      typeof params?.missingProperty === 'string' &&
+      WORKBUDDY_SAFE_TOKEN.test(params.missingProperty)
+        ? params.missingProperty
+        : typeof params?.additionalProperty === 'string' &&
+            WORKBUDDY_SAFE_TOKEN.test(params.additionalProperty)
+          ? params.additionalProperty
+          : ''
+    if (instancePath || keyword || prop)
+      push([instancePath, keyword, prop].filter(Boolean).join(' '))
+    if (typeof record.message === 'string') scanText(record.message)
+    if (typeof record.details === 'string') scanText(record.details)
+    if (Array.isArray(record.errors)) scanData(record.errors, depth + 1)
+  }
+  scanText(error.message)
+  scanData(error.data)
+  return parts.slice(0, 4).join('; ').slice(0, 240)
 }

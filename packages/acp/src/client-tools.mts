@@ -52,6 +52,7 @@ import {
 import { ProtocolError, requiredString } from '../../shared/src/protocol-contract.mjs'
 import type { RpcPeer } from '../../shared/src/types.mjs'
 import { approveAgyShell } from './agy-shell.mjs'
+import { HttpMcpBridge } from './http-mcp-bridge.mjs'
 import type { LiveThread } from './server.mjs'
 import { agyMcpCall } from './tools.mjs'
 
@@ -164,6 +165,7 @@ export function matchDynamicTool(
   toolCall: any,
   agy = false,
   serverName = MCP_SERVER_NAME,
+  workbuddy = false,
 ): DynamicToolSpec | null {
   // agy 1.5.26 起经 call_mcp_tool 调，报 execute；服务名、工具名和标题三者都对上本会话的桥才算。
   if (agy) {
@@ -180,6 +182,11 @@ export function matchDynamicTool(
   if (identity)
     return specs.find((spec) => identity[1] === `mcp_${serverName}_${spec.mcpName}`) ?? null
   const title = typeof toolCall?.title === 'string' ? toolCall.title : ''
+  // WorkBuddy 延迟加载的 MCP 工具经 DeferExecuteTool 上报，实际完整工具名在 rawInput.toolName。
+  const candidate =
+    workbuddy && title === 'DeferExecuteTool' && typeof toolCall?.rawInput?.toolName === 'string'
+      ? toolCall.rawInput.toolName
+      : title
   for (const spec of specs) {
     const names = [
       // agy 的 MCP 工具标题多一层 Run；只认完整名称，命令种类、普通参数都不能借此免审批。
@@ -189,7 +196,7 @@ export function matchDynamicTool(
       `mcp__${serverName}__${spec.mcpName}`,
       ...['_', '__', '.', '/', ':'].map((separator) => `${serverName}${separator}${spec.mcpName}`),
     ]
-    if (names.includes(title)) return spec
+    if (names.includes(candidate)) return spec
   }
   return null
 }
@@ -254,6 +261,16 @@ export interface StdioMcpServer {
   args: string[]
   env: { name: string; value: string }[]
 }
+
+/** ACP 的一个 Streamable HTTP MCP 服务（供不支持 stdio MCP 的 agent 使用） */
+export interface HttpMcpServer {
+  type: 'http'
+  name: string
+  url: string
+  headers: { name: string; value: string }[]
+}
+
+export type McpServerDescriptor = StdioMcpServer | HttpMcpServer
 
 /** 一个桥：挂给某个会话的那份工具。新建、分叉时会话号要等 agent 应答了才知道，先是 null */
 interface Bridge {
@@ -388,6 +405,7 @@ export class ClientTools {
   private server: Server | null = null
   private listening: Promise<string> | null = null
   private directory: string | null = null
+  private httpBridge: HttpMcpBridge | null = null
 
   constructor(host: ClientToolsHost) {
     this.host = host
@@ -482,6 +500,7 @@ export class ClientTools {
       toolCall,
       this.host.agentId === 'agy',
       this.bridge(threadId)?.name,
+      this.host.agentId === 'workbuddy',
     )
   }
 
@@ -495,7 +514,13 @@ export class ClientTools {
     const servers = this.host.store.getMeta('environment', threadId)?.mcpServers
     if (Array.isArray(servers) && servers.some((server) => server?.name === bridge.name))
       return null
-    return matchDynamicTool(bridge.specs, toolCall, this.host.agentId === 'agy', bridge.name)
+    return matchDynamicTool(
+      bridge.specs,
+      toolCall,
+      this.host.agentId === 'agy',
+      bridge.name,
+      this.host.agentId === 'workbuddy',
+    )
   }
 
   managerToolsListed(threadId: string, generation?: number): boolean {
@@ -549,6 +574,7 @@ export class ClientTools {
     this.bridges.delete(key)
     this.confirmed.delete(key)
     this.closeBridgeSockets(key)
+    this.httpBridge?.cancelBridge(key)
     if (threadId) {
       if (this.keys.get(threadId) === key) this.keys.delete(threadId)
       if (this.host.agentId === 'agy') {
@@ -579,14 +605,18 @@ export class ClientTools {
     raw: unknown,
     withInstructions = true,
     generation = 0,
-  ): Promise<{ servers: StdioMcpServer[]; key: string | null }> {
+    mcpHttp = false,
+  ): Promise<{ servers: McpServerDescriptor[]; key: string | null }> {
     const specs = [...dynamicToolSpecs(raw), ...(isolatedSkills(raw) ? [] : this.builtIn)]
     const agyScoped = this.host.agentId === 'agy' && specs.some(agyScopedTool)
+    const useHttp = this.host.agentId === 'workbuddy' && mcpHttp
     const instructions = withInstructions ? toolInstructions(raw) : ''
     if (!specs.length && !instructions) return { servers: [], key: null }
-    let path: string
+    let path = ''
+    let port = 0
     try {
-      path = await this.listen()
+      if (useHttp) port = await this.listenHttp()
+      else path = await this.listen()
     } catch (error) {
       if (agyScoped)
         throw new ProtocolError(
@@ -653,12 +683,19 @@ export class ClientTools {
     return {
       key,
       servers: [
-        {
-          name,
-          command: process.execPath,
-          args: [BRIDGE_SCRIPT, path, key],
-          env: [{ name: BRIDGE_TOKEN_ENV, value: this.secret }],
-        },
+        useHttp
+          ? {
+              type: 'http',
+              name,
+              url: `http://127.0.0.1:${port}/mcp/${encodeURIComponent(key)}`,
+              headers: [{ name: 'Authorization', value: `Bearer ${this.secret}` }],
+            }
+          : {
+              name,
+              command: process.execPath,
+              args: [BRIDGE_SCRIPT, path, key],
+              env: [{ name: BRIDGE_TOKEN_ENV, value: this.secret }],
+            },
       ],
     }
   }
@@ -705,6 +742,7 @@ export class ClientTools {
       if (bridge.threadId && this.keys.get(bridge.threadId) === key)
         this.keys.delete(bridge.threadId)
       this.bridges.delete(key)
+      this.httpBridge?.cancelBridge(key)
       if (!this.confirmed.get(key)?.size) this.confirmed.delete(key)
       return
     }
@@ -723,6 +761,7 @@ export class ClientTools {
       this.bridges.delete(key)
       this.confirmed.delete(key)
       this.closeBridgeSockets(key)
+      this.httpBridge?.cancelBridge(key)
     }
     this.keys.delete(threadId)
   }
@@ -752,13 +791,30 @@ export class ClientTools {
     return this.listening
   }
 
+  private listenHttp(): Promise<number> {
+    this.httpBridge ??= new HttpMcpBridge(this.secret, {
+      hasBridge: (key) => this.bridges.has(key),
+      handleMessage: (key, message, calls, signal) => {
+        const bridge = this.bridges.get(key)
+        if (!bridge) return Promise.resolve(rpcError(message?.id ?? null, -32004, 'Not Found'))
+        return this.dispatchRpc(bridge, key, message, calls, signal)
+      },
+    })
+    return this.httpBridge.listen()
+  }
+
   async close(): Promise<void> {
     for (const socket of this.sockets) socket.destroy()
     this.sockets.clear()
     const server = this.server
     this.server = null
     this.listening = null
-    if (server) await new Promise<void>((resolve) => server.close(() => resolve()))
+    const httpBridge = this.httpBridge
+    this.httpBridge = null
+    await Promise.all([
+      server ? new Promise<void>((resolve) => server.close(() => resolve())) : Promise.resolve(),
+      httpBridge ? httpBridge.close() : Promise.resolve(),
+    ])
     if (this.directory) rmSync(this.directory, { recursive: true, force: true })
     this.directory = null
   }
@@ -823,25 +879,36 @@ export class ClientTools {
     send: (message: unknown) => void,
     calls: Map<string, AbortController>,
   ): void {
+    void this.dispatchRpc(bridge, key, message, calls, undefined, send).then((reply) => {
+      if (reply !== null) send(reply)
+    })
+  }
+
+  private async dispatchRpc(
+    bridge: Bridge,
+    key: string,
+    message: any,
+    calls: Map<string, AbortController>,
+    signal?: AbortSignal,
+    sendProgress?: (message: unknown) => void,
+  ): Promise<unknown | null> {
     if (message?.method === 'notifications/cancelled') {
       calls.get(String(message.params?.requestId))?.abort()
-      return
+      return null
     }
     // 别的通知（notifications/initialized 这些）、对面答我们的（我们不发请求）都不用管
-    if (message?.id === undefined || typeof message?.method !== 'string') return
-    const ok = (result: unknown) => send({ jsonrpc: '2.0', id: message.id, result })
+    if (message?.id === undefined || typeof message?.method !== 'string') return null
+    const ok = (result: unknown) => ({ jsonrpc: '2.0', id: message.id, result })
     switch (message.method) {
       case 'initialize':
-        ok({
+        return ok({
           protocolVersion: message.params?.protocolVersion ?? '2025-06-18',
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: bridge.name, title: 'Litch', version: '1.0.0' },
           ...(bridge.instructions ? { instructions: bridge.instructions } : {}),
         })
-        return
       case 'ping':
-        ok({})
-        return
+        return ok({})
       case 'tools/list':
         bridge.listed = true
         this.markConfirmed(key, bridge.generation, bridge.specs)
@@ -852,49 +919,47 @@ export class ClientTools {
             for (const wake of [...waiters]) wake()
           }
         }
-        ok({
+        return ok({
           tools: bridge.specs.map((spec) => ({
             name: spec.mcpName,
             description: spec.description,
             inputSchema: spec.inputSchema,
           })),
         })
-        return
       case 'tools/call':
-        void this.toolsCall(bridge, message, send, calls)
-        return
+        return this.toolsCall(bridge, message, calls, signal, sendProgress)
       default:
-        send(rpcError(message.id, -32601, `不支持 ${message.method}`))
+        return rpcError(message.id, -32601, `不支持 ${message.method}`)
     }
   }
 
   private async toolsCall(
     bridge: Bridge,
     message: any,
-    send: (message: unknown) => void,
     calls: Map<string, AbortController>,
-  ): Promise<void> {
+    signal?: AbortSignal,
+    sendProgress?: (message: unknown) => void,
+  ): Promise<unknown> {
     const name = String(message.params?.name ?? '')
     const spec = bridge.specs.find((entry) => entry.mcpName === name)
-    if (!spec) {
-      send(rpcError(message.id, -32602, `没有这个工具: ${name}`))
-      return
-    }
-    if (!bridge.threadId) {
-      send(rpcError(message.id, -32603, '会话还没建好，稍后再试'))
-      return
-    }
+    if (!spec) return rpcError(message.id, -32602, `没有这个工具: ${name}`)
+    if (!bridge.threadId) return rpcError(message.id, -32603, '会话还没建好，稍后再试')
     const key = String(message.id)
     const controller = new AbortController()
+    const onAbort = () => controller.abort()
+    if (signal) {
+      if (signal.aborted) controller.abort()
+      else signal.addEventListener('abort', onAbort, { once: true })
+    }
     calls.set(key, controller)
     const token = message.params?._meta?.progressToken
     let progress = 0
     const timer =
-      token === undefined
+      token === undefined || !sendProgress
         ? null
         : setInterval(
             () =>
-              send({
+              sendProgress({
                 jsonrpc: '2.0',
                 method: 'notifications/progress',
                 params: { progressToken: token, progress: ++progress },
@@ -904,11 +969,12 @@ export class ClientTools {
     try {
       const args = message.params?.arguments ?? {}
       const response = await this.call(bridge.threadId, spec, args, controller.signal)
-      send({ jsonrpc: '2.0', id: message.id, result: mcpResult(response) })
+      return { jsonrpc: '2.0', id: message.id, result: mcpResult(response) }
     } catch (error) {
-      send(rpcError(message.id, -32603, (error as Error).message))
+      return rpcError(message.id, -32603, (error as Error).message)
     } finally {
       if (timer) clearInterval(timer)
+      if (signal) signal.removeEventListener('abort', onAbort)
       calls.delete(key)
     }
   }
