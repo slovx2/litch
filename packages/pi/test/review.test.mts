@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import fs, { type BigIntStats } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { NativeFiles, sessionDirectory } from '../src/native-files.mjs'
+import { NativeFiles, sessionDirectory, stampOf } from '../src/native-files.mjs'
 import { finishTool, projectHistory } from '../src/projection.mjs'
 import { dispatch } from '../src/protocol.mjs'
 import { SessionManager } from '../src/sdk.mjs'
@@ -176,6 +178,56 @@ test('原生索引按文件状态缓存，设置使用官方 sessionDir', async 
   } finally {
     if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR
     else process.env.PI_CODING_AGENT_DIR = previous
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('原生文件缓存：亚秒与整秒时间戳窗口判定、同刻度连续等长覆写、延迟读取与过窗快路径', async () => {
+  const fakeStat = (mtimeNs: bigint, ctimeNs = mtimeNs) =>
+    ({ dev: 1n, ino: 2n, size: 8n, mtimeNs, ctimeNs }) as BigIntStats
+  // 亚秒时间戳按 200ms 窗口判定 racy；未来时间戳也保守视为 racy
+  assert.equal(stampOf(fakeStat(1_000_000_123n), 1_199_000_123n).racy, true)
+  assert.equal(stampOf(fakeStat(1_000_000_123n), 1_200_000_123n).racy, false)
+  assert.equal(stampOf(fakeStat(2_000_000_123n), 1_000_000_123n).racy, true)
+  // 整秒时间戳（HFS+/ext3/FAT32）按 2s 窗口判定 racy
+  assert.equal(stampOf(fakeStat(10_000_000_000n), 11_999_000_000n).racy, true)
+  assert.equal(stampOf(fakeStat(10_000_000_000n), 12_000_000_000n).racy, false)
+
+  const root = await mkdtemp(join(tmpdir(), 'pi-review-racy-'))
+  try {
+    const path = join(root, 'sample.jsonl')
+    const files = new NativeFiles()
+    await writeFile(path, '{"v":1}\n')
+    const first = files.read(path)
+    assert.strictEqual(files.read(path), first)
+    // 连续同刻度原地等长覆写
+    await writeFile(path, '{"v":2}\n')
+    const second = files.read(path)
+    assert.notStrictEqual(second, first)
+    assert.equal(second[0].v, 2)
+    await writeFile(path, '{"v":3}\n')
+    // 即便过了 racy 时间窗才来读，因上次缓存时处于 racy 窗口，仍必须读出新内容
+    await new Promise<void>((resolve) => setTimeout(resolve, 250))
+    const third = files.read(path)
+    assert.notStrictEqual(third, second)
+    assert.equal(third[0].v, 3)
+
+    // 过窗后这次读取已把缓存升级为非 racy：再次读取直接走 stat 快路径，不再调用 readFileSync
+    const originalReadFileSync = fs.readFileSync
+    let reads = 0
+    fs.readFileSync = ((...args: any[]) => {
+      reads++
+      return (originalReadFileSync as any)(...args)
+    }) as typeof fs.readFileSync
+    syncBuiltinESMExports()
+    try {
+      assert.strictEqual(files.read(path), third)
+      assert.equal(reads, 0, '非 racy 命中缓存时不应再次读取文件内容')
+    } finally {
+      fs.readFileSync = originalReadFileSync
+      syncBuiltinESMExports()
+    }
+  } finally {
     await rm(root, { recursive: true, force: true })
   }
 })
