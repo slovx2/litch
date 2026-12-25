@@ -10,6 +10,7 @@ import {
 } from '../../protocol/src/harness-config.mjs'
 import { dynamicToolSpecs, matchDynamicTool } from '../src/client-tools.mjs'
 import { elicitationUrl } from '../src/elicitation.mjs'
+import { Projection } from '../src/projection.mjs'
 import { credentialPath, workbuddyEnvironment } from '../src/workbuddy-profile.mjs'
 import { client, dispose, FAKE_AGENT, isolate, scene, text, turn, violations } from './client.mjs'
 
@@ -44,6 +45,137 @@ const agent = {
   CHA_WORKBUDDY_ARGS: `"${FAKE_AGENT}"`,
 }
 const declare = { capabilities: { litchExtensions: ['harnessConfig', 'acpControls'] } }
+
+test('WorkBuddy 回合前同步模型、强度和模式，通用配置区分选项 ID 和布尔值', async () => {
+  const s = await scene({ ...agent, FAKE_ACP_CONFIG_MODE: '1' })
+  try {
+    await s.desktop.call('initialize', declare)
+    const { thread } = await s.desktop.call('thread/start', { cwd: s.cwd })
+    const first = await turn(s, thread.id, text('hello'), {
+      model: 'fake-large',
+      effort: 'high',
+      collaborationMode: { mode: 'plan' },
+    })
+    assert.equal(first.status, 'completed')
+    await s.desktop.call('thread/settings/update', {
+      threadId: thread.id,
+      permissions: 'acp:mode:default',
+    })
+    for (const [configId, value] of [
+      ['enabled', false],
+      ['model', 'fake-small'],
+    ])
+      await s.desktop.call('litch/acp/config/set', { threadId: thread.id, configId, value })
+    assert.deepEqual(
+      (await s.received())
+        .filter((m) => ['session/set_config_option', 'session/prompt'].includes(m.method))
+        .map(({ method, params }) =>
+          method === 'session/prompt' ? method : [params.configId, params.type, params.value],
+        ),
+      [
+        ['model', 'id', 'fake-large'],
+        ['effort', 'id', 'high'],
+        ['mode', 'id', 'plan'],
+        'session/prompt',
+        ['mode', 'id', 'default'],
+        ['enabled', 'boolean', false],
+        ['model', 'id', 'fake-small'],
+      ],
+    )
+  } finally {
+    await dispose(s)
+  }
+})
+
+test('WorkBuddy 拒绝模式同步时不发送提示词，回合错误只提示会话设置', async () => {
+  const s = await scene({ ...agent, FAKE_ACP_CONFIG_MODE: '1', FAKE_ACP_REJECT_MODE: 'plan' })
+  try {
+    const { thread } = await s.desktop.call('thread/start', { cwd: s.cwd })
+    const failed = await turn(s, thread.id, text('hello'), { collaborationMode: { mode: 'plan' } })
+    assert.equal(failed.status, 'failed')
+    assert.equal(failed.error.message, 'WorkBuddy 无法同步会话设置，请重新选择模型或模式后重试')
+    assert.ok(!(await s.received()).some((m) => m.method === 'session/prompt'))
+    await assert.rejects(
+      s.desktop.call('thread/settings/update', {
+        threadId: thread.id,
+        permissions: 'acp:mode:plan',
+      }),
+      (error: any) => error.code === -32602 && error.message.endsWith(failed.error.message),
+    )
+  } finally {
+    await dispose(s)
+  }
+})
+
+test('WorkBuddy 在工具开始后和回合结束前重发整段定稿，增量、通知和历史只保留一份', () => {
+  const projection = new Projection({
+    id: 's',
+    cwd: '/tmp',
+    name: null,
+    preview: '',
+    createdAt: 1,
+    updatedAt: 1,
+    forkedFromId: null,
+    ephemeral: false,
+  })
+  projection.server = 'workbuddy'
+  const deltas: string[] = []
+  const completed: string[] = []
+  const notify = (method: string, params: any) => {
+    if (method === 'item/agentMessage/delta') deltas.push(params.delta)
+    if (method === 'item/completed' && params.item.type === 'agentMessage')
+      completed.push(params.item.text)
+  }
+  const chunk = (id: string, text: string, final = false) =>
+    projection.update(
+      {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text },
+        _meta: {
+          'codebuddy.ai/llmMessageId': id,
+          ...(final ? { 'codebuddy.ai/timestamp': '2026-12-25T12:00:00Z' } : {}),
+        },
+      },
+      notify,
+    )
+  projection.beginLive(notify)
+  chunk('first', '读取')
+  chunk('first', '文件')
+  projection.update(
+    {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'read',
+      title: 'Read',
+      status: 'completed',
+    },
+    notify,
+  )
+  chunk('first', '读取文件', true)
+  chunk('second', '好')
+  chunk('second', '好')
+  chunk('second', '好好', true)
+  projection.finish({ stopReason: 'end_turn' }, notify)
+  assert.deepEqual(deltas, ['读取', '文件', '好', '好'])
+  assert.deepEqual(completed, ['读取文件', '好好'])
+  assert.deepEqual(
+    projection
+      .snapshot()[0]
+      ?.items.filter((i) => i.type === 'agentMessage')
+      .map((i) => [i.phase, i.text]),
+    [
+      ['commentary', '读取文件'],
+      ['final_answer', '好好'],
+    ],
+  )
+  projection.beginLive(notify)
+  chunk('third', '相同')
+  chunk('fourth', '相同', true)
+  projection.finish({ interrupted: true }, notify)
+  projection.beginLive(notify)
+  chunk('third', '相同', true)
+  projection.finish({ stopReason: 'end_turn' }, notify)
+  assert.deepEqual(deltas.slice(4), ['相同', '相同', '相同'])
+})
 
 test('WorkBuddy 握手、链接卡与表单：链接不回传表单数据，表单保留值类型', async () => {
   const s = await scene(agent)
@@ -608,6 +740,7 @@ test('WorkBuddy RPC 校验失败在客户端保持脱敏，stderr 仅记脱敏�
       `
 const input = require('node:readline').createInterface({ input: process.stdin })
 const send = (frame) => console.log(JSON.stringify({ jsonrpc: '2.0', ...frame }))
+let attempts = 0
 input.on('line', (line) => {
   const msg = JSON.parse(line)
   if (msg.method === 'initialize') {
@@ -620,6 +753,10 @@ input.on('line', (line) => {
       },
     })
   } else if (msg.method === 'session/new') {
+    if (++attempts === 2)
+      return send({ id: msg.id, error: { code: -32603, message: 'ECONNREFUSED secret-token-xyz' } })
+    if (attempts === 3)
+      return send({ id: msg.id, error: { code: -32000, message: 'Authentication required secret-token-xyz' } })
     send({
       id: msg.id,
       error: {
@@ -638,10 +775,12 @@ input.on('line', (line) => {
       const user = client(server)
       try {
         await user.call('initialize', {})
-        try {
-          await user.call('thread/start', { cwd: ${JSON.stringify(s.cwd)} })
-        } catch (error) {
-          console.log('CLIENT_ERR:' + error.code + ':' + error.message)
+        for (let i = 0; i < 3; i++) {
+          try {
+            await user.call('thread/start', { cwd: ${JSON.stringify(s.cwd)} })
+          } catch (error) {
+            console.log('CLIENT_ERR:' + error.code + ':' + error.message)
+          }
         }
       } finally {
         await server.close()
@@ -657,9 +796,17 @@ input.on('line', (line) => {
     )
     assert.match(
       result.stdout,
-      /CLIENT_ERR:-32602:thread\/start: WorkBuddy 请求失败，请检查账号、模型及网络设置/,
+      /CLIENT_ERR:-32602:thread\/start: WorkBuddy 不接受当前请求参数，请检查会话设置后重试/,
     )
     assert.match(result.stderr, /\[workbuddy\] session\/new 失败（code=-32602/)
+    assert.match(
+      result.stdout,
+      /CLIENT_ERR:-32603:thread\/start: WorkBuddy 连接失败，请检查网络后重试/,
+    )
+    assert.match(
+      result.stdout,
+      /CLIENT_ERR:-32600:thread\/start: 请在 WorkBuddy 的“账号”页登录或设置 API Key/,
+    )
     assert.match(
       result.stderr,
       /NewSessionRequest\/mcpServers\/0 must have required property 'url'/,

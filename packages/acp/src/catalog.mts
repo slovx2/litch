@@ -85,49 +85,74 @@ export function planMode(catalog: Catalog): string | null {
 }
 
 type Send = (method: string, params: unknown) => Promise<any>
+type SessionCatalog = Catalog & { server: string }
+
+// WorkBuddy 2.191.6 的 v1 入口按 v2 校验写入值：select 描述控件，id 才是选项值的类型。
+// 其他 v1 入口的选择项不带标签，布尔值则始终要带标签。
+export function configOptionParams(
+  server: string,
+  sessionId: string,
+  configId: string,
+  value: string | boolean,
+) {
+  const type = typeof value === 'boolean' ? 'boolean' : server === 'workbuddy' ? 'id' : null
+  return { sessionId, configId, value, ...(type ? { type } : {}) }
+}
+
+async function setSelection(
+  send: Send,
+  sessionId: string,
+  catalog: SessionCatalog,
+  option: any,
+  value: string,
+) {
+  const result = await send(
+    'session/set_config_option',
+    configOptionParams(catalog.server, sessionId, option.id, value),
+  )
+  if (Array.isArray(result?.configOptions)) catalog.configOptions = result.configOptions
+  else option.currentValue = value
+}
 
 /** 换模型。不在 agent 报的清单里的拒绝（-32602），由调用方决定要不要退回默认 */
-export async function setModel(send: Send, sessionId: string, catalog: Catalog, model: string) {
+export async function setModel(
+  send: Send,
+  sessionId: string,
+  catalog: SessionCatalog,
+  model: string,
+) {
   if (!models(catalog).some((choice) => choice.value === model))
     throw new ProtocolError(-32602, `ACP agent 没有模型 ${model}`)
   const option = select(catalog, 'model')
   if (option) {
-    const result = await send('session/set_config_option', {
-      sessionId,
-      configId: option.id,
-      value: model,
-    })
-    if (Array.isArray(result?.configOptions)) catalog.configOptions = result.configOptions
-    else option.currentValue = model
+    await setSelection(send, sessionId, catalog, option, model)
   } else {
     await send('session/set_model', { sessionId, modelId: model })
     if (catalog.models) catalog.models.currentModelId = model
   }
 }
 
-export async function setEffort(send: Send, sessionId: string, catalog: Catalog, effort: string) {
+export async function setEffort(
+  send: Send,
+  sessionId: string,
+  catalog: SessionCatalog,
+  effort: string,
+) {
   const option = select(catalog, 'thought_level')
   if (!option || !choices(option).some((choice) => choice.value === effort))
     throw new ProtocolError(-32602, `ACP agent 没有强度 ${effort}`)
-  const result = await send('session/set_config_option', {
-    sessionId,
-    configId: option.id,
-    value: effort,
-  })
-  if (Array.isArray(result?.configOptions)) catalog.configOptions = result.configOptions
-  else option.currentValue = effort
+  await setSelection(send, sessionId, catalog, option, effort)
 }
 
-export async function setMode(send: Send, sessionId: string, catalog: Catalog, mode: string) {
+export async function setMode(
+  send: Send,
+  sessionId: string,
+  catalog: SessionCatalog,
+  mode: string,
+) {
   const option = select(catalog, 'mode')
   if (option) {
-    const result = await send('session/set_config_option', {
-      sessionId,
-      configId: option.id,
-      value: mode,
-    })
-    if (Array.isArray(result?.configOptions)) catalog.configOptions = result.configOptions
-    else option.currentValue = mode
+    await setSelection(send, sessionId, catalog, option, mode)
   } else {
     await send('session/set_mode', { sessionId, modeId: mode })
     if (catalog.modes) catalog.modes.currentModeId = mode

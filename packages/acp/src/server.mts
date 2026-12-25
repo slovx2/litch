@@ -831,12 +831,28 @@ export class AcpServer {
     if (!(error instanceof AcpError))
       return new ProtocolError(-32603, error instanceof Error ? error.message : String(error))
     if (this.workbuddy) {
-      const auth = error.code === -32000 || /authenticat|sign.in|not logged/i.test(error.message)
+      const auth =
+        error.code === -32000 ||
+        (error.code !== -32602 && /authenticat|sign.in|not logged/i.test(error.message))
       const detail = workbuddyFailureDetail(error, auth)
       console.error(
         `[workbuddy] ${method ?? 'rpc'} 失败（code=${error.code}${detail ? `, detail=${detail}` : ''}）`,
       )
       if (auth) return new ProtocolError(-32600, '请在 WorkBuddy 的“账号”页登录或设置 API Key')
+      if (error.code === -32602) {
+        const setting =
+          method === 'session/set_config_option' ||
+          method === 'session/set_mode' ||
+          method === 'session/set_model'
+        return new ProtocolError(
+          error.code,
+          setting
+            ? 'WorkBuddy 无法同步会话设置，请重新选择模型或模式后重试'
+            : 'WorkBuddy 不接受当前请求参数，请检查会话设置后重试',
+        )
+      }
+      if (detail.match(WORKBUDDY_NET_CODE))
+        return new ProtocolError(error.code, 'WorkBuddy 连接失败，请检查网络后重试')
       return new ProtocolError(error.code, 'WorkBuddy 请求失败，请检查账号、模型及网络设置')
     }
     const issue = this.agentId === 'agy' ? agyRpcFailure(error) : null

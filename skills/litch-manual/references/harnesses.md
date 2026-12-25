@@ -80,6 +80,7 @@ harness's own config files on that device (shared with its CLI there):
   也可设置 API Key 并选择区域。退出可清除在此保存的密钥；环境变量提供的密钥需在原处清除。
   新增自定义服务商时填写完整的聊天接口地址、模型 ID 和密钥。每个条目对应一个模型，写入官方用户级模型配置。
   切换后下次请求使用新配置；删除当前服务商前请先切换。运行页仅显示版本，隐藏底层命令路径。
+  如果提示“无法同步会话设置”，请重新选择当前会话可用的模型、思考强度或模式，再发送消息。
 - **Claude Code 账号与网关并用**：另配 API key 不会隐藏已配置的官方账号模型。
   Claude Code 2.1.312 起不再从项目的 `.claude/settings.json` 或 `settings.local.json` 读取
   claude.ai 登录凭据；请在设备的启动环境、用户级设置或 Litch 的账号设置中配置。

@@ -1168,6 +1168,8 @@ async function handle(method: string, params: any): Promise<unknown> {
     }
     case 'session/set_config_option': {
       const found = session(params)
+      if (params.configId === 'mode' && params.value === process.env.FAKE_ACP_REJECT_MODE)
+        throw { code: -32602, message: 'Invalid params: /private/path token=mock-secret' }
       if (params.configId === 'model') found.model = params.value
       else if (params.configId === 'mode' && process.env.FAKE_ACP_CONFIG_MODE)
         found.mode = params.value
