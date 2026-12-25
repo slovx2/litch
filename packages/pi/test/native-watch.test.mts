@@ -211,3 +211,48 @@ test('WATCH-PI-003：文件被截短、原地改写、换掉、删掉都认得�
       assert.equal(s.conflicts(), 0, `${name}：之后自己写的不该报`)
     })
 })
+
+const waitMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+test('WATCH-PI-004：同刻度改写文件前部、过窗后延迟核对都能认出；过窗且未改后空转不读文件', async () => {
+  // 1) 文件大于 4096 字节时，原地等长改写早于末尾 4096 字节的条目也能在同一时间戳刻度内认出
+  await scene((s) => {
+    s.tick()
+    s.manager.appendCustomEntry('watch-test', { head: 'AAAA' })
+    s.manager.appendCustomEntry('watch-test', { pad: 'x'.repeat(5000) })
+    s.tick()
+    assert.equal(s.conflicts(), 0)
+    const before = readFileSync(s.path, 'utf8')
+    const after = before.replace('"head":"AAAA"', '"head":"BBBB"')
+    assert.equal(Buffer.byteLength(after), Buffer.byteLength(before))
+    writeFileSync(s.path, after)
+    s.tick()
+    assert.equal(s.conflicts(), 1, '超过末尾窗口的同刻度原地等长改写未认出')
+  })
+
+  // 2) racy 期间发生同刻度原地等长改写，即便等到安全时间窗之后才 tick，也必须认出冲突
+  await scene(async (s) => {
+    s.tick()
+    s.manager.appendCustomEntry('watch-test', { before: true })
+    s.tick()
+    assert.equal(s.conflicts(), 0)
+    writeFileSync(s.path, readFileSync(s.path, 'utf8').replace('"before":true', '"before":null'))
+    await waitMs(250)
+    s.tick()
+    assert.equal(s.conflicts(), 1, '过窗后延迟核对未认出之前同刻度发生的等长改写')
+  })
+
+  // 3) 过了时间窗完成一次复核且文件未改，之后空转 tick 仅查 stat，不读内容也不解析 JSON
+  await scene(async (s) => {
+    s.tick()
+    s.manager.appendCustomEntry('watch-test', { stable: true })
+    s.tick()
+    assert.equal(s.conflicts(), 0)
+    await waitMs(250)
+    // 过窗后的头一次 tick 确认 racy 窗口内没被改过，并将状态转为非 racy
+    s.tick()
+    assert.equal(s.conflicts(), 0)
+    const idle = count(s.tick)
+    assert.deepEqual(idle, { bytes: 0, lines: 0 }, '非 racy 稳态下空转不应重读文件')
+  })
+})
