@@ -71,8 +71,8 @@ const peer = fakeOpener({
         isDefault: true,
         supportedReasoningEfforts: [{ reasoningEffort: 'high', description: '' }],
         defaultReasoningEffort: 'high',
-        serviceTiers: [],
-        defaultServiceTier: null,
+        serviceTiers: [{ id: 'priority', name: 'Fast', description: '' }],
+        defaultServiceTier: 'priority',
       },
     ],
     nextCursor: null,
@@ -129,7 +129,7 @@ const host: ChatHost = {
 const mount = document.getElementById('mount')
 if (!mount) throw new Error('缺少挂载点')
 const root = createRoot(mount)
-const render = (profile: ChatSurfaceProps['profile'] = 'consumer') =>
+const render = (profile: ChatSurfaceProps['profile'] = 'consumer', showSpeedControl?: boolean) =>
   root.render(
     <StrictMode>
       <ChatSurface
@@ -138,6 +138,7 @@ const render = (profile: ChatSurfaceProps['profile'] = 'consumer') =>
         sessionId="a"
         host={host}
         profile={profile}
+        {...(showSpeedControl === undefined ? {} : { showSpeedControl })}
         sendMode="queue"
         theme="dark"
         locale="de"

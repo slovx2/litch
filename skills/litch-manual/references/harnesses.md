@@ -18,6 +18,12 @@
 Litch never bundles a harness. Each device uses what is installed on it. Feature support differs: plan
 mode exists only where the harness supports it.
 
+嵌入应用可以为 Codex 和 WorkBuddy 提供托管服务商。请在宿主中选择、更新或停用，
+当前回合结束后再切换。原有会话保留工作目录和历史；继续对话会把上下文发给新服务商。
+恢复或分叉 Codex 会话时保留仍可用的模型，新目录不含原模型时使用新默认模型。停用托管后可在隔离环境内使用其他账号和服务商。
+托管环境的 Codex 不共用终端的登录和配置。宿主可隐藏输入栏的速度选项，模型默认速度仍生效。
+WorkBuddy 若未确认回答完整，请检查凭证、额度或网络，再重试。
+
 Codex 历史刚写入时若暂报 `list_turns is not supported yet`，设备会短暂重试历史读取和恢复，
 保留原生分页与游标。持续失败仍显示原错误；无需因此降级或重装 Codex。
 

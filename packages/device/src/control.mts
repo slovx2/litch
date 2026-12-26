@@ -27,6 +27,13 @@ import { isObject } from './wire.mjs'
 
 /** 主进程眼里的一个 harness */
 export interface ManagedHarness {
+  provider?: {
+    revision: number
+    id?: string
+    defaultModel?: string
+    models?: string[]
+    efforts?: Record<string, string[]>
+  }
   repair?: 'codexControlPermissions'
   cli?: HarnessRuntimeInfo
   id: string

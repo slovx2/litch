@@ -175,6 +175,32 @@ function fixture() {
   }
 }
 
+test('服务商切换先取得屏障：保留恢复票，释放后只派发一次；恢复派发中拒绝换代', async () => {
+  const f = fixture()
+  try {
+    f.userTurn()
+    await f.resume.prepare()
+    f.reboot()
+    assert.equal(f.resume.holdProvider('claude-code'), true)
+    await f.resume.recover()
+    assert.equal(f.store.rows('ready').length, 1)
+    assert.equal(f.reads.includes('thread/resume'), false)
+    assert.equal(f.sent.length, 0)
+    let during: boolean | undefined
+    f.setBeforeSend(() => {
+      during = f.resume.holdProvider('claude-code')
+    })
+    f.resume.releaseProvider('claude-code')
+    await f.resume.recover()
+    assert.equal(during, false)
+    assert.equal(f.sent.length, 1)
+    assert.equal(f.resume.holdProvider('claude-code'), false)
+    assert.equal(f.resume.holdProvider('codex'), true)
+  } finally {
+    f.close()
+  }
+})
+
 test('原生 Codex 空闲后台恢复只读最近一回合；恢复附着不携带整份历史', async () => {
   const f = fixture()
   try {

@@ -198,6 +198,8 @@ export type {
   JsonRpcResponse,
 } from './jsonrpc.mjs'
 export { isNotification, isRequest, isResponse } from './jsonrpc.mjs'
+// 只用于本地主控，不属于公开的 app-server 方法。
+export * from './managed-provider.mjs'
 // 经理 issue（litchManagerIssues）：X-n 普通议题和特殊议题外壳、评论、时间线、过滤和通知
 export type * from './manager-issues.mjs'
 export {

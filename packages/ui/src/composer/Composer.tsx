@@ -120,6 +120,7 @@ import { useSuggest } from './useSuggest.tsx'
 type SessionExtra = Extract<MessageExtra, { kind: 'session' }>
 
 interface ComposerProps {
+  showSpeedControl?: boolean
   agyAccount?: string | undefined
   projectPermission?: ProjectPermissionController | undefined
   deviceId: string
@@ -1195,6 +1196,7 @@ export function Composer(props: ComposerProps) {
           ) : null}
           {props.lead}
           <SettingsBar
+            showSpeedControl={props.showSpeedControl ?? embed?.showSpeedControl ?? true}
             projectPermission={props.projectPermission}
             deviceId={deviceId}
             harness={props.harness}

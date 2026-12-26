@@ -35,8 +35,10 @@ export interface RestartHost {
 /** 只消费明确重启前准备的票；普通启动、断线、进程崩溃不从历史猜恢复意图。 */
 export class RestartResume {
   private readonly host: RestartHost
+  private readonly providers = new Set<string>()
+  private readonly deferredRecovery = new Map<string, boolean>()
   private readonly scopes = new Set<string>()
-  private readonly restoring = new Set<string>()
+  private readonly restoring = new Map<string, string>()
   private readonly links = new Set<EngineLink>()
   private readonly waitingEpoch = new Map<string, number>()
   private readonly sending = new Map<string, Sending>()
@@ -63,8 +65,32 @@ export class RestartResume {
     return this.restoring.has(threadId) || this.host.store.pending(threadId)
   }
 
+  // 先封住调度和客户端两条输入路径，再问旧进程忙闲；不能调用 prepare 打断正在执行的回合。
+  holdProvider(harness: string): boolean {
+    if (
+      this.closed ||
+      this.blocked(harness) ||
+      [...this.restoring.values()].includes(harness) ||
+      [...this.sending.values()].some(({ link }) => link.harness === harness)
+    )
+      return false
+    this.providers.add(harness)
+    return true
+  }
+
+  releaseProvider(harness: string) {
+    this.providers.delete(harness)
+    const explicit = this.deferredRecovery.get(harness)
+    if (this.deferredRecovery.delete(harness)) void this.recover(explicit ? harness : undefined)
+  }
+
+  switching(harness: string) {
+    return this.providers.has(harness)
+  }
+
   blocked(harness: string, threadId?: string): boolean {
     return (
+      this.providers.has(harness) ||
       this.scopes.has('*') ||
       this.scopes.has(harness) ||
       (threadId !== undefined && this.pending(threadId))
@@ -107,6 +133,7 @@ export class RestartResume {
   }
 
   input(harness: string, threadId: string): string {
+    if (this.switching(harness)) throw new Error('服务商正在切换，请稍后发送')
     this.cancel(threadId, false)
     if (this.blocked(harness, threadId)) throw new Error('设备正在重启或恢复此会话，请稍后发送')
     return this.host.store.input(harness, threadId)
@@ -202,6 +229,7 @@ export class RestartResume {
     if (
       this.closed ||
       this.scopes.has('*') ||
+      (harness ? this.providers.has(harness) : this.providers.size > 0) ||
       this.scopes.has(scope) ||
       (!harness && this.scopes.size > 0)
     )
@@ -302,6 +330,14 @@ export class RestartResume {
       for (const row of this.host.store.rows('ready')) {
         if (this.closed) break
         if (harness ? row.harness !== harness : row.service === this.host.service()) continue
+        // 切换先拿到屏障时不消费恢复票；恢复先开始则一直持有到本轮派发结束。
+        if (this.switching(row.harness)) {
+          this.deferredRecovery.set(
+            row.harness,
+            !!harness || this.deferredRecovery.get(row.harness) === true,
+          )
+          continue
+        }
         await this.recoverTurn(row)
       }
     })
@@ -320,7 +356,7 @@ export class RestartResume {
       this.move(row, 'ready', 'skipped')
       return
     }
-    this.restoring.add(row.threadId)
+    this.restoring.set(row.threadId, row.harness)
     try {
       if (this.host.excluded(row.threadId)) {
         this.move(row, 'ready', 'skipped')
@@ -397,6 +433,7 @@ export class RestartResume {
           beforeSend: () => {
             if (
               this.closed ||
+              this.switching(row.harness) ||
               this.host.excluded(row.threadId) ||
               !this.move(row, 'ready', 'dispatching')
             )

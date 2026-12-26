@@ -8,6 +8,7 @@ import {
 } from '../../protocol/src/background-tasks.mjs'
 import { AGY_EXTERNAL_NAMESPACE } from '../../protocol/src/client-tools-agy-external.mjs'
 import { EXTENSION } from '../../protocol/src/device.mjs'
+import type { ManagedWorkBuddy } from '../../protocol/src/managed-provider.mjs'
 import {
   type IdleCompactSnapshot,
   isIdleCompactTurnId,
@@ -110,6 +111,7 @@ import { TerminalLogin } from './terminal-login.mjs'
 import { echoContent, promptContent, withStopNoticeBlocks } from './turn.mjs'
 import { TurnTiming, timeAgentRequest, turnTimingLog } from './turn-timing.mjs'
 import { WorkBuddyConfig } from './workbuddy-config.mjs'
+import { WorkBuddyAnswer } from './workbuddy-product.mjs'
 import { WorkBuddyError } from './workbuddy-profile.mjs'
 
 // 调试用：CHA_ACP_TRACE 指向文件时逐行记录与客户端往来的协议消息，默认关闭。
@@ -202,6 +204,7 @@ const PROGRESS_UPDATES = new Set([
 ])
 
 interface Running {
+  answer?: WorkBuddyAnswer
   timing: TurnTiming
   turn: AcpTurn
   sent: boolean
@@ -321,6 +324,7 @@ export class AcpServer {
     timingLog: JsonlLog | null = turnTimingLog,
     agyThreadPrefix = 'agy:acp:',
     historyOnly = false,
+    provider?: ManagedWorkBuddy,
   ) {
     this.timingLog = timingLog
     this.env = env
@@ -328,10 +332,14 @@ export class AcpServer {
     this.agyDeviceSocket = env.LITCH_DEVICE_SOCKET ?? ''
     this.agyThreadPrefix = agyThreadPrefix
     this.store = new AcpStore(home, historyOnly)
+    if (this.agentId === 'workbuddy' && !historyOnly) this.invalidateWorkBuddyCatalog()
     if (this.agentId === 'workbuddy')
       this.workbuddy = new WorkBuddyConfig({
         home,
         env,
+        ...(provider
+          ? { providerId: provider.providerId, modelIds: provider.models.map((m) => m.id) }
+          : {}),
         busy: () => this.accountBusy(),
         changed: () => this.accountChanged(),
         announce: (method, params, owner) => {
@@ -525,7 +533,12 @@ export class AcpServer {
       ...(this.agentId === 'agy' ? { account: () => this.agyCatalog?.account() ?? '' } : {}),
     })
     const generations = { value: 0 }
-    this.runtime = new AcpRuntime(home, events(this.agentId === 'agy'), env, generations)
+    this.runtime = new AcpRuntime(
+      home,
+      { ...events(this.agentId === 'agy'), ...(provider ? { provider } : {}) },
+      env,
+      generations,
+    )
     // 原生 run_command 继承进程环境，但不带会话号。同一账号的普通会话与经理树各共用一个进程。
     this.agyManaged =
       this.agentId === 'agy'
@@ -910,6 +923,7 @@ export class AcpServer {
 
   private agentNotification(method: string, params: any, agent: AgentHandle): void {
     if (method !== 'session/update') return
+    if (this.workbuddy && !this.runtime.isCurrentAccount(agent)) return
     const sessionId = typeof params?.sessionId === 'string' ? params.sessionId : null
     if (!sessionId) return
     if (PROGRESS_UPDATES.has(params.update?.sessionUpdate)) this.heardFrom(sessionId, agent)
@@ -954,6 +968,7 @@ export class AcpServer {
     const patch = update as any
     const running = live.running
     running?.timing.update(patch)
+    if (running?.sent) running.answer?.update(patch)
     if (
       this.agentId === 'agy' &&
       patch?.sessionUpdate === 'usage_update' &&
@@ -1243,11 +1258,20 @@ export class AcpServer {
    * 不换的话目录（新进程探测）给的是新账号的模型，会话（旧进程）却只认旧账号的，新建会话报“没有模型”
    */
   accountChanged(): void {
+    if (this.workbuddy) this.invalidateWorkBuddyCatalog()
     this.agyVerification.clear()
     this.agyCatalog?.invalidate()
     this.runtime.retire()
     this.agyManaged?.retire()
     this.agyIsolated?.retire()
+  }
+
+  private invalidateWorkBuddyCatalog() {
+    this.store.db.exec("DELETE FROM metadata WHERE scope='catalog'")
+    for (const live of [...this.live.values(), ...this.ephemeral.values()]) {
+      live.projection.configOptions = live.projection.models = live.projection.modes = null
+      live.pending.model = live.pending.effort = null
+    }
   }
 
   private noteAgyVerification(agent: AgentHandle, text: string): void {
@@ -1803,6 +1827,11 @@ export class AcpServer {
       projection.models = response.models
     if (response?.modes && Array.isArray(response.modes.availableModes))
       projection.modes = response.modes
+    if (this.workbuddy?.managed)
+      this.workbuddy.checkCatalog(
+        models(projection).map((m) => m.value),
+        currentModel(projection),
+      )
     if (Array.isArray(response?.availableCommands)) {
       projection.commands = response.availableCommands
       this.saveAgyCommands(live)
@@ -1879,6 +1908,7 @@ export class AcpServer {
       forkedFromId: null,
       ephemeral: true,
     })
+    if (this.workbuddy && !this.runtime.isCurrentAccount(agent)) return
     this.catalogFrom(live, response)
     if (live.projection.configOptions || live.projection.models || live.projection.modes)
       this.store.setMeta('catalog', '', {
@@ -2620,6 +2650,7 @@ export class AcpServer {
         const blocks = await prompt(agent)
         // 接上会话的这会儿被打断了：提示词不交
         if (running.stopped || projection.active !== turn) return
+        if (this.workbuddy?.managed) running.answer = new WorkBuddyAnswer()
         running.sent = true
         running.agent = agent
         running.prompt = this.ask(
@@ -2654,6 +2685,11 @@ export class AcpServer {
           if (running.prompt === current) break
         }
         endedNormally = response?.stopReason === 'end_turn'
+        if (endedNormally && !running.stopped && running.answer && !running.answer.complete())
+          throw new ProtocolError(
+            -32603,
+            'WorkBuddy 未确认回答完整，请检查服务商凭证、额度或网络后重试',
+          )
         if (projection.active === turn) {
           const compactError =
             announce &&
@@ -3069,6 +3105,8 @@ export class AcpServer {
     if (model && model !== currentModel(projection)) {
       const previousModel = currentModel(projection)
       await setModel(send, id, projection, model)
+      if (this.workbuddy?.managed && currentModel(projection) !== model)
+        throw new ProtocolError(-32602, 'WorkBuddy 未确认选中的模型')
       this.checkAgyContextModel(live, previousModel)
     }
     if (effort && effort !== currentEffort(projection))
@@ -3106,6 +3144,8 @@ export class AcpServer {
 
   /** 改设置：新授权要等原生设置成功；其他设置还没接上的等下一回合。 */
   async updateSettings(live: LiveThread, params: any): Promise<void> {
+    if (this.workbuddy && !live.projection.thread.ephemeral && !live.running)
+      await this.attach(live)
     this.applySettings(live, params, false)
     const id = live.projection.thread.id
     const agent = this.agyManaged ? this.currentAgyAgent(id) : this.agents.host(id).current()

@@ -17,6 +17,25 @@
     }
   },
   "undeclared": "没声明的连接收不到这两个通知，方法照样能调；登录的进展要靠再调 providers/read 才知道。",
+  "localControl": {
+    "description": "仅前台 start --ssh=off --managed-providers。启动标准输入为 ManagedProviderBootstrap（单个 JSON 对象，写完关闭），主控通过本机 ctl.sock 发送独立带 token 的 ManagedProviderRequest；绝不加入聚合面、引擎 RPC 或 MCP 方法。完整类型见 packages/protocol/src/managed-provider.mts。",
+    "version": 1,
+    "harnesses": ["codex", "workbuddy"],
+    "methods": [
+      "managedProvider.capabilities",
+      "managedProvider.status",
+      "managedProvider.configure",
+      "managedProvider.activate",
+      "managedProvider.rotate",
+      "managedProvider.deactivate"
+    ],
+    "rules": [
+      "先取 capabilities。旧版不支持则隐藏托管入口；不得把凭证降级写入设备设置。所有方法要求启动时的独立随机令牌（至少 32 字符），绝不写入日志。",
+      "status 返回 harness、providerId、active、revision、catalogVersion 和运行时 state。空槽修订号为 0，启动时已激活为 1。写请求必须带 expectedRevision；未改变的旧修订号返回 conflict。",
+      "configure 覆盖一个引擎的托管槽，activate:true 同步激活；已激活时更新立即换代。rotate 仅更新 credential。deactivate 恢复原账号与目录，activate 重新启用内存配置。进程退出后由宿主重新下发。",
+      "忙碌或无法确认空闲时返回 busy。写入后检查 state，启动失败不自动回退；需重试时先重新读取 status。既有会话下一轮会向新服务商发送历史。"
+    ]
+  },
   "rules": [
     "路由：litch/harness/* 都带 harness 参数，聚合面按它转给那个 harness 的引擎，harness 参数原样带过去（别的方法上它会被摘掉）；那个 harness 现在连不上时聚合面直接回 unavailable，不转；harness 不在这台设备上回 harness 扩展的 unknownHarness。litch/device/instructions/* 由设备进程自己做。",
     "通知：litch/harness/config/changed、litch/harness/auth/updated 只发给握手时在 capabilities.litchExtensions 里列了 harnessConfig 的连接，引擎发来的也在聚合面上按这一条拦；没声明的连接、官方桌面端、每个 harness 自己的入口上线上内容和以前逐字段相同。通知受 optOutNotificationMethods 约束。",

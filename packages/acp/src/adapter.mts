@@ -16,6 +16,7 @@ import { agentId, agentSpec, BACKGROUND_SHELL_AGENTS, resolveAgent } from './age
 import { AcpRuntime } from './runtime.mjs'
 import { AcpServer } from './server.mjs'
 import { runtimeInfo, versions } from './versions.mjs'
+import { readProductInput } from './workbuddy-product.mjs'
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2)
@@ -25,10 +26,14 @@ async function main(): Promise<void> {
     )
     return
   }
+  const provider =
+    args.includes('--managed-provider-stdin') && agentId() === 'workbuddy'
+      ? await readProductInput()
+      : undefined
   if (args[0] === '--runtime-info') {
     if (!isVersionAtLeast(process.versions.node, versions.node))
       throw new Error(`需要 Node >= ${versions.node}`)
-    await runtimeCheck()
+    await runtimeCheck(provider)
     return
   }
   if (args[0] === '--pty-self-check') {
@@ -48,7 +53,14 @@ async function main(): Promise<void> {
     listenIndex < 0 ? 'stdio://' : (args[listenIndex + 1] ?? 'stdio://'),
   )
   if (listen === 'off') return
-  const server = new AcpServer(resolve(agentSpec().home))
+  const server = new AcpServer(
+    resolve(agentSpec().home),
+    process.env,
+    undefined,
+    undefined,
+    false,
+    provider,
+  )
   let transport: Awaited<ReturnType<typeof startWebSocketTransport>>
   // 收场只做一遍：途中再被要求退出的（连接断了之后又来了结束信号）等的是同一遍，不半路退出。
   let closing: Promise<void> | null = null
@@ -81,9 +93,12 @@ async function main(): Promise<void> {
  * --runtime-info：起 agent 握一次手（只 initialize，不建会话、不发提示词），按它报的能力打出声明。
  * 没装、命令不对、协议版本不符都在这里报错（标准错误里的字样命令行的诊断要认，见 agent.mts、runtime.mts）。
  */
-async function runtimeCheck(): Promise<void> {
+async function runtimeCheck(
+  provider?: Awaited<ReturnType<typeof readProductInput>>,
+): Promise<void> {
   const id = agentId()
   const runtime = new AcpRuntime(resolve(agentSpec().home), {
+    ...(provider ? { provider } : {}),
     request: async () => null,
     notification: () => {},
     closed: () => {},

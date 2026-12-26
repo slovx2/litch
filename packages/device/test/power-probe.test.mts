@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { probePower } from '../src/power-probe.mjs'
+import { probePower, providerIdle } from '../src/power-probe.mjs'
 import type { Connector } from '../src/wire.mjs'
 
 function rig(answer: (method: string, params: Record<string, unknown>) => unknown) {
@@ -76,6 +76,42 @@ test('启动恢复完整分页已加载集合，第二页活动和后台均计�
     fake.calls.some((call) => call.method === 'thread/list'),
     false,
   )
+})
+
+test('托管换代：第二页活动、状态不可读、分页失败或 ACP 内存活动均不放行', async () => {
+  for (const kind of ['busy', 'unread', 'missing', 'idle', 'acp']) {
+    const fake = rig((method, p) => {
+      if (method === 'initialize') return {}
+      if (method === 'litch/internal/power/activity')
+        return { threads: [{ threadId: 'live', active: true, background: false }] }
+      if (method === 'thread/loaded/list') {
+        if (!p.cursor)
+          return { data: Array.from({ length: 100 }, (_, i) => String(i)), nextCursor: 'more' }
+        if (kind === 'missing') throw Error()
+        return { data: ['last'], nextCursor: null }
+      }
+      if (method !== 'thread/read' || (p.threadId === 'last' && kind === 'unread')) throw Error()
+      return {
+        thread: thread(
+          String(p.threadId),
+          p.threadId === 'last' && kind === 'busy' ? 'active' : 'idle',
+        ),
+      }
+    })
+    assert.equal(
+      await providerIdle(
+        {
+          id: kind === 'acp' ? 'workbuddy' : 'codex',
+          native: kind !== 'acp',
+          connect: fake.connect,
+          running: true,
+        },
+        1000,
+        'test',
+      ),
+      kind === 'idle',
+    )
+  }
 })
 
 test('原生后台接口不可用给unknown，已卸载会话不查询后台', async () => {

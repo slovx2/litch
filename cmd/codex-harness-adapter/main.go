@@ -17,6 +17,8 @@ import (
 )
 
 type configuration struct {
+	managedProviders          bool
+	providers                 *providerRegistry
 	harness, home, root, node string
 	port                      int
 	// 全部启动时各入口的 SSH 端口（--claude-port 等，按登记表的 portFlag），键是 harness 标识。
@@ -210,6 +212,14 @@ func run(ctx context.Context, args []string) error {
 	if marker != "" {
 		cfg.launch = append(cfg.launch, marker)
 	}
+	if cfg.managedProviders {
+		if command != "start" || cfg.detached || !cfg.sshDisabled || cfg.harness != "" {
+			return errors.New(tr("托管服务商只用于前台 start --ssh=off", "Managed providers require foreground start --ssh=off"))
+		}
+		if cfg.providers, err = readProviders(os.Stdin); err != nil {
+			return err
+		}
+	}
 	if cfg.localService && command != "device-start" {
 		return errors.New(tr("--local-service 只用于 device-start", "--local-service is only valid for device-start"))
 	}
@@ -297,6 +307,7 @@ func parseConfiguration(args []string) (configuration, error) {
 	flags.StringVar(&sshMode, "ssh", sshMode, tr("给 Codex 桌面端的内置 SSH 入口：on 或 off", "built-in SSH entries for the Codex desktop app: on or off"))
 	flags.BoolVar(&cfg.resumeAfterRestart, "resume-after-restart", false, tr("device-stop：为明确重启准备一次自动续跑", "device-stop: prepare one automatic continuation after a planned restart"))
 	flags.BoolVar(&cfg.ifIdle, "if-idle", false, tr("device-stop：有回合或终端在跑、有客户端连着时不停", "device-stop: leave the service alone while a turn or a terminal is running or a client is connected"))
+	flags.BoolVar(&cfg.managedProviders, "managed-providers", false, tr("从标准输入读取本地主控授权和托管服务商", "Read local controller authorization and managed providers from stdin"))
 	flags.BoolVar(&cfg.detached, "detached", false, tr("内部使用：device-start 拉起常驻服务时带上", "internal: set by device-start on the service it launches"))
 	flags.BoolVar(&cfg.localService, "local-service", false, tr("device-start：将该服务登记为本机设备并启用本机电源设置", "device-start: register this service as local and make local power settings available"))
 	directWsFlags := registerDirectWsFlags(flags)
@@ -510,6 +521,15 @@ func (c configuration) baseEnvironment() []string {
 	values[logDirEnvironment] = c.harnessLogDirectory()
 	if c.native() {
 		values = map[string]string{}
+		if c.providers != nil {
+			values["CODEX_HOME"] = c.privateCodexHome()
+		}
+	}
+	if c.providers != nil && c.harness == "workbuddy" {
+		home := filepath.Join(c.directory(), "private")
+		values["HOME"], values["USERPROFILE"] = home, home
+		values["CODEBUDDY_CONFIG_DIR"] = filepath.Join(home, ".codebuddy")
+		values["CODEBUDDY_CODE_CONFIG_DIR"] = filepath.Join(home, ".codebuddy-code")
 	}
 	// 设备服务的套接字：harness 跑的命令继承得到，litch-machine 靠它找到不在默认状态目录下的服务。
 	// 原生 codex 也给（它没有别的固定变量，这一个不碰它的数据），它的 shell 命令照它的环境策略继承

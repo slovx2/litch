@@ -20,7 +20,10 @@ func TestCodexListensOnUnixSocketOnWindows(t *testing.T) {
 	if got := codexSocketPath(cfg); got != want {
 		t.Fatalf("套接字应在 %s，得到 %s", want, got)
 	}
-	command := codexCommand(cfg, `C:\codex\codex.exe`)
+	command, err := codexCommand(cfg, `C:\codex\codex.exe`)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !slices.Equal(command.Args[1:], []string{"app-server", "--listen", "unix://" + want}) {
 		t.Fatalf("起 app-server 的参数不对: %q", command.Args)
 	}
