@@ -138,7 +138,7 @@ func (c configuration) forHarness(id string) configuration {
 	entry := c
 	entry.port = c.settings.integer(sshPortKey(id), c.defaultPort(id))
 	entry.harness = id
-	entry.sshDisabled = !hasSSHEntry(id) || !c.settings.boolean(sshEnabledKey(id), !c.sshDisabled)
+	entry.sshDisabled = c.providers != nil || !hasSSHEntry(id) || !c.settings.boolean(sshEnabledKey(id), !c.sshDisabled)
 	entry.settingsEnv = c.harnessEnvironment(id)
 	return entry
 }

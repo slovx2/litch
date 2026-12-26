@@ -132,6 +132,7 @@ import { instructionsCall } from './instructions.mjs'
 import { listThreads } from './list-threads.mjs'
 import { type LoopWatch, rpcLoopOperation } from './loop-watch.mjs'
 import type { DeviceMachineApprovals } from './machine-approvals.mjs'
+import { managedCodexInput } from './managed-provider.mjs'
 import { type DeviceManagement, MANAGEMENT_PREFIX } from './management.mjs'
 import { type DeviceManagers, managerResetProjection } from './manager.mjs'
 import { projectLegacyManagerChat } from './manager-chat.mjs'
@@ -816,6 +817,7 @@ export class ClientSession implements ClientToolPeer {
       })
     }
     if (this.state !== 'ready') throw new ProtocolError(-32600, 'Not initialized')
+    if (method.startsWith('managedProvider.')) throw new ProtocolError(-32601, 'Method not found')
     if (method === THREAD_READ_STATE.list || method === THREAD_READ_STATE.mark) {
       if (!this.declared.has(EXTENSION.threadReadState) || !this.host.readStates)
         throw new ProtocolError(-32601, 'Method not found')
@@ -1252,6 +1254,16 @@ export class ClientSession implements ClientToolPeer {
           `${harness} 现在不可用：${link.failure.message}`,
           `${harness} is not available right now`,
         ),
+      )
+    if (
+      harness === 'codex' &&
+      this.host.harnesses().find((h) => h.id === harness)?.managed?.provider?.id &&
+      /^litch\/harness\/(providers|models|auth|mcp|config)\/(?!read$)/.test(method)
+    )
+      throw new HarnessConfigError(
+        'readOnly',
+        harness,
+        text('请在宿主中切换托管服务商', 'Switch managed providers in the host.'),
       )
     const translator = this.translator(link)
     if (!translator) return this.forward(link, id, method, frame, raw, true)
@@ -1733,12 +1745,24 @@ export class ClientSession implements ClientToolPeer {
     const send = (
       ready: Record<string, unknown> | null,
     ): typeof HANDLED | Promise<typeof HANDLED> => {
+      if (ready && link.dialect === NATIVE_CODEX_DIALECT)
+        ready = managedCodexInput(
+          this.host.harnesses().find((h) => h.id === link.harness)?.managed?.provider,
+          method,
+          ready,
+        )
       const threadId = typeof ready?.threadId === 'string' ? ready.threadId : null
       if (threadId && method === 'turn/start') {
         const token = this.host.restart?.input(link.harness, threadId)
         if (token) afterwards.push((result) => this.host.restart?.accepted(threadId, token, result))
       } else if (
-        ['turn/steer', 'thread/resume'].includes(method) &&
+        [
+          'turn/steer',
+          'thread/resume',
+          'thread/queue/add',
+          'thread/queue/start',
+          'thread/compact/start',
+        ].includes(method) &&
         this.host.restart?.blocked(link.harness, threadId ?? undefined)
       ) {
         throw new DeviceError('sessionRecovering', '设备正在重启或恢复此会话，请稍后重试', {

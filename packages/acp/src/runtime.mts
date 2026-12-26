@@ -2,6 +2,7 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import type { ManagedWorkBuddy } from '../../protocol/src/managed-provider.mjs'
 import { AGY_ACP_SHELL_ENVIRONMENT } from '../../shared/src/device-github-environment.mjs'
 import { takeLogDir } from '../../shared/src/log-file.mjs'
 import { type ResolvedAgent, resolveAgent, workbuddyBuild } from './agent.mjs'
@@ -15,6 +16,7 @@ import {
 import { type AgentCapabilities, capabilitiesOf } from './declaration.mjs'
 import { threadHookEnv } from './thread-hook-settings.mjs'
 import { versions } from './versions.mjs'
+import { managedEnvironment, prepareProduct } from './workbuddy-product.mjs'
 import { workbuddyEnvironment } from './workbuddy-profile.mjs'
 
 export interface AgentHandle {
@@ -29,6 +31,7 @@ export interface AgentHandle {
 }
 
 export interface RuntimeEvents {
+  provider?: ManagedWorkBuddy
   requestTiming?(
     id: string | number,
     method: string,
@@ -178,9 +181,12 @@ export class AcpRuntime {
     this.startedAccount = this.events.account?.()
     // 和适配器同一个进程组：适配器被强杀时，命令行给整组发的信号也送到 agent
     // Gemini、Qwen 的工具前钩子：已注入的会话的 shell 命令带上会话号（thread-hook-settings.mts）
-    const env = workbuddy
-      ? workbuddyEnvironment(this.home, this.env)
-      : { ...this.env, ...threadHookEnv(resolved.spec.id, this.env, this.home) }
+    const provider = workbuddy ? this.events.provider : undefined
+    const env = provider
+      ? managedEnvironment(this.env)
+      : workbuddy
+        ? workbuddyEnvironment(this.home, this.env)
+        : { ...this.env, ...threadHookEnv(resolved.spec.id, this.env, this.home) }
     // agy 自己起的 shell 没有会话号，范围由所在的 ACP 进程决定。
     if (resolved.spec.id === 'agy')
       env[AGY_ACP_SHELL_ENVIRONMENT] = this.managedAgyShell ? '1' : 'host'
@@ -198,11 +204,20 @@ export class AcpRuntime {
       args.push(...profileArgs, '--include-default-customizations=false', '--sandbox')
     }
     const verify = this.events.beforeStart?.()
-    const child = spawn(command, args, {
-      cwd: this.home,
-      env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    })
+    if (provider && resolved.spec.source.args === 'env' && resolved.spec.args.length)
+      throw new Error('托管 WorkBuddy 不接受额外启动参数')
+    const product = provider ? prepareProduct(this.home, resolved.cli, provider) : null
+    let child: ChildProcess
+    try {
+      child = spawn(command, [...args, ...(product?.args ?? [])], {
+        cwd: this.home,
+        env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
+    } catch (error) {
+      product?.cleanup()
+      throw error
+    }
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', (chunk: string) => {
       if (workbuddy) return
@@ -241,29 +256,33 @@ export class AcpRuntime {
     })
     let response: any
     try {
-      response = await Promise.race([
-        connection.request(
-          'initialize',
-          {
-            protocolVersion: versions.acpProtocol,
-            clientCapabilities: {
-              ...(!this.catalogOnly &&
-                !this.isolatedProfile && {
-                  fs: { readTextFile: true, writeTextFile: true },
-                  terminal: true,
-                  elicitation: { form: {}, url: {} },
-                  subagents: {},
-                }),
-              session: { configOptions: { boolean: {} } },
+      try {
+        response = await Promise.race([
+          connection.request(
+            'initialize',
+            {
+              protocolVersion: versions.acpProtocol,
+              clientCapabilities: {
+                ...(!this.catalogOnly &&
+                  !this.isolatedProfile && {
+                    fs: { readTextFile: true, writeTextFile: true },
+                    terminal: true,
+                    elicitation: { form: {}, url: {} },
+                    subagents: {},
+                  }),
+                session: { configOptions: { boolean: {} } },
+              },
+              clientInfo: { name: 'litch', title: 'Litch', version: versions.adapter },
             },
-            clientInfo: { name: 'litch', title: 'Litch', version: versions.adapter },
-          },
-          this.catalogOnly ? 12_000 : INITIALIZE_TIMEOUT_MS,
-        ),
-        ended.then((error) => {
-          throw error
-        }),
-      ])
+            this.catalogOnly ? 12_000 : INITIALIZE_TIMEOUT_MS,
+          ),
+          ended.then((error) => {
+            throw error
+          }),
+        ])
+      } finally {
+        product?.cleanup()
+      }
     } catch (error) {
       child.kill('SIGKILL')
       if (workbuddy)

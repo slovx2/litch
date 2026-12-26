@@ -207,6 +207,10 @@ func inspectCodex(ctx context.Context, c configuration) (path, version string, e
 func codexCommand(c configuration, path string) *exec.Cmd {
 	process := hostCLICommand(context.Background(), path, c.environment(), "app-server", "--listen", "unix://"+codexSocketPath(c))
 	process.Env = c.agentEnvironment()
+	if e := c.providers.entry(nativeCodex); e.active {
+		process.Env = append(process.Env, managedCodexKey+"="+e.provider.Credential)
+		process.Args = append(process.Args, "-c", `shell_environment_policy.exclude=["`+managedCodexKey+`"]`)
+	}
 	if home, err := os.UserHomeDir(); err == nil {
 		process.Dir = home
 	}

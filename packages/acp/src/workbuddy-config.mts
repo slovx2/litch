@@ -21,6 +21,8 @@ import {
 import { providers, requireVersion, setProvider } from './workbuddy-providers.mjs'
 
 interface Host {
+  providerId?: string
+  modelIds?: string[]
   home: string
   env: NodeJS.ProcessEnv
   busy(): boolean
@@ -61,7 +63,22 @@ export class WorkBuddyConfig {
   private current() {
     return snapshot(this.host.home, this.host.env)
   }
+  get managed() {
+    return !!this.host.providerId
+  }
+  checkCatalog(ids: string[], current: string | null) {
+    const allowed = this.host.modelIds
+    if (
+      !allowed ||
+      !current ||
+      !ids.includes(current) ||
+      ids.length !== allowed.length ||
+      !allowed.every((id) => ids.includes(id))
+    )
+      invalid()
+  }
   signedIn() {
+    if (this.managed) return true
     const s = this.current()
     return s.auth(s.active).signedIn
   }
@@ -73,6 +90,30 @@ export class WorkBuddyConfig {
   async request(peer: RpcPeer, method: string, p: any): Promise<unknown> {
     try {
       if (p.harness !== official) invalid()
+      if (this.host.providerId) {
+        const id = this.host.providerId
+        if (method === M.providersRead)
+          return {
+            version: id,
+            switchable: false,
+            templates: [],
+            providers: [
+              {
+                id,
+                kind: 'builtin',
+                title: text(id, id),
+                active: true,
+                canLogout: false,
+                methods: [],
+                auth: { signedIn: true, kind: 'env', label: null },
+              },
+            ],
+          }
+        throw new WorkBuddyError(
+          'readOnly',
+          text('请在宿主中切换托管服务商', 'Switch managed providers in the host.'),
+        )
+      }
       if (method === M.authCancel || method === M.authContinue) {
         const attempt = this.attempt
         if (!attempt || attempt.id !== p.attemptId || attempt.owner !== peer.id) throw missing()

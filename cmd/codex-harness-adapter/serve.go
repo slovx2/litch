@@ -40,6 +40,11 @@ func prepareRuntime(ctx context.Context, c configuration) (process *exec.Cmd, ve
 	if c.native() {
 		// 上一次的服务被强杀时留下的 app-server 先收掉，不然新的起不来（native_codex_unix.go）
 		reapCodexOrphan(c)
+		if c.providers != nil {
+			if err := c.configureManagedCodex(); err != nil {
+				return nil, "", nil, plainFailure(both("无法写入隔离 Codex 配置或模型目录", "Cannot prepare the isolated Codex configuration or catalog"))
+			}
+		}
 		path, actual, err := inspectCodex(ctx, c)
 		if err != nil {
 			return nil, "", nil, err
@@ -52,6 +57,7 @@ func prepareRuntime(ctx context.Context, c configuration) (process *exec.Cmd, ve
 	}
 	process = exec.Command(c.node, c.adapter(), "app-server", "--listen", hostplatform.ListenURL(c.socket()))
 	process.Env = c.agentEnvironment()
+	c.workBuddyInput(process)
 	return process, info.ProtocolVersion + " (codex-harness-adapter-" + c.harness + ")", selectedHarnessCLI(c, info.CLIPath, info.CLIBuild), nil
 }
 
@@ -113,6 +119,9 @@ func serveRuntime(ctx context.Context, c configuration, autoInit bool, stage *st
 	// 按本轮起点读取固定的传输错误，避免把上一次启动失败当成本次原因。
 	logOffset, _ := log.Seek(0, io.SeekEnd)
 	process.Stdout, process.Stderr = log, log
+	if c.providers.entry(c.harness).active {
+		process.Stdout, process.Stderr = io.Discard, io.Discard
+	}
 	runtimeFailure := func(kind string, message bilingual, cause error) error {
 		message = runtimeFailureText(c, log.Name(), logOffset, message, cause)
 		fmt.Fprintf(log, "\n%s: %v\n", message, cause)
@@ -144,7 +153,7 @@ func serveRuntime(ctx context.Context, c configuration, autoInit bool, stage *st
 	defer closeGroup()
 	done := make(chan struct{})
 	var waitErr error
-	go func() { waitErr = process.Wait(); close(done) }()
+	go func() { waitErr = process.Wait(); c.cleanupWorkBuddyInput(process); close(done) }()
 	defer func() {
 		if err := stopRuntimeProcess(process, done, closeGroup, trackErr == nil, runtimeStopGrace, log); err != nil {
 			failure := fmt.Errorf(tr("未能确认引擎进程 %d 已退出: %w", "could not confirm that engine process %d exited: %w"), process.Process.Pid, err)

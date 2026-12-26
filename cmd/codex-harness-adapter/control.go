@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -45,6 +46,7 @@ var controlWriteTimeout = 10 * time.Second
 
 // 对面发来的一行。带 reply 的是它在答这一层问的事（ask），别的是它的请求。
 type controlRequest struct {
+	Token  string          `json:"token"`
 	ID     json.RawMessage `json:"id"`
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`
@@ -297,12 +299,16 @@ func (s *controlServer) serve(connection net.Conn) {
 			began := time.Now()
 			var result any
 			var failure *controlError
-			if (request.Method == "power.activity" || request.Method == "power.remoteActivity") && s.power != nil {
+			if strings.HasPrefix(request.Method, "managedProvider.") {
+				result, failure = s.providerControl(connection, request)
+			} else if (request.Method == "power.activity" || request.Method == "power.remoteActivity") && s.power != nil {
 				result, failure = s.handlePowerActivity(request.Method, request.Params, connection)
 			} else {
 				result, failure = s.handle(request.Method, request.Params)
 			}
-			s.record(request, began, failure)
+			if !strings.HasPrefix(request.Method, "managedProvider.") {
+				s.record(request, began, failure)
+			}
 			if request.Method == "settings.write" || request.Method == "harness.apply" || request.Method == "power.registerLocal" {
 				// 应答之前先把现状送到：设备进程拿手上最新的 state 当这次请求的结果，不用猜后面还有没有一条。
 				s.publish()
@@ -387,6 +393,15 @@ func (s *controlServer) handle(method string, params json.RawMessage) (any, *con
 		}
 		if request.ExpectedVersion == nil {
 			return nil, &controlError{Reason: "invalid", Text: both("写入要带 expectedVersion", "A write needs expectedVersion")}
+		}
+		if s.c.providers != nil {
+			for _, edit := range request.Edits {
+				for _, id := range []string{nativeCodex, "workbuddy"} {
+					if edit.Key == cliPathKey(id) || edit.Key == envKey(id) {
+						return nil, providerError("unavailable")
+					}
+				}
+			}
 		}
 		changed, fresh, problem, err := s.manager.write(*request.ExpectedVersion, request.Edits)
 		if err != nil {

@@ -124,7 +124,10 @@ export async function control(s: AcpServer, method: string, params: any): Promis
   if (!['litch/acp/config/read', 'litch/acp/config/set'].includes(method))
     throw new ProtocolError(-32601, `未知 ACP 控制方法 ${method}`)
   const live = await s.load(requiredString(params.threadId, 'threadId'))
-  if (method.endsWith('/read')) return { configOptions: live.projection.configOptions ?? [] }
+  if (method.endsWith('/read')) {
+    if (s.workbuddy && !live.running && !live.projection.thread.ephemeral) await s.attach(live)
+    return { configOptions: live.projection.configOptions ?? [] }
+  }
   if (live.running) throw new ProtocolError(-32004, 'ACP 配置在回合结束后才能修改')
   await s.attach(live)
   const configId = requiredString(params.configId, 'configId')

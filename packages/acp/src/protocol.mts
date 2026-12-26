@@ -255,11 +255,17 @@ export async function dispatch(s: AcpServer, peer: RpcPeer, method: string, p: a
       return { data: models(s), nextCursor: null }
     }
     case 'config/read': {
+      if (s.workbuddy?.managed && !s.latestCatalog()) await s.warmCatalog()
       const catalog =
         s.agentId === 'agy'
           ? (await s.freshAgyCatalog().catch(() => null))?.catalog
           : s.latestCatalog()
       const saved = s.store.getMeta('config', 'defaults') ?? {}
+      if (s.workbuddy && catalog) {
+        if (!modelChoices(catalog).some((entry) => entry.value === saved.model)) delete saved.model
+        if (!efforts(catalog).some((entry) => entry.value === saved.model_reasoning_effort))
+          delete saved.model_reasoning_effort
+      }
       return {
         config: {
           model: saved.model ?? (catalog ? currentModel(catalog) : null),
@@ -343,11 +349,13 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
       const { thread } = live.projection
       s.subscribe(peer, thread.id)
       // 记着的模型、强度这个 agent 已经不给了（升级改名、换账号）：用它的默认建，告诉用户一声
+      if (s.workbuddy?.managed && (p.model || p.config?.model))
+        s.applySettings(live, { model: p.model ?? p.config?.model }, false)
       const fallback = s.dropUnavailable(live, selection)
       // 桌面可能带着别的引擎的模型名新建；允许回退时不认识的值不管，用 agent 的默认
       s.applySettings(live, selection, p.allowProviderModelFallback === true)
       await s.updateSettings(live, {}).catch((error) => {
-        if (p.allowProviderModelFallback !== true) throw error
+        if (s.workbuddy?.managed || p.allowProviderModelFallback !== true) throw error
       })
       if (p.projectId) s.projects.assignThread(thread.id, p.projectId)
       const resolved = settings(s, live)
@@ -405,6 +413,15 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
         return withBackground(s.report, peer.id, {
           thread: envelope(s, thread, p.includeTurns === false ? [] : turns),
         })
+      if (
+        s.workbuddy &&
+        !thread.ephemeral &&
+        !live.running &&
+        !s.store.getMeta('thread', thread.id)?.parentThreadId
+      )
+        await s.attach(live)
+      if (s.workbuddy?.managed && !thread.ephemeral && (p.model || p.config?.model))
+        await s.updateSettings(live, { model: p.model ?? p.config?.model })
       s.subscribe(peer, thread.id)
       const resumed = settings(s, live)
       if (p.excludeTurns === true) resumed.thread.turns = []
@@ -456,8 +473,11 @@ async function threads(s: AcpServer, peer: RpcPeer, method: string, p: any): Pro
             : 'notLoaded',
       }
     }
-    case 'turn/start':
-      return { turn: s.start(peer, await s.load(requiredString(p.threadId, 'threadId')), p) }
+    case 'turn/start': {
+      const live = await s.load(requiredString(p.threadId, 'threadId'))
+      if (s.workbuddy && !live.projection.thread.ephemeral && !live.running) await s.attach(live)
+      return { turn: s.start(peer, live, p) }
+    }
     case 'turn/interrupt':
       await s.interrupt(requiredString(p.threadId, 'threadId'))
       return {}

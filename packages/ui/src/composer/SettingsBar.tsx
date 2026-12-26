@@ -194,6 +194,7 @@ const PERMISSION_TEXT: Record<string, { title: MessageKey; note: MessageKey }> =
 }
 
 interface SettingsBarProps {
+  showSpeedControl?: boolean
   projectPermission?: ProjectPermissionController | undefined
   deviceId?: string | undefined
   harness?: string | undefined
@@ -210,6 +211,7 @@ const FAST_SPEEDS = new Set(['priority', 'fast'])
 
 /** 输入区底栏：模型、强度、速度、权限预设、计划模式。可选值全部来自设备，这里只管显示 */
 export function SettingsBar({
+  showSpeedControl = true,
   options,
   settings,
   fresh,
@@ -316,7 +318,7 @@ export function SettingsBar({
           onPick={(effort) => onChange({ effort })}
         />
       ) : null}
-      {model && model.speeds.length > 0 ? (
+      {showSpeedControl && model && model.speeds.length > 0 ? (
         <Picker
           kind="speed"
           label={t('composer.speed')}

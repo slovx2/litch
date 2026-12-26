@@ -42,6 +42,8 @@ export interface ChatSurfaceProps extends ChatSession {
   profile?: 'consumer' | 'developer'
   /** 正在运行时立即插话或先排队。不能插话时仍由核心排队。 */
   sendMode?: 'now' | 'queue'
+  /** 仅控制速度选择器，不改变模型默认档。 */
+  showSpeedControl?: boolean
   locale?: string
   theme?: 'light' | 'dark'
   className?: string
@@ -64,6 +66,7 @@ export function ChatSurface({
   host = emptyHost,
   profile = 'consumer',
   sendMode,
+  showSpeedControl = true,
   locale = 'en',
   theme,
   translate,
@@ -95,7 +98,18 @@ export function ChatSurface({
         {root && (
           <Conversation
             key={JSON.stringify([deviceId, sessionId])}
-            {...{ root, deviceId, sessionId, host, profile, theme, sendMode, translate, locale }}
+            {...{
+              root,
+              deviceId,
+              sessionId,
+              host,
+              profile,
+              theme,
+              sendMode,
+              showSpeedControl,
+              translate,
+              locale,
+            }}
           />
         )}
       </div>
@@ -111,6 +125,7 @@ function Conversation({
   profile,
   theme,
   sendMode,
+  showSpeedControl,
   translate,
   locale,
 }: ChatSession & {
@@ -119,6 +134,7 @@ function Conversation({
   profile: NonNullable<ChatSurfaceProps['profile']>
   theme: ChatSurfaceProps['theme']
   sendMode: ChatSurfaceProps['sendMode']
+  showSpeedControl: boolean
   translate: ChatSurfaceProps['translate']
   locale: string
 }) {
@@ -130,13 +146,14 @@ function Conversation({
       profile,
       theme,
       sendMode,
+      showSpeedControl,
       t: translator(
         /^zh(?:-|$)/i.test(locale) ? 'zh-CN' : 'en',
         translate && ((key, args, fallback) => translate(key, args, fallback, locale)),
       ),
       openFile: host.onOpenLocalFile ?? setFile,
     }),
-    [root, host, profile, theme, sendMode, translate, locale],
+    [root, host, profile, theme, sendMode, showSpeedControl, translate, locale],
   )
   return (
     <EmbedContext.Provider value={embed}>

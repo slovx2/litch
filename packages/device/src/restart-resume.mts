@@ -35,6 +35,7 @@ export interface RestartHost {
 /** 只消费明确重启前准备的票；普通启动、断线、进程崩溃不从历史猜恢复意图。 */
 export class RestartResume {
   private readonly host: RestartHost
+  private readonly providers = new Set<string>()
   private readonly scopes = new Set<string>()
   private readonly restoring = new Set<string>()
   private readonly links = new Set<EngineLink>()
@@ -63,8 +64,20 @@ export class RestartResume {
     return this.restoring.has(threadId) || this.host.store.pending(threadId)
   }
 
+  // 先封住调度和客户端两条输入路径，再问旧进程忙闲；不能调用 prepare 打断正在执行的回合。
+  holdProvider(harness: string): boolean {
+    if (this.closed || this.blocked(harness)) return false
+    this.providers.add(harness)
+    return true
+  }
+
+  releaseProvider(harness: string) {
+    this.providers.delete(harness)
+  }
+
   blocked(harness: string, threadId?: string): boolean {
     return (
+      this.providers.has(harness) ||
       this.scopes.has('*') ||
       this.scopes.has(harness) ||
       (threadId !== undefined && this.pending(threadId))
@@ -202,6 +215,7 @@ export class RestartResume {
     if (
       this.closed ||
       this.scopes.has('*') ||
+      (harness ? this.providers.has(harness) : this.providers.size > 0) ||
       this.scopes.has(scope) ||
       (!harness && this.scopes.size > 0)
     )

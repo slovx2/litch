@@ -107,6 +107,14 @@ try {
       for (const kind of ['model', 'effort', 'permission']) {
         await wait(`!!document.querySelector('.cmp .pick[data-kind="${kind}"]')`)
       }
+      const speed = 'document.querySelector(".cmp .pick[data-kind=speed]")'
+      await wait(`!!${speed}`)
+      const initial = await read(`${speed}.textContent`)
+      await read('probe.render("consumer", false)')
+      await wait(`!${speed}`)
+      await read('probe.render("consumer", true)')
+      await wait(`!!${speed}`)
+      assert.equal(await read(`${speed}.textContent`), initial)
       assert.ok(await read('!!document.querySelector(".cmp [data-act=attach]")'))
       assert.deepEqual(
         await read(`[document.documentElement.lang,document.documentElement.dataset.theme,

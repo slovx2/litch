@@ -135,6 +135,7 @@ func (m *harnessManager) wanted(id string) (bool, string, bilingual) {
 	}
 	spec, entry := specOf(id), m.base.forHarness(id)
 	switch {
+	case m.base.providers.entry(id).active:
 	case m.base.harness == id:
 	case m.base.harness != "":
 		return false, stateDisabled, both(

@@ -8,6 +8,7 @@ interface Embed {
   host: ChatHost
   profile: NonNullable<ChatSurfaceProps['profile']>
   theme: ChatSurfaceProps['theme']
+  showSpeedControl: boolean
   sendMode: ChatSurfaceProps['sendMode']
   t: Translator
   openFile(file: FileTarget): void

@@ -100,6 +100,7 @@ import { deviceInfo, deviceVersion, HarnessCatalog } from './harness-info.mjs'
 import { WorkspaceImporter } from './importer.mjs'
 import type { LoopWatch } from './loop-watch.mjs'
 import { DeviceMachineApprovals } from './machine-approvals.mjs'
+import { managedCodexInput } from './managed-provider.mjs'
 import { DeviceManagement } from './management.mjs'
 import { DeviceManagers } from './manager.mjs'
 import { managerNow } from './manager-store.mjs'
@@ -1387,8 +1388,15 @@ export class DeviceServer {
   /** 设备设置里 `harness.<id>.env` 填了哪些变量名（值是密钥的读不到，名字够了） */
   private harnessEnvNames(harness: string): string[] {
     const entries = this.control?.state?.snapshot.values[`harness.${harness}.env`]
-    if (!Array.isArray(entries)) return []
-    return entries.flatMap((entry) => (typeof entry?.name === 'string' ? [entry.name] : []))
+    const names = Array.isArray(entries)
+      ? entries.flatMap((entry) => (typeof entry?.name === 'string' ? [entry.name] : []))
+      : []
+    if (
+      harness === 'codex' &&
+      this.control?.state?.harnesses.find((h) => h.id === harness)?.provider?.id
+    )
+      names.push('LITCH_MANAGED_API_KEY')
+    return names
   }
 
   /** 设置里“会话编排”开着没有。没有设置功能（没有主进程在管）时按开着算 */
@@ -1519,6 +1527,18 @@ export class DeviceServer {
 
   /** 主进程经控制通道来问一件事。现在只有一件：忙不忙 */
   private asked(method: string): Promise<unknown> {
+    const provider = /^provider\.(prepare|release)\.(codex|workbuddy)$/.exec(method)
+    if (provider?.[2]) {
+      const id = provider[2]
+      if (provider[1] === 'release') {
+        this.restart.releaseProvider(id)
+        for (const part of ['models', 'providers', 'config'] as const)
+          this.host.harnessConfigChanged({ harness: id, part })
+        return Promise.resolve(true)
+      }
+      if (!this.restart.holdProvider(id)) return Promise.resolve(false)
+      return this.busy(id).then((busy) => !busy)
+    }
     if (method === ACTIVITY_METHOD) return this.activity()
     if (method === 'restart.prepare') return this.restart.prepare()
     if (method === 'restart.cancel') {
@@ -1833,6 +1853,12 @@ export class DeviceServer {
     link.request = async (method, params, options) => {
       if (this.closed)
         throw new EngineUnavailable(link.harness, 'the device service is shutting down')
+      if (link.native && isObject(params))
+        params = managedCodexInput(
+          this.control?.state?.harnesses.find((h) => h.id === link.harness)?.provider,
+          method,
+          params,
+        )
       const restrictedStart =
         method === 'thread/start' && isObject(params) && RESTRICTED_SESSION_FIELD in params
       this.managers.resets.checkInternalInput(method, params)
