@@ -38,6 +38,7 @@ import {
   parseSessionEvent,
   SESSION_TREE_LIMITS,
   SESSION_TREE_NOTIFICATION,
+  type SessionEvent,
   type SessionEventNote,
   type SessionLineage,
   type SessionProposal,
@@ -649,6 +650,10 @@ export class SessionTree {
     return input
   }
 
+  private reportText(threadId: string, event: SessionEvent) {
+    return formatSessionEvent(event, undefined, this.managers?.lines.managerFor(threadId)?.profile)
+  }
+
   private reportResultHints(threadId: string, notes: readonly SessionEventNote[]) {
     const owner = this.managers
     const manager = owner?.store.forThread(threadId)
@@ -699,7 +704,7 @@ export class SessionTree {
     const hints =
       fromReport && event?.notes.length ? this.reportResultHints(params.threadId, event.notes) : []
     if (!records.length && !hints.length) return null
-    const prefix = formatSessionEvent({
+    const prefix = this.reportText(params.threadId, {
       ...(event ?? { kind: 'notes', notes: [] }),
       ...(records.length ? { questionSettlements: records } : {}),
       ...(hints.length ? { externalResultReplies: hints } : {}),
@@ -1026,7 +1031,11 @@ export class SessionTree {
     if (!this.host.enabled() || !this.host.wrapUp() || !this.host.wrapUpReminder()) return false
     // 避免只为提醒再跑一次可能需要人工审批的 ACP prompt。
     if (harness === 'agy' && threadId.startsWith('agy:acp:')) return false
-    return this.host.taskCards(harness) && this.hasWrapUp(threadId)
+    return (
+      this.host.taskCards(harness) &&
+      this.hasWrapUp(threadId) &&
+      this.managers?.lines.managerFor(threadId)?.profile !== 'assistant'
+    )
   }
 
   /** 有提醒在等、会话闲着：替它开一个 kind=remind 的回合 */
@@ -1572,7 +1581,7 @@ export class SessionTree {
       this.notesChanged(parentId)
       return
     }
-    const text = formatSessionEvent({
+    const text = this.reportText(parentId, {
       kind: 'notes',
       notes: current,
     })
@@ -1869,7 +1878,7 @@ export class SessionTree {
     }
     // 读历史期间模型可能关掉开关；用户点“立即处理”仍然绕过自动唤醒限制。
     if (automatic && (!this.enabledFor(parentId) || !this.hasWakeNote(parentId))) return false
-    const text = formatSessionEvent({
+    const text = this.reportText(parentId, {
       kind: 'wake',
       ...(pendingQuestions.length ? { pendingQuestions } : {}),
       notes: current,
@@ -2059,7 +2068,7 @@ export class SessionTree {
     this.notesChanged(threadId)
     const current = latestPerSession(notes).flatMap((note) => this.pendingNote(note))
     if (current.length === 0) return null
-    const event = formatSessionEvent({
+    const event = this.reportText(threadId, {
       kind: 'notes',
       notes: current,
     })

@@ -5,6 +5,48 @@ import { CODEX_WAIT_RULE } from './native-background-wake.mjs'
 
 /** 经理规则末尾记设置的注释的开头（设备 manager-rules.mts 写、读） */
 export const MANAGER_SETTINGS_MARK = '\n<!-- litch-manager-settings: '
+/** 临时旁问没有可重拼的经理设置；各引擎与设备共用这个受限角色标识。 */
+export const ASSISTANT_QUESTION_RULE = 'WakeQora 私人助手事项答疑。'
+
+export function recordedManagerSettings(text: string): unknown {
+  const at = text.lastIndexOf(MANAGER_SETTINGS_MARK)
+  if (at < 0 || !text.endsWith(' -->')) return null
+  try {
+    return JSON.parse(text.slice(at + MANAGER_SETTINGS_MARK.length, -4))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 私人助手只下发设备标记的角色和子任务规则，避免各入口重新拼入英文标题及常驻工具的通用提示。
+ * 工具列表、参数和执行权限仍走各自的原路径。原生入口传已提取的命名空间，其余传动态工具。
+ */
+export function assistantInstructions(raw: unknown): string | null {
+  if (!Array.isArray(raw)) return null
+  const sections = new Map<string, string>()
+  for (const spec of raw) {
+    if (
+      (spec?.name !== 'litch_manager' && spec?.name !== 'litch_sessions') ||
+      typeof spec.instructions !== 'string'
+    )
+      continue
+    if (spec.name === 'litch_manager' && spec.instructions.startsWith(ASSISTANT_QUESTION_RULE))
+      return spec.instructions
+    const settings = recordedManagerSettings(spec.instructions)
+    if (
+      settings &&
+      typeof settings === 'object' &&
+      'profile' in settings &&
+      settings.profile === 'assistant'
+    )
+      sections.set(spec.name, withoutSettingsComment(spec.instructions).trim())
+  }
+  return (
+    [sections.get('litch_manager'), sections.get('litch_sessions')].filter(Boolean).join('\n\n') ||
+    null
+  )
+}
 
 /**
  * 去掉规则末尾的经理设置注释。设备只从记下的命名空间规则原文里解析它（manager-rules.mts 的 ruleSettings），

@@ -13,6 +13,7 @@ import {
   isIdleCompactTurnId,
   MANAGER_IDLE_COMPACT_EXTENSION,
 } from '../../protocol/src/manager-idle-compact.mjs'
+import { assistantInstructions } from '../../protocol/src/prompt-text.mjs'
 import { isolatedSkills } from '../../protocol/src/restricted-rules.mjs'
 import { RESUME_TOOLS_CHANGED, type ResumeToolsSnapshot } from '../../protocol/src/resume-tools.mjs'
 import type { AgyStartupGuard } from '../../shared/src/agy-account-proof.mjs'
@@ -1593,7 +1594,11 @@ export class AcpServer {
     const instructions = [
       // 空底座会话与旧版未落盘会话每次接回均带完整指令；改造前已落盘底座的旧会话只补缺失的后台规则。
       ...(this.agentId === 'agy' && !isolatedSkills(raw) && !hasShellRule
-        ? [`# Tool instructions: litch_shell\n${AGY_WAIT_RULE}`]
+        ? [
+            assistantInstructions(raw)
+              ? '需要等待后台任务时，确认已登记自动续办再结束本轮；未登记成功时不得承诺自动回复。'
+              : `# Tool instructions: litch_shell\n${AGY_WAIT_RULE}`,
+          ]
         : []),
       ...(!stored ? [toolInstructions(raw)] : []),
     ].filter(Boolean)
@@ -2292,6 +2297,21 @@ export class AcpServer {
     this.save(live, true)
     this.drive(live, turn, async (agent) => {
       const prompt = await promptContent(input, agent.caps)
+      // WorkBuddy 只将 MCP 工具名放进延迟加载目录，不转发初始化说明。用首轮的上下文附件
+      // 交给模型，续聊由历史携带；不改用户原文、不生成额外回合，也不影响斜杠命令。
+      if (
+        this.agentId === 'workbuddy' &&
+        agent.caps.embeddedContext &&
+        !agent.caps.systemPromptAppend &&
+        !projection.turns.some((previous) => previous !== turn && previous.status === 'completed')
+      ) {
+        const rules = assistantInstructions(this.clientTools.raw(threadId))
+        if (rules)
+          prompt.blocks.push({
+            type: 'resource',
+            resource: { uri: 'assistant:///instructions', mimeType: 'text/plain', text: rules },
+          })
+      }
       // 上一轮之后用户停掉的后台 shell 接在这句话后面（不另开回合，只交一次）。记下的是 agent 收到的整句，
       // 回放时照它找回客户端发来的样子，接上的那段不画出来
       const { blocks, text } = withStopNoticeBlocks(

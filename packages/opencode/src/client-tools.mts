@@ -6,7 +6,7 @@ import {
   isManagerQuestionTools,
   managerQuestionToolAllowed,
 } from '../../protocol/src/manager-question.mjs'
-import { withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
+import { assistantInstructions, withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
 import { resolveAutomationTools } from '../../shared/src/automation-tools.mjs'
 import {
   BACKGROUND_SHELL_NAMESPACE,
@@ -128,6 +128,8 @@ export function dynamicToolSpecs(raw: unknown): DynamicToolSpec[] {
  * dynamicToolSpecs 核对过，这里只挑认得的
  */
 export function toolInstructions(raw: unknown): string | null {
+  const assistant = assistantInstructions(raw)
+  if (assistant) return assistant
   if (!Array.isArray(raw)) return null
   raw = resolveAutomationTools(raw, 'opencode')
   const sections: string[] = []

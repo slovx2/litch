@@ -41,6 +41,7 @@ const CREATE = [
   'effort',
   'permission',
   'template',
+  'profile',
   'firstTask',
   AGY_ACCOUNT_FIELD,
 ]
@@ -125,6 +126,8 @@ export function managerInputIssue(
     if (error) return error
   }
   if (mode === 'create') {
+    if (value.profile !== undefined && value.profile !== 'manager' && value.profile !== 'assistant')
+      return issue('profile', 'choice', 'profile must be manager or assistant.')
     for (const field of ['model', 'effort', 'permission']) {
       if (value[field] === null || (field === 'permission' && value[field] === undefined)) continue
       error = text(value[field], field, true)

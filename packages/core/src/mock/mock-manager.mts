@@ -543,15 +543,18 @@ export function createMockManagers(host: MockManagerHost) {
       }
       data.managers.push(manager)
       data.boards.push(board)
-      host.say(
-        deviceId,
-        threadId,
-        firstTask.trim() ? firstTask : sampleManagerOpening(manager, host.lang),
-        t(
-          '已建立看板，先整理计划，等待开始。',
-          'The board is ready. I will organize the plan and wait to start.',
-        ),
-      )
+      if (firstTask.trim() || manager.profile !== 'assistant')
+        host.say(
+          deviceId,
+          threadId,
+          firstTask.trim() ? firstTask : sampleManagerOpening(manager, host.lang),
+          manager.profile === 'assistant'
+            ? t('已收到。', 'Got it.')
+            : t(
+                '已建立看板，先整理计划，等待开始。',
+                'The board is ready. I will organize the plan and wait to start.',
+              ),
+        )
       activity(board, t('经理已建立', 'Manager created'))
       publish(deviceId, manager, board)
       return { manager: copy(manager), threadId }

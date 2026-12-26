@@ -32,7 +32,7 @@ import {
   AGY_EXTERNAL_NAMESPACE,
   AGY_EXTERNAL_TOOLS,
 } from '../../protocol/src/client-tools-agy-external.mjs'
-import { withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
+import { assistantInstructions, withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
 import { isolatedSkills } from '../../protocol/src/restricted-rules.mjs'
 import { resolveAutomationTools } from '../../shared/src/automation-tools.mjs'
 import {
@@ -142,6 +142,8 @@ export function dynamicToolSpecs(raw: unknown): DynamicToolSpec[] {
  * （和别家入口同一种格式），同一段只放一次；一个都没有是空串
  */
 export function toolInstructions(raw: unknown): string {
+  const assistant = assistantInstructions(raw)
+  if (assistant) return assistant
   if (!Array.isArray(raw)) return ''
   raw = resolveAutomationTools(raw, process.env.CHA_ACP_AGENT ?? 'acp')
   const sections: string[] = []

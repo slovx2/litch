@@ -14,6 +14,7 @@ import { DINGTALK_TOOLS_NAMESPACE } from '../../protocol/src/client-tools-dingta
 import { FEISHU_TOOLS_NAMESPACE } from '../../protocol/src/client-tools-feishu.mjs'
 import type { ManagerBoardListArguments } from '../../protocol/src/client-tools-manager.mjs'
 import {
+  assistantSettings,
   managerEndText,
   managerOpenText,
   managerRulesText,
@@ -194,13 +195,14 @@ export class DeviceManagers {
     this.issues = new ManagerIssues(this)
     this.tree.turnEndChecks.register({
       name: 'chatRouting',
-      collect: ({ threadId, turnId, userDriven }) =>
-        userDriven && this.activeChatManager(threadId)
-          ? this.issues.chat.unrouted(threadId, turnId).map((message) => ({
-              key: `chatRouting:${message.id}`,
-              check: { name: 'chatRouting', messages: [message] },
-            }))
-          : [],
+      collect: ({ threadId, turnId, userDriven }) => {
+        const manager = userDriven && this.activeChatManager(threadId)
+        if (!manager || manager.profile === 'assistant') return []
+        return this.issues.chat.unrouted(threadId, turnId).map((message) => ({
+          key: `chatRouting:${message.id}`,
+          check: { name: 'chatRouting', messages: [message] },
+        }))
+      },
       sent: (threadId, findings) =>
         this.issues.chat.markReminded(
           threadId,
@@ -820,11 +822,21 @@ export class DeviceManagers {
           if (after.harness !== 'agy' && promptChanged)
             this.store.enqueue(
               id,
-              formatSessionEvent({
-                kind: 'manager-rules',
-                notes: [],
-                manager: { managerId: id, text: managerRulesText(after.scope, after.rules) },
-              }),
+              formatSessionEvent(
+                {
+                  kind: 'manager-rules',
+                  notes: [],
+                  manager: {
+                    managerId: id,
+                    text:
+                      after.profile === 'assistant'
+                        ? `以下设定替换原服务范围和自定义要求，未填写的旧设定不再生效。\n${assistantSettings(after.scope, after.rules)}`
+                        : managerRulesText(after.scope, after.rules),
+                  },
+                },
+                undefined,
+                after.profile,
+              ),
             )
         })
         if (updatedAgyTools) {
@@ -880,11 +892,21 @@ export class DeviceManagers {
               after,
               'Manager finalization requested',
             )
-            const message = formatSessionEvent({
-              kind: 'manager-end',
-              notes: [],
-              manager: { managerId: id, text: managerEndText(before.template) },
-            })
+            const message = formatSessionEvent(
+              {
+                kind: 'manager-end',
+                notes: [],
+                manager: {
+                  managerId: id,
+                  text:
+                    before.profile === 'assistant'
+                      ? '请简要汇报已完成的工作、未完成的事项和待确认内容，保存最终进度，不再创建事项或安排子任务。'
+                      : managerEndText(before.template),
+                },
+              },
+              undefined,
+              before.profile,
+            )
             const eventId = this.store.enqueue(id, message)
             this.store.beginEnding(id, eventId, message)
           })
@@ -1029,16 +1051,16 @@ export class DeviceManagers {
         ...(agyOverlay ? { agyOverlay: true } : {}),
       })
       this.store.record(manager.id, 'manager', 'user', null, manager, 'Manager created')
-      this.store.enqueue(
-        manager.id,
-        firstTask.trim()
-          ? firstTask
-          : formatSessionEvent({
-              kind: 'manager-open',
-              notes: [],
-              manager: { managerId: manager.id, text: managerOpenText(manager.scope) },
-            }),
-      )
+      if (firstTask.trim()) this.store.enqueue(manager.id, firstTask)
+      else if (manager.profile !== 'assistant')
+        this.store.enqueue(
+          manager.id,
+          formatSessionEvent({
+            kind: 'manager-open',
+            notes: [],
+            manager: { managerId: manager.id, text: managerOpenText(manager.scope) },
+          }),
+        )
     })
     if (manager.name)
       await link
@@ -1341,7 +1363,10 @@ export class DeviceManagers {
         notes: [],
         manager: {
           managerId: manager.id,
-          text: `${shortObjectId(`S-${proposal.id}`)} ${JSON.stringify(proposal.title)} (proposalId: ${proposal.id})\nBackground: ${proposalSummary(proposal.background, proposal.prompt)}\nSource: ${JSON.stringify(sourceTitle)} (${proposal.threadId})\n请对照已合入的提交和事项查重，然后用 endorse 推荐或 dismiss 撤掉并写理由。 Check landed commits and manager items for duplicates, then use litch_manager.endorse or dismiss with a reason; do not leave this unreviewed.`,
+          text:
+            manager.profile === 'assistant'
+              ? `${JSON.stringify(proposal.title)} (proposalId: ${proposal.id})\n来自子任务：${JSON.stringify(sourceTitle)}\n${proposalSummary(proposal.background, proposal.prompt)}\n请核对是否重复，按需推荐或撤销并说明理由。建议不是用户授权。`
+              : `${shortObjectId(`S-${proposal.id}`)} ${JSON.stringify(proposal.title)} (proposalId: ${proposal.id})\nBackground: ${proposalSummary(proposal.background, proposal.prompt)}\nSource: ${JSON.stringify(sourceTitle)} (${proposal.threadId})\n请对照已合入的提交和事项查重，然后用 endorse 推荐或 dismiss 撤掉并写理由。 Check landed commits and manager items for duplicates, then use litch_manager.endorse or dismiss with a reason; do not leave this unreviewed.`,
         },
       }),
     )
@@ -1473,16 +1498,20 @@ export class DeviceManagers {
           })
           if (!currentBatch.length) return null
           return {
-            text: formatSessionEvent({
-              kind: 'manager-suggestions',
-              notes: [],
-              manager: {
-                managerId: id,
-                text: currentBatch
-                  .map((entry) => parseSessionEvent(entry.text).event?.manager?.text ?? '')
-                  .join('\n\n'),
+            text: formatSessionEvent(
+              {
+                kind: 'manager-suggestions',
+                notes: [],
+                manager: {
+                  managerId: id,
+                  text: currentBatch
+                    .map((entry) => parseSessionEvent(entry.text).event?.manager?.text ?? '')
+                    .join('\n\n'),
+                },
               },
-            }),
+              undefined,
+              manager.profile,
+            ),
             // 过滤后仍保留稳定身份；重试时新增或已处理的卡改变批次，不能被旧 ID 去重。
             eventId: `litch-suggestions-${createHash('sha256')
               .update(currentBatch.map((entry) => entry.id).join('\n'))
@@ -1504,6 +1533,22 @@ export class DeviceManagers {
       // 结束回合单独开，避免结束请求把当前回合冒充成收尾回合。
       if (parsed.event?.kind === 'manager-end' && this.tree.isActive(manager.threadId)) return
       let text = event.text
+      if (
+        manager.profile === 'assistant' &&
+        parsed.event?.kind === 'manager-answers' &&
+        parsed.event.manager
+      )
+        text = formatSessionEvent(
+          {
+            ...parsed.event,
+            manager: {
+              ...parsed.event.manager,
+              text: '请核实助手看板中的答复，按需更新事项并回复追问。追问本身不代表用户确认或授权。',
+            },
+          },
+          undefined,
+          manager.profile,
+        )
       if (parsed.event?.kind === 'manager-ignored' && parsed.event.manager) {
         // 忽略事件不开回合：经理闲着、后面也没有要开回合的事件就先留着
         const later = deliveries
@@ -1524,13 +1569,23 @@ export class DeviceManagers {
           this.store.delivered(event.id)
           continue
         }
-        text = formatSessionEvent({
-          ...parsed.event,
-          manager: { ...parsed.event.manager, ignored },
-        })
+        text = formatSessionEvent(
+          {
+            ...parsed.event,
+            manager: {
+              ...parsed.event.manager,
+              ignored,
+              ...(manager.profile === 'assistant'
+                ? { text: '用户已忽略这些待确认事项，请勿重复提醒。' }
+                : {}),
+            },
+          },
+          undefined,
+          manager.profile,
+        )
       }
       // 提示留在事件内，避免在客户端被解析成用户正文；保留外部来源已写好的模型说明。
-      if (parsed.event && parsed.event.kind !== 'manager-end') {
+      if (manager.profile !== 'assistant' && parsed.event && parsed.event.kind !== 'manager-end') {
         const hints = issueDeliveryHints(this, id, event.id)
         const payload = text.lastIndexOf('\n<!-- {')
         if (hints.length && payload !== -1)

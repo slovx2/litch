@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
+import { assistantInstructions, withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
 import { ProtocolError, requiredString } from '../../shared/src/protocol-contract.mjs'
 
 export interface ClientTool {
@@ -23,6 +23,8 @@ export const toolDescription = (tool: ClientTool): string =>
  * （用户自己的 APPEND_SYSTEM.md 之后，见 runtime.mts）。按出现的先后，同一段话只放一次；一段都没有是 null
  */
 export function clientToolInstructions(raw: unknown[]): string | null {
+  const assistant = assistantInstructions(raw)
+  if (assistant) return assistant
   const sections: string[] = []
   const seen = new Set<string>()
   for (const value of raw) {

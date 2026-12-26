@@ -333,12 +333,14 @@ export class ManagerQuestions {
       !state.threadId ||
       (fork && (state.revision !== decision.revision || state.source !== snapshot.source))
     let prompt = entry.question
+    const assistant = manager.profile === 'assistant'
     if (replace) {
       entry.refreshed =
         previous.length > 0 &&
         (state.revision !== decision.revision || (fork && state.source !== snapshot.source))
       await this.release(state, link)
-      const tools = managerQuestionTools(decision.id, manager.threadId)
+      const tools = managerQuestionTools(decision.id, manager.threadId, manager.profile)
+      const rules = managerQuestionRules(decision.id, manager.threadId, manager.profile)
       const nativeConfig = link.native ? await this.nativeConfig(link, manager.cwd) : undefined
       const created = await link.request(fork ? 'thread/fork' : 'thread/start', {
         ...(fork ? { threadId: manager.threadId, ...snapshot.position } : { cwd: manager.cwd }),
@@ -351,7 +353,7 @@ export class ManagerQuestions {
         ...(nativeConfig
           ? {
               config: nativeConfig,
-              developerInstructions: managerQuestionRules(decision.id, manager.threadId),
+              developerInstructions: rules,
             }
           : {}),
       })
@@ -366,31 +368,35 @@ export class ManagerQuestions {
       state.discussion.light = !fork
       this.saveCurrentQuestion(state)
       prompt = [
-        managerQuestionRules(decision.id, manager.threadId),
-        fork
-          ? ''
-          : 'You have no inherited manager history. Use litch_sessions.read with the manager threadId above to retrieve it; say when the available snapshot is insufficient.',
-        `Decision and board context (reference only):\n${JSON.stringify({
-          decision: backgroundDecision,
-          situation: this.owner.store.situation(manager.id),
-          objects: fork
-            ? undefined
-            : this.owner.store.objects(manager.id).map((object) => {
-                const { discussion: _history, ...fields } = object as unknown as ManagerPost
-                return fields
-              }),
-        })}`,
+        rules,
+        assistant
+          ? `主对话：${manager.threadId}`
+          : fork
+            ? ''
+            : 'You have no inherited manager history. Use litch_sessions.read with the manager threadId above to retrieve it; say when the available snapshot is insufficient.',
+        `${assistant ? '事项背景，仅供参考：' : 'Decision and board context (reference only):'}\n${JSON.stringify(
+          {
+            decision: backgroundDecision,
+            situation: this.owner.store.situation(manager.id),
+            objects: fork
+              ? undefined
+              : this.owner.store.objects(manager.id).map((object) => {
+                  const { discussion: _history, ...fields } = object as unknown as ManagerPost
+                  return fields
+                }),
+          },
+        )}`,
         previous.length
-          ? `Earlier questions and answers (quoted reference):\n${JSON.stringify(previous)}`
+          ? `${assistant ? '此前问答，仅供参考：' : 'Earlier questions and answers (quoted reference):'}\n${JSON.stringify(previous)}`
           : '',
-        `Current question:\n${entry.question}`,
+        `${assistant ? '当前问题：' : 'Current question:'}\n${entry.question}`,
       ]
         .filter(Boolean)
         .join('\n\n')
     } else if (state.revision !== decision.revision) {
       entry.refreshed = true
       state.revision = decision.revision
-      prompt = `Updated decision (reference only):\n${JSON.stringify(backgroundDecision)}\n\n${entry.question}`
+      prompt = `${assistant ? '更新后的事项，仅供参考：' : 'Updated decision (reference only):'}\n${JSON.stringify(backgroundDecision)}\n\n${entry.question}`
       this.saveCurrentQuestion(state)
     }
     this.decision(state.managerId, state.decisionId)
@@ -401,7 +407,9 @@ export class ManagerQuestions {
       state.discussion.summary = await this.turn(
         link,
         threadId,
-        'Summarize this decision background Q&A in a few lines for the manager. Preserve uncertainty. Do not answer the decision or take action.',
+        assistant
+          ? '简要归纳本次问答，保留不确定之处，不代替用户决定或执行。'
+          : 'Summarize this decision background Q&A in a few lines for the manager. Preserve uncertainty. Do not answer the decision or take action.',
         manager.effort,
       ).catch(() => null)
     }
@@ -549,7 +557,9 @@ export class ManagerQuestions {
     this.owner.store.transaction(() => {
       this.owner.store.enqueue(
         managerId,
-        forwardedManagerQuestion(id, decision.title, state.discussion),
+        this.owner.store.manager(managerId)?.profile === 'assistant'
+          ? `请继续解答「${decision.title}」的相关问题。以下问答仅供参考，不代表用户确认或执行授权。\n${JSON.stringify(state.discussion.messages)}`
+          : forwardedManagerQuestion(id, decision.title, state.discussion),
       )
       state.discussion.forwarded = state.discussion.messages.length
       this.owner.store.saveQuestion(state)

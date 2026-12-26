@@ -39,6 +39,8 @@ export const MANAGER_NOTIFICATION = {
 } as const
 
 export type ManagerTemplate = 'release' | 'investigation' | 'research' | 'blank'
+/** 创建时确定，缺省沿用普通经理；恢复和接班均沿用原值。 */
+export type ManagerProfile = 'manager' | 'assistant'
 export type ManagerStatus = 'active' | 'ending' | 'ended'
 /** 私有设备管理口的看板迁移；不经过桌面工具执行器。 */
 export const MANAGER_BOARD_TRANSFER_EXTENSION = 'litchManagerBoardTransfer'
@@ -274,6 +276,7 @@ export interface ManagerActivity {
 }
 
 export interface Manager {
+  profile?: ManagerProfile
   /** 无人值守空闲压缩设置，作用于经理本身（harness 支持时）及其子会话。 */
   idleCompact?: ManagerIdleCompactSettings
   idleCompactLast?: ManagerIdleCompactRecord
@@ -454,6 +457,7 @@ export interface ManagerListResponse {
   managers: Manager[]
 }
 export interface ManagerCreateParams extends AgyAccountSelection {
+  profile?: ManagerProfile
   permission?: string | null
   cwd: string
   harness: string
@@ -467,7 +471,7 @@ export interface ManagerCreateParams extends AgyAccountSelection {
   contact: ManagerContactSettings
   /** 已由界面拼好或经用户编辑的文字，设备不得重新拼写覆盖。 */
   rules: string
-  /** 空串表示使用内置开场：只排计划，等用户说开始。 */
+  /** 空串时普通经理先排计划，私人助手静默等候；非空按用户原文执行。 */
   firstTask: string
 }
 export interface ManagerResponse {

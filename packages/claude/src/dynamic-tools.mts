@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import type { ValidateFunction } from 'ajv'
-import { promptText } from '../../protocol/src/prompt-text.mjs'
+import { assistantInstructions, promptText } from '../../protocol/src/prompt-text.mjs'
 import type { ToolGroupFootprint } from '../../protocol/src/tool-loading.mjs'
 import { resolveAutomationTools } from '../../shared/src/automation-tools.mjs'
 import { dynamicToolResult } from './dynamic-tool-result.mjs'
@@ -35,6 +35,8 @@ export const toolDescription = (tool: DynamicTool): string =>
  * 一段都没有是 null。形状不对的定义在建会话时已经拒了，这里只挑认得的
  */
 export function dynamicToolInstructions(raw: unknown[] | undefined): string | null {
+  const assistant = assistantInstructions(raw)
+  if (assistant) return assistant
   if (raw) raw = resolveAutomationTools(raw, 'claude')
   const sections: string[] = []
   const seen = new Set<string>()
