@@ -118,26 +118,47 @@ export function prepareProduct(home: string, cli: string, provider: ManagedWorkB
   }
 }
 
-// 只有完整回答才有定稿和当次请求的用量。工具调用之后重新计，不能拿上一段或标题的成功抵消断流。
+// 2.191.6 的工具只有 tool_call_update 也可能没有 tool_call。发起工具的模型用量早于
+// completed；正常的无尾文本回合在最后一个工具完成后仍有新的模型用量，401 和断流没有。
 export class WorkBuddyAnswer {
-  private final = false
+  private tail: 'empty' | 'fragment' | 'final' | 'tools' = 'empty'
+  private readonly pending = new Set<string>()
+  private readonly messages = new Set<string>()
   private usage = false
   update(patch: any) {
-    if (patch?.sessionUpdate === 'tool_call') this.final = this.usage = false
+    if (patch?.sessionUpdate === 'tool_call' || patch?.sessionUpdate === 'tool_call_update') {
+      const id = patch.toolCallId
+      if (patch.sessionUpdate === 'tool_call' || patch.status !== undefined) {
+        this.tail = 'empty'
+        this.usage = false
+        if (typeof id !== 'string' || !id) return
+        if (patch.status === 'completed') {
+          this.pending.delete(id)
+          if (!this.pending.size) this.tail = 'tools'
+        } else this.pending.add(id)
+      }
+    }
     if (
       patch?.sessionUpdate === 'agent_message_chunk' &&
       typeof patch.content?.text === 'string' &&
       patch.content.text.trim()
     ) {
-      this.final = typeof patch._meta?.['codebuddy.ai/timestamp'] === 'string'
-      if (!this.final) this.usage = false
+      this.tail = typeof patch._meta?.['codebuddy.ai/timestamp'] === 'string' ? 'final' : 'fragment'
+      if (this.tail === 'fragment') this.usage = false
     }
     if (patch?.sessionUpdate === 'usage_update') {
       const usage = patch._meta?.usage
-      if (Number(usage?.outputTokens ?? usage?.completion_tokens) > 0) this.usage = true
+      const id = patch._meta?.['codebuddy.ai/messageId']
+      if (Number(usage?.outputTokens ?? usage?.completion_tokens) > 0) {
+        if (typeof id === 'string' && id) {
+          if (this.messages.has(id)) return
+          this.messages.add(id)
+        }
+        this.usage = true
+      }
     }
   }
   complete() {
-    return this.final && this.usage
+    return this.usage && (this.tail === 'final' || this.tail === 'tools')
   }
 }

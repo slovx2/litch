@@ -126,13 +126,26 @@ func runDiagnostic(ctx context.Context, c configuration, flag string) ([]byte, e
 	}
 	command.Env = c.environment()
 	var output, stderr bytes.Buffer
-	command.Stdout = io.MultiWriter(&output, log)
-	command.Stderr = io.MultiWriter(&stderr, log)
+	// 接收托管输入的子进程可能在任一路回显配置。仅在内存解析，日志只记固定结果。
+	managed := command.Stdin != nil
+	if managed {
+		command.Stdout, command.Stderr = &output, &stderr
+	} else {
+		command.Stdout = io.MultiWriter(&output, log)
+		command.Stderr = io.MultiWriter(&stderr, log)
+	}
 	err = runRuntimeProbe(probeCtx, command)
 	if err == nil {
+		if managed {
+			fmt.Fprintln(log, "managedProbe=ok")
+		}
 		return output.Bytes(), nil
 	}
-	fmt.Fprintf(log, tr("\n检查失败: %v\n", "\nCheck failed: %v\n"), err)
+	if managed {
+		fmt.Fprintln(log, "managedProbe=failed")
+	} else {
+		fmt.Fprintf(log, tr("\n检查失败: %v\n", "\nCheck failed: %v\n"), err)
+	}
 	if errors.Is(probeCtx.Err(), context.Canceled) {
 		return nil, context.Canceled
 	}

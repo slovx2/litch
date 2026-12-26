@@ -24,6 +24,8 @@ type providerRegistry struct {
 	change  sync.Mutex
 	mu      sync.RWMutex
 	entries map[string]providerEntry
+	// 只在 config.toml 原子发布成功后推进，用于区分写盘失败和引擎启动失败。
+	codexCommitted int
 }
 
 type providerEntry struct {
@@ -131,6 +133,18 @@ func (r *providerRegistry) entry(id string) providerEntry {
 	return r.entries[id]
 }
 
+// 主控和磁盘不能指向不同的服务商。写盘失败时保留上一份内存配置，不自动启动或重放回合。
+func (r *providerRegistry) rollbackCodex(previous providerEntry, revision int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.codexCommitted == revision || r.entries[nativeCodex].revision != revision {
+		return false
+	}
+	previous.revision = revision
+	r.entries[nativeCodex] = previous
+	return true
+}
+
 // 同样的管道用于 --runtime-info 与实际服务。不要把密钥放到 agent 或其工具的环境中。
 func (c configuration) workBuddyInput(cmd *exec.Cmd) {
 	if c.harness != "workbuddy" {
@@ -229,6 +243,7 @@ func (s *controlServer) providerControl(connection net.Conn, request controlRequ
 	r.change.Lock()
 	defer r.change.Unlock()
 	e := r.entry(id)
+	previous := e
 	status := func() any {
 		state, _, _ := s.manager.status(id)
 		return map[string]any{"harness": id, "providerId": e.provider.ID, "catalogVersion": e.provider.Version, "active": e.active, "revision": e.revision, "state": state}
@@ -272,6 +287,13 @@ func (s *controlServer) providerControl(connection net.Conn, request controlRequ
 	if restart {
 		if _, failure := s.applyHarness(id); failure != nil {
 			return nil, providerError("failed")
+		}
+		if id == nativeCodex && request.Method == "managedProvider.configure" && previous.active {
+			state, _, _ := s.manager.status(id)
+			if state == stateStartFailed && r.rollbackCodex(previous, e.revision) {
+				s.publish()
+				return nil, providerError("failed")
+			}
 		}
 		s.publish()
 	}

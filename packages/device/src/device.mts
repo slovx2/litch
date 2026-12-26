@@ -100,7 +100,7 @@ import { deviceInfo, deviceVersion, HarnessCatalog } from './harness-info.mjs'
 import { WorkspaceImporter } from './importer.mjs'
 import type { LoopWatch } from './loop-watch.mjs'
 import { DeviceMachineApprovals } from './machine-approvals.mjs'
-import { managedCodexInput } from './managed-provider.mjs'
+import { managedCodexInput, originalModel } from './managed-provider.mjs'
 import { DeviceManagement } from './management.mjs'
 import { DeviceManagers } from './manager.mjs'
 import { managerNow } from './manager-store.mjs'
@@ -109,6 +109,7 @@ import { NativeBackgroundWake } from './native-background-wake.mjs'
 import { dialectFor } from './native-codex.mjs'
 import { DevicePairing, type PairingConfig } from './pairing.mjs'
 import { PowerActivity } from './power-activity.mjs'
+import { providerIdle } from './power-probe.mjs'
 import { hasActiveTurn } from './probe.mjs'
 import { RecoveryActions } from './recovery-actions.mjs'
 import { RemoteChromeRouter } from './remote-chrome-routing.mjs'
@@ -1525,7 +1526,7 @@ export class DeviceServer {
     return hasActiveTurn(source.connect, this.host.timing.probeTimeoutMs, this.version)
   }
 
-  /** 主进程经控制通道来问一件事。现在只有一件：忙不忙 */
+  /** 托管切换先封住派发，再完整查询已加载的会话，不依赖历史列表排序。 */
   private asked(method: string): Promise<unknown> {
     const provider = /^provider\.(prepare|release)\.(codex|workbuddy)$/.exec(method)
     if (provider?.[2]) {
@@ -1537,7 +1538,14 @@ export class DeviceServer {
         return Promise.resolve(true)
       }
       if (!this.restart.holdProvider(id)) return Promise.resolve(false)
-      return this.busy(id).then((busy) => !busy)
+      const source = this.harnesses().find((item) => item.id === id)
+      if (!source?.managed || source.managed.state === 'starting') return Promise.resolve(false)
+      if (source.managed.state !== 'running') return Promise.resolve(true)
+      return providerIdle(
+        { id, connect: source.connect, running: true, native: source.managed.native === true },
+        this.host.timing.probeTimeoutMs,
+        this.version,
+      )
     }
     if (method === ACTIVITY_METHOD) return this.activity()
     if (method === 'restart.prepare') return this.restart.prepare()
@@ -1853,12 +1861,21 @@ export class DeviceServer {
     link.request = async (method, params, options) => {
       if (this.closed)
         throw new EngineUnavailable(link.harness, 'the device service is shutting down')
-      if (link.native && isObject(params))
-        params = managedCodexInput(
-          this.control?.state?.harnesses.find((h) => h.id === link.harness)?.provider,
-          method,
-          params,
-        )
+      if (link.native && isObject(params)) {
+        const provider = () =>
+          this.control?.state?.harnesses.find((h) => h.id === link.harness)?.provider
+        const previous =
+          provider()?.id && (method === 'thread/resume' || method === 'thread/fork')
+            ? await originalModel(params, (threadId) =>
+                request(
+                  'thread/read',
+                  { threadId, includeTurns: false },
+                  { timeoutMs: this.host.timing.probeTimeoutMs },
+                ),
+              )
+            : undefined
+        params = managedCodexInput(provider(), method, params, previous)
+      }
       const restrictedStart =
         method === 'thread/start' && isObject(params) && RESTRICTED_SESSION_FIELD in params
       this.managers.resets.checkInternalInput(method, params)
@@ -1934,27 +1951,36 @@ export class DeviceServer {
           ? this.restart?.input(link.harness, threadId)
           : undefined
       // 配额等待期间也可能开始重启；真正写协议前再查，不能让已排队的经理事件越过屏障。
-      const guarded =
-        !restarting && ['turn/start', 'turn/steer', 'thread/resume'].includes(method)
-          ? {
-              ...options,
-              beforeSend: () => {
-                if (this.restart?.blocked(link.harness, threadId ?? undefined))
-                  throw new Error('设备正在准备重启，暂不启动工作')
-                this.managers.resets.checkInternalInput(method, params)
-                options?.beforeSend?.()
-                if (
-                  link.native &&
-                  threadId &&
-                  options?.explicitSessionMessage &&
-                  (method === 'turn/start' || method === 'turn/steer')
-                ) {
-                  this.sessionTree.beforeExplicitSessionMessage(threadId)
-                  this.nativeBackground.input(method, { threadId }, true)
-                }
-              },
-            }
-          : options
+      const guarded = [
+        'turn/start',
+        'turn/steer',
+        'thread/resume',
+        'thread/queue/start',
+        'thread/queue/add',
+        'thread/compact/start',
+      ].includes(method)
+        ? {
+            ...options,
+            beforeSend: () => {
+              if (
+                this.restart?.switching(link.harness) ||
+                (!restarting && this.restart?.blocked(link.harness, threadId ?? undefined))
+              )
+                throw new Error('设备正在准备重启，暂不启动工作')
+              this.managers.resets.checkInternalInput(method, params)
+              options?.beforeSend?.()
+              if (
+                link.native &&
+                threadId &&
+                options?.explicitSessionMessage &&
+                (method === 'turn/start' || method === 'turn/steer')
+              ) {
+                this.sessionTree.beforeExplicitSessionMessage(threadId)
+                this.nativeBackground.input(method, { threadId }, true)
+              }
+            },
+          }
+        : options
       const release = method === 'turn/start' ? this.power?.begin(link.harness) : undefined
       try {
         const ready =

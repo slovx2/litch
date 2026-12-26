@@ -49,7 +49,11 @@ func prepareRuntime(ctx context.Context, c configuration) (process *exec.Cmd, ve
 		if err != nil {
 			return nil, "", nil, err
 		}
-		return codexCommand(c, path), "", selectedHarnessCLI(c, path, actual), nil
+		process, err := codexCommand(c, path)
+		if err != nil {
+			return nil, "", nil, plainFailure(both("无法读取隔离 Codex 的环境排除规则", "Cannot read the isolated Codex environment exclusions"))
+		}
+		return process, "", selectedHarnessCLI(c, path, actual), nil
 	}
 	info, err := inspectRuntime(ctx, c)
 	if err != nil {

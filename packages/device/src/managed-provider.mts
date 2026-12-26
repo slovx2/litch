@@ -7,6 +7,7 @@ export function managedCodexInput(
   provider: ManagedHarness['provider'],
   method: string,
   params: Record<string, unknown>,
+  previous?: unknown,
 ) {
   if (!provider?.id || !provider.models) return params
   if (['config/value/write', 'config/batchWrite', 'config/mcpServer/reload'].includes(method))
@@ -30,12 +31,12 @@ export function managedCodexInput(
     if (id != null && (typeof id !== 'string' || !provider.models.includes(id)))
       throw new ProtocolError(-32602, '所选模型不在当前服务商目录中')
   const chosen = params.model ?? settings.model ?? config.model
-  const model =
-    typeof chosen === 'string'
-      ? chosen
-      : method === 'thread/resume' || method === 'thread/start'
-        ? provider.defaultModel
-        : undefined
+  let model = typeof chosen === 'string' ? chosen : undefined
+  if (!model && (method === 'thread/resume' || method === 'thread/fork')) {
+    if (typeof previous === 'string' && provider.models.includes(previous)) model = previous
+  }
+  if (method === 'thread/start' || method === 'thread/resume' || method === 'thread/fork')
+    model ??= provider.defaultModel
   const efforts = model ? provider.efforts?.[model] : undefined
   if (Array.isArray(efforts)) {
     for (const effort of [
@@ -59,7 +60,24 @@ export function managedCodexInput(
     return {
       ...params,
       modelProvider: provider.id,
-      model: params.model ?? config.model ?? provider.defaultModel,
+      model,
     }
   return params
+}
+
+/** 原生 thread/read 不加载会话，能读出当前或最近持久化的选择；读取失败不能当成模型失效。 */
+export async function originalModel(
+  params: Record<string, unknown>,
+  readThread: (threadId: string) => Promise<unknown>,
+) {
+  if (
+    typeof params.threadId !== 'string' ||
+    params.model != null ||
+    (isObject(params.config) && params.config.model != null)
+  )
+    return
+  const result = await readThread(params.threadId)
+  if (!isObject(result) || !isObject(result.thread) || result.thread.id !== params.threadId)
+    throw new ProtocolError(-32603, '无法核对原会话模型')
+  return result.thread.model
 }

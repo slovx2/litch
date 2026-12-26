@@ -132,7 +132,7 @@ import { instructionsCall } from './instructions.mjs'
 import { listThreads } from './list-threads.mjs'
 import { type LoopWatch, rpcLoopOperation } from './loop-watch.mjs'
 import type { DeviceMachineApprovals } from './machine-approvals.mjs'
-import { managedCodexInput } from './managed-provider.mjs'
+import { managedCodexInput, originalModel } from './managed-provider.mjs'
 import { type DeviceManagement, MANAGEMENT_PREFIX } from './management.mjs'
 import { type DeviceManagers, managerResetProjection } from './manager.mjs'
 import { projectLegacyManagerChat } from './manager-chat.mjs'
@@ -1745,12 +1745,20 @@ export class ClientSession implements ClientToolPeer {
     const send = (
       ready: Record<string, unknown> | null,
     ): typeof HANDLED | Promise<typeof HANDLED> => {
-      if (ready && link.dialect === NATIVE_CODEX_DIALECT)
-        ready = managedCodexInput(
-          this.host.harnesses().find((h) => h.id === link.harness)?.managed?.provider,
-          method,
-          ready,
-        )
+      if (ready && link.dialect === NATIVE_CODEX_DIALECT) {
+        const provider = () =>
+          this.host.harnesses().find((h) => h.id === link.harness)?.managed?.provider
+        if (provider()?.id && (method === 'thread/resume' || method === 'thread/fork'))
+          return originalModel(ready, (threadId) =>
+            this.query(link, 'thread/read', { threadId, includeTurns: false }),
+          ).then((previous) => forward(managedCodexInput(provider(), method, ready, previous)))
+        return forward(managedCodexInput(provider(), method, ready))
+      }
+      return forward(ready)
+    }
+    const forward = (
+      ready: Record<string, unknown> | null,
+    ): typeof HANDLED | Promise<typeof HANDLED> => {
       const threadId = typeof ready?.threadId === 'string' ? ready.threadId : null
       if (threadId && method === 'turn/start') {
         const token = this.host.restart?.input(link.harness, threadId)

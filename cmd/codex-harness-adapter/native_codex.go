@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -204,17 +206,44 @@ func inspectCodex(ctx context.Context, c configuration) (path, version string, e
 // `--listen unix://PATH` 让它在这个套接字上监听（线上是套接字里的 WebSocket，和适配器的运行时一样）。
 // 它只认 unix://，Windows 上也是（那边是 AF_UNIX，套接字放在哪见 codexSocketPath）。
 // 工作目录放在用户主目录：它不属于任何项目，不该捡到服务启动时所在目录里的项目配置。
-func codexCommand(c configuration, path string) *exec.Cmd {
+func codexCommand(c configuration, path string) (*exec.Cmd, error) {
 	process := hostCLICommand(context.Background(), path, c.environment(), "app-server", "--listen", "unix://"+codexSocketPath(c))
 	process.Env = c.agentEnvironment()
 	if e := c.providers.entry(nativeCodex); e.active {
+		// -c 替换整张列表；必须带上用户原来的排除项，解析不出来时不启动。
+		config, err := readProviderFile(filepath.Join(c.privateCodexHome(), "config.toml"))
+		if err != nil {
+			return nil, err
+		}
+		policy, _ := config["shell_environment_policy"].(map[string]any)
+		var excluded []string
+		if raw, exists := policy["exclude"]; exists {
+			items, ok := raw.([]any)
+			if !ok {
+				return nil, errors.New("invalid shell exclusion list")
+			}
+			for _, item := range items {
+				name, ok := item.(string)
+				if !ok {
+					return nil, errors.New("invalid shell exclusion")
+				}
+				excluded = append(excluded, name)
+			}
+		}
+		if !slices.Contains(excluded, managedCodexKey) {
+			excluded = append(excluded, managedCodexKey)
+		}
+		list, err := json.Marshal(excluded)
+		if err != nil {
+			return nil, err
+		}
 		process.Env = append(process.Env, managedCodexKey+"="+e.provider.Credential)
-		process.Args = append(process.Args, "-c", `shell_environment_policy.exclude=["`+managedCodexKey+`"]`)
+		process.Args = append(process.Args, "-c", "shell_environment_policy.exclude="+string(list))
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		process.Dir = home
 	}
-	return process
+	return process, nil
 }
 
 // 设置里原生 codex 那一组的说明文字。

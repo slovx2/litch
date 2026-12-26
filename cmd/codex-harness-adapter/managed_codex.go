@@ -47,6 +47,10 @@ func readProviderFile(path string) (map[string]any, error) {
 // 在旧进程确认退出且持有 serve.lock 时更新。只备份接管的字段，保留托管期间修改的无关设置。
 // 不持久化托管密钥；异常退出后下一次启动也先恢复这几个字段。
 func (c configuration) configureManagedCodex() error {
+	return c.commitManagedCodex(writeProviderFile)
+}
+
+func (c configuration) commitManagedCodex(write func(string, []byte) error) error {
 	home := c.privateCodexHome()
 	if err := os.MkdirAll(home, 0700); err != nil {
 		return err
@@ -68,7 +72,10 @@ func (c configuration) configureManagedCodex() error {
 	}
 	configPath := filepath.Join(home, "config.toml")
 	backupPath := filepath.Join(home, "provider-original.toml")
+	// 交替写两份目录，只有 config.toml 的原子替换能发布新代。原始备份只在首次接管时写，
+	// 不另存会随换代而漂移的服务商 ID；以实际已提交配置的指向为准。
 	catalogPath := filepath.Join(home, "provider-catalog.json")
+	alternate := filepath.Join(home, "provider-next.json")
 	e := c.providers.entry(nativeCodex)
 	original, err := readProviderFile(backupPath)
 	if err != nil {
@@ -89,8 +96,17 @@ func (c configuration) configureManagedCodex() error {
 		tables = map[string]any{}
 	}
 	keys := []string{"model_provider", "model_catalog_json", "model", "model_reasoning_effort", "service_tier"}
+	first := original == nil
+	oldCatalog := ""
 	if original != nil {
-		if id, ok := original["managed_id"].(string); ok {
+		id, _ := config["model_provider"].(string)
+		table, _ := tables[id].(map[string]any)
+		current, _ := config["model_catalog_json"].(string)
+		if table["env_key"] == managedCodexKey && (current == catalogPath || current == alternate) {
+			oldCatalog = current
+			if current == catalogPath {
+				catalogPath = alternate
+			}
 			delete(tables, id)
 		}
 		for _, k := range keys {
@@ -112,17 +128,6 @@ func (c configuration) configureManagedCodex() error {
 		if _, exists := tables[p.ID]; exists || p.ID == "openai" || p.ID == "ollama" || p.ID == "lmstudio" {
 			return errors.New("reserved provider")
 		}
-		original["managed_id"] = p.ID
-		data, err := toml.Marshal(original)
-		if err != nil {
-			return err
-		}
-		if err = writeProviderFile(backupPath, data); err != nil {
-			return err
-		}
-		if err = writeProviderFile(catalogPath, p.Catalog); err != nil {
-			return err
-		}
 		config["model"] = p.Default
 		delete(config, "model_reasoning_effort")
 		delete(config, "service_tier")
@@ -139,13 +144,41 @@ func (c configuration) configureManagedCodex() error {
 	if err != nil {
 		return err
 	}
-	if err = writeProviderFile(configPath, data); err != nil {
-		return err
-	}
-	if !e.active {
-		if err = os.Remove(catalogPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if e.active {
+		if first {
+			backup, err := toml.Marshal(original)
+			if err != nil {
+				return err
+			}
+			if err = write(backupPath, backup); err != nil {
+				return err
+			}
+		}
+		if err = write(catalogPath, e.provider.Catalog); err != nil {
+			if first {
+				_ = os.Remove(backupPath)
+			}
 			return err
 		}
+	}
+	if err = write(configPath, data); err != nil {
+		if e.active {
+			_ = os.Remove(catalogPath)
+			if first {
+				_ = os.Remove(backupPath)
+			}
+		}
+		return err
+	}
+	c.providers.mu.Lock()
+	c.providers.codexCommitted = e.revision
+	c.providers.mu.Unlock()
+	if oldCatalog != "" {
+		if err = os.Remove(oldCatalog); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if !e.active {
 		return os.Remove(backupPath)
 	}
 	return nil

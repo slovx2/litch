@@ -4,7 +4,14 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import {
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -89,6 +96,7 @@ const env = {
 }
 const records = []
 let fault = 0
+let readFile = false
 function stream(res, chat, text) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream' })
   const send = (body) =>
@@ -172,6 +180,46 @@ async function gateway(name) {
         req.headers.authorization === `Bearer ${credential}` &&
         req.headers['x-api-key'] === credential,
     })
+    if (!title && readFile) {
+      readFile = false
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      const send = (choices, usage) =>
+        res.write(
+          `data: ${JSON.stringify({
+            id: 'chatcmpl-tool',
+            model,
+            object: 'chat.completion.chunk',
+            created: 123,
+            choices,
+            usage,
+          })}\n\n`,
+        )
+      send([
+        {
+          index: 0,
+          delta: {
+            role: 'assistant',
+            tool_calls: [
+              {
+                index: 0,
+                id: randomUUID(),
+                type: 'function',
+                function: {
+                  name: 'Read',
+                  arguments: JSON.stringify({ file_path: resolve(cwd, 'example.txt') }),
+                },
+              },
+            ],
+          },
+          finish_reason: null,
+        },
+      ])
+      send([{ index: 0, delta: {}, finish_reason: 'tool_calls' }])
+      send([], { prompt_tokens: 123, completion_tokens: 17, total_tokens: 140 })
+      res.end('data: [DONE]\n\n')
+      return
+    }
+    if (!title && fault === 'empty') return stream(res, true, '')
     if (!title && fault === 'disconnect') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream' })
       res.write(
@@ -260,6 +308,20 @@ try {
   )
   await turn(second, thread.id, 'new-question')
   await turn(second, thread.id, 'new-chat', 'second-chat')
+  writeFileSync(resolve(cwd, 'example.txt'), 'tool-result-marker')
+  for (fault of ['empty', 401, 'disconnect']) {
+    const { thread: isolated } = await second('thread/start', { cwd })
+    const before = records.length
+    readFile = true
+    await turn(
+      second,
+      isolated.id,
+      'read-example',
+      'second-chat',
+      fault === 'empty' ? 'completed' : 'failed',
+    )
+    assert.ok(records.slice(before).some((r) => !r.title && r.body.includes('tool-result-marker')))
+  }
   for (fault of [401, 402, 403, 429, 'disconnect']) {
     const before = records.length
     await turn(second, thread.id, `fault-${fault}`, 'second-chat', 'failed')

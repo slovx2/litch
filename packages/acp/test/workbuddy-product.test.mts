@@ -134,3 +134,39 @@ test('WorkBuddy 空回答、断流重试或只有工具前回答时，end_turn �
   answer.update({ sessionUpdate: 'tool_call' })
   assert.equal(answer.complete(), false)
 })
+
+function toolAnswer() {
+  const answer = new WorkBuddyAnswer()
+  const usage = (id: string) =>
+    answer.update({
+      sessionUpdate: 'usage_update',
+      _meta: { 'codebuddy.ai/messageId': id, usage: { outputTokens: 8 } },
+    })
+  const tool = (toolCallId: string, status: string) =>
+    answer.update({ sessionUpdate: 'tool_call_update', toolCallId, status })
+  tool('a', 'pending')
+  tool('b', 'pending')
+  usage('first')
+  tool('a', 'completed')
+  tool('b', 'completed')
+  return { answer, usage, tool }
+}
+
+test('纯工具回合完成后收到新请求的用量即可成功；旧用量重放或工具失败不能成功', () => {
+  const { answer, usage, tool } = toolAnswer()
+  assert.equal(answer.complete(), false)
+  usage('first')
+  assert.equal(answer.complete(), false)
+  usage('second')
+  assert.equal(answer.complete(), true)
+  tool('c', 'failed')
+  usage('third')
+  assert.equal(answer.complete(), false)
+})
+
+test('工具完成后断流：有前缀但无定稿，随后收到用量也不算完整', () => {
+  const { answer, usage } = toolAnswer()
+  answer.update({ sessionUpdate: 'agent_message_chunk', content: { text: 'partial' } })
+  usage('second')
+  assert.equal(answer.complete(), false)
+})

@@ -17,6 +17,21 @@ export interface PowerProbeResult {
   unread: Set<string>
 }
 
+/** 服务商切换不能打断活动回合。清单、状态或探测连接不完整时拒绝切换。 */
+export async function providerIdle(harness: PowerHarness, timeoutMs: number, version: string) {
+  try {
+    const result = await probePower(harness, {
+      mode: 'recover',
+      signal: new AbortController().signal,
+      timeoutMs,
+      version,
+    })
+    return result.complete && !result.unread.size && !result.active.size
+  } catch {
+    return false
+  }
+}
+
 export async function probePower(
   harness: PowerHarness,
   options: {
