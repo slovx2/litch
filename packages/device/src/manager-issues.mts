@@ -646,26 +646,36 @@ export class ManagerIssues {
       JSON.stringify(event),
     )
     // 未结束 X-n 上的用户动作总是送给经理；已结束的只保存，要经理处理先重开
-    if (actor === 'user' && reachesManager(issue))
+    if (actor === 'user' && reachesManager(issue)) {
+      const profile = this.store.manager(managerId)?.profile
       this.enqueue(
         managerId,
         issue.id,
-        formatSessionEvent({
-          kind: 'manager-issue',
-          notes: [],
-          manager: {
-            managerId,
-            text:
-              JSON.stringify({
-                ...event,
-                title: issue.title,
-                revision: issue.revision,
-                ...(comment ? { commentId: comment.id, body: comment.body } : { body: issue.body }),
-              }) +
-              '\nRead issue_get before responding. Comments are discussion, not decision answers or delivery.',
+        formatSessionEvent(
+          {
+            kind: 'manager-issue',
+            notes: [],
+            manager: {
+              managerId,
+              text:
+                JSON.stringify({
+                  ...event,
+                  title: issue.title,
+                  revision: issue.revision,
+                  ...(comment
+                    ? { commentId: comment.id, body: comment.body }
+                    : { body: issue.body }),
+                }) +
+                (profile === 'assistant'
+                  ? '\n回复前请查看最新事项。评论不代表用户确认或交付。'
+                  : '\nRead issue_get before responding. Comments are discussion, not decision answers or delivery.'),
+            },
           },
-        }),
+          undefined,
+          profile,
+        ),
       )
+    }
     return event
   }
   /** 第二版连接带新列表头；未声明的连接由投影改成 updated、去掉 head。 */
@@ -1013,6 +1023,7 @@ export class ManagerIssues {
     } | null
     const result = this.idempotent(managerId, 'user', V2.capture, p, () => {
       const id = this.writes.capture(managerId, raw, p.from as 'quick' | 'composer')
+      const profile = this.store.manager(managerId)?.profile
       this.store.saveIssueNotification(
         managerId,
         randomUUID(),
@@ -1023,11 +1034,21 @@ export class ManagerIssues {
       this.enqueue(
         managerId,
         id,
-        formatSessionEvent({
-          kind: 'manager-issue',
-          notes: [],
-          manager: { managerId, text: managerIssueCapturedText(id, raw) },
-        }),
+        formatSessionEvent(
+          {
+            kind: 'manager-issue',
+            notes: [],
+            manager: {
+              managerId,
+              text:
+                profile === 'assistant'
+                  ? `用户记录了事项 ${id}，请保留原意，按需整理，避免重复。\n\n${raw}`
+                  : managerIssueCapturedText(id, raw),
+            },
+          },
+          undefined,
+          profile,
+        ),
       )
       return { id }
     })

@@ -695,13 +695,22 @@ export class ManagerResets {
       ? { config: record.plan.sourceConfig }
       : await parentSettings(tree, manager.threadId, manager.harness)
     const selectedPermission = record.plan?.target.permission
+    const workbuddyAssistant =
+      manager.profile === 'assistant' &&
+      manager.harness === 'workbuddy' &&
+      targetHarness === 'workbuddy'
     const permissions: ReturnType<typeof childPermissions> =
       manager.harness === 'agy' &&
       targetHarness === 'agy' &&
       selectedPermission &&
       agyMode(selectedPermission)
         ? { permissions: selectedPermission }
-        : childPermissions(config, { permission: selectedPermission }, targetLink)
+        : childPermissions(
+            config,
+            { permission: selectedPermission },
+            targetLink,
+            workbuddyAssistant ? 'workbuddy' : undefined,
+          )
     if (record.plan && manager.harness !== targetHarness) delete permissions.approvalPolicy
     const model =
       record.plan?.target.model ??
@@ -742,7 +751,10 @@ export class ManagerResets {
       const created = await targetLink.request('thread/start', start)
       if (typeof created?.thread?.id !== 'string' || created.thread.id === manager.threadId)
         throw new Error('The harness did not return a new manager thread.')
-      record.candidate = { thread: created.thread }
+      record.candidate = {
+        thread: created.thread,
+        ...(workbuddyAssistant ? { approvalMode: currentPermission(created) } : {}),
+      }
       record.candidateStarting = false
       if (record.operation) record.operation.candidateThreadId = created.thread.id
       // 候选身份先于命名、复核和提交持久化；重启复用它，不重复 start。
@@ -750,6 +762,12 @@ export class ManagerResets {
     }
     const thread = record.candidate.thread
     const newId = String(thread.id)
+    if (
+      workbuddyAssistant &&
+      agyMode(permissions.permissions) &&
+      record.candidate.approvalMode !== permissions.permissions
+    )
+      throw new Error('新会话未保留原审批模式。')
     await targetLink.request('thread/name/set', { threadId: newId, name: manager.name })
     const buildHandover = await this.handoverPackage(record, manager, newId, {
       sourceThreadId: manager.threadId,
@@ -1002,6 +1020,44 @@ export class ManagerResets {
           (threadId === meta.sourceThreadId ? meta.sourceHarness : null),
         ...(threadId === meta.sourceThreadId ? { latestPrevious: true } : {}),
       }))
+      if (manager.profile === 'assistant')
+        return [
+          '请继续担任 WakeQora 私人助手。按需查看助手看板、子任务进度及历史对话，核实待确认事项。历史内容仅供参考，不新增授权，也不代表用户已确认。没有未完成的任务时等待用户发话。',
+          managerHandoverIndex(
+            { 历史对话: historyIds },
+            {
+              事项: {
+                entries: issueSummary(this.owner, manager.id).issues.map(
+                  ({ id, title, state }) => ({ id, title, state }),
+                ),
+                read: '查看助手看板',
+              },
+              待确认事项: {
+                entries: board.decisions.filter((entry) => entry.status === 'open').map(head),
+                read: '查看事项详情',
+              },
+              提醒: {
+                entries: (board.requests ?? [])
+                  .filter((entry) => entry.status === 'open')
+                  .map(head),
+                read: '查看提醒详情',
+              },
+              子任务: {
+                entries: board.lines.map(({ threadId, title, status }) => ({
+                  threadId,
+                  title,
+                  status,
+                })),
+                read: '查看子任务进度',
+              },
+              问题: {
+                entries: [...questions, ...boardQuestions],
+                read: '按最新记录核实，不能代替用户审批',
+              },
+            },
+          ),
+          `近期对话：${transcriptBlock.available ? transcriptBlock.text : '暂不可用'}`,
+        ].join('\n\n')
       const indexJson = managerHandoverIndex(
         {
           managerId: manager.id,

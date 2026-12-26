@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { ASSISTANT_ROLE_RULES } from '../../protocol/src/client-tools-manager.mjs'
 import {
   PRESENTATION_RULES,
   PRESENTATION_SPEC,
 } from '../../protocol/src/client-tools-presentation.mjs'
+import { MANAGER_SETTINGS_MARK } from '../../protocol/src/prompt-text.mjs'
 import {
   AGY_MANAGER_TAKEOVER,
   RESUME_TOOLS_CHANGED,
@@ -146,6 +148,35 @@ test('agy 声明了追加系统提示与接回：采用空底座建会话，规�
     assert.match(resumed.params.mcpServers[0]?.name, /^litch_[0-9a-f]{12}$/)
     assert.equal(resumed.params.mcpServers[0]?.name, created.params.mcpServers[0]?.name)
     assert.deepEqual([...violations], [])
+  } finally {
+    await s.server.close()
+    await isolated.restore()
+  }
+})
+
+test('agy 私人助手的追加提示和后台等待规则均为中文，重启后接回仍生效', async () => {
+  const isolated = await isolate()
+  let s = agy(isolated, APPEND_CAPS)
+  try {
+    await open(s)
+    const instructions = `${ASSISTANT_ROLE_RULES}${MANAGER_SETTINGS_MARK}{"profile":"assistant"} -->`
+    const { thread } = await s.desktop.call('thread/start', {
+      cwd: s.cwd,
+      dynamicTools: [{ ...MANAGER, instructions }, PRESENTATION_SPEC],
+    })
+    await s.server.close()
+    s = agy(isolated, APPEND_CAPS)
+    await open(s)
+    await s.desktop.call('thread/resume', { threadId: thread.id })
+    await turn(s, thread.id, text('查看库存'))
+    const overlays = await sent(s, 'session/resume')
+    assert.ok(overlays.length >= 2)
+    for (const { params } of overlays) {
+      const rules = params._meta.antigravity.systemPrompt.append
+      assert.match(rules, /WakeQora 私人助手/)
+      assert.match(rules, /后台任务/)
+      assert.doesNotMatch(rules.replaceAll('WakeQora', ''), /[a-zA-Z]|经理|董事/)
+    }
   } finally {
     await s.server.close()
     await isolated.restore()

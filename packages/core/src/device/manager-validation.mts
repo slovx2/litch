@@ -2,6 +2,7 @@ import type { ManagerValidationIssue } from '../../../protocol/src/manager-valid
 import { ChannelError } from '../channel/protocol.mjs'
 
 const fields: Record<string, [string, string]> = {
+  profile: ['工作模式', 'Profile'],
   name: ['名称', 'Name'],
   scope: ['范围', 'Scope'],
   rules: ['经理设定', 'Manager instructions'],

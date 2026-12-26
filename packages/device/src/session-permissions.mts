@@ -61,10 +61,10 @@ export function childPermissions(
     approvalPolicy?: unknown
   },
   link: Pick<EngineLink, 'native' | 'runtime'>,
-  sameAgyAcp = false,
+  inheritAcpMode?: 'agy' | 'workbuddy',
 ): { permissions: string; approvalPolicy?: unknown } {
   const inherited = currentPermission(parent)
-  if (sameAgyAcp && isAgyMode(inherited)) {
+  if (inheritAcpMode && isAgyMode(inherited)) {
     if (
       requested.sandbox != null ||
       (requested.permission != null && requested.permission !== inherited) ||
@@ -72,7 +72,9 @@ export function childPermissions(
     )
       throw new ProtocolError(
         -32602,
-        'Antigravity ACP worklines must inherit the parent approval mode.',
+        inheritAcpMode === 'agy'
+          ? 'Antigravity ACP worklines must inherit the parent approval mode.'
+          : '子任务必须沿用主对话的审批模式。',
       )
     return { permissions: inherited }
   }

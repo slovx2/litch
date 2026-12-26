@@ -236,7 +236,8 @@ function childTools(
   const manager = tree.managers?.lines.managerFor(parentId)
   const taskCards = tree.host.taskCards(harness)
   const sessions = sessionTools(tree.host.wrapUp(), taskCards)
-  if (manager)
+  if (manager?.profile === 'assistant') sessions.instructions = lineInstructions(manager, taskCards)
+  else if (manager)
     sessions.instructions = `${sessions.instructions}\n\n${lineInstructions(manager, taskCards)}`
   return [
     ...inherited,
@@ -480,7 +481,12 @@ async function createChild(
       'invalid',
       `fork only works within the same harness (${parentHarness}); use kind "fresh" with a full prompt for ${harness}.`,
     )
-  const sameAgy = harness === 'agy' && parentHarness === 'agy'
+  // 同引擎的原生审批模式只能原样继承；不能按内置档位比较或扩大权限。
+  const inheritAcpMode =
+    harness === parentHarness &&
+    (harness === 'agy' || (harness === 'workbuddy' && manager?.profile === 'assistant'))
+      ? harness
+      : undefined
   if (spec.projectId) tree.host.workspaces.requireProject(spec.projectId)
   const { link: parentLink, config: parentConfig } = await parentSettings(
     tree,
@@ -493,7 +499,7 @@ async function createChild(
   mark('targetHarness')
   const permissions = parentRestricted
     ? restrictedSessionPermissions(spec.permission ?? currentPermission(parentConfig), link)
-    : childPermissions(parentConfig, spec, link, sameAgy)
+    : childPermissions(parentConfig, spec, link, inheritAcpMode)
   const managerFork = spec.kind === 'fork' && Boolean(tree.managers?.store.forThread(parentId))
   // Claude 的 thread/fork 经 saveRuntimeSettings 替换动态工具；其余现有引擎会原样继承，不能假装已经隔离。
   if (managerFork && (link.native || link.runtime?.engine !== 'claude-code'))
@@ -644,14 +650,16 @@ async function createChild(
     )
   }
   if (
-    sameAgy &&
+    inheritAcpMode &&
     isAgyMode(permissions.permissions) &&
     currentPermission(isObject(created) ? created : null) !== permissions.permissions
   ) {
     await link.request('thread/archive', { threadId }).catch(() => {})
     throw new StartRefused(
       'forbidden',
-      'The new Antigravity workline did not retain the parent approval mode.',
+      inheritAcpMode === 'agy'
+        ? 'The new Antigravity workline did not retain the parent approval mode.'
+        : '新子任务未保留主对话的审批模式。',
     )
   }
   tree.host.inheritClientTools?.(parentId, threadId)
@@ -697,21 +705,31 @@ async function createChild(
   })
   tree.host.threadStarted(harness, { ...thread })
   tree.lineageChanged(threadId)
-  let text = briefing(
-    spec.kind,
-    spec.lineageParentId && manager && spec.kind === 'fresh'
-      ? { id: manager.threadId, harness: manager.harness, title: manager.name }
-      : {
-          id: parentId,
-          harness: parentHarness,
-          title: threadTitle(parentThread, store.parentOf(parentId)?.title),
-        },
-    title,
-    spec.prompt,
-    Boolean(spec.handOffBefore),
-    spec.background ?? '',
-  )
-  if (spec.lineageParentId && manager) {
+  let text =
+    manager?.profile === 'assistant'
+      ? [
+          spec.kind === 'fresh' ? spec.background : '',
+          `子任务：${title}`,
+          spec.prompt,
+          '完成后简要汇报结果和仍需确认的事项。',
+        ]
+          .filter(Boolean)
+          .join('\n\n')
+      : briefing(
+          spec.kind,
+          spec.lineageParentId && manager && spec.kind === 'fresh'
+            ? { id: manager.threadId, harness: manager.harness, title: manager.name }
+            : {
+                id: parentId,
+                harness: parentHarness,
+                title: threadTitle(parentThread, store.parentOf(parentId)?.title),
+              },
+          title,
+          spec.prompt,
+          Boolean(spec.handOffBefore),
+          spec.background ?? '',
+        )
+  if (spec.lineageParentId && manager && manager.profile !== 'assistant') {
     const sourceId = spec.suggestionSource?.threadId ?? parentId
     const source =
       spec.suggestionSource?.title ||

@@ -2,6 +2,10 @@
 
 ## Managers
 
+通过设备接口创建时，可用 `profile: "assistant"` 选择 WakeQora 私人助手。未指定首项任务时，助手等你发消息再开始；普通聊天不会触发归档提醒。需要持续跟踪时，可以请助手记录事项、安排子任务或汇报进度。恢复会话或接班后仍是私人助手。省略此字段或指定 `"manager"` 沿用原有经理模式。
+
+Device clients can set `profile: "assistant"` at creation to use the WakeQora personal assistant. Without an initial task it waits for your first message. Ordinary chats do not trigger filing reminders. Ask it to track items, delegate subtasks or report progress. The profile survives reconnection and handover. Omit it or use `"manager"` for the standard manager.
+
 ### 经理使用的 harness / Manager harnesses
 
 新建经理可选目标设备上已就绪的 harness。Claude Code、Codex、Pi 和 Antigravity 等均可用于设备本地看板；各 harness 提供的权限、分叉和后台能力不同。

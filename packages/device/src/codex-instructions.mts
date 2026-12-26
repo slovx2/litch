@@ -17,6 +17,7 @@ import {
 import {
   bornThread,
   composeCodexInstructions,
+  composeInstructions,
   configuredInstructions,
   instructionSection,
   type RuledNamespace,
@@ -28,6 +29,7 @@ import {
   NATIVE_BACKGROUND_NAMESPACE,
   NATIVE_BACKGROUND_RULES,
 } from '../../protocol/src/native-background-wake.mjs'
+import { assistantInstructions } from '../../protocol/src/prompt-text.mjs'
 import type { Ask } from './dialect.mjs'
 import { refreshManagerRules } from './manager-rules.mjs'
 import { isObject } from './wire.mjs'
@@ -109,6 +111,15 @@ const cwdOf = (value: unknown): string | null => (typeof value === 'string' && v
 const configured = (context: InstructionContext, cwd: string | null) =>
   configuredInstructions(context.ask, cwd, context.log)
 
+function compose(base: string | null, namespaces: RuledNamespace[]) {
+  const assistant = assistantInstructions(namespaces)
+  if (assistant) return composeInstructions(base, [assistant])
+  return composeCodexInstructions(
+    base,
+    namespaces.map((one) => instructionSection(one.name, one.instructions)),
+  )
+}
+
 /**
  * 原生 codex 的 thread/start、thread/resume、thread/fork 转发前补齐 developerInstructions，命名空间上的规则一并摘掉。
  * 每个新会话都补文件提示；别的方法，以及没有记录也没给底子的恢复、分叉返回 null。
@@ -123,12 +134,11 @@ export function prepareInstructions(
   const given = givenOf(params)
   if (method === 'thread/start') {
     const namespaces = ruledNamespaces(params.dynamicTools)
-    const sections = namespaces.map((one) => instructionSection(one.name, one.instructions))
     const cwd = cwdOf(params.cwd)
     return (async () => {
       const base = given ?? (await configured(context, cwd))
       return {
-        params: withDeveloperInstructions(params, composeCodexInstructions(base, sections)),
+        params: withDeveloperInstructions(params, compose(base, namespaces)),
         remember(result) {
           const born = bornThread(result)
           if (born)
@@ -161,17 +171,16 @@ export function prepareInstructions(
     method === 'thread/fork' && isManagerQuestionTools(params.dynamicTools)
       ? ruledNamespaces(params.dynamicTools)
       : record.namespaces
-  const sections = namespaces.map((one) =>
-    instructionSection(
-      one.name,
+  const refreshed = namespaces.map((one) => ({
+    name: one.name,
+    instructions:
       CURRENT[one.name]?.(one.instructions, context.store.tools(threadId)) ?? one.instructions,
-    ),
-  )
+  }))
   const cwd = cwdOf(params.cwd) ?? record.cwd
   return (async () => {
     const base = given ?? record.given ?? (await configured(context, cwd))
     return {
-      params: withDeveloperInstructions(params, composeCodexInstructions(base, sections)),
+      params: withDeveloperInstructions(params, compose(base, refreshed)),
       remember(result) {
         if (method === 'thread/resume') {
           // 客户端这次带了自己的那段：以后恢复照它

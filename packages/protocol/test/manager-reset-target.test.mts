@@ -14,10 +14,37 @@ import {
   MANAGER_RESET_TARGET_EXTENSION,
   type Manager,
 } from '../src/manager.mjs'
+import { managerInputIssue } from '../src/manager-validation.mjs'
 
 const ajv = new Ajv2019({ strict: false, allErrors: true })
 ajv.addSchema(managerSchema, 'manager.json')
 ajv.addSchema(targetSchema, 'manager-reset-target.json')
+
+test('创建模式可缺省，协议和设备拒绝未知模式及创建后切换', () => {
+  const validate = ajv.compile({ $ref: 'manager.json#/definitions/CreateParams' })
+  const base = {
+    cwd: '/shop',
+    harness: 'workbuddy',
+    model: null,
+    effort: null,
+    template: 'blank',
+    name: '',
+    rules: '',
+    scope: '',
+    firstTask: '',
+    dispatch: MANAGER_DEFAULT_DISPATCH,
+    contact: MANAGER_DEFAULT_CONTACT,
+  }
+  for (const spec of [base, { ...base, profile: 'manager' }, { ...base, profile: 'assistant' }]) {
+    assert.equal(validate(spec), true, JSON.stringify(validate.errors))
+    assert.equal(managerInputIssue(spec, 'create'), null)
+  }
+  for (const profile of ['other', '', null, 1]) {
+    assert.equal(validate({ ...base, profile }), false)
+    assert.equal(managerInputIssue({ ...base, profile }, 'create')?.reason, 'choice')
+  }
+  assert.equal(managerInputIssue({ profile: 'assistant' }, 'patch')?.reason, 'unknownField')
+})
 const validate = (definition: string, value: unknown) => {
   const check = ajv.compile({ $ref: `manager-reset-target.json#/definitions/${definition}` })
   assert.equal(check(value), true, JSON.stringify(check.errors))

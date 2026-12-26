@@ -20,7 +20,7 @@ import { randomBytes } from 'node:crypto'
 import { createServer, type Server, type Socket } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import type { ClientToolCallResponse } from '../../protocol/src/client-tools.mjs'
-import { withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
+import { assistantInstructions, withoutSettingsComment } from '../../protocol/src/prompt-text.mjs'
 import { resolveAutomationTools } from '../../shared/src/automation-tools.mjs'
 import { ProtocolError, requiredString } from '../../shared/src/protocol-contract.mjs'
 
@@ -95,6 +95,8 @@ export function dshClientTools(raw: unknown): DshClientTool[] {
  * 同一段话只放一次；一段都没有是 null。形状在建会话时已经由 dshClientTools 核对过，这里只挑认得的
  */
 export function dshToolInstructions(raw: unknown): string | null {
+  const assistant = assistantInstructions(raw)
+  if (assistant) return assistant
   if (!Array.isArray(raw)) return null
   raw = resolveAutomationTools(raw, 'dsh')
   const sections: string[] = []

@@ -4,13 +4,29 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { BROWSER_TOOLS } from '../../protocol/src/client-tools-browser.mjs'
 import {
+  ASSISTANT_ROLE_RULES,
+  ASSISTANT_SESSION_RULES,
+  MANAGER_TOOLS,
+  managerSessionTools,
+} from '../../protocol/src/client-tools-manager.mjs'
+import {
   PRESENTATION_RULES,
   PRESENTATION_SPEC,
 } from '../../protocol/src/client-tools-presentation.mjs'
 import { SESSION_TOOLS } from '../../protocol/src/client-tools-sessions.mjs'
+import { MANAGER_SETTINGS_MARK } from '../../protocol/src/prompt-text.mjs'
 import { dynamicToolSpecs, matchDynamicTool, toolInstructions } from '../src/client-tools.mjs'
 import { AcpServer } from '../src/server.mjs'
-import { client, dispose, type Scene, scene, text, turn, violations } from './client.mjs'
+import {
+  client,
+  dispose,
+  FAKE_AGENT,
+  type Scene,
+  scene,
+  text,
+  turn,
+  violations,
+} from './client.mjs'
 
 // 动态工具（含 Litch 的客户端工具）：声明、按会话挂 MCP 桥、调用往返、出错、接回会话后还在。
 // 假 agent 收到 mcpServers 就把 MCP 服务起起来，回合里按“tool <报法> <工具> <参数>”调（fake-agent.mts）。
@@ -99,6 +115,59 @@ const said = (done: any) =>
     .filter((item: any) => item.type === 'agentMessage')
     .map((item: any) => item.text)
     .join('')
+
+test('私人助手的初始化只带中文角色和子任务说明，完整保留看板与会话工具', async () => {
+  const s = await scene({
+    CHA_ACP_AGENT: 'workbuddy',
+    CHA_WORKBUDDY_CLI: process.execPath,
+    CHA_WORKBUDDY_ARGS: `"${FAKE_AGENT}"`,
+    FAKE_ACP_CAPS: JSON.stringify({
+      loadSession: true,
+      promptCapabilities: { embeddedContext: true },
+      sessionCapabilities: { resume: {} },
+      mcpCapabilities: { http: true },
+    }),
+    FAKE_ACP_REJECT_STDIO_MCP: '1',
+  })
+  try {
+    const tag = `${MANAGER_SETTINGS_MARK}{"profile":"assistant"} -->`
+    const tools = [
+      { ...managerSessionTools(true), instructions: ASSISTANT_SESSION_RULES + tag },
+      { ...MANAGER_TOOLS, instructions: ASSISTANT_ROLE_RULES + tag },
+      PRESENTATION_SPEC,
+    ]
+    const desktop = await litch(s, ['litch_sessions', 'litch_manager'])
+    const { thread } = await desktop.call('thread/start', { cwd: s.cwd, dynamicTools: tools })
+    const server = (await mounts(s)).at(-1).servers[0]
+    assert.match(server.instructions, /WakeQora 私人助手/)
+    assert.match(server.instructions, /助手看板/)
+    assert.match(server.instructions, /子任务/)
+    assert.doesNotMatch(server.instructions.replaceAll('WakeQora', ''), /[a-zA-Z]|经理|董事/)
+    assert.deepEqual(
+      server.tools,
+      dynamicToolSpecs([managerSessionTools(true), MANAGER_TOOLS]).map((spec) => spec.mcpName),
+    )
+    for (const name of [
+      'sessions_start',
+      'sessions_read',
+      'manager_summary',
+      'manager_chat_distill',
+    ])
+      assert.ok(server.tools.includes(name), name)
+    await turn({ ...s, desktop }, thread.id, text('查看库存'))
+    await desktop.call('thread/resume', { threadId: thread.id })
+    await turn({ ...s, desktop }, thread.id, text('还有呢'))
+    const prompts = (await s.received())
+      .filter((m) => m.method === 'session/prompt')
+      .map((m) => m.params.prompt)
+    assert.equal(prompts.length, 2)
+    assert.equal(prompts[0][0].text, '查看库存')
+    assert.equal(prompts[0][1].resource.text, server.instructions)
+    assert.deepEqual(prompts[1], [{ type: 'text', text: '还有呢' }])
+  } finally {
+    await dispose(s)
+  }
+})
 
 test('声明 clientTools；带动态工具的会话挂上 litch 的 MCP 服务，工具名和 instructions 交给 agent', async () => {
   // 关掉注入的后台命令：开着时每个会话都挂 litch（background-shell.test.mts 守着）

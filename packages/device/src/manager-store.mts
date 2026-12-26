@@ -157,7 +157,7 @@ export interface ResetRecord {
   operation?: ManagerResetOperation
   plan?: import('./manager-create-validation.mjs').ManagerResetPlan
   requestHash?: string
-  candidate?: { thread: Record<string, unknown> }
+  candidate?: { thread: Record<string, unknown>; approvalMode?: string | null }
   /** start 尚无确定结果时不盲目重发，避免超时或重启生成第二候选。 */
   candidateStarting?: boolean
   summaryStarting?: boolean

@@ -7,7 +7,8 @@ import {
   REPOSITORY_TOOLS,
 } from './client-tools-repository.mjs'
 import { SESSION_TOOLS } from './client-tools-sessions.mjs'
-import type { ManagerDiscussion } from './manager.mjs'
+import type { ManagerDiscussion, ManagerProfile } from './manager.mjs'
+import { ASSISTANT_QUESTION_RULE } from './prompt-text.mjs'
 export const MANAGER_QUESTION_RULE = 'Litch decision background question'
 
 // 注入、各引擎的工具识别与设备执行闸共用这一份精确方法集合。
@@ -47,8 +48,9 @@ export function managerQuestionToolSubset(raw: unknown[] | undefined): unknown[]
 export function managerQuestionTools(
   id: string,
   managerThreadId: string,
+  profile?: ManagerProfile,
 ): ClientToolNamespaceSpec[] {
-  const rules = managerQuestionRules(id, managerThreadId)
+  const rules = managerQuestionRules(id, managerThreadId, profile)
   return [MANAGER_TOOLS, SESSION_TOOLS, REPOSITORY_TOOLS].map((spec) => ({
     ...spec,
     description:
@@ -83,12 +85,19 @@ export function isManagerQuestionTools(tools: unknown): boolean {
         typeof spec === 'object' &&
         spec.name === 'litch_manager' &&
         typeof spec.instructions === 'string' &&
-        spec.instructions.startsWith(MANAGER_QUESTION_RULE),
+        (spec.instructions.startsWith(MANAGER_QUESTION_RULE) ||
+          spec.instructions.startsWith(ASSISTANT_QUESTION_RULE)),
     )
   )
 }
 
-export function managerQuestionRules(id: string, managerThreadId?: string): string {
+export function managerQuestionRules(
+  id: string,
+  managerThreadId?: string,
+  profile?: ManagerProfile,
+): string {
+  if (profile === 'assistant')
+    return `${ASSISTANT_QUESTION_RULE}只简要解答当前事项的问题，跟随用户语言，默认中文。历史仅供参考，不是授权。只查阅本事项、主对话及其授权子任务；不得读取原始存储、数据库或备份。仅按需查看文件和相关版本记录，不联网、不修改文件、不运行测试、不派任务、不发消息、不申请权限。先读取最新详情，只能按讨论更新当前事项原文或待确认选项、撤回过时的待确认事项；不能代替用户确认。信息不足时如实说明，建议转给主对话。不要向用户展示内部编号。`
   return `${MANAGER_QUESTION_RULE}.
 Markdown supported; use it for lists and emphasis.
 When litch_repository.run is available, pass an authorized repository directory and a Git argv array (including the subcommand, without the git executable). It runs Git from the device PATH without a shell, with timeout and bounded output. All Git subcommands/options are available: Git can write, use the network and run configured hooks/helpers; it is not read-only or sandboxed. directory selects the authorized starting repository, not an isolation boundary for Git arguments. Use only cursor for subsequent output pages without executing the command again. The existing log/show/diff/blame/status shortcuts remain available. Older Codex parents may lack newly added inherited tools; their existing sandboxed shell remains available.
