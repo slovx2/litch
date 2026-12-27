@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import {
   MANAGER_DEFAULT_CONTACT,
   MANAGER_DEFAULT_DISPATCH,
   MANAGER_METHOD,
   type ManagerCreateParams,
+  type ManagerResetPreview,
+  type ManagerResetTarget,
 } from '../../protocol/src/manager.mjs'
 import { AGY_MANAGER_TAKEOVER, RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
 import { prepareInstructions } from '../src/codex-instructions.mjs'
@@ -186,8 +188,10 @@ test('Antigravity 存量旧会话：改派线默认参数与通知不触发假�
   }
 })
 
-test('Antigravity 空底座经理：改派线不触发热更，改规则原地热更 TurnOverlay，工具升级原地 refresh 不换会话', async () => {
+function agyEngine(overlay: boolean) {
   const agy = new FakeEngine('agy')
+  const account = { current: 'default', confirmed: 'default' }
+  agy.handlers['litch/acp/accounts/list'] = () => ({ subscription: true, current: account.current })
   agy.declaration = {
     ...agy.declaration,
     capabilities: [AGY_MANAGER_TAKEOVER],
@@ -204,18 +208,139 @@ test('Antigravity 空底座经理：改派线不触发热更，改规则原地�
     ],
     nextCursor: null,
   })
-  const origRead = agy.handlers[RESUME_TOOLS_READ]!
+  const origRead = agy.handlers[RESUME_TOOLS_READ]
+  assert.ok(origRead)
   agy.handlers[RESUME_TOOLS_READ] = (params, conn) => {
     const snap = origRead(params, conn) as Record<string, unknown>
     return {
       ...snap,
-      overlay: true,
+      overlay,
+      litchAgyAccountId: account.confirmed,
       managerConfirmed: true,
       activePermissionProfile: { id: ':danger-full-access', extends: null },
       approvalPolicy: 'never',
     }
   }
   agy.config = { approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } }
+  return { agy, account }
+}
+
+const savedAccount = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+
+async function agyTakeover(t: TestContext) {
+  const { agy, account } = agyEngine(false)
+  agy.handlers['thread/name/set'] = () => ({})
+  const start = agy.handlers['thread/start']
+  assert.ok(start)
+  agy.handlers['thread/start'] = (params, conn) => {
+    const result = start(params, conn) as { thread: { id: string } }
+    const thread = agy.thread(result.thread.id)
+    // 共享目录中的线程即使使用已保存账号也没有 @账号 前缀。
+    thread.id = result.thread.id = `agy:acp:${thread.id}`
+    return result
+  }
+  const env = rig({ agy })
+  t.after(() => env.close())
+  const client = env.connect()
+  await client.initialize([
+    'harness',
+    'litchManager',
+    'litchManagerResetTarget',
+    'litchAgyAccounts',
+  ])
+  const { manager, threadId } = await client.call(MANAGER_METHOD.create, {
+    ...settings(env.stateDir),
+    harness: 'agy',
+    profile: 'assistant',
+    permission: ':danger-full-access',
+  })
+  const managerId = manager.id
+  const preview = (target?: ManagerResetTarget): Promise<ManagerResetPreview> =>
+    client.call(MANAGER_METHOD.resetPreview, { managerId, target })
+  const submit = ({ target, expectedThreadId, expectedSettingsHash }: ManagerResetPreview) =>
+    client.call(MANAGER_METHOD.reset, {
+      managerId,
+      target,
+      expectedThreadId,
+      expectedSettingsHash,
+      requestId: 'agy-replace',
+    })
+  const current = () => env.device.managers.manager(managerId)
+  const settle = () =>
+    until(() => ['ready', 'failed'].includes(current().reset?.phase ?? ''), '接班结束')
+  return { agy, account, threadId, preview, submit, current, settle }
+}
+
+test('Antigravity 接班：共享线程沿用设备当前保存账号，候选与预览一致', async (t) => {
+  const f = await agyTakeover(t)
+  f.account.current = f.account.confirmed = savedAccount
+  const plan = await f.preview()
+  assert.equal(plan.canSubmit, true)
+  assert.equal(plan.mode, 'replace')
+  await f.submit(plan)
+  await f.settle()
+  assert.equal(plan.source.litchAgyAccountId, savedAccount)
+  assert.equal(plan.target.litchAgyAccountId, savedAccount)
+  assert.equal(f.current().reset?.phase, 'ready')
+  assert.notEqual(f.current().threadId, f.threadId)
+  await until(() => f.agy.running(f.current().threadId), '接班首轮')
+  for (const method of ['model/list', 'thread/start', 'turn/start']) {
+    const request = f.agy.seen.findLast((entry) => entry.method === method)
+    assert.equal(request?.params.expectedCurrent, savedAccount, method)
+    if (method !== 'turn/start') assert.equal(request?.params.litchAgyAccountId, savedAccount)
+  }
+})
+
+test('Antigravity 接班：显式换号需先在设备切换，再重新预览提交', async (t) => {
+  const f = await agyTakeover(t)
+  const original = await f.preview()
+  const plan = await f.preview({ ...original.target, litchAgyAccountId: savedAccount })
+  assert.equal(plan.canSubmit, false)
+  assert.ok(plan.reasons.some((reason) => reason.code === 'accountMismatch'))
+  await assert.rejects(
+    f.submit(plan),
+    (error: any) => error.data.litch === 'managerResetUnavailable',
+  )
+  f.account.current = f.account.confirmed = savedAccount
+  await assert.rejects(
+    f.submit(original),
+    (error: any) => error.data.litch === 'managerResetConflict',
+  )
+  assert.equal(f.agy.threads.length, 1)
+  const fresh = await f.preview(plan.target)
+  assert.equal(fresh.canSubmit, true)
+  await f.submit(fresh)
+  await f.settle()
+  assert.equal(f.current().reset?.operation?.committed, true)
+  assert.equal(f.current().reset?.operation?.target.litchAgyAccountId, savedAccount)
+})
+
+test('Antigravity 接班：候选核验账号不符时不换绑，不投递交接包', async (t) => {
+  const f = await agyTakeover(t)
+  f.account.confirmed = savedAccount
+  await f.submit(await f.preview())
+  await f.settle()
+  assert.equal(f.current().reset?.phase, 'failed')
+  assert.match(f.current().reset?.error ?? '', /selected account/)
+  assert.equal(f.agy.threads[1]?.archived, true)
+  assert.equal(f.current().threadId, f.threadId)
+  assert.equal(
+    f.agy.seen.some((entry) => entry.method === 'turn/start'),
+    false,
+  )
+})
+
+test('Antigravity 接班：无法确认当前订阅账号时不回落到默认账号', async (t) => {
+  const f = await agyTakeover(t)
+  f.agy.handlers['litch/acp/accounts/list'] = () => ({ subscription: false, current: 'default' })
+  const plan = await f.preview()
+  assert.equal(plan.target.litchAgyAccountId, undefined)
+  assert.equal(plan.canSubmit, false)
+  assert.ok(plan.reasons.some((reason) => reason.code === 'accountMismatch'))
+})
+
+test('Antigravity 空底座经理：改派线不触发热更，改规则原地热更 TurnOverlay，工具升级原地 refresh 不换会话', async () => {
+  const { agy } = agyEngine(true)
   const env = rig({ agy })
   try {
     const client = env.connect()

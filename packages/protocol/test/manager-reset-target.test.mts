@@ -77,6 +77,20 @@ test('目标扩展登记与设备类型一致；保护字段缺一个都不能�
   }
   validate('ResetParams', params)
   const check = ajv.compile({ $ref: 'manager-reset-target.json#/definitions/ResetParams' })
+  const target = { ...params.target, harness: 'agy', litchAgyAccountId: 'default' }
+  validate('ResetParams', { ...params, target })
+  validate('Settings', target)
+  validate('Operation', {
+    requestId: params.requestId,
+    source: { ...target, threadId: 'agy:acp:source' },
+    target: { ...target, litchAgyAccountId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' },
+    expectedSettingsHash: params.expectedSettingsHash,
+    candidateThreadId: null,
+    committed: false,
+    handover: 'pending',
+  })
+  assert.equal(check({ ...params, target: { ...target, harness: 'codex' } }), false)
+  assert.equal(check({ ...params, target: { ...target, litchAgyAccountId: 'other' } }), false)
   for (const field of ['target', 'expectedThreadId', 'expectedSettingsHash', 'requestId']) {
     const missing: Record<string, unknown> = { ...params }
     delete missing[field]

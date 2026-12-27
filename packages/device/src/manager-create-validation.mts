@@ -1,7 +1,8 @@
 import { accessSync, constants, realpathSync } from 'node:fs'
 import {
   AGY_ACCOUNT_FIELD,
-  agyAccountOf,
+  type AgyAccountGuard,
+  type AgyAccountSelection,
   isAgyAccountId,
   isAgyMode,
 } from '../../protocol/src/agy-accounts.mjs'
@@ -209,7 +210,7 @@ async function resetCandidate(
   harness: string,
   permission: string | null,
   manager: Manager,
-  account?: string,
+  account: AgyAccountSelection & AgyAccountGuard = {},
 ) {
   const candidate: ManagerResetCandidate = {
     harness,
@@ -249,9 +250,7 @@ async function resetCandidate(
         message:
           'The target does not support the current permission; permission changes require a separate action.',
       })
-    catalog = (
-      await modelCatalog(link, undefined, account ? { litchAgyAccountId: account } : {})
-    ).filter((entry) => !entry.hidden)
+    catalog = (await modelCatalog(link, undefined, account)).filter((entry) => !entry.hidden)
     candidate.models = catalog.map(({ id, name, efforts, defaultEffort }) => ({
       id,
       name,
@@ -306,7 +305,20 @@ export async function managerResetPlan(
   const sourceLink = await tree.link(manager.harness)
   const config = await tree.managers?.resets.readSettings(manager)
   if (!config) throw new Error('The source manager settings are unavailable.')
-  const sourceAccount = agyAccountOf(manager.threadId)
+  // 共享 ACP 线程 ID 只标识会话库，不能据此前缀推断当前使用的订阅账号。
+  const wantsAgy = (requested?.harness ?? manager.harness) === 'agy'
+  const roster =
+    manager.harness === 'agy' || wantsAgy
+      ? await tree
+          .link('agy')
+          .then((link) => link.request('litch/acp/accounts/list', {}))
+          .catch(() => null)
+      : null
+  const currentAccount =
+    isObject(roster) && roster.subscription === true && isAgyAccountId(roster.current)
+      ? roster.current
+      : undefined
+  const sourceAccount = manager.harness === 'agy' ? currentAccount : undefined
   const workbuddyAssistant = manager.profile === 'assistant' && manager.harness === 'workbuddy'
   const source = {
     harness: manager.harness,
@@ -334,16 +346,14 @@ export async function managerResetPlan(
           id,
           source.permission,
           manager,
-          id === 'agy' ? (requested?.litchAgyAccountId ?? sourceAccount) : undefined,
+          id === 'agy' && currentAccount
+            ? { litchAgyAccountId: currentAccount, expectedCurrent: currentAccount }
+            : {},
         ),
       ),
   )
   const sourceCatalog =
-    sourceAccount && requested?.litchAgyAccountId && requested.litchAgyAccountId !== sourceAccount
-      ? await modelCatalog(sourceLink, undefined, { litchAgyAccountId: sourceAccount }).catch(
-          () => [],
-        )
-      : (results.find(({ candidate }) => candidate.harness === source.harness)?.catalog ?? [])
+    results.find(({ candidate }) => candidate.harness === source.harness)?.catalog ?? []
   const sourceRow = source.model
     ? sourceCatalog.find((entry) => entry.id === source.model || entry.alias === source.model)
     : (sourceCatalog.find((entry) => entry.isDefault) ?? sourceCatalog[0])
@@ -352,8 +362,8 @@ export async function managerResetPlan(
   const target = requested
     ? {
         ...requested,
-        ...(requested.harness === 'agy' && !requested.litchAgyAccountId && sourceAccount
-          ? { litchAgyAccountId: sourceAccount }
+        ...(requested.harness === 'agy' && !requested.litchAgyAccountId && currentAccount
+          ? { litchAgyAccountId: currentAccount }
           : {}),
       }
     : { ...source, permission: source.permission ?? '' }
@@ -392,6 +402,13 @@ export async function managerResetPlan(
       },
     ]),
   ]
+  if (wantsAgy && (!currentAccount || resolved.litchAgyAccountId !== currentAccount))
+    reasons.push({
+      code: 'accountMismatch',
+      field: AGY_ACCOUNT_FIELD,
+      message:
+        'Confirm the current Antigravity subscription account in device settings and preview again.',
+    })
   const issue = managerSelectionIssue(catalog, resolved.model, resolved.effort)
   if (issue) reasons.push({ code: issue.reason, field: issue.field, message: issue.message })
   if (resolved.harness === 'claude-code' && row && !row.id.includes('/') && !row.identity?.provider)
@@ -471,7 +488,9 @@ export async function managerResetPlan(
       dispatchHarness === 'agy' &&
       dispatch.litchAgyAccountId &&
       dispatch.litchAgyAccountId !== resolved.litchAgyAccountId
-        ? await resetCandidate(tree, 'agy', source.permission, manager, dispatch.litchAgyAccountId)
+        ? await resetCandidate(tree, 'agy', source.permission, manager, {
+            litchAgyAccountId: dispatch.litchAgyAccountId,
+          })
         : results.find(({ candidate }) => candidate.harness === dispatchHarness)
     if (
       dispatch.litchAgyAccountId &&
@@ -563,6 +582,7 @@ export async function managerResetPlan(
       serviceTier: config.serviceTier,
     },
     target: resolved,
+    ...(wantsAgy ? { currentAccount } : {}),
     dispatch,
     catalog,
     sourceCatalog,
