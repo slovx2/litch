@@ -849,9 +849,13 @@ export class AcpServer {
         error.code === -32000 ||
         (error.code !== -32602 && /authenticat|sign.in|not logged/i.test(error.message))
       const detail = workbuddyFailureDetail(error, auth)
+      // 2.191.6 可能只返回 Internal error；完整阶段在上游日志，不转抄含凭据风险的原文。
+      const hint = this.workbuddy.managed && error.code === -32603 ? ', log=workbuddy-logs' : ''
       console.error(
-        `[workbuddy] ${method ?? 'rpc'} 失败（code=${error.code}${detail ? `, detail=${detail}` : ''}）`,
+        `[workbuddy] ${method ?? 'rpc'} 失败（code=${error.code}${detail ? `, detail=${detail}` : ''}${hint}）`,
       )
+      if (this.workbuddy.managed && (auth || detail.includes('Failed to refresh token')))
+        return new ProtocolError(-32600, 'WorkBuddy 身份验证失败，请在宿主中检查服务商设置')
       if (auth) return new ProtocolError(-32600, '请在 WorkBuddy 的“账号”页登录或设置 API Key')
       if (error.code === -32602) {
         const setting =
@@ -1447,6 +1451,8 @@ export class AcpServer {
       return await this.ask(agent, 'session/load', {
         sessionId: id,
         cwd,
+        // WorkBuddy 2.191.6 把 load 转成 resume；不指定起点只接回上下文，不发送历史消息。
+        ...(this.workbuddy && { replayFrom: { type: 'start' } }),
         ...environment,
         mcpServers,
         ...meta,
@@ -3389,6 +3395,7 @@ const WORKBUDDY_SAFE_PHRASES = [
   'Invalid Request',
   'Parse error',
   'Internal error',
+  'Failed to refresh token',
   'Session not found',
   'Resource not found',
 ]
@@ -3425,6 +3432,7 @@ function workbuddyFailureDetail(error: AcpError, auth: boolean): string {
     }
     if (typeof data !== 'object') return
     const record = data as Record<string, unknown>
+    if (record.reason === 'product_remote_unavailable') push('product_remote_unavailable')
     const instancePath =
       typeof record.instancePath === 'string' && WORKBUDDY_SAFE_TOKEN.test(record.instancePath)
         ? record.instancePath
