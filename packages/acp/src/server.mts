@@ -3095,9 +3095,12 @@ export class AcpServer {
       const target = pending.agentMode
       try {
         await setMode(send, id, projection, target)
+        if (this.workbuddy && currentMode(projection) !== target)
+          throw new ProtocolError(-32602, 'WorkBuddy 未确认选中的审批模式')
       } catch (error) {
-        // 撤销完全访问后，即使 agy 拒绝目标模式，也不能把失败的选择显示为已生效或在下一轮重试。
-        if (this.agentId === 'agy' && pending.agentMode === target) delete pending.agentMode
+        // 不把失败的选择显示为已生效，也不能在下一轮或接班时重试。
+        if ((this.agentId === 'agy' || this.workbuddy) && pending.agentMode === target)
+          delete pending.agentMode
         throw error
       }
       if (pending.agentMode === target) delete pending.agentMode

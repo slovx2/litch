@@ -3,6 +3,12 @@
   "kind": "ClientRequest",
   "params": {
     "type": "object",
+    "properties": {
+      "litchAssistantPermissionModes": {
+        "description": "设备向 WorkBuddy 查询私人助手原生审批模式时按需获取目录。普通握手不创建探测会话。",
+        "const": true
+      }
+    },
     "additionalProperties": false
   },
   "response": {

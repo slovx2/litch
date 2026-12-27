@@ -43,6 +43,16 @@ test('创建模式可缺省，协议和设备拒绝未知模式及创建后切�
     assert.equal(validate({ ...base, profile }), false)
     assert.equal(managerInputIssue({ ...base, profile }, 'create')?.reason, 'choice')
   }
+  const native = { ...base, profile: 'assistant', permission: 'acp:mode:default' }
+  assert.equal(validate(native), true)
+  assert.equal(managerInputIssue(native, 'create'), null)
+  for (const patch of [{ profile: 'manager' }, { harness: 'agy' }, { permission: 'acp:mode:' }]) {
+    assert.equal(validate({ ...native, ...patch }), false)
+    assert.equal(
+      managerInputIssue({ ...native, ...patch }, 'create')?.reason,
+      'unsupportedPermission',
+    )
+  }
   assert.equal(managerInputIssue({ profile: 'assistant' }, 'patch')?.reason, 'unknownField')
 })
 const validate = (definition: string, value: unknown) => {

@@ -5,6 +5,7 @@ import {
   permissionLevel,
   permissionRank,
 } from '../../protocol/src/project-permissions.mjs'
+import { WORKBUDDY_ASSISTANT_MODES } from '../../protocol/src/resume-tools.mjs'
 import { ProtocolError } from '../../shared/src/protocol-contract.mjs'
 import type { EngineLink } from './engine-link.mjs'
 import { PrincipalPolicyError } from './turn-principal-policy.mjs'
@@ -29,6 +30,30 @@ export function supportedPermissions(link: Pick<EngineLink, 'native' | 'runtime'
         isObject(preset) && typeof preset.id === 'string' ? [preset.id] : [],
       )
     : []
+}
+
+/** 原生模式只属于 WorkBuddy 私人助手，不能混入通用沙箱档位或按风险排序。 */
+export function workbuddyAssistantModes(runtime: EngineLink['runtime']): string[] {
+  if (
+    runtime?.engine !== 'workbuddy' ||
+    !Array.isArray(runtime.capabilities) ||
+    !runtime.capabilities.includes(WORKBUDDY_ASSISTANT_MODES)
+  )
+    return []
+  return supportedPermissions({ native: false, runtime }).filter(isAgyMode)
+}
+
+/** 握手快照可能尚无目录，也可能属于切换前的账号；按当前运行时复核。 */
+export async function readWorkbuddyModes(link: EngineLink): Promise<string[]> {
+  if (link.native || link.harness !== 'workbuddy') return []
+  const runtime = await link.request('runtime/info', { litchAssistantPermissionModes: true })
+  return workbuddyAssistantModes(runtime)
+}
+
+/** 缺失原生模式时不能从 ACP 的无沙箱标志反推为完全访问。 */
+export function workbuddyApprovalMode(config: Record<string, unknown> | null): string | null {
+  const mode = currentPermission(config)
+  return config?.approvalPolicy === 'on-request' && isAgyMode(mode) ? mode : null
 }
 export function requireSupportedPermission(
   link: Pick<EngineLink, 'native' | 'runtime'>,
@@ -61,9 +86,17 @@ export function childPermissions(
     approvalPolicy?: unknown
   },
   link: Pick<EngineLink, 'native' | 'runtime'>,
-  inheritAcpMode?: 'agy' | 'workbuddy',
+  inheritAcpMode?: 'agy' | { workbuddyModes: string[] },
 ): { permissions: string; approvalPolicy?: unknown } {
   const inherited = currentPermission(parent)
+  if (
+    inheritAcpMode &&
+    inheritAcpMode !== 'agy' &&
+    (!inherited ||
+      workbuddyApprovalMode(parent) !== inherited ||
+      !inheritAcpMode.workbuddyModes.includes(inherited))
+  )
+    throw new ProtocolError(-32602, 'WorkBuddy 不支持或无法核实当前审批模式。')
   if (inheritAcpMode && isAgyMode(inherited)) {
     if (
       requested.sandbox != null ||

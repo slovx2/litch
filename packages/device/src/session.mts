@@ -165,6 +165,7 @@ import {
   requireSupportedPermission,
   requiresPermissionConfirmation,
   restrictedSessionPermissions,
+  workbuddyAssistantModes,
 } from './session-permissions.mjs'
 import type { SessionTree } from './session-tree.mjs'
 import { DEVICE_TASK_PREFIX, type DeviceTasks } from './tasks.mjs'
@@ -2231,11 +2232,29 @@ export class ClientSession implements ClientToolPeer {
       : info
   }
 
-  private runtimeInfo(): DeviceRuntimeInfo {
+  private async runtimeInfo(): Promise<DeviceRuntimeInfo> {
     const harnesses: HarnessInfo[] = []
     for (const source of this.host.harnesses()) {
       const link = this.links.get(source.id)
-      if (link) harnesses.push(this.describe(link))
+      if (!link) continue
+      const info = this.describe(link)
+      if (this.declared.has(EXTENSION.manager) && link.harness === 'workbuddy' && link.available) {
+        const runtime = await link
+          .request(
+            'runtime/info',
+            { litchAssistantPermissionModes: true },
+            this.host.timing.probeTimeoutMs,
+          )
+          .catch(() => null)
+        if (isObject(runtime) && Array.isArray(runtime.permissionPresets)) {
+          const modes = workbuddyAssistantModes(runtime)
+          if (modes.length) {
+            info.assistantPermissionModes = modes
+            info.permissionPresets = runtime.permissionPresets
+          }
+        }
+      }
+      harnesses.push(info)
     }
     const service = this.host.service() ?? null
     const declared = this.declared.has(EXTENSION.deviceService)

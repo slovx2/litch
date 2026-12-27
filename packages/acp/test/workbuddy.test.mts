@@ -8,6 +8,7 @@ import {
   HARNESS_CONFIG_METHOD as M,
   HARNESS_CONFIG_NOTIFICATION as N,
 } from '../../protocol/src/harness-config.mjs'
+import { WORKBUDDY_ASSISTANT_MODES } from '../../protocol/src/resume-tools.mjs'
 import { dynamicToolSpecs, matchDynamicTool } from '../src/client-tools.mjs'
 import { elicitationUrl } from '../src/elicitation.mjs'
 import { Projection } from '../src/projection.mjs'
@@ -45,6 +46,30 @@ const agent = {
   CHA_WORKBUDDY_ARGS: `"${FAKE_AGENT}"`,
 }
 const declare = { capabilities: { litchExtensions: ['harnessConfig', 'acpControls'] } }
+
+test('WorkBuddy 握手在首条真实会话前提供助手审批模式，缺少接回或 HTTP MCP 时不声明', async () => {
+  for (const enabled of [true, false]) {
+    const s = await scene({
+      ...agent,
+      FAKE_ACP_CAPS: enabled ? WORKBUDDY_HTTP_CAPS : '{}',
+      FAKE_ACP_CONFIG_MODE: '1',
+    })
+    try {
+      await s.desktop.call('runtime/info')
+      assert.ok(!(await s.received()).some((r) => r.method === 'session/new'))
+      const info = await s.desktop.call('runtime/info', { litchAssistantPermissionModes: true })
+      assert.equal(info.capabilities.includes(WORKBUDDY_ASSISTANT_MODES), enabled)
+      if (enabled) {
+        const ids = info.permissionPresets.map((preset: { id: string }) => preset.id)
+        assert.ok(ids.includes('acp:mode:default') && ids.includes('acp:mode:plan'))
+        await s.desktop.call('runtime/info', { litchAssistantPermissionModes: true })
+        assert.equal((await s.received()).filter((r) => r.method === 'session/new').length, 1)
+      }
+    } finally {
+      await dispose(s)
+    }
+  }
+})
 
 test('WorkBuddy 回合前同步模型、强度和模式，通用配置区分选项 ID 和布尔值', async () => {
   const s = await scene({ ...agent, FAKE_ACP_CONFIG_MODE: '1' })
@@ -102,6 +127,8 @@ test('WorkBuddy 拒绝模式同步时不发送提示词，回合错误只提示�
       }),
       (error: any) => error.code === -32602 && error.message.endsWith(failed.error.message),
     )
+    const resumed = await s.desktop.call('thread/resume', { threadId: thread.id })
+    assert.equal(resumed.activePermissionProfile.id, 'acp:mode:default')
   } finally {
     await dispose(s)
   }

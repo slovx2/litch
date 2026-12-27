@@ -111,6 +111,8 @@ async function setSelection(
     configOptionParams(catalog.server, sessionId, option.id, value),
   )
   if (Array.isArray(result?.configOptions)) catalog.configOptions = result.configOptions
+  else if (catalog.server === 'workbuddy' && option.category === 'mode')
+    throw new ProtocolError(-32602, 'WorkBuddy 未确认选中的审批模式')
   else option.currentValue = value
 }
 

@@ -23,7 +23,11 @@ import type { EngineLink } from './engine-link.mjs'
 import { managerFingerprint } from './manager-rules.mjs'
 import { fields, invalidSetting, keys, text, validatePatch } from './manager-validate.mjs'
 import { type CatalogModel, modelCatalog } from './session-options.mjs'
-import { currentPermission } from './session-permissions.mjs'
+import {
+  currentPermission,
+  readWorkbuddyModes,
+  workbuddyApprovalMode,
+} from './session-permissions.mjs'
 import type { SessionTree } from './session-tree.mjs'
 import { isObject } from './wire.mjs'
 
@@ -204,7 +208,7 @@ async function resetCandidate(
   tree: SessionTree,
   harness: string,
   permission: string | null,
-  sourceHarness: string,
+  manager: Manager,
   account?: string,
 ) {
   const candidate: ManagerResetCandidate = {
@@ -221,22 +225,29 @@ async function resetCandidate(
   let config: ManagerResetPlan['targetConfig'] = {}
   try {
     link = await tree.link(harness)
-    candidate.reasons.push(...capabilityReasons(link))
-    candidate.permissions = Array.isArray(link.runtime?.permissionPresets)
-      ? link.runtime.permissionPresets.flatMap((preset) =>
-          isObject(preset) && typeof preset.id === 'string' ? [preset.id] : [],
-        )
-      : []
+    const workbuddyAssistant =
+      manager.profile === 'assistant' && manager.harness === 'workbuddy' && harness === 'workbuddy'
+    candidate.permissions = workbuddyAssistant
+      ? await readWorkbuddyModes(link)
+      : Array.isArray(link.runtime?.permissionPresets)
+        ? link.runtime.permissionPresets.flatMap((preset) =>
+            isObject(preset) && typeof preset.id === 'string' ? [preset.id] : [],
+          )
+        : []
+    if (!workbuddyAssistant || !candidate.permissions.length)
+      candidate.reasons.push(...capabilityReasons(link))
     if (
       !permission ||
       !candidate.permissions.includes(permission) ||
-      (agyMode(permission) && (sourceHarness !== 'agy' || harness !== 'agy'))
+      (agyMode(permission) &&
+        !workbuddyAssistant &&
+        (manager.harness !== 'agy' || harness !== 'agy'))
     )
       candidate.reasons.push({
         code: 'unsupportedPermission',
         field: 'permission',
         message:
-          'The target does not support the current built-in permission; permission changes require a separate action.',
+          'The target does not support the current permission; permission changes require a separate action.',
       })
     catalog = (
       await modelCatalog(link, undefined, account ? { litchAgyAccountId: account } : {})
@@ -296,6 +307,7 @@ export async function managerResetPlan(
   const config = await tree.managers?.resets.readSettings(manager)
   if (!config) throw new Error('The source manager settings are unavailable.')
   const sourceAccount = agyAccountOf(manager.threadId)
+  const workbuddyAssistant = manager.profile === 'assistant' && manager.harness === 'workbuddy'
   const source = {
     harness: manager.harness,
     ...(sourceAccount ? { litchAgyAccountId: sourceAccount } : {}),
@@ -311,7 +323,7 @@ export async function managerResetPlan(
         : config.reasoningEffort === null
           ? null
           : manager.effort,
-    permission: currentPermission(config),
+    permission: workbuddyAssistant ? workbuddyApprovalMode(config) : currentPermission(config),
   }
   const results = await Promise.all(
     tree.host
@@ -321,7 +333,7 @@ export async function managerResetPlan(
           tree,
           id,
           source.permission,
-          source.harness,
+          manager,
           id === 'agy' ? (requested?.litchAgyAccountId ?? sourceAccount) : undefined,
         ),
       ),
@@ -397,12 +409,16 @@ export async function managerResetPlan(
   if (
     source.permission !== target.permission ||
     (!permissionLevel(source.permission) &&
-      !(source.harness === 'agy' && resolved.harness === 'agy' && agyMode(source.permission)))
+      !(
+        source.harness === resolved.harness &&
+        (source.harness === 'agy' || workbuddyAssistant) &&
+        agyMode(source.permission)
+      ))
   )
     reasons.push({
       code: 'permissionMismatch',
       field: 'permission',
-      message: 'The current effective built-in permission is fixed during handover.',
+      message: 'The current effective permission is fixed during handover.',
     })
   if (source.harness !== resolved.harness && isObject(config.approvalPolicy))
     reasons.push({
@@ -455,13 +471,7 @@ export async function managerResetPlan(
       dispatchHarness === 'agy' &&
       dispatch.litchAgyAccountId &&
       dispatch.litchAgyAccountId !== resolved.litchAgyAccountId
-        ? await resetCandidate(
-            tree,
-            'agy',
-            source.permission,
-            source.harness,
-            dispatch.litchAgyAccountId,
-          )
+        ? await resetCandidate(tree, 'agy', source.permission, manager, dispatch.litchAgyAccountId)
         : results.find(({ candidate }) => candidate.harness === dispatchHarness)
     if (
       dispatch.litchAgyAccountId &&
@@ -560,6 +570,7 @@ export async function managerResetPlan(
     targetDefaults: { model: selected?.candidate.defaultModel, effort: selected?.defaultEffort },
     sourceRuntime: sourceLink.runtime,
     targetRuntime: selected?.link?.runtime,
+    ...(workbuddyAssistant ? { workbuddyModes: selected?.candidate.permissions } : {}),
     tools,
     environment,
   })

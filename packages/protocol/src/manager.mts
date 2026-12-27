@@ -291,6 +291,7 @@ export interface Manager {
   harness: string
   model: string | null
   effort: string | null
+  /** WorkBuddy 私人助手记录实际生效的 acp:mode:*，不从 sandbox 推算。 */
   permission?: string | null
   template: ManagerTemplate
   dispatch: ManagerDispatchSettings
@@ -458,6 +459,7 @@ export interface ManagerListResponse {
 }
 export interface ManagerCreateParams extends AgyAccountSelection {
   profile?: ManagerProfile
+  /** WorkBuddy 私人助手可选 HarnessInfo.assistantPermissionModes 中的 ID。 */
   permission?: string | null
   cwd: string
   harness: string

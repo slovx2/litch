@@ -17,3 +17,6 @@ export interface ResumeToolsSnapshot {
 
 /** ACP 已声明系统提示追加与接回，可核验经理会话并在空底座会话上支持原地刷新。 */
 export const AGY_MANAGER_TAKEOVER = 'manager.takeover.agy-acp'
+
+/** WorkBuddy 可接回会话并通过 HTTP MCP 挂载私人助手工具，审批模式取自权限预设。 */
+export const WORKBUDDY_ASSISTANT_MODES = 'manager.assistant.workbuddy-modes'

@@ -11,6 +11,7 @@ import {
   managerQuestionTools,
 } from '../../protocol/src/manager-question.mjs'
 import { assistantInstructions } from '../../protocol/src/prompt-text.mjs'
+import { WORKBUDDY_ASSISTANT_MODES } from '../../protocol/src/resume-tools.mjs'
 import { parseSessionEvent } from '../../protocol/src/session-tree.mjs'
 import { managerTools, updateInstalledManagerRules } from '../src/manager-rules.mjs'
 import { startChild } from '../src/session-start.mjs'
@@ -146,11 +147,74 @@ test('私人助手静默创建，两轮聊天不提醒，设备重启、恢复�
   assert.doesNotMatch(pi.sent('turn/start').at(-1).input[0].text, /Litch|经理|董事/)
 })
 
-test('WorkBuddy 助手派生和换会话沿用原生审批模式，拒绝改档或跨引擎套用', async (t) => {
+const mode = 'acp:mode:default'
+const plan = 'acp:mode:plan'
+function buddy(selected = mode) {
   const workbuddy = new FakeEngine('workbuddy')
-  const mode = 'acp:mode:default'
-  Object.assign(workbuddy.config, { activePermissionProfile: { id: mode } })
+  Object.assign(workbuddy.declaration, {
+    capabilities: [WORKBUDDY_ASSISTANT_MODES],
+    permissionPresets: [':danger-full-access', mode, plan].map((id) => ({ id })),
+  })
+  Object.assign(workbuddy.config, {
+    activePermissionProfile: { id: selected },
+    sandbox: { type: 'dangerFullAccess' },
+  })
+  workbuddy.handlers['model/list'] = () => ({ data: [{ id: 'fake', isDefault: true }] })
   workbuddy.handlers['thread/name/set'] = () => ({})
+  return workbuddy
+}
+
+test('WorkBuddy 助手仅按声明选择原生模式，缺省不用记住的完全访问，回读不符不发布', async (t) => {
+  const workbuddy = buddy()
+  const env = rig({ workbuddy })
+  t.after(() => env.close())
+  const client = env.connect()
+  await client.initialize([...extensions, 'harnessProjectPermissions'])
+  const info = (await client.call('runtime/info')).harnesses[0]
+  assert.deepEqual(info.assistantPermissionModes, [mode, plan])
+  const other = env.connect()
+  await other.initialize()
+  assert.equal((await other.call('runtime/info')).harnesses[0].assistantPermissionModes, undefined)
+  const input = { ...draft(env.stateDir), harness: 'workbuddy', profile: 'assistant' }
+  await client.call('litch/harnessProjectPermission/set', {
+    cwd: input.cwd,
+    harness: input.harness,
+    permission: ':danger-full-access',
+    confirmed: true,
+  })
+  for (const patch of [
+    { permission: ':workspace' },
+    { permission: ':read-only' },
+    { permission: 'acp:mode:unknown' },
+    { permission: mode, profile: 'manager' },
+  ]) {
+    const error = await client.fails(MANAGER_METHOD.create, { ...input, ...patch })
+    assert.equal(error.data.reason, 'unsupportedPermission')
+  }
+  assert.equal(workbuddy.sent('thread/start').length, 0)
+  const { manager } = await client.call(MANAGER_METHOD.create, input)
+  assert.equal(manager.permission, mode)
+  assert.equal(workbuddy.sent('thread/start')[0].permissions, mode)
+  const mismatch = await client.fails(MANAGER_METHOD.create, {
+    ...input,
+    permission: plan,
+    firstTask: '不可执行',
+  })
+  assert.equal(mismatch.data.reason, 'unsupportedPermission')
+  assert.equal(workbuddy.sent('thread/archive').length, 1)
+  assert.equal(workbuddy.sent('turn/start').length, 0)
+  assert.equal((await client.call(MANAGER_METHOD.list)).managers.length, 1)
+  // 已打开的创建表单不能沿用换账号之前的声明，也不能退回第一个高权限选项。
+  workbuddy.declaration.permissionPresets = [{ id: 'acp:mode:fullAccess' }]
+  const removed = await client.fails(MANAGER_METHOD.create, input)
+  assert.equal(removed.data.reason, 'unsupportedPermission')
+  workbuddy.declaration.capabilities = []
+  assert.equal((await client.call('runtime/info')).harnesses[0].assistantPermissionModes, undefined)
+  assert.equal(workbuddy.sent('thread/start').length, 2)
+})
+
+test('WorkBuddy 助手派生和换会话沿用原生审批模式，拒绝改档或跨引擎套用', async (t) => {
+  const workbuddy = buddy()
   const env = rig({ workbuddy, pi: new FakeEngine('pi') })
   t.after(() => env.close())
   const client = env.connect()
@@ -175,7 +239,11 @@ test('WorkBuddy 助手派生和换会话沿用原生审批模式，拒绝改档�
       'model',
     )
   await assert.rejects(child({ permission: ':danger-full-access' }), /审批模式/)
+  await assert.rejects(child({ permission: plan }), /审批模式/)
   await assert.rejects(child({ harness: 'pi' }), /Cannot compare/)
+  workbuddy.declaration.permissionPresets = [{ id: plan }]
+  await assert.rejects(child({}), /审批模式/)
+  workbuddy.declaration.permissionPresets = [{ id: mode }]
   const started = await child({})
   assert.equal(workbuddy.sent('thread/start').at(-1).permissions, mode)
   workbuddy.end(started.threadId, 'completed', '库存已核对')
@@ -187,6 +255,77 @@ test('WorkBuddy 助手派生和换会话沿用原生审批模式，拒绝改档�
     return current.threadId !== threadId
   }, '助手换会话')
   assert.equal(workbuddy.sent('thread/start').at(-1).permissions, mode)
+})
+
+test('WorkBuddy 助手确认接班只接受同引擎同模式，候选漂移时保留原绑定', async (t) => {
+  const workbuddy = buddy(plan)
+  const env = rig({ workbuddy, pi: new FakeEngine('pi') })
+  t.after(() => env.close())
+  const client = env.connect()
+  await client.initialize([...extensions, 'litchManagerResetTarget'])
+  const { manager, threadId } = await client.call(MANAGER_METHOD.create, {
+    ...draft(env.stateDir),
+    profile: 'assistant',
+    harness: 'workbuddy',
+    permission: plan,
+  })
+  const managerId = manager.id
+  const preview = (target?: unknown) =>
+    client.call(MANAGER_METHOD.resetPreview, { managerId, target })
+  const { target, canSubmit, expectedThreadId } = await preview()
+  assert.equal(canSubmit, true)
+  assert.equal(target.permission, plan)
+  for (const patch of [
+    { permission: mode },
+    { permission: ':danger-full-access' },
+    { harness: 'pi' },
+    { permission: 'acp:mode:unknown' },
+  ]) {
+    const blocked = await preview({ ...target, ...patch })
+    assert.equal(blocked.canSubmit, false)
+    assert.ok(blocked.reasons.some((r: { code: string }) => r.code === 'permissionMismatch'))
+    const error = await client.fails(MANAGER_METHOD.reset, {
+      managerId,
+      target: blocked.target,
+      expectedThreadId,
+      expectedSettingsHash: blocked.expectedSettingsHash,
+      requestId: JSON.stringify(patch),
+    })
+    assert.equal(error.data.litch, 'managerResetUnavailable')
+  }
+  Object.assign(workbuddy.config, { activePermissionProfile: { id: 'acp:mode:unknown' } })
+  assert.equal((await preview()).canSubmit, false)
+  Object.assign(workbuddy.config, { activePermissionProfile: { id: plan } })
+  const resume = workbuddy.handlers['thread/resume']
+  assert.ok(resume)
+  workbuddy.handlers['thread/resume'] = (params, connection) => {
+    const settings = resume(params, connection) as Record<string, unknown>
+    return params.threadId === threadId ? settings : { ...settings, approvalPolicy: 'never' }
+  }
+  const { expectedSettingsHash } = await preview(target)
+  await client.call(MANAGER_METHOD.reset, {
+    managerId,
+    target,
+    expectedThreadId,
+    expectedSettingsHash,
+    requestId: 'drift',
+  })
+  const current = () => env.device.managers.manager(managerId)
+  await until(() => current().reset?.phase === 'failed', '候选复核')
+  assert.equal(current().threadId, threadId)
+  assert.match(current().reset?.error ?? '', /审批模式/)
+  workbuddy.handlers['thread/resume'] = resume
+  const retry = await preview()
+  await client.call(MANAGER_METHOD.reset, {
+    managerId,
+    target: retry.target,
+    expectedThreadId,
+    expectedSettingsHash: retry.expectedSettingsHash,
+    requestId: 'keep',
+  })
+  await until(() => current().threadId !== threadId, '接班提交')
+  assert.equal(current().permission, plan)
+  assert.equal(workbuddy.sent('thread/start').at(-1).permissions, plan)
 })
 
 test('原生入口创建及恢复均保留中文规则，显式首项任务只执行一次', async (t) => {

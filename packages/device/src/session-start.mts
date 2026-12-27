@@ -50,8 +50,10 @@ import { assertWithinRestrictedCwd, pruneRestrictedDynamicTools } from './restri
 import {
   childPermissions,
   currentPermission,
+  readWorkbuddyModes,
   restrictedSessionPermissions,
   supportedPermissions,
+  workbuddyApprovalMode,
 } from './session-permissions.mjs'
 import type { SessionTree } from './session-tree.mjs'
 import { PrincipalPolicyError, type TurnPrincipalPolicy } from './turn-principal-policy.mjs'
@@ -482,6 +484,12 @@ async function createChild(
       `fork only works within the same harness (${parentHarness}); use kind "fresh" with a full prompt for ${harness}.`,
     )
   // 同引擎的原生审批模式只能原样继承；不能按内置档位比较或扩大权限。
+  if (
+    manager?.profile === 'assistant' &&
+    parentHarness === 'workbuddy' &&
+    harness !== parentHarness
+  )
+    throw new StartRefused('forbidden', 'Cannot compare WorkBuddy approval modes across harnesses.')
   const inheritAcpMode =
     harness === parentHarness &&
     (harness === 'agy' || (harness === 'workbuddy' && manager?.profile === 'assistant'))
@@ -499,7 +507,14 @@ async function createChild(
   mark('targetHarness')
   const permissions = parentRestricted
     ? restrictedSessionPermissions(spec.permission ?? currentPermission(parentConfig), link)
-    : childPermissions(parentConfig, spec, link, inheritAcpMode)
+    : childPermissions(
+        parentConfig,
+        spec,
+        link,
+        inheritAcpMode === 'workbuddy'
+          ? { workbuddyModes: await readWorkbuddyModes(link) }
+          : inheritAcpMode,
+      )
   const managerFork = spec.kind === 'fork' && Boolean(tree.managers?.store.forThread(parentId))
   // Claude 的 thread/fork 经 saveRuntimeSettings 替换动态工具；其余现有引擎会原样继承，不能假装已经隔离。
   if (managerFork && (link.native || link.runtime?.engine !== 'claude-code'))
@@ -652,7 +667,9 @@ async function createChild(
   if (
     inheritAcpMode &&
     isAgyMode(permissions.permissions) &&
-    currentPermission(isObject(created) ? created : null) !== permissions.permissions
+    (inheritAcpMode === 'workbuddy' ? workbuddyApprovalMode : currentPermission)(
+      isObject(created) ? created : null,
+    ) !== permissions.permissions
   ) {
     await link.request('thread/archive', { threadId }).catch(() => {})
     throw new StartRefused(

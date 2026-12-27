@@ -96,7 +96,12 @@ import {
   validatePatch,
   validateTool,
 } from './manager-validate.mjs'
-import { requireSupportedPermission, supportedPermissions } from './session-permissions.mjs'
+import {
+  readWorkbuddyModes,
+  requireSupportedPermission,
+  supportedPermissions,
+  workbuddyApprovalMode,
+} from './session-permissions.mjs'
 import { rulesChanged, rulesResume } from './session-rules.mjs'
 import type { SessionTree } from './session-tree.mjs'
 import type { UnattendedRole } from './unattended.mjs'
@@ -992,14 +997,28 @@ export class DeviceManagers {
       latestActivity: null,
     }
     const link = await this.tree.link(params.harness)
-    const remembered = this.tree.host.workspaces.permissions.read(
-      params.cwd,
-      params.harness,
-    ).permission
-    const permission =
-      params.permission ??
-      (supportedPermissions(link).includes(remembered ?? '') ? remembered : null)
-    if (permission) {
+    const modes =
+      params.profile === 'assistant' && params.harness === 'workbuddy'
+        ? await readWorkbuddyModes(link)
+        : null
+    // 项目记忆只有内置沙箱档位，不能把记住的完全访问当成助手授权。
+    let permission = params.permission
+    if (modes) {
+      permission ??= 'acp:mode:default'
+      if (!modes.length || (permission !== ':danger-full-access' && !modes.includes(permission)))
+        invalidSetting({
+          field: 'permission',
+          reason: 'unsupportedPermission',
+          message: 'Choose an available WorkBuddy assistant approval mode.',
+        })
+    } else if (!permission) {
+      const remembered = this.tree.host.workspaces.permissions.read(
+        params.cwd,
+        params.harness,
+      ).permission
+      if (remembered && supportedPermissions(link).includes(remembered)) permission = remembered
+    }
+    if (permission && !modes?.includes(permission)) {
       try {
         requireSupportedPermission(link, permission)
       } catch (error) {
@@ -1024,6 +1043,22 @@ export class DeviceManagers {
     const thread = isObject(created) && isObject(created.thread) ? created.thread : null
     if (typeof thread?.id !== 'string')
       throw new Error('The harness did not return a manager thread.')
+    if (modes) {
+      const actual = workbuddyApprovalMode(created)
+      if (
+        !actual ||
+        !modes.includes(actual) ||
+        (permission !== ':danger-full-access' && actual !== permission)
+      ) {
+        await link.request('thread/archive', { threadId: thread.id }).catch(() => {})
+        invalidSetting({
+          field: 'permission',
+          reason: 'unsupportedPermission',
+          message: 'WorkBuddy did not confirm the selected approval mode.',
+        })
+      }
+      manager.permission = actual
+    }
     manager.threadId = thread.id
     this.tree.host.index.see(
       { id: thread.id, updatedAt: thread.updatedAt, ephemeral: thread.ephemeral },
