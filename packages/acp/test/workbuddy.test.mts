@@ -547,6 +547,7 @@ test('WorkBuddy 支持 HTTP MCP 时改传回环 Streamable HTTP 描述符，覆�
     await turn({ ...s, desktop }, thread.id, text('tool gemini manager_summary {"detail":false}'))
     const resumeReq = (await s.received()).find((entry) => entry.method === 'session/resume')
     assert.equal(resumeReq?.params.mcpServers[0]?.type, 'http')
+    assert.equal(resumeReq?.params.replayFrom, undefined)
 
     // 无 session/resume、仅支持 session/load 时，attach 走 session/load 也传 HTTP MCP 描述符
     const loadOnly = await scene({
@@ -576,6 +577,7 @@ test('WorkBuddy 支持 HTTP MCP 时改传回环 Streamable HTTP 描述符，覆�
       await turn({ ...loadOnly, desktop: c }, started.thread.id, text('hello'))
       const loadReq = (await loadOnly.received()).find((entry) => entry.method === 'session/load')
       assert.equal(loadReq?.params.mcpServers[0]?.type, 'http')
+      assert.deepEqual(loadReq?.params.replayFrom, { type: 'start' })
     } finally {
       await dispose(loadOnly)
     }
@@ -784,6 +786,10 @@ input.on('line', (line) => {
       return send({ id: msg.id, error: { code: -32603, message: 'ECONNREFUSED secret-token-xyz' } })
     if (attempts === 3)
       return send({ id: msg.id, error: { code: -32000, message: 'Authentication required secret-token-xyz' } })
+    if (attempts === 4)
+      return send({ id: msg.id, error: { code: -32603, message: 'Internal error', data: { message: 'Failed to refresh token secret-token-xyz' } } })
+    if (attempts === 5)
+      return send({ id: msg.id, error: { code: -32002, message: 'secret-token-xyz', data: { reason: 'product_remote_unavailable' } } })
     send({
       id: msg.id,
       error: {
@@ -802,7 +808,7 @@ input.on('line', (line) => {
       const user = client(server)
       try {
         await user.call('initialize', {})
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < 5; i++) {
           try {
             await user.call('thread/start', { cwd: ${JSON.stringify(s.cwd)} })
           } catch (error) {
@@ -826,6 +832,8 @@ input.on('line', (line) => {
       /CLIENT_ERR:-32602:thread\/start: WorkBuddy 不接受当前请求参数，请检查会话设置后重试/,
     )
     assert.match(result.stderr, /\[workbuddy\] session\/new 失败（code=-32602/)
+    assert.match(result.stderr, /detail=Internal error; Failed to refresh token/)
+    assert.match(result.stderr, /detail=product_remote_unavailable/)
     assert.match(
       result.stdout,
       /CLIENT_ERR:-32603:thread\/start: WorkBuddy 连接失败，请检查网络后重试/,

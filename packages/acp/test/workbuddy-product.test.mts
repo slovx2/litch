@@ -6,6 +6,7 @@ import type { ManagedWorkBuddy } from '../../protocol/src/managed-provider.mjs'
 import { AcpRuntime } from '../src/runtime.mjs'
 import { AcpServer } from '../src/server.mjs'
 import { managedEnvironment, prepareProduct, WorkBuddyAnswer } from '../src/workbuddy-product.mjs'
+import { workbuddyEnvironment } from '../src/workbuddy-profile.mjs'
 import { isolate } from './client.mjs'
 
 const provider: ManagedWorkBuddy = {
@@ -78,14 +79,38 @@ test('完整 WorkBuddy 产品覆盖所有显式列表；临时文件私有，启
       readdirSync(s.home).some((f) => f.startsWith('host-product-')),
       false,
     )
-    const env = managedEnvironment({
+  } finally {
+    await s.restore()
+  }
+})
+
+test('托管 WorkBuddy 不接收官方凭据或本地缓存，保留历史目录，切回官方仍用原环境', async () => {
+  const s = await isolate({ CHA_ACP_AGENT: 'workbuddy' })
+  try {
+    const source = {
+      HOME: s.root,
+      USERPROFILE: s.root,
       CODEBUDDY_MODEL: 'old',
       CODEBUDDY_API_KEY: 'old',
       OPENAI_API_KEY: 'old',
-    })
+      CODEBUDDY_CREDENTIALS_IN_MEMORY: '0',
+      CODEBUDDY_DISABLE_LOCAL_STORAGE: '0',
+      CODEBUDDY_AUTH_SESSION_FILE_DESCRIPTOR: '3',
+      CODEBUDDY_AUTH_FILE_PATH: join(s.root, 'official.info'),
+    }
+    const env = managedEnvironment(source)
+    assert.equal(env.CODEBUDDY_CONFIG_DIR, join(s.root, '.codebuddy'))
+    assert.equal(env.CODEBUDDY_CREDENTIALS_IN_MEMORY, '1')
+    assert.equal(env.CODEBUDDY_DISABLE_LOCAL_STORAGE, '1')
+    assert.equal(env.CODEBUDDY_AUTH_SESSION_FILE_DESCRIPTOR, undefined)
+    assert.equal(env.CODEBUDDY_AUTH_FILE_PATH, undefined)
     assert.equal(env.CODEBUDDY_MODEL, undefined)
     assert.equal(env.CODEBUDDY_API_KEY, undefined)
     assert.equal(env.OPENAI_API_KEY, undefined)
+    const official = workbuddyEnvironment(s.home, { ...source, CODEBUDDY_API_KEY: '' })
+    assert.equal(official.CODEBUDDY_CREDENTIALS_IN_MEMORY, '0')
+    assert.equal(official.CODEBUDDY_DISABLE_LOCAL_STORAGE, '0')
+    assert.equal(official.CODEBUDDY_AUTH_FILE_PATH, source.CODEBUDDY_AUTH_FILE_PATH)
   } finally {
     await s.restore()
   }

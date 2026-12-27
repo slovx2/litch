@@ -78,13 +78,17 @@ export function managedEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv
   }
   return {
     ...env,
+    // 2.191.6 在首个会话请求时才发现官方账号。只用空的进程内凭据，避免读取、
+    // 刷新或迁移 CodeBuddyExtension 的登录文件；另关掉 local_storage，保留 projects。
+    CODEBUDDY_CREDENTIALS_IN_MEMORY: '1',
+    CODEBUDDY_DISABLE_LOCAL_STORAGE: '1',
     CODEBUDDY_CODE_ISOLATE_CUSTOM_MODEL_SUBAGENTS: '1',
     CODEBUDDY_CODE_DISABLE_AGENT_TOOL_MODEL: '1',
     CODEBUDDY_DISABLE_CUSTOM_MODELS_FILE: '1',
   }
 }
 
-/** 握手前暂存完整产品；句柄发布前同步删除。 */
+/** 2.191.6 在握手前已将完整产品读成快照；后续解析使用该快照，句柄发布前即可删除。 */
 export function prepareProduct(home: string, cli: string, provider: ManagedWorkBuddy) {
   const directory = mkdtempSync(resolve(home, `host-product-${process.pid}-`))
   const path = join(directory, 'product.json')

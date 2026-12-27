@@ -10,10 +10,11 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { createServer } from 'node:http'
-import { dirname, resolve } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 if (process.argv[2] !== '--guest') {
@@ -79,9 +80,23 @@ if (process.argv[2] !== '--guest') {
 
 const { AcpServer } = await import('../packages/acp/dist/acp/src/server.mjs')
 const { dispatch } = await import('../packages/acp/dist/acp/src/protocol.mjs')
+const { credentialPath } = await import('../packages/acp/dist/acp/src/workbuddy-profile.mjs')
 const home = '/tmp/adapter'
 const cwd = '/tmp/project'
 for (const directory of [home, cwd, process.env.HOME]) mkdirSync(directory, { mode: 0o700 })
+// 网络空间只通回环；代理额外记录外连尝试，不能把刷新失败后仍然能聊天当成通过。
+let outbound = 0
+const trap = createServer((_req, res) => {
+  outbound++
+  res.writeHead(503).end()
+})
+trap.on('connect', (_req, socket) => {
+  outbound++
+  socket.destroy()
+})
+trap.listen(0, '127.0.0.1')
+await once(trap, 'listening')
+const proxy = `http://127.0.0.1:${trap.address().port}`
 const env = {
   PATH: process.env.PATH,
   HOME: process.env.HOME,
@@ -90,10 +105,23 @@ const env = {
   LANG: 'C.UTF-8',
   CHA_ACP_AGENT: 'workbuddy',
   CHA_WORKBUDDY_CLI: '/package/bin/codebuddy-acp-server',
-  HTTP_PROXY: 'http://127.0.0.1:9',
-  HTTPS_PROXY: 'http://127.0.0.1:9',
+  HTTP_PROXY: proxy,
+  HTTPS_PROXY: proxy,
   NO_PROXY: 'localhost,127.0.0.1',
 }
+// 2.191.6 的官方账号在扩展共享目录，和 .codebuddy/local_storage 是两套存储。
+const stale = JSON.stringify({
+  account: { uid: '123456', type: 'personal' },
+  auth: { accessToken: randomUUID(), refreshToken: randomUUID(), expiresAt: 1, lastRefreshTime: 1 },
+})
+const cache = resolve(env.HOME, '.codebuddy/local_storage/entry_test.info')
+const protectedFiles = [credentialPath(env), cache].map((path) => {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, stale)
+  // tmpfs 的 relatime 会在首次读取旧文件时更新 atime。
+  utimesSync(path, 1, 2)
+  return { path, before: lstatSync(path, { bigint: true }) }
+})
 const records = []
 let fault = 0
 let readFile = false
@@ -266,20 +294,16 @@ async function gateway(name) {
 const a = await gateway('first'),
   b = await gateway('second')
 let engine
-async function boot(provider) {
-  engine = new AcpServer(home, env, null, undefined, false, provider)
+async function boot(provider, adapterHome = home) {
+  engine = new AcpServer(adapterHome, env, null, undefined, false, provider)
   const peer = { id: 'test', send() {}, close() {} }
   const call = (method, params = {}) => dispatch(engine, peer, method, params)
   await engine.runtime.agent()
   assert.equal(
-    readdirSync(home).some((name) => name.startsWith('host-product-')),
+    readdirSync(adapterHome).some((name) => name.startsWith('host-product-')),
     false,
   )
   assert.equal(engine.latestCatalog(), null)
-  assert.deepEqual(
-    (await call('model/list')).data.map((m) => m.id),
-    provider.models.map((m) => m.id),
-  )
   return call
 }
 async function turn(call, threadId, text, model, status = 'completed') {
@@ -290,14 +314,26 @@ async function turn(call, threadId, text, model, status = 'completed') {
 try {
   const first = await boot(a.provider)
   const { thread } = await first('thread/start', { cwd })
+  assert.deepEqual(
+    (await first('model/list')).data.map((m) => m.id),
+    a.provider.models.map((m) => m.id),
+  )
   await turn(first, thread.id, 'old-question', 'first-responses')
   await turn(first, thread.id, 'old-chat', 'first-chat')
+  const { thread: native } = await first('thread/start', { cwd })
+  await turn(first, native.id, 'native-question', 'first-chat')
   await engine.close()
   const boundary = records.length
   const second = await boot(b.provider)
+  assert.ok(engine.runtime.current().caps.resume)
   const resumed = await second('thread/resume', { threadId: thread.id })
   assert.equal(resumed.model, 'second-responses')
   assert.equal(resumed.thread.cwd, cwd)
+  assert.ok(JSON.stringify(resumed.thread.turns).includes('old-question'))
+  assert.deepEqual(
+    (await second('model/list')).data.map((m) => m.id),
+    b.provider.models.map((m) => m.id),
+  )
   await assert.rejects(
     second('turn/start', {
       threadId: thread.id,
@@ -328,6 +364,31 @@ try {
     assert.ok(records.length > before)
     if (fault === 'disconnect')
       assert.ok(records.slice(before).every((r) => r.title || r.route === '/v1/chat/completions'))
+  }
+  await engine.close()
+  // 新适配器库没有会话记录，只能从原生 projects 经 session/list + session/load 回放。
+  fault = 0
+  const fresh = await boot(b.provider, '/tmp/fresh')
+  assert.ok(engine.runtime.current().caps.loadSession)
+  const loaded = await fresh('thread/resume', { threadId: native.id })
+  assert.equal(loaded.model, 'second-responses')
+  assert.equal(loaded.thread.cwd, cwd)
+  assert.ok(JSON.stringify(loaded.thread.turns).includes('native-question'))
+  assert.ok(JSON.stringify(loaded.thread.turns).includes('answer-first'))
+  await turn(fresh, native.id, 'continue-native')
+  await engine.close()
+  engine = undefined
+  assert.ok(
+    records.some((r) => r.body.includes('native-question') && r.body.includes('continue-native')),
+  )
+  assert.equal(outbound, 0, '托管模式尝试访问外部服务')
+  for (const { path, before } of protectedFiles) {
+    const after = lstatSync(path, { bigint: true })
+    assert.equal(after.atimeNs, before.atimeNs, '读取了官方缓存')
+    assert.equal(after.ctimeNs, before.ctimeNs, '改写了官方缓存')
+    assert.equal(after.ino, before.ino)
+    assert.deepEqual(readdirSync(dirname(path)), [basename(path)])
+    assert.ok(readFileSync(path, 'utf8') === stale)
   }
   assert.ok(
     records
@@ -366,11 +427,12 @@ try {
     )
   }
   console.log(
-    'WorkBuddy 2.191.6：双路、双头、握手清理、跨服务商恢复、401/402/403/429 及断流通过，请求数',
+    'WorkBuddy 2.191.6：旧登录隔离、零外连、双路、双头、握手清理、跨服务商恢复与回放、401/402/403/429 及断流通过，请求数',
     records.length,
   )
 } finally {
   await engine?.close()
+  trap.close()
   a.server.close()
   b.server.close()
 }
