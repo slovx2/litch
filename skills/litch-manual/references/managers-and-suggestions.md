@@ -4,6 +4,8 @@
 
 通过设备接口创建时，可用 `profile: "assistant"` 选择 WakeQora 私人助手。未指定首项任务时，助手等你发消息再开始；普通聊天不会触发归档提醒。需要持续跟踪时，可以请助手记录事项、安排子任务或汇报进度。恢复会话或接班后仍是私人助手。省略此字段或指定 `"manager"` 沿用原有经理模式。
 
+WorkBuddy 私人助手使用原生审批模式。声明 `litchManager` 后，从 `runtime/info` 的 WorkBuddy 条目读取 `assistantPermissionModes`，按 ID 在 `permissionPresets` 中查名称和确认要求，把所选 ID 作为 `permission` 提交。未提供清单时不要推断可选模式。省略权限只使用清单中的 `acp:mode:default`，不沿用项目记住的完全访问。原生审批不提供文件沙箱。子任务和接班只能使用同一 WorkBuddy 引擎并保留当前模式，无法核实时停止。
+
 Device clients can set `profile: "assistant"` at creation to use the WakeQora personal assistant. Without an initial task it waits for your first message. Ordinary chats do not trigger filing reminders. Ask it to track items, delegate subtasks or report progress. The profile survives reconnection and handover. Omit it or use `"manager"` for the standard manager.
 
 ### 经理使用的 harness / Manager harnesses

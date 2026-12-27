@@ -278,6 +278,8 @@ export interface HarnessRuntimeInfo {
 }
 
 export interface HarnessInfo {
+  /** 仅声明 litchManager 时返回。WorkBuddy 私人助手可显式选择并原样接班的原生模式 ID。 */
+  assistantPermissionModes?: string[]
   /** 仅向声明 harnessRuntime 的连接提供。 */
   cli?: HarnessRuntimeInfo
   /** 标识。别处的 `harness` 字段、参数填的都是它 */

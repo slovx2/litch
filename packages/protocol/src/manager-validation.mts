@@ -1,4 +1,4 @@
-import { AGY_ACCOUNT_FIELD, isAgyAccountId } from './agy-accounts.mjs'
+import { AGY_ACCOUNT_FIELD, isAgyMode as isAcpMode, isAgyAccountId } from './agy-accounts.mjs'
 import { type DirectoryValidationReason, deviceDirectoryPath } from './directory-validation.mjs'
 import {
   IDLE_COMPACT_MINUTES,
@@ -133,6 +133,18 @@ export function managerInputIssue(
       error = text(value[field], field, true)
       if (error) return error
     }
+    if (
+      typeof value.permission === 'string' &&
+      value.permission.startsWith('acp:mode:') &&
+      (value.harness !== 'workbuddy' ||
+        value.profile !== 'assistant' ||
+        !isAcpMode(value.permission))
+    )
+      return issue(
+        'permission',
+        'unsupportedPermission',
+        'Choose a supported assistant approval mode.',
+      )
     if (
       value[AGY_ACCOUNT_FIELD] !== undefined &&
       (value.harness !== 'agy' || !isAgyAccountId(value[AGY_ACCOUNT_FIELD]))

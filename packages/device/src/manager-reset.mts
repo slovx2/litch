@@ -36,7 +36,12 @@ import {
 import type { ResetRecord } from './manager-store.mjs'
 import { managerNow } from './manager-store.mjs'
 import { ManagerError, text } from './manager-validate.mjs'
-import { childPermissions, currentPermission } from './session-permissions.mjs'
+import {
+  childPermissions,
+  currentPermission,
+  readWorkbuddyModes,
+  workbuddyApprovalMode,
+} from './session-permissions.mjs'
 import { parentSettings } from './session-start.mjs'
 import { lastAnswer } from './session-tree.mjs'
 import { isObject } from './wire.mjs'
@@ -239,6 +244,8 @@ export class ManagerResets {
       ].includes(method)
     )
       return
+    // 仅允许接班流程自己生成的只读设置查询，外部 resume 不能改写候选。
+    if (method === 'thread/resume' && this.readingSettings(value)) return
     const refusal = this.refusal(value.threadId)
     if (refusal) throw new ManagerError('managerReadOnly', refusal)
     if (method === 'thread/resume') return
@@ -247,7 +254,9 @@ export class ManagerResets {
   readingSettings(value: unknown): boolean {
     return isObject(value) && this.settingsReads.has(value)
   }
-  async readSettings(manager: Manager): Promise<Record<string, unknown>> {
+  async readSettings(
+    manager: Pick<Manager, 'harness' | 'threadId'>,
+  ): Promise<Record<string, unknown>> {
     const link = await this.owner.tree.link(manager.harness)
     const params = { threadId: manager.threadId, excludeTurns: true }
     this.settingsReads.add(params)
@@ -709,7 +718,9 @@ export class ManagerResets {
             config,
             { permission: selectedPermission },
             targetLink,
-            workbuddyAssistant ? 'workbuddy' : undefined,
+            workbuddyAssistant
+              ? { workbuddyModes: await readWorkbuddyModes(targetLink) }
+              : undefined,
           )
     if (record.plan && manager.harness !== targetHarness) delete permissions.approvalPolicy
     const model =
@@ -753,7 +764,7 @@ export class ManagerResets {
         throw new Error('The harness did not return a new manager thread.')
       record.candidate = {
         thread: created.thread,
-        ...(workbuddyAssistant ? { approvalMode: currentPermission(created) } : {}),
+        ...(workbuddyAssistant ? { approvalMode: workbuddyApprovalMode(created) } : {}),
       }
       record.candidateStarting = false
       if (record.operation) record.operation.candidateThreadId = created.thread.id
@@ -762,13 +773,10 @@ export class ManagerResets {
     }
     const thread = record.candidate.thread
     const newId = String(thread.id)
-    if (
-      workbuddyAssistant &&
-      agyMode(permissions.permissions) &&
-      record.candidate.approvalMode !== permissions.permissions
-    )
+    if (workbuddyAssistant && record.candidate.approvalMode !== permissions.permissions)
       throw new Error('新会话未保留原审批模式。')
-    await targetLink.request('thread/name/set', { threadId: newId, name: manager.name })
+    if (!workbuddyAssistant || manager.name)
+      await targetLink.request('thread/name/set', { threadId: newId, name: manager.name })
     const buildHandover = await this.handoverPackage(record, manager, newId, {
       sourceThreadId: manager.threadId,
       sourceHarness: manager.harness,
@@ -798,6 +806,17 @@ export class ManagerResets {
     if (this.closed || !(await this.safe(manager, record)))
       throw new Error('Manager became busy before reset commit.')
     if (record.plan) await this.revalidate(manager, record)
+    if (workbuddyAssistant) {
+      // 重启后会复用候选，不能仅凭创建时持久化的模式换绑。
+      const actual = await this.readSettings({ harness: targetHarness, threadId: newId })
+      if (workbuddyApprovalMode(actual) !== permissions.permissions)
+        throw new Error('新会话未保留原审批模式。')
+      if (
+        !record.plan &&
+        workbuddyApprovalMode(await this.readSettings(manager)) !== permissions.permissions
+      )
+        throw new Error('原会话审批模式已改变，请重新接班。')
+    }
     if (JSON.stringify(this.owner.store.manager(manager.id)) !== JSON.stringify(manager))
       throw new Error('Manager settings changed before reset commit; retry.')
     const after = {

@@ -166,9 +166,12 @@ export async function dispatch(s: AcpServer, peer: RpcPeer, method: string, p: a
     case 'runtime/info': {
       // 声明照 agent 的能力定：没握过手的先起来握一次；起不来的照保守的报（各项能力按没有算）
       const agent = await s.runtime.agent().catch(() => null)
+      // WorkBuddy 只在 session/new 报模式。仅在设备查询助手能力时取目录，不阻塞普通握手。
+      if (p.litchAssistantPermissionModes === true && agent && s.workbuddy && !s.latestCatalog())
+        await s.warmCatalog().catch(() => null)
       return runtimeInfo(
         s.agentId,
-        agent?.caps ?? s.runtime.known,
+        agent?.caps ?? (s.workbuddy ? null : s.runtime.known),
         s.shells !== null,
         s.latestCatalog(),
       )

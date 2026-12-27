@@ -295,6 +295,11 @@
           "type": "array",
           "items": { "type": "object" }
         },
+        "assistantPermissionModes": {
+          "description": "仅向声明 litchManager 的连接提供。WorkBuddy 私人助手可创建和同引擎接班的原生权限 ID，名称和确认要求见 permissionPresets。不提供时不能假定支持。",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^acp:mode:[a-zA-Z0-9_-]+$" }
+        },
         "unavailable": {
           "description": "可用时是 null。kind 以后还会加，不认识的按一般的不可用处理",
           "oneOf": [
