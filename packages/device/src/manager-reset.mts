@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { agyAccountOf } from '../../protocol/src/agy-accounts.mjs'
 import { CLIENT_TOOL_NAMESPACE } from '../../protocol/src/client-tools.mjs'
 import {
   ATTACHMENT_STATUS_METHOD,
@@ -731,6 +730,9 @@ export class ManagerResets {
       : typeof config?.reasoningEffort === 'string'
         ? config.reasoningEffort
         : manager.effort
+    const account = record.plan?.target.litchAgyAccountId
+    if (targetHarness === 'agy' && !account)
+      throw new Error('Confirm the Antigravity account and preview the handover again.')
     if (!record.candidate && record.candidateStarting)
       throw new Error(
         'Candidate creation has an unknown result; this request will not create another thread.',
@@ -738,12 +740,10 @@ export class ManagerResets {
     if (!record.candidate) {
       record.candidateStarting = true
       this.owner.store.saveReset(record)
-      const account =
-        record.plan?.target.litchAgyAccountId ??
-        (targetHarness === manager.harness ? agyAccountOf(manager.threadId) : undefined)
       const start = {
         cwd: manager.cwd,
         ...(targetHarness === 'agy' ? { [AGY_MANAGED_SHELL_FIELD]: true } : {}),
+        ...(account ? { litchAgyAccountId: account, expectedCurrent: account } : {}),
         dynamicTools: tools,
         ...(model ? { model } : {}),
         ...(effort ? { config: { model_reasoning_effort: effort } } : {}),
@@ -792,9 +792,10 @@ export class ManagerResets {
         threadId: newId,
         verifyManager: true,
       })
+      if (!isObject(snapshot) || snapshot.litchAgyAccountId !== account)
+        throw new Error('The Antigravity session did not confirm the selected account.')
       if (
-        !isObject(snapshot) ||
-        snapshot.managerConfirmed === false ||
+        snapshot.managerConfirmed !== true ||
         currentPermission(snapshot) !== permissions.permissions ||
         snapshot.approvalPolicy !==
           (permissions.permissions === ':danger-full-access' ? 'never' : 'on-request')

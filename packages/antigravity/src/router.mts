@@ -11,6 +11,7 @@ import {
 } from '../../protocol/src/agy-accounts.mjs'
 import type { HarnessDeclaration } from '../../protocol/src/harness-capabilities.mjs'
 import { HARNESS_IDENTITY } from '../../protocol/src/harness-identity.mjs'
+import { RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
 import type { AgyAccountProof } from '../../shared/src/agy-account-proof.mjs'
 import { declaredExtensions } from '../../shared/src/harness-declaration.mjs'
 import type { JsonlLog } from '../../shared/src/log-file.mjs'
@@ -1214,6 +1215,18 @@ export class AntigravityRouter implements Backend {
     const backend = refs[0]?.backend ?? this.settings.backend()
     if (refs.some((ref) => ref.backend !== backend))
       throw new ProtocolError(-32602, '不能跨 Antigravity 后端操作会话')
+    const expected = params.expectedCurrent
+    if (expected !== undefined) {
+      this.requireAccounts(peer)
+      if (
+        backend !== 'acp' ||
+        !['thread/start', 'model/list', 'turn/start'].includes(method) ||
+        (selected && params[AGY_ACCOUNT_FIELD] !== expected)
+      )
+        throw new ProtocolError(-32602, '无法为此操作核验 Antigravity 订阅账号')
+      const { expectedCurrent: _, ...rest } = params
+      params = rest
+    }
     // 设备里已有的派线与定时任务配置可能仍带账号；共享会话统一跟随当前账号。
     if (selected) {
       const { [AGY_ACCOUNT_FIELD]: _, ...rest } = params
@@ -1229,6 +1242,9 @@ export class AntigravityRouter implements Backend {
     while (this.switching) await this.switching
     if (this.closed || !this.peers.has(peer.id)) throw new ProtocolError(-32002, '连接已断开')
     const current = this.accounts.current()
+    // 等在切换事务之后的请求必须核对最终生效账号；从此处到 work++ 不让出执行权。
+    if (expected !== undefined && expected !== current)
+      throw new ProtocolError(-32004, 'Antigravity 当前账号已变化，请重新预览接班')
     if (
       this.nativeLogin ||
       this.blocked ||
@@ -1241,7 +1257,14 @@ export class AntigravityRouter implements Backend {
     this.work++
     try {
       if (accountWork.has(method) || !accountReads.has(method)) await this.checkReady()
-      return await this.forward(peer, method, params, backend)
+      const result = await this.forward(peer, method, params, backend)
+      if (
+        method === RESUME_TOOLS_READ &&
+        params.verifyManager === true &&
+        this.peers.get(peer.id)?.extensions.has(AGY_ACCOUNTS)
+      )
+        return { ...result, [AGY_ACCOUNT_FIELD]: current }
+      return result
     } finally {
       this.work--
     }

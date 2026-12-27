@@ -11,6 +11,8 @@ export interface ResumeToolsSnapshot {
   overlay?: boolean
   /** 仅 agy：经理工具桥已读取工具清单且规则已注入。 */
   managerConfirmed?: boolean
+  /** 仅共享 ACP：路由核验候选经理时实际生效的订阅账号。 */
+  litchAgyAccountId?: string
   activePermissionProfile?: unknown
   approvalPolicy?: unknown
 }

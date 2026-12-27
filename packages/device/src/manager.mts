@@ -1639,7 +1639,10 @@ export class DeviceManagers {
               : {
                   // ACP 插话的应答早于 agy 实际收到输入；看板事件等空闲另开一轮。
                   startOnly: manager.harness === 'agy',
-                  withTurnEndChecks: this.store.reset(id)?.handoverEventId !== event.id,
+                  withTurnEndChecks: reset?.handoverEventId !== event.id,
+                  ...(reset?.handoverEventId === event.id && manager.harness === 'agy'
+                    ? { expectedAgyAccount: reset.operation?.target.litchAgyAccountId }
+                    : {}),
                   onStarted: (turnId) => this.resets.handoverStarted(id, event.id, turnId),
                 },
           ))

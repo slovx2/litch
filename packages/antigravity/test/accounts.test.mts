@@ -307,6 +307,33 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
   }
 }
 
+test('经理接班：共享 ACP 核对预期账号，候选快照报告实际生效账号', async (t) => {
+  const f = await fixture(t)
+  const a = await f.add('A')
+  const b = await f.add('B')
+  await f.login(a, 'a')
+  await f.authorize(b, 'b')
+  const start = (id: string) => f.act(id, 'thread/start', { expectedCurrent: id })
+  const { thread } = await start(a)
+  const verify = () => f.call(RESUME_TOOLS_READ, { threadId: thread.id, verifyManager: true })
+  assert.equal((await verify()).litchAgyAccountId, a)
+  await assert.rejects(start(b), { code: -32004 })
+  await assert.rejects(f.act(b, 'model/list', { expectedCurrent: b }), { code: -32004 })
+  const hold = f.holdProbe()
+  const switching = f.act(b, 'litch/acp/accounts/select')
+  await hold.started
+  const stale = assert.rejects(start(a), { code: -32004 })
+  hold.release()
+  await Promise.all([switching, stale])
+  assert.equal((await verify()).litchAgyAccountId, b)
+  const deliver = (expectedCurrent: string) =>
+    f.call('turn/start', { threadId: thread.id, input: '接班', expectedCurrent })
+  await assert.rejects(deliver(a), { code: -32004 })
+  assert.equal(f.observations.length, 0)
+  await deliver(b)
+  assert.equal(f.observations[0]?.credential, 'b')
+})
+
 test('手动 A → B → A：同一会话、经理和工作线保留 ID，回到 A 使用写回后的凭据', async (t) => {
   const f = await fixture(t)
   const a = await f.add('A')

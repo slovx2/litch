@@ -10,13 +10,14 @@
     "litch/acp/accounts/delete": "{harness:'agy', litchAgyAccountId:string,expectedCurrent?:string} → {account}。退出并移出列表：只清本槽登录凭据，会话库保留；默认槽不能删除。",
     "litch/acp/auth/read|authenticate|continue|cancel|logout": "可选 litchAgyAccountId；authenticate、logout 可带 expectedCurrent。仅发起连接可继续或取消登录。",
     "account/rateLimits/read": "可选 litchAgyAccountId；明确查询指定槽，不把该槽的额度广播为默认额度。",
-    "model/list": "可选 litchAgyAccountId；只查询指定槽模型目录。"
+    "model/list": "共享订阅会话查询当前账号的模型目录；接班预检用 expectedCurrent 核对生效账号。"
   },
   "fields": {
-    "thread/start.litchAgyAccountId": "可选。仅供 Antigravity 订阅新会话；缺省使用默认槽。已建会话按其线程 ID 路由，不能覆盖。",
+    "thread/start.litchAgyAccountId": "共享订阅会话使用当前账号，此字段不会切换账号。经理接班同时传入相同的 expectedCurrent，不符则拒绝创建。",
+    "turn/start.expectedCurrent": "可选。经理接班首轮核对共享 ACP 当前账号，变化时不投递交接包。",
     "manager/create.litchAgyAccountId": "可选。新经理使用指定账号。",
     "manager/create.dispatch.litchAgyAccountId": "可选。Antigravity 工作线的显式账号；同 harness 缺省继承经理。",
-    "manager/reset/preview, manager/reset.litchAgyAccountId": "可选。已确认的接班计划中的目标订阅账号。",
+    "manager/reset/preview, manager/reset.target.litchAgyAccountId": "可选。省略时由预览解析为当前订阅账号；显式值必须与当前账号一致。",
     "device task target.litchAgyAccountId": "可选。每次新建 Antigravity 会话使用保存的账号；继续会话使用原线程的账号。"
   },
   "rules": [
@@ -24,6 +25,6 @@
     "默认账号使用设备原生登录，重登并切换须等空闲。保存账号只在授权和核验时使用独立临时 HOME；重登非当前账号不会切换，重登当前账号须等空闲才提交授权码。原会话和历史保留。",
     "没有身份字段的上游不声明已核验；读取到身份冲突时冻结槽，绝不回落到另一个账号。",
     "需要额外验证时只标记被挑战的槽；链接与说明由该槽的 auth/read 返回。",
-    "不自动换号或重发。跨账号接班创建新会话。"
+    "不自动换号或重发。要用其他订阅账号接班，先在设备切换账号，再重新预览。"
   ]
 }

@@ -1349,6 +1349,8 @@ export class SessionTree {
       automatic?: boolean
       backgroundResult?: boolean
       withTurnEndChecks?: boolean
+      /** 交接包只能投递给已确认的订阅账号。 */
+      expectedAgyAccount?: string | undefined
       /** 确认事件所在回合：新建回合或成功插话后调用。 */
       onStarted?: (turnId: string) => void
       onDispatch?: () => void
@@ -1496,6 +1498,9 @@ export class SessionTree {
             'turn/start',
             {
               threadId,
+              ...(options.expectedAgyAccount
+                ? { expectedCurrent: options.expectedAgyAccount }
+                : {}),
               ...((options.external || options.onDispatch) && !link.native
                 ? { clientUserMessageId: prepared.eventId }
                 : {}),

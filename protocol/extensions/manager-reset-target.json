@@ -15,6 +15,7 @@
   },
   "undeclared": "不接受 reset 的 target、expectedThreadId、expectedSettingsHash、requestId；不提供 preview；Manager.reset 不带 operation。无 target 的 reset 保持原行为。",
   "invariants": [
+    "Antigravity 目标使用设备当前订阅账号，显式指定其他账号不能提交；候选核验与接班首轮均核对已确认账号。",
     "WorkBuddy 仅私人助手可在同引擎原样继承声明的原生审批模式；不把 ACP 的无沙箱标志解释为完全访问授权。创建候选后及换绑前核对原生模式。",
     "target 存在时 expectedThreadId、expectedSettingsHash、requestId 必填。哈希涵盖源实际设置与目标解析结果、能力、工具开关和派活设置。",
     "requestId 同计划返回同一操作，不同计划冲突；boardOnly 只重试原 summaryFailed 操作。",
@@ -31,9 +32,17 @@
     }
   ],
   "definitions": {
+    "AgyAccountId": {
+      "type": "string",
+      "pattern": "^(default|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+    },
     "Target": {
       "type": "object",
+      "dependentSchemas": {
+        "litchAgyAccountId": { "properties": { "harness": { "const": "agy" } } }
+      },
       "properties": {
+        "litchAgyAccountId": { "$ref": "#/definitions/AgyAccountId" },
         "harness": {
           "type": "string"
         },
@@ -56,6 +65,7 @@
     "Settings": {
       "type": "object",
       "properties": {
+        "litchAgyAccountId": { "$ref": "#/definitions/AgyAccountId" },
         "harness": {
           "type": "string"
         },
@@ -282,6 +292,7 @@
         "source": {
           "type": "object",
           "properties": {
+            "litchAgyAccountId": { "$ref": "#/definitions/AgyAccountId" },
             "harness": {
               "type": "string"
             },
