@@ -43,6 +43,30 @@ function stalls() {
   }
 }
 
+test('图片库正常关闭不报故障，打开失败仍记录一次原因', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'litch-tool-close-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const logs: string[] = []
+  const open = (dir: string) =>
+    new ToolImages(
+      dir,
+      () => true,
+      (line) => logs.push(line),
+    )
+  const store = open(home)
+  await store.close()
+  assert.equal(store.enabled(), false)
+  assert.deepEqual(
+    logs.filter((line) => line.includes('工具图片库不可用')),
+    [],
+  )
+
+  const failed = open(join(home, 'tool-images.sqlite'))
+  await failed.read(TOOL_IMAGE_PREFIX + 'a'.repeat(64))
+  await failed.close()
+  assert.equal(logs.filter((line) => line.includes('工具图片库不可用')).length, 1)
+})
+
 test('图片库只在 worker 里打开：打开、存图、恢复、读原图时主线程不做任何同步 SQLite 调用', async () => {
   const home = await mkdtemp(join(tmpdir(), 'litch-tool-store-'))
   const calls: string[] = []

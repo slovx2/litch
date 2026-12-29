@@ -1,7 +1,27 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { HARNESS_STATUS_CHANGED } from '../../protocol/src/device.mjs'
 import { FakeUpstream } from './fake-upstream.mjs'
 import { rig } from './helpers.mjs'
+
+test('冷握手后首次列会话，原连接收到 agy 实际版本和能力', async (t) => {
+  const agy = new FakeUpstream('agy')
+  agy.version = 'unknown'
+  const env = rig({ agy })
+  t.after(() => env.close())
+  const client = env.connect()
+  await client.initialize()
+  const info = async () => (await client.call('runtime/info')).harnesses[0]
+  assert.equal((await info()).version, null)
+  agy.version = '1.5.30'
+  agy.declaration = { features: { fork: true } }
+  await client.call('thread/list', { harness: 'agy' })
+  await client.waitFor((frame) => frame.method === HARNESS_STATUS_CHANGED)
+  assert.equal((await info()).version, '1.5.30')
+  assert.equal((await info()).features.fork, true)
+  await client.call('thread/list', { harness: 'agy' })
+  assert.equal(agy.seen.filter((entry) => entry.method === 'runtime/info').length, 2)
+})
 
 test('Antigravity 汇总保留后端命名空间，显式 agy 路由原样交给引擎', async () => {
   const agy = new FakeUpstream('agy')

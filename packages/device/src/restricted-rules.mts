@@ -16,6 +16,7 @@ import {
 } from '../../protocol/src/restricted-rules.mjs'
 import type { Ask } from './dialect.mjs'
 import type { RestrictedSessionSpec } from './restricted-session.mjs'
+import { supportsAgyCapability } from './session-permissions.mjs'
 import { composeRules, rulesFingerprint } from './session-rules.mjs'
 import { PrincipalPolicyError } from './turn-principal-policy.mjs'
 import { isObject } from './wire.mjs'
@@ -101,15 +102,16 @@ export async function restrictedRules(
   runtime?: Record<string, unknown> | null,
 ) {
   const isolated = spec.isolateUserSkills === true || spec.skillDirs !== undefined
-  if (
-    isolated &&
-    !native &&
-    ((harness !== 'claude-code' && harness !== 'agy') ||
-      runtime?.engine !== harness ||
-      !Array.isArray(runtime.capabilities) ||
-      !runtime.capabilities.includes(SKILL_ISOLATION_CAPABILITY))
-  )
-    invalid('This harness cannot isolate skills.')
+  if (isolated && !native) {
+    const supported =
+      harness === 'agy'
+        ? await supportsAgyCapability(runtime, SKILL_ISOLATION_CAPABILITY, ask)
+        : harness === 'claude-code' &&
+          runtime?.engine === harness &&
+          Array.isArray(runtime.capabilities) &&
+          runtime.capabilities.includes(SKILL_ISOLATION_CAPABILITY)
+    if (!supported) invalid('This harness cannot isolate skills.')
+  }
   const skills = spec.skillDirs?.length ? skillSnapshot(spec) : []
   const disabled = isolated && native ? await disabledCodexSkills(spec.cwd, ask) : undefined
   const fingerprint = rulesFingerprint({

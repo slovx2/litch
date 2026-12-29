@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path'
+import { AGY_PROBE_CAPABILITIES } from '../../protocol/src/agy-accounts.mjs'
 import { EXTENSION } from '../../protocol/src/device.mjs'
 import { IDLE_COMPACT_READ } from '../../protocol/src/manager-idle-compact.mjs'
 import { RESUME_TOOLS_READ } from '../../protocol/src/resume-tools.mjs'
@@ -50,7 +51,7 @@ const NOT_APPLICABLE: Record<string, string> = {
 export function models(
   s: AcpServer,
   catalog: Catalog | null = s.latestCatalog(),
-  image = s.runtime.known?.image === true,
+  image = s.knownCapabilities?.image === true,
 ): any[] {
   if (!catalog) return []
   const current = currentModel(catalog)
@@ -164,7 +165,9 @@ export async function dispatch(s: AcpServer, peer: RpcPeer, method: string, p: a
         platformOs: platformOs(),
       }
     case 'runtime/info': {
-      // 声明照 agent 的能力定：没握过手的先起来握一次；起不来的照保守的报（各项能力按没有算）
+      // 设备握手会问所有引擎。agy 只读已核验的能力，冷态按未知处理，不等待正在启动的 CLI。
+      if (s.agentId === 'agy' && (p[AGY_PROBE_CAPABILITIES] !== true || s.knownCapabilities))
+        return runtimeInfo(s.agentId, s.knownCapabilities, s.shells !== null, s.latestCatalog())
       const agent = await s.runtime.agent().catch(() => null)
       // WorkBuddy 只在 session/new 报模式。仅在设备查询助手能力时取目录，不阻塞普通握手。
       if (p.litchAssistantPermissionModes === true && agent && s.workbuddy && !s.latestCatalog())

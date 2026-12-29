@@ -1,4 +1,4 @@
-import { isAgyMode } from '../../protocol/src/agy-accounts.mjs'
+import { AGY_PROBE_CAPABILITIES, isAgyMode } from '../../protocol/src/agy-accounts.mjs'
 // 只比较三档访问权限，实际工具和沙箱语义由目标引擎负责。未知权限不能当作默认放行。
 import {
   PERMISSION_LEVELS,
@@ -7,9 +7,28 @@ import {
 } from '../../protocol/src/project-permissions.mjs'
 import { WORKBUDDY_ASSISTANT_MODES } from '../../protocol/src/resume-tools.mjs'
 import { ProtocolError } from '../../shared/src/protocol-contract.mjs'
+import type { Ask } from './dialect.mjs'
 import type { EngineLink } from './engine-link.mjs'
 import { PrincipalPolicyError } from './turn-principal-policy.mjs'
 import { isObject } from './wire.mjs'
+
+/** 冷握手不启动 agy；接班、隔离技能等需要能力保证的操作按需复核，失败时不放行。 */
+export async function supportsAgyCapability(
+  runtime: EngineLink['runtime'] | undefined,
+  capability: string,
+  ask: Ask,
+): Promise<boolean> {
+  if (runtime?.engine !== 'agy') return false
+  if (Array.isArray(runtime.capabilities) && runtime.capabilities.includes(capability)) return true
+  if (runtime.cliBuild !== 'unknown') return false
+  const info = await ask('runtime/info', { [AGY_PROBE_CAPABILITIES]: true }).catch(() => null)
+  return (
+    isObject(info) &&
+    info.engine === 'agy' &&
+    Array.isArray(info.capabilities) &&
+    info.capabilities.includes(capability)
+  )
+}
 
 export function currentPermission(config: Record<string, unknown> | null): string | null {
   const profile = config?.activePermissionProfile

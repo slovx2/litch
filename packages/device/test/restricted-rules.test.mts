@@ -245,6 +245,35 @@ test('拒绝相对路径、文件、链接、非法开关、不可核验的目�
   )
 })
 
+test('agy 冷握手后按需核验技能隔离，核验失败或无能力时拒绝', async (t) => {
+  const f = setup(t, 'agy')
+  const spec = parseRestrictedSessionSpec({
+    cwd: f.cwd,
+    sessionMode: 'restricted',
+    serviceId: 'svc',
+    isolateUserSkills: true,
+  })
+  const cold = { engine: 'agy', cliBuild: 'unknown', capabilities: [] }
+  await restrictedRules(
+    spec,
+    'agy',
+    false,
+    async (method, params) => {
+      assert.equal(method, 'runtime/info')
+      assert.deepEqual(params, { litchProbeAgyCapabilities: true })
+      return { engine: 'agy', capabilities: ['restricted.skillIsolation'] }
+    },
+    cold,
+  )
+  for (const probe of [
+    async () => cold,
+    async () => {
+      throw new Error('offline')
+    },
+  ])
+    await assert.rejects(restrictedRules(spec, 'agy', false, probe, cold), /cannot isolate/)
+})
+
 test('直接受限会话启动与恢复保持规则，禁止客户端替换隔离设置', async (t) => {
   const engine = new FakeEngine('claude-code')
   engine.declaration.capabilities = ['restricted.skillIsolation']

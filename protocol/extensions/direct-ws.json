@@ -11,7 +11,7 @@
     "litch/directWs/info": {
       "params": {},
       "result": "DirectWsEndpointInfo",
-      "description": "Read-only query returning local NIC candidate IPs (no LAN scan), bound port, device_id, device_public_key, and tls_cert_sha256."
+      "description": "Read-only query returning local NIC candidate IPs (no LAN scan), bound port, device_id, device_public_key, and tls_cert_sha256. Only the local device.sock endpoint accepts this query before initialize, without connecting to harnesses. Initialized clients must declare directWs."
     }
   },
   "transport": {

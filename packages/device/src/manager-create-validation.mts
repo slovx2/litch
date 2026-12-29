@@ -27,6 +27,7 @@ import { type CatalogModel, modelCatalog } from './session-options.mjs'
 import {
   currentPermission,
   readWorkbuddyModes,
+  supportsAgyCapability,
   workbuddyApprovalMode,
 } from './session-permissions.mjs'
 import type { SessionTree } from './session-tree.mjs'
@@ -146,7 +147,7 @@ export function resetTarget(value: unknown): ManagerResetTarget {
   return target as unknown as ManagerResetTarget
 }
 
-function capabilityReasons(link: EngineLink): ManagerResetCandidate['reasons'] {
+async function capabilityReasons(link: EngineLink): Promise<ManagerResetCandidate['reasons']> {
   const features = isObject(link.runtime?.features) ? link.runtime.features : {}
   if (link.harness === 'dsh' || link.harness === 'acp')
     return [
@@ -158,8 +159,9 @@ function capabilityReasons(link: EngineLink): ManagerResetCandidate['reasons'] {
       },
     ]
   if (link.harness === 'agy') {
-    const capabilities = link.runtime?.capabilities
-    return Array.isArray(capabilities) && capabilities.includes(AGY_MANAGER_TAKEOVER)
+    return (await supportsAgyCapability(link.runtime, AGY_MANAGER_TAKEOVER, (method, params) =>
+      link.request(method, params),
+    ))
       ? []
       : [
           {
@@ -236,7 +238,7 @@ async function resetCandidate(
           )
         : []
     if (!workbuddyAssistant || !candidate.permissions.length)
-      candidate.reasons.push(...capabilityReasons(link))
+      candidate.reasons.push(...(await capabilityReasons(link)))
     if (
       !permission ||
       !candidate.permissions.includes(permission) ||

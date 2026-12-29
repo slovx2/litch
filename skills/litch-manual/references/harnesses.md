@@ -260,6 +260,13 @@ ACP（含 agy 订阅后端）回合慢时，设备日志目录的 `<harness>/rpc
 
 ## ACP 会话能力与 Antigravity 订阅
 
+仅连接设备并查询运行时信息不会启动订阅版 `agy`。首次读取会话列表或启动会话等操作会按需启动它；
+在确认 CLI 能力前，版本可能暂时为空，图片输入和分叉按不支持显示。
+
+Connecting to a device and checking runtime information does not start the subscription CLI.
+Litch starts it on demand, for example when listing or starting conversations. Until the CLI
+reports its capabilities, its version may be blank and image input and forks may be unavailable.
+
 “其他 ACP Agent”（英文 Other ACP agent）用于接入没有单独适配的、支持 ACP 协议的 Agent，
 比如 Gemini、Qwen 或自定义命令。它的内部标识仍为 `acp`，显示名调整不改变已有会话或协议字段。
 

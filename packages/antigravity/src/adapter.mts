@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { AGY_PROBE_CAPABILITIES } from '../../protocol/src/agy-accounts.mjs'
 import { CODEX_PROTOCOL_VERSION, codexCliVersion } from '../../shared/src/runtime-version.mjs'
 import {
   normalizeListenUrl,
@@ -35,7 +36,11 @@ async function main(): Promise<void> {
     }
     try {
       await router.handle(peer, { id: 1, method: 'initialize', params: {} })
-      await router.handle(peer, { id: 2, method: 'runtime/info' })
+      await router.handle(peer, {
+        id: 2,
+        method: 'runtime/info',
+        params: { [AGY_PROBE_CAPABILITIES]: true },
+      })
     } finally {
       await router.close()
     }

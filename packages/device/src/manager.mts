@@ -100,6 +100,7 @@ import {
   readWorkbuddyModes,
   requireSupportedPermission,
   supportedPermissions,
+  supportsAgyCapability,
   workbuddyApprovalMode,
 } from './session-permissions.mjs'
 import { rulesChanged, rulesResume } from './session-rules.mjs'
@@ -1068,8 +1069,9 @@ export class DeviceManagers {
     let agyOverlay = false
     if (
       params.harness === 'agy' &&
-      Array.isArray(link.runtime?.capabilities) &&
-      link.runtime.capabilities.includes(AGY_MANAGER_TAKEOVER)
+      (await supportsAgyCapability(link.runtime, AGY_MANAGER_TAKEOVER, (method, params) =>
+        link.request(method, params),
+      ))
     ) {
       const snapshot = await link
         .request(RESUME_TOOLS_READ, { threadId: thread.id })
