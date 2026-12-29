@@ -2,6 +2,8 @@
 export const AGY_ACCOUNTS = 'litchAgyAccounts'
 export const AGY_DEFAULT_ACCOUNT = 'default'
 export const AGY_ACCOUNT_FIELD = 'litchAgyAccountId'
+/** 设备需要核验订阅后端能力时才在 runtime/info 中显式请求启动 CLI。 */
+export const AGY_PROBE_CAPABILITIES = 'litchProbeAgyCapabilities'
 /** 只在尚未执行、尚未消费授权码时返回。发起界面等待空闲时可重试原请求。 */
 export const AGY_ACCOUNT_BUSY = -32071
 export interface AgyAccountGuard {

@@ -762,10 +762,19 @@ export class ClientSession implements ClientToolPeer {
     })
   }
 
+  private directWsInfo(): DirectWsEndpointInfo {
+    const info = this.host.directWsInfo?.()
+    if (!info) throw new DeviceError('unsupported', 'Direct WSS endpoint is unavailable')
+    return info
+  }
+
   private dispatch(id: RpcId, method: string, frame: Frame, raw: string): unknown {
     if (method === 'litch/internal/power/activity')
       throw new ProtocolError(-32601, 'Method not found')
     if (method === 'initialize') return this.initialize(id, frame.params)
+    // 仅本机 device.sock 可用新连接探活，不建立上游连接，也不改变握手状态。
+    if (method === DIRECT_WS_INFO && this.state === 'new' && this.localAdmin)
+      return this.directWsInfo()
     if (
       method === CLIENT_TOOL_METHOD.invoke &&
       this.host.computerUse &&
@@ -969,10 +978,9 @@ export class ClientSession implements ClientToolPeer {
         if (method.startsWith(DIRECT_WS_PREFIX)) {
           if (!this.declared.has(EXTENSION.directWs))
             throw new DeviceError('extensionRequired', 'directWs must be declared')
-          const info = this.host.directWsInfo?.() ?? null
-          if (method !== DIRECT_WS_INFO || !info)
+          if (method !== DIRECT_WS_INFO)
             throw new DeviceError('unsupported', 'Direct WSS endpoint is unavailable')
-          return info
+          return this.directWsInfo()
         }
         if (method.startsWith(DEVICE_COMPUTER_USE_PREFIX)) {
           if (!this.deviceComputerUse)

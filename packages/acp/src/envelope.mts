@@ -19,7 +19,7 @@ export const profileOf = (live: LiveThread | undefined): string => {
 export function envelope(s: AcpServer, thread: AcpThread, turns: AcpTurn[] = []): any {
   const metadata = s.store.getMeta('thread', thread.id) ?? {}
   const live = s.live.get(thread.id) ?? s.ephemeral.get(thread.id)
-  const declaration = declarationFor(s.agentId, s.runtime.known, live?.projection)
+  const declaration = declarationFor(s.agentId, s.knownCapabilities, live?.projection)
   if (metadata.parentThreadId && declaration.features) {
     declaration.features = {
       ...declaration.features,
@@ -58,7 +58,7 @@ export function envelope(s: AcpServer, thread: AcpThread, turns: AcpTurn[] = [])
     // agent 的会话文件不是 Codex rollout，不交给桌面读取。
     path: null,
     cwd: thread.cwd,
-    cliVersion: s.runtime.known?.agentInfo?.version || 'unknown',
+    cliVersion: s.knownCapabilities?.agentInfo?.version || 'unknown',
     source: 'appServer',
     parentThreadId: null,
     ephemeral: thread.ephemeral,

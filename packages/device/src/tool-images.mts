@@ -32,6 +32,7 @@ class StoreLink {
   >()
   private sequence = 0
   private exited: Promise<void>
+  private closing = false
   broken = false
   constructor(path: string, log: (line: string) => void) {
     this.worker = new Worker(new URL('./tool-image-store.mjs', import.meta.url), {
@@ -41,7 +42,7 @@ class StoreLink {
       const call = this.waiting.get(reply.id)
       if (!call) return
       this.waiting.delete(reply.id)
-      if (this.waiting.size === 0) this.worker.unref()
+      if (!this.closing && this.waiting.size === 0) this.worker.unref()
       if (reply.ms > SLOW_MS) log(`工具图片库 ${call.op} 用时 ${Math.round(reply.ms)}ms`)
       if (reply.ok) call.resolve(reply.value)
       else call.reject(new Error(reply.error))
@@ -57,8 +58,8 @@ class StoreLink {
       fail(error instanceof Error ? error.message : String(error)),
     )
     this.exited = new Promise((resolve) =>
-      this.worker.once('exit', () => {
-        fail('worker exited')
+      this.worker.once('exit', (code) => {
+        if (!this.closing || code !== 0 || this.waiting.size) fail('worker exited')
         resolve()
       }),
     )
@@ -68,7 +69,8 @@ class StoreLink {
     this.worker.unref()
   }
   call<T>(request: Request): Promise<T> {
-    if (this.broken) return Promise.reject(new Error('tool image store is unavailable'))
+    if (this.broken || (this.closing && request.op !== 'close'))
+      return Promise.reject(new Error('tool image store is unavailable'))
     const id = ++this.sequence
     return new Promise<T>((resolve, reject) => {
       if (this.waiting.size === 0) this.worker.ref()
@@ -77,19 +79,19 @@ class StoreLink {
     })
   }
   async close(): Promise<void> {
+    this.closing = true
     // 关闭期间一直 ref 着、等它真的退出（最多 5 秒）：调用方在 await 这一步，不能让进程半路自己退了
     this.worker.ref()
-    if (!this.broken) await this.call({ op: 'close' }).catch(() => {})
-    this.worker.ref()
+    if (!this.broken) void this.call({ op: 'close' }).catch(() => {})
     let timer: NodeJS.Timeout | undefined
-    await Promise.race([
+    const timedOut = await Promise.race([
       this.exited,
-      new Promise((resolve) => {
-        timer = setTimeout(resolve, 5000)
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(true), 5000)
       }),
     ])
     clearTimeout(timer)
-    if (!this.broken) await this.worker.terminate()
+    if (timedOut) await this.worker.terminate()
   }
 }
 

@@ -858,6 +858,7 @@ test('保存账号续期后列表触发换代，有后台命令也可并发握�
   const f = await fixture(t)
   await f.login(await f.add('A'), 'a:original')
   const server = await f.useCli(rotatingCli)
+  assert.equal(existsSync(join(f.home, 'events')), false, '握手查询不应为保存账号启动 CLI')
   const { thread } = await f.call('thread/start', { cwd: f.home })
   const params = { threadId: thread.id }
   const shell = server.shells.start(

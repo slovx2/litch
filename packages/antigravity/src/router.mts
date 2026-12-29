@@ -6,6 +6,7 @@ import {
   AGY_ACCOUNT_FIELD,
   AGY_ACCOUNTS,
   AGY_DEFAULT_ACCOUNT,
+  AGY_PROBE_CAPABILITIES,
   type AgyAccount,
   type AgyAccountState,
 } from '../../protocol/src/agy-accounts.mjs'
@@ -1256,7 +1257,10 @@ export class AntigravityRouter implements Backend {
     }
     this.work++
     try {
-      if (accountWork.has(method) || !accountReads.has(method)) await this.checkReady()
+      // 只读握手声明不消费账号。保存账号的 checkReady 会启动 CLI，留给实际操作或显式核验。
+      const cachedInfo = method === 'runtime/info' && params[AGY_PROBE_CAPABILITIES] !== true
+      if (!cachedInfo && (accountWork.has(method) || !accountReads.has(method)))
+        await this.checkReady()
       const result = await this.forward(peer, method, params, backend)
       if (
         method === RESUME_TOOLS_READ &&

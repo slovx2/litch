@@ -225,6 +225,32 @@ function agyEngine(overlay: boolean) {
   return { agy, account }
 }
 
+test('Antigravity 冷握手不宣告接班能力，创建与预览时复核', async (t) => {
+  const { agy } = agyEngine(true)
+  const describe = agy.handlers['runtime/info']
+  assert.ok(describe)
+  agy.handlers['runtime/info'] = (params, connection) => {
+    const info = describe(params, connection) as Record<string, unknown>
+    return params.litchProbeAgyCapabilities
+      ? info
+      : { ...info, cliBuild: 'unknown', capabilities: [] }
+  }
+  const env = rig({ agy })
+  t.after(() => env.close())
+  const client = env.connect()
+  await client.initialize(['harness', 'litchManager', 'litchManagerResetTarget'])
+  assert.ok(!agy.sent('runtime/info').some((p) => p.litchProbeAgyCapabilities))
+  const { manager } = await client.call(MANAGER_METHOD.create, {
+    ...settings(env.stateDir),
+    harness: 'agy',
+    profile: 'assistant',
+    permission: ':danger-full-access',
+  })
+  assert.equal(manager.reset.mode, 'refresh')
+  const plan = await client.call(MANAGER_METHOD.resetPreview, { managerId: manager.id })
+  assert.ok(plan.candidates.find((c: { harness: string }) => c.harness === 'agy')?.enabled)
+})
+
 const savedAccount = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
 
 async function agyTakeover(t: TestContext) {

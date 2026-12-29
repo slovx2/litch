@@ -59,6 +59,7 @@ export interface LinkOptions {
 }
 
 interface Waiting {
+  method: string
   resolve(value: unknown): void
   reject(error: Error): void
   timer: NodeJS.Timeout | undefined
@@ -100,6 +101,7 @@ export class UpstreamLink {
   private epoch = 0
   private readonly internal = new Map<string, Waiting>()
   private readonly forwarded = new Map<string, ForwardedRequest>()
+  private refreshing = false
 
   constructor(options: LinkOptions) {
     this.options = options
@@ -184,7 +186,7 @@ export class UpstreamLink {
           }, timeoutMs)
         : undefined
       timer?.unref()
-      this.internal.set(id, { resolve, reject, timer })
+      this.internal.set(id, { method, resolve, reject, timer })
       wire.send(JSON.stringify({ id, method, params }))
     })
   }
@@ -257,6 +259,27 @@ export class UpstreamLink {
     }
   }
 
+  /** agy 第一次实际使用后再取已知声明，避免同一连接一直把图片和分叉当作不支持。 */
+  private async refreshAgy(method: string): Promise<void> {
+    const facts = this.facts
+    if (
+      facts.runtime?.engine !== 'agy' ||
+      facts.runtime.cliBuild !== 'unknown' ||
+      this.refreshing ||
+      !['thread/list', 'thread/start', 'thread/resume', 'thread/fork'].includes(method)
+    )
+      return
+    this.refreshing = true
+    const runtime = await this.request('runtime/info', {}, this.options.handshakeTimeoutMs).catch(
+      () => null,
+    )
+    this.refreshing = false
+    if (this.ready && this.facts === facts && isObject(runtime) && runtime.engine === 'agy') {
+      this.facts = { ...facts, runtime }
+      this.options.status(this)
+    }
+  }
+
   private receive(raw: string): void {
     let frame: unknown
     try {
@@ -279,13 +302,17 @@ export class UpstreamLink {
               data: error.data,
             }),
           )
-        else waiting.resolve(frame.result)
+        else {
+          waiting.resolve(frame.result)
+          if (this.harness === 'agy') void this.refreshAgy(waiting.method)
+        }
         return
       }
       const key = idKey(frame.id)
       const request = this.forwarded.get(key)
       this.forwarded.delete(key)
       this.options.frame(this, frame as Frame, raw, request)
+      if (this.harness === 'agy' && request && !frame.error) void this.refreshAgy(request.method)
       return
     }
     this.options.frame(this, frame as Frame, raw)

@@ -263,13 +263,23 @@ test('Antigravity 接班只确认已读取且具备规则的经理桥，返回�
   const modern = agy(work, APPEND_CAPS)
   try {
     await open(modern)
-    const runtime = await modern.desktop.call('runtime/info', {})
-    assert.ok(runtime.capabilities.includes(AGY_MANAGER_TAKEOVER))
+    const cold = await modern.desktop.call('runtime/info', {})
+    assert.equal(cold.cliBuild, 'unknown')
+    assert.ok(!cold.capabilities.includes(AGY_MANAGER_TAKEOVER))
+    assert.ok(!cold.features.inputTypes.includes('image'))
+    assert.equal(modern.server.runtime.current(), null)
+    assert.deepEqual(await sent(modern, 'initialize'), [])
     const { thread } = await modern.desktop.call('thread/start', {
       cwd: work.cwd,
+      litchAgyManagedShell: true,
       dynamicTools: [MANAGER],
       permissions: ':danger-full-access',
     })
+    const runtime = await modern.desktop.call('runtime/info', {})
+    assert.equal(modern.server.runtime.current(), null, '受管会话已有能力，不额外启动普通进程')
+    assert.ok(runtime.capabilities.includes(AGY_MANAGER_TAKEOVER))
+    assert.ok(runtime.features.inputTypes.includes('image'))
+    assert.equal((await sent(modern, 'initialize')).length, 1)
     const snapshot = await modern.desktop.call(RESUME_TOOLS_READ, {
       threadId: thread.id,
       verifyManager: true,
@@ -306,7 +316,10 @@ test('没有系统提示追加能力的旧 Antigravity 不宣告或确认经理�
   const legacy = agy(work, OLD_CAPS)
   try {
     await open(legacy)
-    const oldRuntime = await legacy.desktop.call('runtime/info', {})
+    const oldRuntime = await legacy.desktop.call('runtime/info', {
+      litchProbeAgyCapabilities: true,
+    })
+    assert.equal((await sent(legacy, 'initialize')).length, 1)
     assert.ok(!oldRuntime.capabilities.includes(AGY_MANAGER_TAKEOVER))
     const old = await legacy.desktop.call('thread/start', {
       cwd: work.cwd,

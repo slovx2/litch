@@ -47,6 +47,64 @@ import { FakeControl, managed } from './fake-control.mjs'
 import { FakeUpstream } from './fake-upstream.mjs'
 import { REPO, rig, TestClient, tempDir } from './helpers.mjs'
 
+test('本机 device.sock 免握手查直连端点：上游慢 2600ms 时探活仍不到 200ms', async (t) => {
+  const agy = new FakeUpstream('agy')
+  let started!: () => void
+  const probing = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  agy.handlers['runtime/info'] = (_, connection) => {
+    const id = agy.seen.at(-1)?.id
+    started()
+    setTimeout(() => connection.send({ id, result: { engine: 'agy' } }), 2600).unref()
+  }
+  const env = rig({ agy }, { settleMs: 3000, handshakeTimeoutMs: 4000 })
+  const sock =
+    process.platform === 'win32'
+      ? `\\\\.\\pipe\\litch-probe-${randomUUID()}`
+      : join(env.stateDir, 'device.sock')
+  const proxy = `${sock}-proxy`
+  const listeners = await listenDeviceEndpoints(sock, proxy, (wire, admin, principal) =>
+    env.device.attach(wire, admin, principal),
+  )
+  t.after(async () => {
+    await Promise.all(listeners.map((listener) => listener.close()))
+    await env.close()
+  })
+  const endpoint: DirectWsEndpointInfo = {
+    enabled: true,
+    device_id: 'local',
+    device_public_key: 'key',
+    tls_cert_sha256: 'a'.repeat(64),
+    bind: '127.0.0.1',
+    port: 1234,
+    path: '/litch/v1/ws',
+    addresses: ['127.0.0.1'],
+  }
+  const normal = env.connect().initialize()
+  await probing
+  const connections = agy.connections.length
+  env.device.setDirectWsInfo(() => endpoint)
+  const start = performance.now()
+  const local = await TestClient.overSocket(sock)
+  const info = await local.call(DIRECT_WS_INFO, {})
+  const elapsed = performance.now() - start
+  t.diagnostic(`本机连接及探活耗时 ${elapsed.toFixed(1)}ms`)
+  assert.ok(elapsed < 200)
+  assert.deepEqual(info, endpoint)
+  assert.equal(agy.connections.length, connections)
+  env.device.setDirectWsInfo(null)
+  assert.partialDeepStrictEqual(await local.fails(DIRECT_WS_INFO), {
+    data: { litch: 'unsupported' },
+  })
+  env.device.setDirectWsInfo(() => endpoint)
+  assert.equal((await local.fails('runtime/info')).code, -32600)
+  const remote = await TestClient.overSocket(proxy)
+  assert.equal((await remote.fails(DIRECT_WS_INFO)).code, -32600)
+  await Promise.all([normal, local.initialize()])
+  assert.equal((await local.fails(DIRECT_WS_INFO)).data.litch, 'extensionRequired')
+})
+
 function makeClaims(
   deviceId: string,
   overrides: Record<string, unknown> = {},
@@ -581,6 +639,7 @@ test('自环回 WSS 端到端集成：有效令牌走通 RPC、证书指纹核�
       expectedCertSha256: info.tls_cert_sha256,
     })
     assert.equal(peerCertSha256, info.tls_cert_sha256)
+    assert.partialDeepStrictEqual((await rpcCall(ws, 0, DIRECT_WS_INFO)).error, { code: -32600 })
     const init = await rpcCall(ws, 1, 'initialize', {
       clientInfo: { name: 'neon-direct-test', version: '1.0.0' },
       capabilities: {

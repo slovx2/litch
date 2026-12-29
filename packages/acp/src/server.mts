@@ -575,6 +575,11 @@ export class AcpServer {
     })
   }
 
+  /** 经理或隔离会话可能先于普通会话启动；三者使用同一份 agy CLI。 */
+  get knownCapabilities() {
+    return this.runtime.known ?? this.agyManaged?.known ?? this.agyIsolated?.known ?? null
+  }
+
   /** 已知的会话：打开着的、库里记着的、agent 清单里有的 */
   thread(id: string): AcpThread | null {
     const loaded = this.live.get(id) ?? this.ephemeral.get(id)
