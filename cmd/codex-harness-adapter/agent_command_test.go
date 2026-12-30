@@ -53,6 +53,7 @@ func TestAgyLocalGitCommandDistinguishesTransportAndBuiltins(t *testing.T) {
 		{"diff", "--", "a.txt"}, {"show", "v0.57.0:README.md"}, {"show", "stash@{0}:README.md"},
 		{"remote", "-v"}, {"remote", "get-url", "origin"}, {"remote", "rename", "old", "new"},
 		{"submodule", "--quiet", "status", "--recursive"}, {"submodule", "sync"}, {"future-local-builtin"},
+		{"--list-cmds=builtins"}, {"-C", "repo with spaces", "--list-cmds=builtins"},
 	} {
 		if !agyLocalGitCommand(args, builtin) {
 			t.Errorf("误拦本地命令: %q", args)
@@ -77,6 +78,8 @@ func TestAgyLocalGitCommandDistinguishesTransportAndBuiltins(t *testing.T) {
 		{"st"}, {"external-helper"}, {"credential"}, {"credential-store"}, {"remote-ext"},
 		{"rebase", "--exec=other-command"}, {"difftool", "-xother-command"}, {"bisect", "run", "other-command"},
 		{"maintenance", "start"}, {"maintenance", "register"},
+		{"--list-cmds=alias"}, {"--list-cmds=others"}, {"--list-cmds=builtins,others"},
+		{"--list-cmds=builtins", "push"}, {"-c", "alias.x=!other-command", "--list-cmds=builtins"},
 	} {
 		if agyLocalGitCommand(args, builtin) {
 			t.Errorf("放过远端或未经验证的命令: %q", args)
