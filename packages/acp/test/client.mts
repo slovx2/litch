@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { RpcPeer, WireMessage } from '../../shared/src/types.mjs'
 import { AcpServer } from '../src/server.mjs'
@@ -88,6 +88,21 @@ export interface Isolated {
   restore(): Promise<void>
 }
 
+const LITCH_SHIM_RELATIVE = join('external-agent-gh', 'command')
+const LITCH_SHIM_SUFFIX = `${sep}${LITCH_SHIM_RELATIVE}`
+
+// 在 Litch 受管会话里跑测试时，PATH 前面带有宿主设备注入的 external-agent-gh/command 包装目录；
+// 隔离夹具不该继承宿主设备的受管 shim，否则测试里的 git/gh 会先落到外层宿主 shim。
+export function hostPathWithoutLitchShims(pathValue = process.env.PATH ?? ''): string {
+  return pathValue
+    .split(delimiter)
+    .filter((dir) => {
+      const normalized = dir.replace(/[\\/]+$/, '')
+      return normalized !== LITCH_SHIM_RELATIVE && !normalized.endsWith(LITCH_SHIM_SUFFIX)
+    })
+    .join(delimiter)
+}
+
 // 隔离环境：临时目录当 HOME 和状态目录，agent 是 test/fake-agent.mts。extra 并进环境（FAKE_ACP_* 这些）。
 export async function isolate(extra: Record<string, string> = {}): Promise<Isolated> {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'cha-acp-')))
@@ -95,7 +110,7 @@ export async function isolate(extra: Record<string, string> = {}): Promise<Isola
   await mkdir(cwd)
   const log = join(root, 'agent-messages.jsonl')
   const env: NodeJS.ProcessEnv = {
-    PATH: process.env.PATH,
+    PATH: hostPathWithoutLitchShims(process.env.PATH),
     HOME: root,
     USERPROFILE: root,
     CHA_ACP_AGENT: 'acp',

@@ -66,6 +66,7 @@ func TestAgentCommandUsesHostGitBeforeStartingNode(t *testing.T) {
 	env := []string{
 		"HOME=" + dir, "PATH=" + slotDir + ":" + alias + ":" + host, "PI_SESSION_ID=test",
 		"LITCH_DEVICE_GITHUB_HARNESS=pi", "LITCH_DEVICE_SOCKET=" + filepath.Join(dir, "device.sock"),
+		agyAcpShellEnvironment + "=", githubGuardEnvironment + "=",
 	}
 	run := func(mode string, argv ...string) cliResult {
 		return runCLI(t, "", env, append([]string{"agent-command", slotDir, node, node, mode}, argv...)...)
@@ -98,7 +99,10 @@ func TestAgentCommandUsesHostGitBeforeStartingNode(t *testing.T) {
 	if got := run("lark-cli", "--version"); got.code != 75 || got.stdout != "" {
 		t.Fatalf("lark-cli 绕过了设备入口: %+v", got)
 	}
-	plain := runCLI(t, "", []string{"HOME=" + dir, "PATH=" + slotDir + ":" + host, "LITCH_DEVICE_GITHUB_HARNESS="},
+	plain := runCLI(t, "", []string{
+		"HOME=" + dir, "PATH=" + slotDir + ":" + host, "LITCH_DEVICE_GITHUB_HARNESS=",
+		agyAcpShellEnvironment + "=", githubGuardEnvironment + "=",
+	},
 		"agent-command", slotDir, node, node, "lark-cli", "--version")
 	if plain.code != 0 || plain.stdout != "host lark\n" {
 		t.Fatalf("没有会话上下文的 lark-cli 未直达宿主: %+v", plain)
@@ -209,9 +213,22 @@ printf 'host command\n'
 	}
 }
 
+func hostGitBinary() string {
+	suffix := filepath.Join("external-agent-gh", "command")
+	var directories []string
+	for _, item := range filepath.SplitList(os.Getenv("PATH")) {
+		clean := filepath.Clean(item)
+		if item == "" || clean == suffix || strings.HasSuffix(clean, string(filepath.Separator)+suffix) {
+			continue
+		}
+		directories = append(directories, item)
+	}
+	return executableOnPath(strings.Join(directories, string(os.PathListSeparator)), []string{"git"})
+}
+
 func TestAgyAcpStagesCommitsAndReadsRealGit(t *testing.T) {
-	git, err := exec.LookPath("git")
-	if err != nil {
+	git := hostGitBinary()
+	if git == "" {
 		t.Skip("未装 Git")
 	}
 	home := t.TempDir()
@@ -265,5 +282,74 @@ func TestAgyAcpStagesCommitsAndReadsRealGit(t *testing.T) {
 	got = runCLI(t, "", guard, append(base, "-C", repo, "log")...)
 	if got.code != 1 || !strings.Contains(got.stderr, "找不到 Litch 会话身份") {
 		t.Fatalf("GitHub 守卫改变了已有的拦截: %+v", got)
+	}
+}
+
+func TestAgyAcpNestedShimsAllowLocalCommitAndBlockRemote(t *testing.T) {
+	git := hostGitBinary()
+	if git == "" {
+		t.Skip("未装 Git")
+	}
+	home := t.TempDir()
+	repo := filepath.Join(home, "repo")
+	remote := filepath.Join(home, "remote.git")
+	innerShims := filepath.Join(home, "inner-shims")
+	outerShims := filepath.Join(home, "outer-shims")
+	for _, dir := range []string{innerShims, outerShims} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry := filepath.Join(home, "unused")
+	outerScript := "#!/bin/sh\nexec '" + strings.ReplaceAll(os.Args[0], "'", "'\\''") + "' agent-command '" +
+		strings.ReplaceAll(outerShims, "'", "'\\''") + "' '" + strings.ReplaceAll(entry, "'", "'\\''") + "' '" +
+		strings.ReplaceAll(entry, "'", "'\\''") + "' git \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(outerShims, "git"), []byte(outerScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{
+		"HOME=" + home, "XDG_CONFIG_HOME=" + home,
+		"PATH=" + innerShims + ":" + outerShims + ":" + filepath.Dir(git),
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + filepath.Join(home, "gitconfig"),
+		agyAcpShellEnvironment + "=1", githubGuardEnvironment + "=1",
+	}
+	base := []string{"agent-command", innerShims, entry, entry, "git"}
+	run := func(args ...string) cliResult {
+		t.Helper()
+		return runCLI(t, "", env, append(append([]string{}, base...), args...)...)
+	}
+	if got := run("init", "-q", repo); got.code != 0 {
+		t.Fatalf("嵌套 shim 下 git init 失败: %+v", got)
+	}
+	if got := run("init", "-q", "--bare", remote); got.code != 0 {
+		t.Fatalf("嵌套 shim 下 git init --bare 失败: %+v", got)
+	}
+	if got := run("-C", repo, "remote", "add", "origin", remote); got.code != 0 {
+		t.Fatalf("嵌套 shim 下 git remote add 本地路径失败: %+v", got)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "note.txt"), []byte("nested\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := run("-C", repo, "add", "note.txt"); got.code != 0 {
+		t.Fatalf("嵌套 shim 下 git add 失败: %+v", got)
+	}
+	if got := run("-C", repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+		"-c", "commit.gpgsign=false", "commit", "-qm", "nested commit"); got.code != 0 {
+		t.Fatalf("嵌套 shim 下 git commit 失败: %+v", got)
+	}
+	if got := run("-C", repo, "show", "HEAD:note.txt"); got.code != 0 || got.stdout != "nested\n" {
+		t.Fatalf("嵌套 shim 下 git show 失败: %+v", got)
+	}
+	if got := run("-C", repo, "push", "origin", "HEAD:refs/heads/fixture"); got.code != 1 || !strings.Contains(got.stderr, "litch_agy_external") {
+		t.Fatalf("嵌套 shim 下 git push 未被拦截: %+v", got)
+	}
+	if got := run("-C", repo, "fetch", "origin"); got.code != 1 || !strings.Contains(got.stderr, "litch_agy_external") {
+		t.Fatalf("嵌套 shim 下 git fetch 未被拦截: %+v", got)
 	}
 }

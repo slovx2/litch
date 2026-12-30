@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
-import { delimiter, join } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { adapterCliPath } from '../../shared/src/adapter-cli.mjs'
 import {
   AGY_MANAGED_SHELL_FIELD,
@@ -21,6 +23,20 @@ const command = [
   'if git -C . push origin HEAD:refs/heads/fixture; then echo push=host; else echo push=blocked; fi',
   'if gh --version; then echo gh=host; else echo gh=blocked; fi',
 ].join('\n')
+
+// 优先使用当前仓库刚编译出的 Go 适配器，避免在 Litch 受管会话里运行测试时
+// 继承外层 CHA_ADAPTER_CLI 从而测到宿主已安装的旧版二进制。
+function builtAdapterCliPath(): string {
+  const name = `codex-harness-adapter${process.platform === 'win32' ? '.exe' : ''}`
+  let directory = dirname(fileURLToPath(import.meta.url))
+  while (true) {
+    const candidate = resolve(directory, 'bin', name)
+    if (existsSync(candidate)) return candidate
+    const parent = dirname(directory)
+    if (parent === directory) return adapterCliPath()
+    directory = parent
+  }
+}
 
 test('普通 agy 原生命令和 ACP 终端可用宿主 Git、gh；经理及两级工作线可本地提交，重启后仍管住 push', async (t) => {
   if (process.platform === 'win32') return t.skip('Unix shim 夹具')
@@ -66,11 +82,12 @@ test('普通 agy 原生命令和 ACP 终端可用宿主 Git、gh；经理及两�
   try {
     await mkdir(shims)
     await mkdir(binaries)
+    const adapterCli = builtAdapterCliPath()
     for (const mode of ['git', 'gh']) {
-      assert.ok(adapterCliPath(), '先构建 Go 适配器')
+      assert.ok(adapterCli, '先构建 Go 适配器')
       // 若普通会话误走 Node 受管入口，Node 读不到脚本，探针不会假通过。
       const args = [
-        adapterCliPath(),
+        adapterCli,
         'agent-command',
         shims,
         process.execPath,

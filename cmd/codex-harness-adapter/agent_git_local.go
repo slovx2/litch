@@ -44,6 +44,9 @@ func agyLocalGitCommand(args []string, builtin func(string) bool) bool {
 				continue
 			case "--version", "-v", "--help", "-h", "--exec-path", "--html-path", "--man-path", "--info-path":
 				return true
+			case "--list-cmds=builtins":
+				// 仅放行编译期只读内建清单（gitBuiltin 自身也使用该查询），不放行 alias/others 等扩展清单。
+				return len(args) == 0
 			}
 			return agyGitSubcommand(arg, args, builtin)
 		}
